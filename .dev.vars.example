@@ -1,0 +1,13 @@
+# The four secrets every Handroll needs. Copy this file to .dev.vars for local runs (never commit that one).
+# The Deploy to Cloudflare button asks for the same four.
+
+# What you type once to enrol the first passkey. Any long random string: openssl rand -base64 32
+SETUP_SECRET=
+
+# The Web Push key pair. `node scripts/vapid.mjs` prints both lines. Keep the pair: a new one ends every phone's notifications.
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+
+# The key that saved connector keys are encrypted under: openssl rand -base64 32
+# Never change it: a new one makes every saved connector key unreadable.
+SECRETS_KEY=
