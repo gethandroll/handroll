@@ -219,7 +219,11 @@ if (sw) {
         emit('update-ready');
       }
     };
-    reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', ready));
+    // A new worker may already be installing by the time this runs (the browser checks on every load), and then
+    // `updatefound` has come and gone: watch that worker too, or its update is never announced.
+    const watch = () => reg.installing?.addEventListener('statechange', ready);
+    reg.addEventListener('updatefound', watch);
+    watch();
     ready();
     flush('open');
   });

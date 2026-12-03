@@ -57,7 +57,32 @@ export const grantExpiredPage = (nonce: string, app: App, text: string) =>
     BRAND_FOOT,
   );
 
-/** `/install`: Chrome's install prompt where it fires, and the manual route where it does not. */
+// The pictures on /install: drawn, not photographed, so they follow the light and dark schemes and the app's accent.
+// Each is a copy of what the browser shows, with the one thing to tap marked `hit`.
+const SHARE_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ADD_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8.5v7M8.5 12h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+// The arrow that points at the browser's own menu button, outside the page.
+const ARROW = html`<div id="point" class="point" aria-hidden="true" hidden><svg viewBox="0 0 48 64"><path d="M24 60V10M6 28 24 8l18 20" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
+
+const ANDROID_STEPS = html`<ol id="android-steps" class="steps" data-os="android">
+<li><p>Tap <strong>⋮</strong> at the top right of the screen.</p>
+<div class="pic bar" aria-hidden="true"><span>✕</span><span class="grow">Install</span><span class="hit dots">⋮</span></div></li>
+<li><p>Tap <strong>Install and create shortcut</strong>.</p>
+<div class="pic menu" aria-hidden="true"><span>Open in Chrome browser</span><span>Share…</span><span>Find in page</span><span class="hit">Install and create shortcut</span><span>Translate…</span></div>
+<p class="hint muted">An older Chrome calls it <strong>Install app</strong>.</p></li>
+<li><p>Tap <strong>Install</strong>.</p>
+<div class="pic menu" aria-hidden="true"><span class="hit">Install</span><span>Create shortcut</span></div></li>
+</ol>`;
+
+const IOS_STEPS = html`<ol class="steps" data-os="ios">
+<li><p>Tap <strong>Share</strong> in Safari’s toolbar. If it is not there, tap <strong>⋯</strong> first.</p>
+<div class="pic bar" aria-hidden="true"><span>‹</span><span>›</span><span class="hit">${SHARE_ICON}</span><span>⋯</span></div></li>
+<li><p>Scroll down and tap <strong>Add to Home Screen</strong>.</p>
+<div class="pic menu" aria-hidden="true"><span>Copy</span><span>Add Bookmark</span><span class="hit">Add to Home Screen${ADD_ICON}</span><span>Find on Page</span></div></li>
+<li><p>Tap <strong>Add</strong>.</p></li>
+</ol>`;
+
+/** `/install`: Chrome's install prompt where it fires, and the steps by hand, in pictures, where it does not. */
 export const installPage = (nonce: string, app: App) =>
   shell(
     nonce,
@@ -68,12 +93,34 @@ export const installPage = (nonce: string, app: App) =>
 <p>Put ${app.name} on your home screen. It opens on its own, full screen, and works without a signal.</p>
 <button id="install" class="primary" type="button" hidden>Install ${app.name}</button>
 <p id="status" class="status" role="status"></p>
-<p id="in-app" class="hint" data-os="android" hidden>No button? This page may have opened inside another app, where installing is not offered. <a id="chrome">Open it in Chrome</a>, or use the <strong>⋮</strong> menu, then <strong>Open in Chrome</strong>.</p>
-<p class="hint muted" data-os="android">In Chrome you can also open the <strong>⋮</strong> menu, then <strong>Install app</strong>.</p>
-<p class="hint" data-os="ios">Tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. If Share has no such entry, this page opened inside another app: open it in Safari first.</p>
+${ANDROID_STEPS}
+<p id="in-app" class="hint muted" data-os="android">No such entry in the menu? This page opened inside another app. <a id="chrome">Open it in Chrome</a>.</p>
+${IOS_STEPS}
+<p class="hint muted" data-os="ios">No <strong>Add to Home Screen</strong> in the list? This page opened inside another app: open it in Safari first.</p>
 <p class="hint muted" data-os="other">On a computer, use the install icon in the address bar of Chrome or Edge. On a phone, open this page there.</p>
-<p><a href="/">Open ${app.name} here instead</a></p>`,
+<p><a href="/">Open ${app.name} here instead</a></p>
+${ARROW}`,
     html`<link rel="manifest" href="/manifest.webmanifest">
+<style nonce="${nonce}">
+.steps { list-style: none; margin: 1.5rem 0 0; padding: 0; counter-reset: step; text-align: left; }
+.steps > li { counter-increment: step; position: relative; margin-bottom: 1.75rem; }
+.steps > li > p:first-child { margin: 0 0 0.75rem; padding: 0.3rem 0 0 3rem; min-height: 2.25rem; font-size: 1.2rem; line-height: 1.3; }
+.steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: var(--fg); color: var(--bg); font-size: 1.2rem; font-weight: 700; display: grid; place-items: center; }
+.pic { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); font-size: 1.1rem; overflow: hidden; }
+.pic > span { color: var(--muted); }
+.pic.bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; }
+.pic.bar > span { min-width: 2.75rem; height: 2.75rem; display: grid; place-items: center; font-size: 1.5rem; }
+.pic.bar > .grow { flex: 1; justify-items: start; font-size: 1.1rem; }
+.pic.bar:not(:has(.grow)) { justify-content: space-around; }
+.pic.menu { display: grid; padding: 0.5rem; }
+.pic.menu > span { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.7rem 0.9rem; }
+.pic > .hit { background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: 10px; outline: 3px solid var(--fg); outline-offset: 2px; }
+.pic.bar > .hit { border-radius: 50%; }
+.glyph { width: 1.6rem; height: 1.6rem; flex: none; }
+.point { position: fixed; top: 6px; right: 12px; width: 44px; height: 60px; color: var(--accent); filter: drop-shadow(0 0 2px var(--bg)) drop-shadow(0 0 2px var(--bg)); pointer-events: none; animation: point 1s ease-in-out infinite alternate; }
+@keyframes point { to { transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .point { animation: none; } }
+</style>
 <script type="module" src="/_handroll/client.js" nonce="${nonce}"></script>
 <script type="module" nonce="${nonce}">
 const button = document.getElementById('install');
@@ -82,30 +129,36 @@ let prompt;
 // Only this device's steps are shown. An iPad says it is a Mac, so touch points tell them apart.
 const os = /Android/.test(navigator.userAgent) ? 'android' : /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'ios' : 'other';
 for (const el of document.querySelectorAll('[data-os]')) el.hidden = el.dataset.os !== os;
-// An in-app browser (a Chrome custom tab, as an installed app opens other sites) never offers the install,
-// so on Android the page offers the way out to Chrome itself until the prompt shows it is not needed.
-const inApp = document.getElementById('in-app');
+// On Android the steps by hand, and the arrow at the browser's ⋮ button, show whenever there is no prompt to offer:
+// an in-app browser (a Chrome custom tab, as an installed app opens other sites) never fires one, though its menu installs.
+const byHand = [document.getElementById('android-steps'), document.getElementById('in-app'), document.getElementById('point')];
+let installed = matchMedia('(display-mode: standalone)').matches;
+const show = () => {
+  button.hidden = !prompt;
+  for (const el of byHand) el.hidden = os !== 'android' || installed || !!prompt;
+};
 document.getElementById('chrome').href = 'intent://' + location.host + '/install#Intent;scheme=' + location.protocol.slice(0, -1) + ';package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(location.origin + '/install') + ';end';
-if (matchMedia('(display-mode: standalone)').matches) inApp.hidden = true;
+show();
 // The manifest names the app as its own related application, so Chrome can say whether it is installed already.
-navigator.getInstalledRelatedApps?.().then((installed) => {
-  if (!installed.length) return;
-  inApp.hidden = true;
+navigator.getInstalledRelatedApps?.().then((related) => {
+  if (!related.length) return;
+  installed = true;
   status.textContent = 'Already installed. Open it from your home screen.';
+  show();
 }).catch(() => {});
-addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); prompt = e; button.hidden = false; inApp.hidden = true; status.textContent = ''; });
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); prompt = e; status.textContent = ''; show(); });
 // Chrome's prompt can be shown once. After a choice the button goes until Chrome offers a new prompt, which it may never do;
-// tapping a used prompt again throws and does nothing.
+// tapping a used prompt again throws and does nothing. A prompt turned down leaves the steps by hand.
 button.addEventListener('click', async () => {
   const used = prompt;
   prompt = null;
-  button.hidden = true;
+  show();
   if (!used) return;
   used.prompt();
   const { outcome } = await used.userChoice;
-  if (outcome !== 'accepted') status.textContent = os === 'android' ? 'Not installed. You can still use the ⋮ menu, then Install app.' : 'Not installed. You can still use the install icon in the address bar.';
+  if (outcome !== 'accepted') status.textContent = os === 'android' ? 'Not installed. You can still install it from the menu:' : 'Not installed. You can still use the install icon in the address bar.';
 });
-addEventListener('appinstalled', () => { button.hidden = true; inApp.hidden = true; status.textContent = 'Installed. Open it from your home screen.'; });
+addEventListener('appinstalled', () => { prompt = null; installed = true; status.textContent = 'Installed. Open it from your home screen.'; show(); });
 </script>`,
     BRAND_FOOT,
   );

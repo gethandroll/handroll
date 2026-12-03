@@ -21,13 +21,13 @@ export function list(items: string[]) {
   return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
-/** "Your phone can read and change bookmarks and read recipes", or "has no access". */
-export function phoneCan(scope: RecordGrants, future = false) {
+/** "You can read and change bookmarks and read recipes", or "You have no access". */
+export function youCan(scope: RecordGrants, future = false) {
   const names = (level: string) => Object.keys(scope).filter((k) => scope[k] === level).map(plural);
   const write = names('write');
   const read = names('read');
   const can = [write.length && `read and change ${list(write)}`, read.length && `read ${list(read)}`].filter(Boolean).join(' and ');
-  return can ? `Your phone ${future ? 'will be able to' : 'can'} ${can}` : `Your phone ${future ? 'will have' : 'has'} no access`;
+  return can ? `You ${future ? 'will be able to' : 'can'} ${can}` : `You ${future ? 'will have' : 'have'} no access`;
 }
 
 /** A record's name: its title, else its name, else its first piece of text. */
@@ -46,9 +46,9 @@ export const clock = (ms: number) => whole(new Date(ms).toLocaleTimeString(undef
 /** "Recipes’ script", "Journal’s script": how the screens name the code an app runs on its own. */
 export const scriptOf = (appName: string) => `${appName}${appName.endsWith('s') ? '’' : '’s'} script`;
 
-// What a script did reads as the app's script, never as an agent or the phone.
+// What a script did reads as the app's script, never as an agent or the person.
 const who = (e: EventView, appName: string) =>
-  e.actor_type === 'session' ? 'You' : e.actor_type === 'app' ? 'Your phone' : e.actor_type === 'script' && appName ? scriptOf(appName) : e.actor_name;
+  e.actor_type === 'session' || e.actor_type === 'app' ? 'You' : e.actor_type === 'script' && appName ? scriptOf(appName) : e.actor_name;
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** The first line of an error: the rest is where in the code it happened. */
@@ -114,7 +114,7 @@ export function sentence(e: EventView, appName: string, by?: string) {
     case 'identity.change': return `${w} changed the name or look of ${appName}`;
     case 'kind.change': return `${w} changed what ${appName} keeps`;
     case 'app.notify': return `${w} sent a notification from ${appName}${(e.after as { title?: string } | null)?.title ? `: “${(e.after as { title: string }).title}”` : ''}`;
-    case 'grants.change': return `${w} changed what your phone can do in ${appName}`;
+    case 'grants.change': return `${w} changed what you can do in ${appName}`;
     case 'script.change': return `${w} changed what ${appName} may do on its own`;
     case 'script.run': return ran(e, appName);
     case 'script.pause': return (e.after as { reason?: string } | null)?.reason === 'failures' ? `${scriptOf(appName)} was paused after failing ${LIMITS.failures_to_pause} times in a row` : `${w} paused ${scriptOf(appName)}`;

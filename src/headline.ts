@@ -9,7 +9,7 @@ import { LIMITS, kindsGranted, type ApprovalPayload, type Gates, type HostGrant,
 export const GATE_LABELS: [keyof Gates, string][] = [
   ['create_app', 'Creating a new app, or changing an app’s name, icon or colour'],
   ['change_kinds', 'Changing what an app keeps'],
-  ['change_grants', 'Letting your phone do more in an app'],
+  ['change_grants', 'Letting you do more in an app'],
   ['publish', 'Making a new version of an app live'],
 ];
 
@@ -21,7 +21,7 @@ export function approvalHeadline(agentName: string, payload: ApprovalPayload, ap
   switch (payload.type) {
     case 'create_app': return payload.from ? `${agentName} wants to make a copy of ${payload.from.name} called ${payload.app.name}` : `${agentName} wants to create an app called ${payload.app.name}`;
     case 'change_kinds': return `${agentName} wants to change what ${appName} keeps`;
-    case 'change_grants': return `${agentName} wants to change what your phone can do in ${appName}`;
+    case 'change_grants': return `${agentName} wants to change what you can do in ${appName}`;
     case 'change_identity': return payload.name === undefined ? `${agentName} wants to change how ${appName} looks` : `${agentName} wants to rename ${appName} to ${payload.name}${payload.icon === undefined && payload.accent === undefined ? '' : ' and change how it looks'}`;
     case 'change_script_grants': return `${agentName} wants to change what ${appName} may do on its own`;
     case 'publish': return `${agentName} wants to make version ${payload.version} of ${appName} live`;

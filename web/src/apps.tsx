@@ -8,7 +8,7 @@ import { UNDOABLE } from './activity';
 import { call, get, type Agent, type Me } from './api';
 import { Ask, CHANGE, NEW_APP } from './ask';
 import { AgentsUnknown, AppIcon, Back, Confirm, ConnectCard, Failed, Heading, Link, Loading, Problem, Unavailable, copyText, go, useAction, useAgents, useLoad } from './ui';
-import { cap, connectionNames, fields, firstLine, lines, phoneCan, plural, recordTitle, requestLine, requestOutcome, scriptOf, sentence, shortRef, slugFrom, tally, when, singular } from './words';
+import { cap, connectionNames, fields, firstLine, lines, youCan, plural, recordTitle, requestLine, requestOutcome, scriptOf, sentence, shortRef, slugFrom, tally, when, singular } from './words';
 
 /**
  * Installed, the super app opens other sites in an in-app browser, which never offers an install.
@@ -439,7 +439,7 @@ export function AppPage({ slug }: { slug: string }) {
             ))}
           </ul>
         )}
-        <p>{phoneCan(app.grants.records)}.</p>
+        <p>{youCan(app.grants.records)}.</p>
         <p><Link to={`/apps/${app.slug}/trash`}>Deleted items</Link></p>
       </section>
 

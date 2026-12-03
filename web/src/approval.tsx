@@ -3,7 +3,7 @@ import type { AppDetail, ApprovalView, KindDef, RecordGrants, VersionDiff } from
 import { approvalHeadline, grantChanges, grantSentences, grantsKept } from '../../src/headline';
 import { ApiError, call, get, type Me } from './api';
 import { AppIcon, Back, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
-import { PICTURES, cap, changeSummary, fields, fileChange, list, loadsPictures, connectionNames, lapsedConnections, missingKeys, patchLines, phoneCan, plural, sameFiles, scriptChange, shortRef } from './words';
+import { PICTURES, cap, changeSummary, fields, fileChange, list, loadsPictures, connectionNames, lapsedConnections, missingKeys, patchLines, youCan, plural, sameFiles, scriptChange, shortRef } from './words';
 
 const keeps = (kinds: KindDef[]) => (
   <ul class="plainlist">
@@ -92,7 +92,7 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
         {p.from && <p>It starts as a copy of {p.from.name}, version {p.from.version}. What you saved in {p.from.name} is not copied.</p>}
         <h2>It will keep</h2>
         {keeps(p.app.kinds)}
-        <p>{phoneCan(p.app.grants.records, true)}.</p>
+        <p>{youCan(p.app.grants.records, true)}.</p>
         {p.app.grants.share_target && <p>It will show up when you share a page from your phone.</p>}
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
       </>
@@ -110,7 +110,7 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
         )}
         <h2>It will keep</h2>
         {keeps(p.kinds)}
-        {p.grants && <p>{phoneCan(p.grants.records, true)}.</p>}
+        {p.grants && <p>{youCan(p.grants.records, true)}.</p>}
         {loadsPictures(p.kinds) && <p>{PICTURES}</p>}
       </>
     );
@@ -118,7 +118,7 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
   if (p.type === 'change_grants') {
     return (
       <>
-        <p>{phoneCan(p.grants.records, true)}.</p>
+        <p>{youCan(p.grants.records, true)}.</p>
         {p.grants.share_target ? <p>{name} will show up when you share a page from your phone.</p> : app?.grants.share_target && a.status === 'pending' && <p>{name} will no longer show up when you share a page.</p>}
       </>
     );
@@ -174,7 +174,7 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
   const goingBack = app?.live_version != null && p.version < app.live_version;
   return (
     <>
-      <p>{goingBack ? `${name} will go back to version ${p.version}.` : `Version ${p.version} of ${name} will become the one you and your phone use.`}</p>
+      <p>{goingBack ? `${name} will go back to version ${p.version}.` : `Version ${p.version} of ${name} will become the one you use.`}</p>
       {a.status === 'pending' && (diff.data ? <Changes diff={diff.data} name={name} open={technical} version={p.version} commit={p.commit} /> : diff.error ? <p class="muted">We could not load what this changes. Reload the page to try again.</p> : <p class="muted" role="status">Loading what this changes…</p>)}
     </>
   );

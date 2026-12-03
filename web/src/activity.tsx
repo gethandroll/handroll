@@ -159,7 +159,7 @@ export function Activity({ app }: { app: string | null }) {
       <div class={statusNote ? 'notice' : undefined} role="status">{statusNote && <p>{statusNote}</p>}</div>
       <Problem>{act.error}</Problem>
       {events.length === 0 ? (
-        <p>Nothing has happened yet. When your agent or your phone changes something, it shows up here.</p>
+        <p>Nothing has happened yet. When you or your agent change something, it shows up here.</p>
       ) : days.length === 0 ? (
         <p class="muted">No matching changes{cursor !== null ? ' yet. Show more to look further back.' : '.'}</p>
       ) : null}

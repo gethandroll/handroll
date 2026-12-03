@@ -2,15 +2,44 @@
 
 Handroll runs as one Cloudflare Worker with D1, KV, R2, Workers AI and Dynamic Workers, on your own Cloudflare account and domain. The Deploy to Cloudflare button in the README sets it up. This page has every step, then what each one does and how to check a new deploy from end to end. In it, `example.com` stands for your domain.
 
+## At a glance
+
+| | Step | How |
+|---|---|---|
+| 1 | Have the Workers Paid plan | Dashboard, Workers & Pages, Plans |
+| 2 | Have your domain on the same Cloudflare account | `cf zones list` shows the account's domains |
+| 3 | Add the two DNS records | The two `cf dns records create` commands under [The two DNS records](#the-two-dns-records) |
+| 4 | Choose a setup secret and save it | `openssl rand -base64 32` |
+| 5 | Press the button; give it the setup secret and the domain | [The README](../README.md) |
+| 6 | Read the end of the build log | `DEPLOYED: https://example.com answers`, or `DEPLOY FAILED:` with the command that fixes it |
+| 7 | Create your passkey | Open `https://example.com/signin`, enter the setup secret |
+| 8 | Connect your agent | `https://example.com/mcp` |
+
+A deploy never ends well on a Handroll that does not answer. It checks the domain, the DNS records and the setup secret before it changes anything, and asks the deployed Handroll for its pages afterwards. When a check fails the build fails, and the log ends with a block that starts `DEPLOY FAILED:` and gives the fix. [When the deploy fails](#when-the-deploy-fails) lists them all.
+
+The commands that start `cf` are Cloudflare's command line. Install it and sign in once: `npm install --global cf`, then `cf auth login`. Each has a dashboard way beside it.
+
 ## Before you press the button
 
 1. **The Workers Paid plan** (5 US dollars a month). App scripts run in Dynamic Workers, which the free plan does not have, and the deploy fails without them.
 2. **A GitHub or GitLab account.** The button copies the repository into it. That copy is yours: Cloudflare builds and deploys from it on every push.
 3. **A domain on the same Cloudflare account**, with nothing else on it that you want to keep. Every app lives on its own subdomain (`recipes--ana.example.com` for the account `ana`, and its draft on `recipes--ana--preview.example.com`), so Handroll takes the whole domain: `example.com` and `*.example.com`. An address on `workers.dev` cannot do this. Pick the domain with care: passkeys are tied to it, so moving to another one later means enrolling again.
-4. **Two DNS records on that domain** (Cloudflare dashboard, your domain, DNS). Both are type `AAAA`, content `100::`, proxied (orange cloud): one named `@` and one named `*`. They point nowhere; they only let Cloudflare hand the requests to the Worker. Cloudflare cannot make the `*` record for you, and with both in place your Handroll answers as soon as the deploy ends.
-5. **A setup secret**: any long random string, such as a new password from your password manager. Save it there. You type it once to create your first passkey, and it is the way back in if you lose every passkey.
+4. **Two DNS records on that domain**, as the next section says. The deploy stops without them.
+5. **A setup secret**: any long random string, such as a new password from your password manager, or what `openssl rand -base64 32` prints. Save it. You type it once to create your first passkey, and it is the way back in if you lose every passkey.
 
 If your account has never used R2, open R2 in the Cloudflare dashboard once and turn it on first.
+
+### The two DNS records
+
+One for the domain and one for every name under it. They point nowhere; they only let Cloudflare hand the requests to the Worker. The deploy cannot make them, because the build's access to your account cannot edit DNS.
+
+```sh
+cf dns records create --zone example.com --body '{"type":"AAAA","name":"example.com","content":"100::","proxied":true}'
+cf dns records create --zone example.com --body '{"type":"AAAA","name":"*.example.com","content":"100::","proxied":true}'
+cf dns records list --zone example.com     # both are there, with "proxied": true
+```
+
+In the dashboard instead: your domain, DNS, add two records of type `AAAA` with content `100::`, proxied (orange cloud), one named `@` and one named `*`.
 
 ## What the button asks for
 
@@ -22,18 +51,39 @@ You may rename the repository, the Worker and the resources, or keep the names i
 
 ## After you deploy
 
-1. **Check the domain.** Open `https://example.com/signin`. If the sign-in page is there, go to the next step. If it is not, open `wrangler.jsonc` in your copy of the repository: where `BASE_HOST` still says `example.com`, put your domain, then commit and push. Cloudflare builds and deploys again in a few minutes. Do this in the file and not in the dashboard: every deploy sets the vars from the file again.
+1. **Read the end of the build log** (Cloudflare dashboard, Workers & Pages, your Worker, Builds). `DEPLOYED: https://example.com answers` means it is live. A failed build ends with `DEPLOY FAILED:` and the fix: do what it says, then press **Retry build**, or push a commit. If you cannot find the Worker, the dashboard is showing another account: switch accounts at the top left.
 2. **Create your passkey.** On the sign-in page, enter the setup secret where it asks for the setup code, and let your phone or computer make a passkey. That makes you the owner. From then on the setup secret opens nothing while a passkey exists.
 3. **Connect your agent**, as [the README](../README.md#connect-your-agent) says.
 
-One thing is optional: **AI in app scripts.** A script you allow to use a model reaches Workers AI through an AI Gateway. Create one named `handroll-scripts` in the dashboard (AI, then AI Gateway). The deploy does not make it, and until it exists a script's AI call fails. Everything else works without it.
+One thing is optional: **AI in app scripts.** A script you allow to use a model reaches Workers AI through an AI Gateway named `handroll-scripts`. The deploy does not make it, and until it exists a script's AI call fails. Everything else works without it. Create it in the dashboard (AI, then AI Gateway), or with an API token that may edit AI Gateway:
+
+```sh
+curl https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/ai-gateway/gateways \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"id":"handroll-scripts","cache_invalidate_on_update":false,"cache_ttl":0,"collect_logs":true,"rate_limiting_interval":0,"rate_limiting_limit":0}'
+```
+
+## When the deploy fails
+
+Each of these stops the deploy with a `DEPLOY FAILED:` block. The first five stop it before anything on your account changes.
+
+| The block says | Fix |
+|---|---|
+| no domain is set | Put your domain in `BASE_HOST` in `wrangler.jsonc`, commit and push |
+| the D1 database id, or the KV namespace id, is still the placeholder | Only without the button: `pnpm exec wrangler d1 create handroll-db`, `pnpm exec wrangler kv namespace create OAUTH_KV`, and put the ids in `wrangler.jsonc` |
+| the Worker has no SETUP_SECRET | Only without the button: `SETUP_SECRET='<your setup secret>' pnpm run deploy` |
+| a name does not resolve: the DNS record is missing | The `cf dns records create` command it prints, from [The two DNS records](#the-two-dns-records) |
+| the DNS record is not proxied | Turn the proxy on for that record (the orange cloud) |
+| the database migrations did not apply | Wrangler's message above the block says why. Alone: `pnpm exec wrangler d1 migrations apply DB --env="" --remote` |
+| wrangler deploy failed | Wrangler's message above the block says why. Most often: no Workers Paid plan, the domain is on another account (`cf zones list`), or R2 was never turned on |
+| the Worker is deployed and the domain does not answer as a Handroll | The line that starts `smoke FAILED` names the request. If the DNS records are new, wait a minute and run `node scripts/smoke.mjs https://example.com`. To watch the Worker: `pnpm exec wrangler tail` |
 
 ## What the Deploy to Cloudflare button does
 
 1. It copies the repository into your GitHub or GitLab account. The copy is a new repository, not a fork.
 2. It reads `wrangler.jsonc` and makes what the Worker needs on your account: a D1 database (`DB`), a KV namespace (`OAUTH_KV`) and an R2 bucket (`FILES`). It writes their ids into `wrangler.jsonc` in your copy, in place of the placeholder zeros. Workers AI (`AI`), the script loader (`LOADER`), the rate limits and the five-minute cron trigger need nothing made: they come with the deploy.
 3. It asks for the one secret in `.dev.vars.example`, `SETUP_SECRET`, and for the one var in `wrangler.jsonc`, `BASE_HOST`, with the descriptions from `package.json`.
-4. It connects your copy to Workers Builds, which runs the `build` script and then the `deploy` script of `package.json`, now and on every later push. `deploy` applies the database migrations in `migrations/`, then deploys the Worker and gives it the secrets it lacks (`scripts/deploy.mjs`).
+4. It connects your copy to Workers Builds, which runs the `build` script and then the `deploy` script of `package.json`, now and on every later push. `deploy` is `scripts/deploy.mjs`: it checks the domain, the DNS records and the setup secret, applies the database migrations in `migrations/`, deploys the Worker with the secrets it lacks, and then asks the deployed Handroll for its pages (`scripts/smoke.mjs`).
 
 ## The domain, the routes and the other settings
 
@@ -53,13 +103,13 @@ To hold the keys yourself, make a set on your computer with `node scripts/secret
 
 ## What the button does not make
 
-- **DNS records.** You add the two records. A route needs a proxied DNS record, and the build's access to your account cannot edit DNS.
-- **The AI Gateway.** Create `handroll-scripts` by hand if you want AI in app scripts.
+- **DNS records.** You add [the two records](#the-two-dns-records). A route needs a proxied DNS record, and the build's access to your account cannot edit DNS. The deploy checks for them and stops when one is missing.
+- **The AI Gateway.** Create `handroll-scripts` yourself if you want AI in app scripts, as "After you deploy" says.
 - **Versions in git.** Handroll can also keep app versions as git commits in Cloudflare Artifacts. This config leaves that off and has no Artifacts binding.
 
 ## Before the domain is set
 
-A deploy whose `BASE_HOST` still says `example.com` has no routes. It answers on `<worker>.<your-subdomain>.workers.dev`, and every page there is a 404: Handroll answers only on the domain in `BASE_HOST`. Nothing is broken. Set the domain and it comes to life.
+A copy whose `BASE_HOST` still says `example.com` does not deploy: the build has no routes to give it, and the deploy stops with "no domain is set". Set the domain and push.
 
 Running on the `workers.dev` address alone is not supported. The super app and the MCP server would work there if you put that host in the vars, but no app could ever open, because `workers.dev` has no wildcard subdomains, and passkeys made there would not work on the real domain later.
 
@@ -67,7 +117,7 @@ A subdomain (`apps.example.com`, with apps on `*.apps.example.com`) works the sa
 
 ## Moving to another domain
 
-Passkeys are tied to the domain, so one made on the old domain does not work on the new one. Add the two DNS records to the new domain, change `BASE_HOST`, push, then remove the old passkeys and enrol again with the setup secret. You keep your apps and records.
+Passkeys are tied to the domain, so one made on the old domain does not work on the new one. Add [the two DNS records](#the-two-dns-records) to the new domain, change `BASE_HOST`, push, then remove the old passkeys and enrol again with the setup secret. You keep your apps and records.
 
 ```sh
 pnpm exec wrangler d1 execute DB --remote --command "DELETE FROM sessions; DELETE FROM challenges; DELETE FROM passkeys;"
@@ -89,14 +139,14 @@ pnpm exec wrangler kv namespace create OAUTH_KV        # put the id it prints in
 pnpm exec wrangler r2 bucket create handroll-app-files
 ```
 
-Put your domain in `BASE_HOST` in `wrangler.jsonc`, add the two DNS records, then:
+Put your domain in `BASE_HOST` in `wrangler.jsonc`, add [the two DNS records](#the-two-dns-records), then:
 
 ```sh
 pnpm build
 SETUP_SECRET='<your setup secret>' pnpm run deploy
 ```
 
-`deploy` applies the database migrations, deploys the Worker, and gives it the setup secret and the three secrets it makes itself. After the first deploy the secrets are on the Worker, and later deploys are `pnpm build && pnpm run deploy`.
+`deploy` checks all of the above and stops with the fix when something is missing. Then it applies the database migrations, deploys the Worker, gives it the setup secret and the three secrets it makes itself, and checks that the domain answers. After the first deploy the secrets are on the Worker, and later deploys are `pnpm build && pnpm run deploy`.
 
 ## Updating
 

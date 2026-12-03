@@ -6,13 +6,30 @@ Works with: Claude, ChatGPT, Gemini
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gethandroll/handroll)
 
-It sets up a Handroll of your own on your Cloudflare account. [`docs/deploy.md`](docs/deploy.md) has what to have ready and every step.
+[`docs/deploy.md`](docs/deploy.md) says what to have ready and every step.
 
-Handroll is an open-source alternative to Claude's installable apps: your AI agent builds small personal web apps that install on your phone. Your agent writes each app over MCP, you approve it with a passkey, and the app's data lives as typed records in a database in your own Cloudflare account.
+Handroll is an alternative to Claude's installable apps: your AI agent builds personal web apps, that install to your home screen or dock, quick and easy. Your agent writes each app over MCP, you approve it with a passkey, and the app's data lives as typed records in a database in your own Cloudflare account.
 
-![Demo: an agent's create_app request, the approval page, signing in with a passkey and approving, then the new Bookmarks app opened on a phone and confirmed with the passkey](docs/media/demo.gif)
+<p align="center"><img src="docs/media/demo-play.gif" width="240" alt="Husky Hop being played on a phone: from its title screen, a husky bounces up snowy ledges past bones while the score climbs."></p>
 
-[Watch the 30-second video (MP4)](docs/media/demo.mp4). It was recorded from a local copy.
+Husky Hop was made with one sentence to Claude and one approval. **12 minutes** after the ask, it was on the home screen:
+
+| 1. Ask | 2. Approve | 3. Claude builds it | 4. It is on your phone |
+|:-:|:-:|:-:|:-:|
+| <img src="docs/media/demo-1-ask.png" width="200" alt="A chat with Claude. The person asks: Make me a game like Doodle Jump, starring my husky, with Handroll. Claude names it Husky Hop, says it is waiting for approval and starts writing the game."> | <img src="docs/media/demo-2-approve.png" width="200" alt="Handroll's approval page: Claude wants to create an app called Husky Hop. It will keep runs: height, score, treats. Two buttons, Approve and Don't allow."> | <img src="docs/media/demo-3-build.png" width="200" alt="A summary of Claude's work on the game: it captures the page, runs a bot through the game to test that it can be played, and checks that every ledge is within reach of a jump."> | <img src="docs/media/demo-4-home.png" width="200" alt="An Android home screen with the Husky Hop icon beside other apps made with Handroll."> |
+
+Then one more sentence, and the game changed:
+
+| 5. Ask for a change | 6. It changes |
+|:-:|:-:|
+| <img src="docs/media/demo-5-change.png" width="200" alt="The same chat. Claude offers to put the dog's name on the title screen. The person replies: His name is Ford. Also add a jetpack and make it a starry night."> | <img src="docs/media/demo-6-changed.gif" width="200" alt="Husky Hop being played after the change: a night sky with a moon and an aurora, the husky picks up a jetpack and flies up past the ledges, and the run ends on Good boy, Ford! with a new best score of 841."> |
+
+Husky Hop is one of nine apps on that phone, all made with Handroll. Four of the others:
+
+| Nines | Morsel | Healthy Bitz | Corpus |
+|:-:|:-:|:-:|:-:|
+| <img src="docs/media/app-nines.png" width="200" alt="Nines: a hard sudoku in play, with a timer, undo, erase, pencil marks, check and hint, and a daily puzzle."> | <img src="docs/media/app-morsel.png" width="200" alt="Morsel's Pantry tab: 22 things to get from 5 planned recipes, grouped by aisle, each with its amount and its recipe, and a button to share the list."> | <img src="docs/media/app-healthy-bitz.png" width="200" alt="Healthy Bitz's Awards tab: a level and experience bar, and a showcase of pixel-art posters and ticket stubs earned from daily habits."> | <img src="docs/media/app-corpus.png" width="200" alt="Corpus: a reading desk of 44 articles with topic filters, each article with a summary, tags, reading notes and a save button."> |
+| A sudoku game | Recipes, a week's plan and the shopping list they add up to | Daily habits as quests, with awards to collect | A reading desk for articles worth keeping |
 
 ## How it works
 
@@ -34,36 +51,44 @@ What the platform does around the agent's files:
 
 Works, and is tested end to end:
 
-- One owner per deployment, signing in with passkeys.
+- Accounts, each with a username and passkeys. The first account is the admin and invites others with single-use links. Nobody sees another account's apps or records.
 - Android (Chrome) and desktop Chrome: install, offline use, the Android share target and notifications.
-- Claude, ChatGPT and Gemini as the agent, each connected as a custom connector over MCP with OAuth. ChatGPT has built a full app with Handroll, used on Android, and Gemini has built an app from nothing that then installed on an iPad.
+- Claude (incl. Duet and Code), ChatGPT (and Codex), and Gemini, each connected as a custom connector over MCP with OAuth.
+- An agent you connect can read and change everything you keep. Approvals, soft deletes and undo limit what it can do without you.
 
 Not there yet:
 
 - **iPhone.** Not supported. The install page shows the Add to Home Screen steps, but nothing has been tested on an iPhone, and Safari delivers push only to an app added to the Home Screen. On an iPad, an app installs from Safari with those steps; offline use and notifications have not been tested there.
-- **More than one person.** A deployment has one owner. The first passkey needs a one-time setup secret, and further passkeys can only be added by that owner. There is no sign-up, and no sharing of apps or records.
-- **Other agents.** The server speaks standard MCP over Streamable HTTP with OAuth, so other clients may work too; only Claude, ChatGPT and Gemini have been tested end to end.
-- An agent you connect can read and change everything you keep. Approvals, soft deletes and undo limit what it can do without you.
+- **Sharing.** Each account's apps and records are its own: nothing is shared between accounts, and there is no sign-up without an invite.
+- **Other agents.** The server speaks standard MCP over Streamable HTTP with OAuth, so other clients may work too.
+- **Install UX.** Installing progressive web apps on iOS or Android's in-app browser leaves a lot to be desired.  
+- **Additional Grants** Apps capable of using Location, Camera, Microphone, and other web/device APIs.
+- **DB Isolation.** A provisioned D1 per account.
 
 ## Deploy your own
 
-Handroll runs as one Cloudflare Worker with D1, KV, R2, Workers AI and Dynamic Workers, on your own Cloudflare account and domain. The button at the top of this page sets it up, and [`docs/deploy.md`](docs/deploy.md) is the guide: follow it from its first line. In short, you need:
+Handroll runs as one Cloudflare Worker with D1, KV, R2, Workers AI and Dynamic Workers, on your own Cloudflare account and domain. The button at the top of this page sets it up, and [`docs/deploy.md`](docs/deploy.md) is the guide. In short, you need:
 
-- **The Workers Paid plan** (5 US dollars a month).
-- **A domain on the same Cloudflare account**, with nothing else on it that you want to keep, and two DNS records on it.
-- **A GitHub or GitLab account**, which gets your copy of this repository.
+- **The Workers Paid plan** ($5/month).
+- **A custom domain on the same Cloudflare account**, with nothing else on it that you want to keep.
+- **Two DNS records on that domain**, added before you press the button. The deploy stops without them and prints the commands:
 
-The button then asks for two things: a setup secret of your choosing, and your domain. After the deploy you create your passkey and connect your agent.
+  ```sh
+  cf dns records create --zone example.com --body '{"type":"AAAA","name":"example.com","content":"100::","proxied":true}'
+  cf dns records create --zone example.com --body '{"type":"AAAA","name":"*.example.com","content":"100::","proxied":true}'
+  ```
 
-The same guide covers checking a new deploy end to end, deploying from your own computer without the button, moving to another domain, and taking a newer version of Handroll.
+The button asks for two things: a setup secret of your choosing, and your domain. After the deploy you create your passkey at `https://<your domain>/signin` and connect your agent.
 
 ### What it costs to run
 
-The Workers Paid plan is 5 US dollars a month, and for one person Handroll stays inside what that includes: 10 million requests, the D1 database (5 GB), KV (1 GB), R2 (10 GB) and 1,000 Dynamic Workers a month. Each app with a script counts as one Dynamic Worker on each day its script runs. Workers AI is charged by use, only when a script you allowed asks a model, and Handroll stops each app at 50 requests a day. Cloudflare's [pricing page](https://developers.cloudflare.com/workers/platform/pricing/) has the current numbers.
+The Workers Paid plan is $5/month, and for one person Handroll stays inside what that includes. Each app with a script counts as one Dynamic Worker on each day its script runs. Workers AI is charged by use, only when a script you allowed calls a model, and Handroll sets conservative limits by default.
 
 ## Connect your agent
 
-Your Handroll's MCP server is at `https://<your domain>/mcp` (Streamable HTTP, OAuth). The super app's "Connect an agent" card has an **Add Handroll to Claude** button, which opens Claude's **Add custom connector** box with that address filled in. Add it there, then approve the connection in your browser with your passkey and name the agent. To add it by hand, the same box is in Claude under **Customize → Connectors**.
+<img src="docs/media/settings-agents.png" width="240" align="right" alt="Handroll's Settings on a phone. Under Who builds your apps: ChatGPT, Gemini, Codex and Claude, each with the date it was connected and a Revoke button. Below, Connect another agent, and a ticked box: Tell me when an agent needs my approval.">
+
+Your Handroll's MCP server is at `https://<your domain>/mcp` (Streamable HTTP, OAuth). The super app's "Connect an agent" card has an **Add Handroll to Claude** button, which opens Claude's **Add custom connector** box with that address filled in.
 
 Gemini and ChatGPT take the same address as a custom connector, added on their websites rather than in their phone apps: in Gemini under **Settings → Connected Apps → Custom apps** (a personal Google account is needed), in ChatGPT at `chatgpt.com/plugins` under **+ → Add custom MCP server**. Choose OAuth, then approve the connection with your passkey as above. Once added on the web, Gemini's phone app can use it too.
 

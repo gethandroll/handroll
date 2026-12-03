@@ -2,6 +2,18 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## A deploy that would not answer now fails, and says how to fix it
+
+A deploy onto a domain with no DNS records used to end well, and the domain did not resolve. So did a deploy whose `BASE_HOST` still said `example.com`: it had no routes and answered nothing.
+
+`pnpm run deploy` (`scripts/deploy.mjs`) now checks before it changes anything: the domain is set, the database and namespace ids are real, a new Worker has a setup secret, and the domain's two DNS records exist and are proxied. Then it applies the migrations, deploys, and asks the deployed Handroll for its pages. When any of that fails the build fails, and the log ends with a block that starts `DEPLOY FAILED:` and gives the command that fixes it. A deploy that works ends with `DEPLOYED: https://<your domain> answers`.
+
+`docs/deploy.md` opens with every step in one table, has the command for each step you do by hand, and lists each failure with its fix. The Deploy to Cloudflare form says that the two DNS records come first.
+
+If you deployed before this: the `deploy` script in `package.json` is now `node scripts/deploy.mjs`, which runs the migrations itself. Keep your own `wrangler.jsonc` as before.
+
+Also in this release: an app's install page shows the steps by hand as numbered pictures, for Android when Chrome offers no install prompt and for iPhone and iPad. And where the screens named the installed app as the one acting, they now say "You" in place of "Your phone".
+
 ## Accounts, and every app at its owner's own address
 
 Handroll now has accounts. Each person has a username and signs in with passkeys. The first account is the admin, who invites others with single-use links, makes a recovery link for someone who has lost every passkey, and can suspend an account. Nobody sees another account's apps or records. Adding a passkey now asks for one you already have, a passkey can be removed, and "Sign out everywhere" ends every session.
@@ -11,6 +23,14 @@ Every app is now served at `<app>--<username>.example.com`, and its draft at `<a
 If you deployed before this: the update makes your account the admin, and you pick a username the next time you sign in. Your apps, records, saved keys and connected agents stay. Each app's old address stops answering, and the sign-ins and notification subscriptions of installed apps are removed. So open each installed app online once before you update, so that nothing is waiting to be sent. After the update, remove it from the home screen, open its new address, install it again and turn notifications on again.
 
 Also new: a script can reach a service whose key buys a short-lived token, such as Garmin's Personal API (`token_path` on a `hosts` grant; `client/guide.md` says how), and an app's new icon shows in Handroll right away.
+
+## The README's demo is one real session: a game asked for, made, changed
+
+The README opened on a recording of a tool call and a sample Bookmarks app. It now shows one session on a phone: a person asks Claude for a game, approves it, and has it on the home screen twelve minutes later, then asks for a change and plays that. Two recordings and five screenshots tell it, cropped and not otherwise edited.
+
+Beneath the demo are screenshots of four other apps made with Handroll. Beside "Connect your agent" is one of Settings, with four agents connected.
+
+`docs/media/demo.gif` and `docs/media/demo.mp4` are gone. The new recordings and screenshots are in `docs/media/`.
 
 ## A security policy and a contributing guide
 

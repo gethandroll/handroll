@@ -10,7 +10,7 @@
     "build:client": "node client/build.mjs",
     "typecheck": "wrangler types src/env.d.ts --strict-vars false && tsc && tsc -p web",
     "migrate:local": "wrangler d1 migrations apply DB --local --env dev",
-    "deploy": "wrangler d1 migrations apply DB --env=\"\" --remote && node scripts/deploy.mjs",
+    "deploy": "node scripts/deploy.mjs",
     "smoke": "node scripts/smoke.mjs",
     "check:deploy": "node e2e/deploy/check.mjs"
   },
@@ -53,7 +53,7 @@
         "description": "Slows repeated tries at an invite, a recovery code or a copy link from one address."
       },
       "BASE_HOST": {
-        "description": "Your domain, for example `example.com`. It must be on this Cloudflare account, with nothing else on it that you want to keep: the super app is on it and each app on `<app>.<domain>`."
+        "description": "Your domain, for example `example.com`. It must be on this Cloudflare account, with nothing else on it that you want to keep: the super app is on it and each app on `<app>.<domain>`. Add its two DNS records before you deploy (`docs/deploy.md`, \"The two DNS records\"): the deploy stops without them."
       }
     }
   },
@@ -65,7 +65,7 @@
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.1.0",
     "@ui-sdk/web": "0.1.0-beta.17",
-    "agents": "0.34.0",
+    "agents": "0.34.1",
     "diff": "9.0.0",
     "hono": "4.13.22",
     "isomorphic-git": "1.44.19",
@@ -77,13 +77,13 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.70.1",
+    "@cloudflare/vite-plugin": "1.70.2",
     "@modelcontextprotocol/client": "2.4.0",
     "@preact/preset-vite": "2.10.6",
     "esbuild": "0.28.2",
     "playwright": "1.65.1",
     "typescript": "7.0.2",
-    "vite": "8.3.8",
+    "vite": "8.4.0",
     "wrangler": "4.168.0"
   }
 }
