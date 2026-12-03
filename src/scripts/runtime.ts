@@ -4,7 +4,7 @@
 // - CPU, subrequest and memory limits, a hang and a failed load all reach the parent as an exception from the call.
 // - Locally the limits are not enforced, and a spinning script freezes the runtime.
 import { exports } from 'cloudflare:workers';
-import { LIMITS, type EgressProps, type ScriptJob, type ScriptOutcome, type ScriptRuntime, type ScriptTrigger, type ScriptWrite } from '../contract';
+import { LIMITS, type EgressProps, type ScriptOutcome, type ScriptRuntime, type ScriptTrigger, type ScriptWrite } from '../contract';
 import { sha256Hex } from '../core/auth';
 import { checkNotification } from '../core/push';
 import type { CapabilityProps } from './capabilities';

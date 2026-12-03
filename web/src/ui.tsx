@@ -320,11 +320,11 @@ export function ConnectCard({ me, primary = false }: { me: Me; primary?: boolean
   );
 }
 
-/** An app's icon on its accent: the app's own by `id`, or another picture by `src`, such as the icon an approval proposes. */
-export function AppIcon({ accent, size = 48, ...icon }: { accent: string; size?: number } & ({ id: string } | { src: string })) {
+/** An icon from its address `src` (an app's `icon_url`, or the one an approval proposes) on the app's accent. */
+export function AppIcon({ accent, size = 48, src }: { accent: string; size?: number; src: string }) {
   return (
     <span class="icon" style={{ background: accent, width: `${size}px`, height: `${size}px` }}>
-      <img src={'src' in icon ? icon.src : `/s/apps/${icon.id}/icon.svg`} alt="" width={size * 0.6} height={size * 0.6} />
+      <img src={src} alt="" width={size * 0.6} height={size * 0.6} />
     </span>
   );
 }

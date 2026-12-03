@@ -16,14 +16,6 @@
     "run_worker_first": true
   },
 
-  // YOUR DOMAIN, part 1 of 2. Handroll needs a domain on this Cloudflare account, because every app lives on its own
-  // subdomain. Put your domain in place of example.com in the two routes here and in BASE_HOST below, remove the
-  // two slashes in front of each of these four lines, and push. README.md, "After you deploy", has every step.
-  // "routes": [
-  //   { "pattern": "example.com/*", "zone_name": "example.com" },
-  //   { "pattern": "*.example.com/*", "zone_name": "example.com" }
-  // ],
-
   // The ids below are placeholders. The Deploy to Cloudflare button makes a database, a namespace and a bucket on
   // your account and writes their real ids here, in your copy of this repository.
   "d1_databases": [{ "binding": "DB", "database_name": "handroll-db", "database_id": "00000000-0000-0000-0000-000000000000" }],
@@ -40,34 +32,22 @@
   "ratelimits": [
     { "name": "RATE_AUTH", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
     { "name": "RATE_SIGNUP", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
-    { "name": "RATE_MCP", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } }
+    { "name": "RATE_MCP", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } },
+    { "name": "RATE_WRITE", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RATE_JOIN", "namespace_id": "1005", "simple": { "limit": 5, "period": 60 } }
   ],
   // The script tick: due schedules, and record events a lost waitUntil left undelivered.
   "triggers": { "crons": ["*/5 * * * *"] },
-  // A deploy fails until all four are set on the Worker. .dev.vars.example says how to make each one.
-  "secrets": { "required": ["SETUP_SECRET", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "SECRETS_KEY"] },
-  "vars": {
-    // YOUR DOMAIN, part 2 of 2. The super app, the passkey domain and the push contact all come from it (src/host.ts),
-    // so the next three stay empty. Passkeys are tied to the domain: changing it later means enrolling again.
-    "BASE_HOST": "example.com",
-    "SUPER_HOST": "",
-    "RP_ID": "",
-    "VAPID_SUBJECT": "",
-    // The commit a release build was made from: vite.config.ts fills it in, /healthz reports it. Leave it empty.
-    "COMMIT": "",
-    "ENV_SUFFIX": "",
-    "APPROVAL_VIEW": "simple",
-    // The AI Gateway every script's AI call goes through. Create one with exactly this name in the dashboard
-    // (AI > AI Gateway): the binding does not create it, and until it exists AI in scripts fails. Nothing else needs it.
-    "AI_GATEWAY": "handroll-scripts",
-    // "on" or "off": whether app versions are also git commits in Cloudflare Artifacts. Off: this config has no
-    // Artifacts binding, so "on" would change nothing.
-    "ARTIFACTS": "off",
-    // Optional Android Trusted Web Activity settings. Leave empty unless you publish an Android wrapper app.
-    "TWA_PACKAGE": "",
-    "TWA_SHA256_FINGERPRINTS": "",
-    "TWA_PREFER_PLAY": ""
-  },
+  // The one secret you choose, and the Deploy to Cloudflare button asks for it: a deploy fails until it is set on the
+  // Worker. The Worker has three more, which `pnpm run deploy` makes for a Worker that lacks them (scripts/deploy.mjs).
+  "secrets": { "required": ["SETUP_SECRET"] },
+  // YOUR DOMAIN. Handroll needs a domain on this Cloudflare account, because every app lives on its own subdomain.
+  // The Deploy to Cloudflare button asks for it. This is the only place it is written: the build routes the Worker on
+  // the domain and on every subdomain of it, and the super app, the passkey domain and the push contact all come from
+  // it (src/host.ts). Passkeys are tied to the domain: changing it later means enrolling again.
+  // While it says example.com the deploy has no routes and answers nothing. docs/deploy.md has every step.
+  // The other vars have defaults in vite.config.ts; to change one, name it here.
+  "vars": { "BASE_HOST": "example.com" },
   "env": {
     // Local only: `pnpm dev`, `pnpm test` and `pnpm migrate:local` select it. Never deployed.
     // The OAuth provider accepts http on handroll.localhost only through patches/ (it exempts bare localhost).
@@ -83,14 +63,17 @@
       "ratelimits": [
         { "name": "RATE_AUTH", "namespace_id": "1901", "simple": { "limit": 30, "period": 60 } },
         { "name": "RATE_SIGNUP", "namespace_id": "1902", "simple": { "limit": 10, "period": 60 } },
-        { "name": "RATE_MCP", "namespace_id": "1903", "simple": { "limit": 600, "period": 60 } }
+        { "name": "RATE_MCP", "namespace_id": "1903", "simple": { "limit": 600, "period": 60 } },
+        { "name": "RATE_WRITE", "namespace_id": "1904", "simple": { "limit": 120, "period": 60 } },
+        { "name": "RATE_JOIN", "namespace_id": "1905", "simple": { "limit": 5, "period": 60 } }
       ],
       "triggers": { "crons": ["*/5 * * * *"] },
       "secrets": { "required": ["SETUP_SECRET", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "SECRETS_KEY"] },
       "vars": {
-        // vite.config.ts replaces the port with PORT. Not bare localhost: Chrome refuses RP ID "localhost" on
-        // <slug>.localhost, so the super host and the apps share handroll.localhost as the passkey RP ID.
-        "BASE_HOST": "handroll.localhost:8787",
+        // vite.config.ts replaces the port with PORT. Apps are under apps.localhost and the super app is
+        // handroll.localhost. Not bare localhost for the super host: the OAuth provider's patch and the passkey
+        // RP ID both want a name of its own.
+        "BASE_HOST": "apps.localhost:8787",
         "SUPER_HOST": "handroll.localhost:8787",
         "ENV_SUFFIX": "",
         "RP_ID": "handroll.localhost",

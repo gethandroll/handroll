@@ -3,6 +3,7 @@ import { getCookie } from 'hono/cookie';
 import { SESSION_COOKIE } from '../core/auth';
 import { api } from './api';
 import { authRoutes } from './auth';
+import { grantRoutes } from './grant';
 import { landingRequest, landingRoutes } from './landing';
 import { superHost } from '../host';
 
@@ -13,6 +14,7 @@ superRoutes.get('/healthz', (c) => c.json({ ok: true, env: superHost(c.env), com
 
 superRoutes.route('/auth', authRoutes);
 superRoutes.route('/s', api);
+superRoutes.route('/', grantRoutes);
 superRoutes.route('/', landingRoutes);
 // An unknown API path is a 404, never the app's page.
 const noPage = (c: Context) => c.json({ error: { code: 'not_found', message: 'No such page' } }, 404);

@@ -4,6 +4,8 @@ import { apps } from '../../core/apps';
 import { approvals } from '../../core/approvals';
 import { auth, originOf } from '../../core/auth';
 import { blobs } from '../../core/blobs';
+import { users } from '../../core/users';
+import { appHost } from '../../host';
 import { gated, settled } from '../gated';
 import { MB, appAccent, appBrief, appBriefView, appDetail, appGrants, appIcon, appName, appSummary, appView, approvalBrief, approvalList, fileEntry, gated as gatedOutput, gatedAsked, kindDef, reason, recordGrants, slug } from '../schemas';
 import { GUIDE_SECTIONS, guideSection } from '../skills';
@@ -175,7 +177,7 @@ tool({
     if (app.draft_version === null) throw new CoreError(409, 'conflict', 'This app has no draft to preview. Upload files with write_app_files first; that starts a draft.');
     const token = await auth.issueAppToken(env, { owner: actor.owner, appId: app.id, type: 'preview', actorId: actor.id, actorName: actor.name, ttlMs: PREVIEW_TTL_MS });
     return ok({
-      url: `${originOf(`${app.slug}--preview${env.ENV_SUFFIX}.${env.BASE_HOST}`)}/?t=${token}`,
+      url: `${originOf(appHost(env, app.slug, await users.usernameOf(env, actor.owner), true))}/?t=${token}`,
       expires_in_seconds: PREVIEW_TTL_MS / 1000,
       message: 'Open this URL in your own browser (a browser tool or headless browser you control; do not send it to the user). It opens once: that browser keeps the preview for an hour, and another browser needs a new link. Look at the page, try the app, and check the console for errors. Then fix what you find with write_app_files and call preview_app again. Publish only once you have seen it work.',
     });

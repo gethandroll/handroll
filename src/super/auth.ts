@@ -3,11 +3,12 @@ import { deleteCookie, setCookie } from 'hono/cookie';
 import type { Context } from 'hono';
 import { CoreError } from '../contract';
 import { overLimit, tooMany } from '../core/ratelimit';
-import { SESSION_COOKIE, SESSION_TTL_MS, auth, createSession, endSession, enrollOptions, enrollVerify, requestOrigin } from '../core/auth';
+import { ENROLL_PURPOSE, SESSION_COOKIE, SESSION_TTL_MS, auth, createSession, endSession, enrollOptions, enrollVerify, requestOrigin } from '../core/auth';
+import { joinVerify, recoverVerify, users } from '../core/users';
 
 type C = Context<{ Bindings: Env }>;
 
-// /auth/* on the super host: passkey enrollment, sign-in and sign-out.
+// /auth/* on the super host: passkey enrollment, sign-up with an invite, recovery, sign-in and sign-out.
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
 authRoutes.onError((error, c) => {
@@ -39,12 +40,55 @@ async function signIn(c: C, owner: string, passkeyId: string) {
   setCookie(c, SESSION_COOKIE, await createSession(c.env, owner, passkeyId), { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: SESSION_TTL_MS / 1000 });
 }
 
-authRoutes.post('/enroll/options', async (c) => c.json(await enrollOptions(c.env, c.req.raw, (await body(c)).setup_secret)));
+/**
+ * RATE_JOIN, per address, on what an invite or a recovery code opens. As with `overLimit`, a request without
+ * `cf-connecting-ip` never came through the edge: a local run, which is not limited.
+ */
+async function joinLimited(c: C) {
+  const ip = c.req.header('cf-connecting-ip');
+  return !!ip && !(await c.env.RATE_JOIN.limit({ key: `join:${ip}` })).success;
+}
+
+// Adding a passkey while signed in starts with a touch of one the owner already has.
+authRoutes.post('/enroll/step-up', async (c) => {
+  const session = await auth.session(c.env, c.req.raw);
+  if (!session) throw new CoreError(401, 'unauthenticated', 'Sign in first');
+  const { challengeId, options } = await auth.assertionOptions(c.env, ENROLL_PURPOSE, session.owner);
+  return c.json({ challenge_id: challengeId, options });
+});
+
+authRoutes.post('/enroll/options', async (c) => c.json(await enrollOptions(c.env, c.req.raw, await body(c))));
 
 authRoutes.post('/enroll/verify', async (c) => {
   const { owner, signedIn, passkeyId } = await enrollVerify(c.env, c.req.raw, await body(c));
   if (!signedIn) await signIn(c, owner, passkeyId);
   return c.json({ ok: true });
+});
+
+authRoutes.post('/join/options', async (c) => {
+  if (await joinLimited(c)) return tooMany();
+  const { code, username } = await body(c);
+  return c.json(await users.joinOptions(c.env, c.req.raw, { code, username }));
+});
+
+authRoutes.post('/join/verify', async (c) => {
+  if (await joinLimited(c)) return tooMany();
+  const { owner, recovery_code, passkeyId } = await joinVerify(c.env, c.req.raw, await body(c));
+  await signIn(c, owner, passkeyId);
+  return c.json({ recovery_code });
+});
+
+authRoutes.post('/recover/options', async (c) => {
+  if (await joinLimited(c)) return tooMany();
+  const { username, code, invite } = await body(c);
+  return c.json(await users.recoverOptions(c.env, c.req.raw, { username, code, invite }));
+});
+
+authRoutes.post('/recover/verify', async (c) => {
+  if (await joinLimited(c)) return tooMany();
+  const { owner, recovery_code, passkeyId } = await recoverVerify(c.env, c.req.raw, await body(c));
+  await signIn(c, owner, passkeyId);
+  return c.json({ recovery_code });
 });
 
 authRoutes.post('/login/options', async (c) => {

@@ -1,6 +1,7 @@
 import { CoreError, type Actor, type ApprovalsCore, type Gates } from '../contract';
 import { approvalView, apps, commit, gatesOf, guard, plan, type ApprovalRow, type Author } from './apps';
 import { DEFAULT_GATES } from './auth';
+import { users } from './users';
 
 /** The rows an actor may see: the owner's session all of them, an agent only what it asked for. */
 function mine(actor: Actor) {
@@ -17,13 +18,14 @@ async function load(env: Env, actor: Actor, id: string) {
 
 export const approvals: ApprovalsCore = {
   async get(env, actor, id) {
-    return approvalView(env, await load(env, actor, id));
+    return approvalView(env, await load(env, actor, id), await users.usernameOf(env, actor.owner));
   },
 
   async list(env, actor, status) {
     const { owner, agent } = mine(actor);
     const rows = await env.DB.prepare('SELECT * FROM approvals WHERE owner = ?1 AND (?2 IS NULL OR agent_id = ?2) AND (?3 IS NULL OR status = ?3) ORDER BY created DESC').bind(owner, agent, status ?? null).all<ApprovalRow>();
-    return rows.results.map((row) => approvalView(env, row));
+    const username = await users.usernameOf(env, owner);
+    return rows.results.map((row) => approvalView(env, row, username));
   },
 
   async decide(env, actor, id, approve) {

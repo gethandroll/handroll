@@ -41,21 +41,19 @@ ${head}
 </html>`;
 
 /**
- * Shown on the live host to a browser with no token for this app. Anyone can load it, so it says no more
- * than the manifest and icon already do (name, colour, icon): never what the app stores or may touch.
+ * The grant that could not finish: its code was used, expired, or is not for this browser. Anyone can load it, so it
+ * says no more than the manifest and icon already do. Opening `/` again starts a fresh grant.
  */
-export const grantPage = (nonce: string, app: App) =>
+export const grantExpiredPage = (nonce: string, app: App, text: string) =>
   shell(
     nonce,
     app,
     `Open ${app.name}`,
     html`<img src="/icon.svg" alt="">
-<h1>Open ${app.name} on this device</h1>
-<p>It will use only the records you approved for it in Handroll.</p>
-<p class="muted">Nothing else in Handroll. You can undo any change it makes.</p>
-<button id="confirm" class="primary" type="button">Confirm with passkey</button>
-<p id="status" class="status" role="status"></p>`,
-    html`<script type="module" src="/_handroll/grant.js" nonce="${nonce}"></script>`,
+<h1>Open ${app.name}</h1>
+<p>${text}</p>
+<p><a href="/">Open ${app.name}</a></p>`,
+    '',
     BRAND_FOOT,
   );
 

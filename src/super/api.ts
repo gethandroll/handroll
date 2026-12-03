@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { CoreError, SECRET_PURPOSE, type Actor, type ConnectionInput, type ConnectorKeyInput, type DuplicateInput, type Gates, type PushSubscriptionInput } from '../contract';
-import { apps } from '../core/apps';
+import { apps, iconVersion } from '../core/apps';
 import { approvals } from '../core/approvals';
 import { PASSKEY_PURPOSE, SESSION_COOKIE, auth, originOf, removePasskey, renamePasskey, requestOrigin, sessionPasskey, sha256Hex } from '../core/auth';
 import { versionDiff } from '../core/diff';
@@ -12,9 +12,14 @@ import { records } from '../core/records';
 import { requests } from '../core/requests';
 import { scripts } from '../core/scripts';
 import { secrets } from '../core/secrets';
+import { users } from '../core/users';
 import { revokeAgent } from '../mcp/grants';
 import { starterPrompt } from '../mcp/instructions';
 import * as q from './queries';
+import { copies } from './copies';
+import { data } from './data';
+import { devices } from './devices';
+import { examples } from './examples';
 import { superHost } from '../host';
 
 type Session = Extract<Actor, { type: 'session' }>;
@@ -34,13 +39,15 @@ api.use('*', async (c, next) => {
 });
 
 // The app's first question. Signed out is a plain answer, not a 401: a failed request would be logged as a browser
-// error on the sign-in screen. It says whether the first passkey exists, so the app knows whether to offer set-up.
-// Signed in, it carries what the "Connect an agent" card shows: the MCP address and the starter message.
+// error on the sign-in screen. `first_run` is true only while there is no user at all, so the app offers set-up.
+// Signed in, it says who this is (`username` is '' until one is picked) and carries what the "Connect an agent" card
+// shows: the MCP address and the starter message.
 api.get('/me', async (c) => {
   const me = await auth.session(c.env, c.req.raw);
-  const has_passkey = await q.hasPasskey(c.env);
-  if (!me) return c.json({ signed_in: false, has_passkey });
-  return c.json({ signed_in: true, name: me.name, has_passkey, approval_view: c.env.APPROVAL_VIEW, mcp_url: `${originOf(superHost(c.env))}/mcp`, starter: starterPrompt() });
+  const first_run = !(await q.hasUser(c.env));
+  if (!me) return c.json({ signed_in: false, first_run });
+  const admin = await q.isAdmin(c.env, me.owner);
+  return c.json({ signed_in: true, name: me.name, username: me.username, admin, first_run, approval_view: c.env.APPROVAL_VIEW, mcp_url: `${originOf(superHost(c.env))}/mcp`, starter: starterPrompt() });
 });
 
 /** What ties a connection being set up to this browser session: the hash of its cookie, as `sessions` holds it. */
@@ -69,6 +76,18 @@ api.use('*', async (c, next) => {
   await next();
 });
 
+// The admin's routes are not there for anyone else. This stands before the routers below, so it covers theirs too.
+api.use('/admin/*', async (c, next) => {
+  if (!(await q.isAdmin(c.env, c.var.me.owner))) throw new CoreError(404, 'not_found', 'No such page');
+  await next();
+});
+
+// Routers in files of their own. They sit behind the session check above.
+api.route('/', examples);
+api.route('/', copies);
+api.route('/', data);
+api.route('/', devices);
+
 const body = (c: { req: { json<T>(): Promise<T> } }) => c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
 const number = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v));
 
@@ -83,7 +102,9 @@ api.delete('/apps/:id', async (c) => {
 api.get('/apps/:id/icon.svg', async (c) => {
   const svg = await q.icon(c.env, c.var.me.owner, c.req.param('id'));
   if (!svg) throw new CoreError(404, 'not_found', 'No such app');
-  return new Response(svg, { headers: { 'Content-Type': 'image/svg+xml', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' } });
+  // The address names the icon (`icon_url`), so it is kept for good. An address without its hash, or with an old one, is answered but always asked about again.
+  const named = c.req.query('v') === (await iconVersion(svg));
+  return new Response(svg, { headers: { 'Content-Type': 'image/svg+xml', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Cache-Control': named ? 'private, max-age=31536000, immutable' : 'private, no-cache', 'X-Content-Type-Options': 'nosniff' } });
 });
 
 // A rollback is a publish of an earlier version.
@@ -219,8 +240,14 @@ api.delete('/secrets/:name', async (c) => {
   return c.json({ ok: true });
 });
 
+// An account that has no username yet picks one, once.
+api.post('/username', async (c) => {
+  await users.claimUsername(c.env, c.var.me, (await body(c)).username);
+  return c.json({ ok: true });
+});
+
 // Passkeys. `current` marks the one this session signed in with. Removing one takes a fresh touch of a passkey, made
-// from the challenge here, not only the session.
+// from the challenge here, not only the session. Adding one is /auth/enroll/*.
 api.get('/passkeys', async (c) => {
   const [passkeys, current] = await Promise.all([q.passkeys(c.env, c.var.me.owner), sessionPasskey(c.env, c.req.raw)]);
   return c.json({ passkeys: passkeys.map((p) => ({ ...p, current: p.id === current })) });
@@ -232,6 +259,28 @@ api.patch('/passkeys/:id', async (c) => {
 });
 api.delete('/passkeys/:id', async (c) => {
   await removePasskey(c.env, c.var.me.owner, c.req.param('id'), proof(c, await body(c)));
+  return c.json({ ok: true });
+});
+api.post('/sessions/end-all', async (c) => {
+  await users.sessions.endAll(c.env, c.var.me, c.req.raw);
+  return c.json({ ok: true });
+});
+
+// The admin: invites and the people who have accounts.
+api.get('/admin/invites', async (c) => c.json({ invites: await users.invites.list(c.env, c.var.me) }));
+api.post('/admin/invites', async (c) => {
+  const { kind, note, owner, expires } = await body(c);
+  return c.json(await users.invites.create(c.env, c.var.me, { kind, note, owner, expires } as Parameters<typeof users.invites.create>[2]), 201);
+});
+api.delete('/admin/invites/:id', async (c) => {
+  await users.invites.revoke(c.env, c.var.me, c.req.param('id'));
+  return c.json({ ok: true });
+});
+api.get('/admin/users', async (c) => c.json({ users: await users.users.list(c.env, c.var.me) }));
+api.post('/admin/users/:id/suspend', async (c) => {
+  const { on } = await body(c);
+  if (typeof on !== 'boolean') throw new CoreError(422, 'invalid', 'on must be true or false', { field: 'on' });
+  await users.users.suspend(c.env, c.var.me, c.req.param('id'), on);
   return c.json({ ok: true });
 });
 

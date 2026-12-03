@@ -2,6 +2,7 @@ import { SkillsExtension, memorySkillFiles } from '@modelcontextprotocol/server/
 import { env as workerEnv } from 'cloudflare:workers';
 import guideSource from '../../client/guide.md?raw';
 import { GUIDE_SKILL } from './instructions';
+import { appHost } from '../host';
 
 // The authoring guide, served two ways from the one file client/guide.md:
 //
@@ -78,7 +79,7 @@ export function splitGuide(markdown: string, pointer: (section: GuideSection) =>
 }
 
 // The guide names this Handroll's own app hosts, whatever domain it runs on.
-const guide = guideSource.replaceAll('{{APP_HOST}}', `<slug>${env.ENV_SUFFIX}.${env.BASE_HOST}`).replaceAll('{{PREVIEW_HOST}}', `<slug>--preview${env.ENV_SUFFIX}.${env.BASE_HOST}`);
+const guide = guideSource.replaceAll('{{APP_HOST}}', appHost(env, '<slug>', '<username>')).replaceAll('{{PREVIEW_HOST}}', appHost(env, '<slug>', '<username>', true));
 
 const asTool = splitGuide(guide, (section) => `call \`read_guide\` with section "${section}"`);
 const asSkill = splitGuide(guide, (section) => `read \`references/${section}.md\``);

@@ -169,7 +169,7 @@ function Agents({ me }: { me: Me }) {
 }
 
 // A cancelled passkey prompt is told in our words, not the browser's. `what` finishes "…, so …".
-const cancelled = (what: string) => (e: unknown) => {
+const cancelled = (what: string) => (e: unknown): never => {
   throw e instanceof Error && e.name === 'NotAllowedError' ? new Error(`That was cancelled, so ${what}. Try again when you are ready.`) : e;
 };
 
@@ -199,7 +199,7 @@ function Passkeys() {
         await call(`/s/passkeys/${renaming.id}`, 'PATCH', { name });
         setNote(`Renamed to ${name}.`);
         stopRenaming(renaming);
-      } else await addPasskey(name).catch(cancelled('no passkey was added'));
+      } else await addPasskey(name, cancelled('no passkey was added'));
       form.reset();
       reload();
     });
@@ -265,6 +265,7 @@ function Passkeys() {
         </Confirm>
       )}
       {!renaming && form}
+      {!renaming && <p class="muted">To add one, you are first asked for a passkey you already have.</p>}
     </>
   );
 }
@@ -607,6 +608,32 @@ const Row = ({ to, label, hint, badge }: { to: string; label: string; hint?: str
   </li>
 );
 
+/** Ends every session but this one, for a browser that is lost or was left signed in. */
+function SignOutEverywhere() {
+  const act = useAction();
+  const [note, setNote] = useState('');
+  const [asking, setAsking] = useState(false);
+  const end = () => {
+    setNote('');
+    void act.run(async () => {
+      await call('/s/sessions/end-all', 'POST');
+      setNote('Signed out everywhere else.');
+    });
+  };
+  return (
+    <>
+      <button type="button" class="plain wide" disabled={act.busy} onClick={() => setAsking(true)}>Sign out everywhere</button>
+      <p class="muted" role="status">{note}</p>
+      <Problem>{act.error}</Problem>
+      {asking && (
+        <Confirm title="Sign out everywhere?" yes="Sign out everywhere" onYes={() => { setAsking(false); end(); }} onNo={() => setAsking(false)}>
+          Every other browser signed in to your Handroll is signed out. This one stays signed in.
+        </Confirm>
+      )}
+    </>
+  );
+}
+
 export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const act = useAction();
   const keys = useLoad(get.keys);
@@ -633,9 +660,11 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           <Row to="/settings/services" label="Keys & connected services" hint="Keys and sign-ins your apps use for other services" badge={brokenCount ? `${brokenCount} ${brokenCount === 1 ? 'needs' : 'need'} reconnecting` : undefined} />
           <Row to="/settings/history" label="Everything that changed" hint="Activity log and undo" />
           <Row to="/settings/builders" label="For builders" hint="Approval rules, connection address and notes from your agents" />
+          {me.admin && <Row to="/admin" label="Admin" hint="Invites and people" />}
         </ul>
       </section>
-      <section>
+      <section aria-label="Signing out">
+        <SignOutEverywhere />
         <Problem>{act.error}</Problem>
         <button class="danger wide" disabled={act.busy} onClick={() => act.run(async () => { await call('/auth/logout', 'POST'); await self.caches?.delete('apps'); onSignOut(); })}>Sign out</button>
       </section>

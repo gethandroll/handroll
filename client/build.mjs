@@ -1,5 +1,5 @@
 // Builds the platform files that need bundling into client/dist, which the Worker imports as text.
-// client.js and base.css are served as written; ui.js, sw.js and grant.js bundle npm packages.
+// client.js and base.css are served as written; ui.js and sw.js bundle npm packages.
 import { build } from 'esbuild';
 
 // UI SDK writes its behaviour CSS as <style> tags, which `style-src 'self'` blocks. A nonce-less
@@ -19,5 +19,4 @@ await Promise.all([
   }),
   // The Worker prepends `const MANIFEST = [...]` per app, so the bundle must not be a module.
   build({ ...common, format: 'iife', entryPoints: ['client/sw.js'], outfile: 'client/dist/sw.js' }),
-  build({ ...common, format: 'esm', entryPoints: ['client/grant.js'], outfile: 'client/dist/grant.js' }),
 ]);

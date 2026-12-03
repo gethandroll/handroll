@@ -1,17 +1,17 @@
 import { Hono, type Context } from 'hono';
-import { setCookie } from 'hono/cookie';
-import { CoreError, type Actor } from '../contract';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { CoreError, GRANT_COOKIE, GRANT_STATE_TTL_MS, type Actor } from '../contract';
 import { parseHost } from '../host';
 import { appBySlug, apps } from '../core/apps';
 import { blobs } from '../core/blobs';
-import { APP_COOKIE, auth, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
-import { overLimit, tooMany } from '../core/ratelimit';
+import { APP_COOKIE, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
+import { grantCodes } from '../core/grantcodes';
 import { actorOf, apiRoutes } from './api';
 import type { IconVariant } from './icons';
-import { accentVars, grantPage, installPage, messagePage } from './pages';
+import { accentVars, grantExpiredPage, installPage, messagePage } from './pages';
 import { platformFile, serviceWorker, webManifest } from './platform';
 
-// App hosts: <slug>.<BASE_HOST> (live) and <slug>--preview.<BASE_HOST> (the draft). Never the super app's assets.
+// App hosts, as appHost() in src/host.ts spells them: <slug>--<user> (live) and <slug>--<user>--preview (the draft). Never the super app's assets.
 export type App = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
 /** `actor` is set by /api's auth middleware only. */
 export type HostingEnv = { Bindings: Env; Variables: { app: App; preview: boolean; actor: Extract<Actor, { type: 'app' | 'preview' }> } };
@@ -72,7 +72,7 @@ async function scriptHash(text: string) {
 }
 
 /** Every HTML response: the app policy with a fresh nonce, never cached by the browser (the nonce is per response). */
-function page(c: C, render: (nonce: string) => unknown, status: 200 | 403 | 404 = 200) {
+function page(c: C, render: (nonce: string) => unknown, status: 200 | 400 | 403 | 404 = 200) {
   const nonce = nonceOf();
   return c.html(render(nonce) as string, status, { 'content-security-policy': csp(nonce), 'cache-control': 'no-cache', ...SECURITY });
 }
@@ -136,7 +136,7 @@ async function blobBody(c: C, blob: string) {
 hostingRoutes.use('*', async (c, next) => {
   const host = parseHost(new URL(c.req.url).host, c.env);
   if (host.kind !== 'app') return c.notFound();
-  const app = await appBySlug(c.env, host.slug);
+  const app = await appBySlug(c.env, host.slug, host.user);
   if (!app) return c.text('No app here', 404, SECURITY);
   c.set('app', app);
   c.set('preview', host.preview);
@@ -164,26 +164,36 @@ hostingRoutes.use('*', async (c, next) => {
 
 hostingRoutes.route('/api', apiRoutes);
 
-// ---- grant: the passkey on the app's own origin issues the installed-app token ----
+// ---- grant: the super host's /grant page confirms, and sends the browser back here with a one-time code ----
 
-const grantPurpose = (c: C) => `grant:${c.get('app').id}`;
+const GRANT_COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'Lax', path: '/' } as const;
 
-hostingRoutes.post('/auth/grant/options', async (c) => {
-  if (c.get('preview')) throw new CoreError(403, 'forbidden', 'A preview is opened with its link');
-  if (await overLimit(c.env, c.req.raw, 'auth')) return tooMany();
-  const { challengeId, options } = await auth.assertionOptions(c.env, grantPurpose(c), c.get('app').owner);
-  return c.json({ challenge_id: challengeId, options });
-});
+/** Step 1: a page opened with no cookie. The state stays in this browser; only its hash travels to the super host. */
+async function startGrant(c: C) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const state = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const url = new URL(c.req.url);
+  const to = await grantCodes.start(c.env, c.get('app').id, await sha256Hex(state), `/${url.pathname.replace(/^\/+/, '')}${url.search}`);
+  setCookie(c, GRANT_COOKIE, state, { ...GRANT_COOKIE_OPTIONS, maxAge: GRANT_STATE_TTL_MS / 1000 });
+  c.header('cache-control', 'no-store');
+  return c.redirect(to, 302);
+}
 
-hostingRoutes.post('/auth/grant/verify', async (c) => {
-  if (c.get('preview')) throw new CoreError(403, 'forbidden', 'A preview is opened with its link');
+/** Step 5: the code back from the super host, good only in the browser that holds the state it was issued for. */
+hostingRoutes.get('/auth/grant/callback', async (c) => {
   const app = c.get('app');
-  const { challenge_id, response } = await c.req.json<{ challenge_id?: string; response?: unknown }>().catch(() => ({}) as Record<string, undefined>);
-  const who = await auth.verifyAssertion(c.env, String(challenge_id), grantPurpose(c), response, requestOrigin(c.req.raw));
-  if (who.owner !== app.owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
-  const token = await auth.issueAppToken(c.env, { owner: app.owner, appId: app.id, type: 'installed', actorId: who.passkeyId, actorName: `${app.name} app` });
-  setCookie(c, APP_COOKIE, token, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: INSTALLED_TTL_S });
-  return c.json({ ok: true });
+  if (c.get('preview')) return c.json(new CoreError(404, 'not_found', 'No such path').toJSON(), 404);
+  const state = getCookie(c, GRANT_COOKIE);
+  deleteCookie(c, GRANT_COOKIE, GRANT_COOKIE_OPTIONS);
+  c.header('cache-control', 'no-store');
+  try {
+    const { token, path } = await grantCodes.redeem(c.env, c.req.query('code'), app.id, state);
+    setCookie(c, APP_COOKIE, token, { ...GRANT_COOKIE_OPTIONS, maxAge: INSTALLED_TTL_S });
+    return c.redirect(`${requestOrigin(c.req.raw)}${path}`, 302);
+  } catch (error) {
+    if (error instanceof CoreError && error.status === 400) return page(c, (n) => grantExpiredPage(n, app, error.message), 400);
+    throw error;
+  }
 });
 
 hostingRoutes.all('/auth/*', (c) => c.json(new CoreError(404, 'not_found', 'No such path').toJSON(), 404));
@@ -294,7 +304,7 @@ hostingRoutes.get('*', async (c) => {
   const isPage = path === 'install' || path.endsWith('.html') || route;
   const actor = await actorOf(c); // every file of an app is its owner's alone
   if (preview && !actor) return page(c, (n) => messagePage(n, app, 'Preview link needed', 'Open this preview from the link your agent gave you. It lasts an hour.'), 403);
-  if (isPage && !actor) return page(c, (n) => grantPage(n, app)); // 200: a browser logs a 401 page as a console error
+  if (isPage && !actor) return startGrant(c);
   if (!actor) return c.text(NO_GRANT, 401, SECURITY);
   if (path === 'install') return page(c, (n) => installPage(n, app));
 

@@ -51,9 +51,13 @@ function reach(methods: string[] = ['GET']) {
   return does.length === 1 ? `${does[0]} only` : new Intl.ListFormat('en-GB').format(does);
 }
 // A key the owner called "Garmin key" reads "the Garmin key", not "the Garmin key key"; a connection likewise.
+const keyName = (name: string) => `the ${name.replace(/\s+key$/i, '')} key you saved`;
 const using = (name: string, connections: readonly string[]) =>
-  connections.includes(name) ? `, using the ${name.replace(/\s+connection$/i, '')} connection you set up` : `, using the ${name.replace(/\s+key$/i, '')} key you saved`;
-const contacts = (connections: readonly string[]) => (host: HostGrant) => `It can contact ${host.host} (${reach(host.methods)})${host.secret === undefined ? '' : using(host.secret, connections)}`;
+  connections.includes(name) ? `, using the ${name.replace(/\s+connection$/i, '')} connection you set up` : `, using ${keyName(name)}`;
+// A key with a `token_path` is sent only to that path, and buys the token each request carries.
+const sends = (host: HostGrant, connections: readonly string[]) =>
+  host.secret === undefined ? '' : host.token_path === undefined ? using(host.secret, connections) : `, trading ${keyName(host.secret)} for a short-lived token there`;
+const contacts = (connections: readonly string[]) => (host: HostGrant) => `It can contact ${host.host} (${reach(host.methods)})${sends(host, connections)}`;
 
 /**
  * What a script's grants let it do, as the sentences the owner reads: when it runs, what it can read and change,
@@ -80,10 +84,10 @@ export function grantSentences(grants: ScriptGrants, appName: string, connection
   ];
 }
 
-/** Whether a host in a new grant set reaches further than `before` let it: it is new, or gains a method or a key. */
+/** Whether a host in a new grant set reaches further than `before` let it: it is new, or gains a method or a key, or its key's `token_path` changes. */
 const gainsHost = (before: ScriptGrants) => (host: HostGrant) => {
   const was = before.hosts?.find((h) => h.host === host.host);
-  return !was || (host.methods ?? ['GET']).some((m) => !(was.methods ?? ['GET']).includes(m)) || (host.secret !== undefined && host.secret !== was.secret);
+  return !was || (host.methods ?? ['GET']).some((m) => !(was.methods ?? ['GET']).includes(m)) || (host.secret !== undefined && (host.secret !== was.secret || host.token_path !== was.token_path));
 };
 
 /**

@@ -33,6 +33,8 @@ type RunRow = { id: string; version: number; trigger: ScriptTrigger['type']; dry
 type Who = Pick<Actor, 'type' | 'id' | 'name'>;
 
 const APP = 'SELECT id, owner, slug, name, live_version, draft_version FROM apps';
+/** The tick skips the scripts of a suspended owner. */
+const UNSUSPENDED = 'app_id NOT IN (SELECT a.id FROM apps a JOIN users u ON u.id = a.owner WHERE u.suspended IS NOT NULL)';
 const scriptOf = (app: AppRow): Who => ({ type: 'script', id: app.id, name: `${app.name} script` });
 const runView = (r: RunRow): ScriptRunView => ({ id: r.id, version: r.version, trigger: r.trigger, dry_run: !!r.dry_run, ok: !!r.ok, error: r.error, logs: JSON.parse(r.logs), usage: JSON.parse(r.usage), started: r.started, ms: r.ms });
 
@@ -293,7 +295,7 @@ export const scripts: ScriptsCore = {
 
   async tick(env, now) {
     const db = env.DB;
-    const due = (await db.prepare('SELECT app_id, grants, next_run FROM scripts WHERE next_run <= ? AND paused IS NULL ORDER BY next_run LIMIT ?').bind(now, SWEEP).all<{ app_id: string; grants: string; next_run: number }>()).results;
+    const due = (await db.prepare(`SELECT app_id, grants, next_run FROM scripts WHERE next_run <= ? AND paused IS NULL AND ${UNSUSPENDED} ORDER BY next_run LIMIT ?`).bind(now, SWEEP).all<{ app_id: string; grants: string; next_run: number }>()).results;
     const ran = await pool(due, async (row) => {
       const grants = JSON.parse(row.grants) as ScriptGrants;
       let next: number | null = null;
@@ -308,7 +310,7 @@ export const scripts: ScriptsCore = {
     });
 
     const lagging = (await db.prepare(
-      `SELECT s.app_id FROM scripts s WHERE s.paused IS NULL AND EXISTS (
+      `SELECT s.app_id FROM scripts s WHERE s.paused IS NULL AND ${UNSUSPENDED} AND EXISTS (
          SELECT 1 FROM events e WHERE e.app_id = s.app_id AND e.id > s.cursor AND e.actor_type != 'script' AND e.action IN (${RECORD_ACTIONS})
            AND e.kind IN (SELECT value FROM json_each(s.grants, '$.on_record'))) LIMIT ?`,
     ).bind(SWEEP).all<{ app_id: string }>()).results;

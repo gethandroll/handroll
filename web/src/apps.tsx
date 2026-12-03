@@ -99,7 +99,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
                 {a.live_version !== null ? (
                   <>
                     <a href={a.url} class="tile-open">
-                      <AppIcon id={a.id} accent={a.accent} size={56} />
+                      <AppIcon src={a.icon_url} accent={a.accent} size={56} />
                       <span><span class="hidden">Open </span>{a.name}</span>
                     </a>
                     {/* A script that stopped after failing waits for the owner, so its app says so here. One the owner paused does not. */}
@@ -109,7 +109,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
                   </>
                 ) : (
                   <Link to={`/apps/${a.slug}`} class="tile-open">
-                    <AppIcon id={a.id} accent={a.accent} size={56} />
+                    <AppIcon src={a.icon_url} accent={a.accent} size={56} />
                     <span>{a.name}</span>
                     <small>Not live yet</small>
                   </Link>
@@ -317,7 +317,7 @@ function Copy({ app }: { app: AppDetail }) {
   const [address, setAddress] = useState<string | null>(null); // null: follow the name
   const act = useAction();
   const slug = address ?? slugFrom(name);
-  // An app's address starts with its slug (`<slug><env>.<base>`), so what follows it is the copy's too.
+  // An app's address starts with its slug, so what follows it (its owner's name and the domain) is the copy's too.
   const host = new URL(app.url).host.slice(app.slug.length);
   const valid = /^[a-z][a-z0-9]{1,30}$/.test(slug);
   const make = (e: Event) => {
@@ -383,9 +383,10 @@ export function AppPage({ slug }: { slug: string }) {
     <>
       <Back to="/" name="Apps" />
       <div class="apphead">
-        <AppIcon id={app.id} accent={app.accent} size={64} />
+        <AppIcon src={app.icon_url} accent={app.accent} size={64} />
         <Heading title={app.name} />
       </div>
+      {live && <p class="muted"><code>{new URL(app.url).host}</code></p>}
       <Problem>{act.error}</Problem>
       {live ? (
         <div class="row">

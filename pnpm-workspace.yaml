@@ -1,2 +1,7 @@
+# A release must be a week old (in minutes) before pnpm resolves to it: most malicious releases are pulled within days.
+# It applies when a version is chosen, by `pnpm add` or `pnpm update`, not to an install from the lockfile. For a fix
+# that cannot wait, name the package in `minimumReleaseAgeExclude`, in the same change as the bump.
+minimumReleaseAge: 10080
+
 patchedDependencies:
   '@cloudflare/workers-oauth-provider@1.3.0': patches/@cloudflare__workers-oauth-provider@1.3.0.patch

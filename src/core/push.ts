@@ -25,6 +25,7 @@ const REASON_CHARS = 140;
  */
 const PUSH_HOSTS = [
   /^fcm\.googleapis\.com$/, // Chrome, Edge on Android, Samsung Internet, Opera, Brave
+  /^jmt17\.google\.com$/, // Chromium: its subscriptions name this host, with the same /fcm/send path
   /^([a-z0-9-]+\.)*push\.services\.mozilla\.com$/, // Firefox
   /^([a-z0-9-]+\.)*push\.apple\.com$/, // Safari and installed web apps on iPhone and Mac
   /^([a-z0-9-]+\.)*notify\.windows\.com$/, // Edge on Windows

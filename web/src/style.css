@@ -229,6 +229,7 @@ dialog h2 { margin-top: 0; }
 .center > a .mark.big { margin-bottom: 0; }
 .center .mark { align-self: flex-start; }
 .center button { width: 100%; margin-top: 1rem; }
+.recovery code { font-size: 1.25rem; font-weight: 600; word-spacing: 0.25em; }
 .field-wrap { display: flex; gap: 8px; align-items: stretch; }
 .field-wrap input { flex: 1; min-width: 0; }
 .field-wrap button { flex: none; width: auto; margin-top: 0; padding: 0 14px; }

@@ -6,7 +6,9 @@ export type AgentRow = { id: string; name: string; created: number; opens: 'clau
 export type PasskeyRow = { id: string; name: string; created: number; last_used: number | null };
 export type FeedbackRow = { id: string; type: string; message: string; status: 'new' | 'triaged'; created: number; agent_name: string; app_id: string | null; app_name: string | null };
 
-export const hasPasskey = async (env: Env) => !!(await env.DB.prepare('SELECT 1 FROM passkeys LIMIT 1').first());
+export const hasUser = async (env: Env) => !!(await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first());
+
+export const isAdmin = async (env: Env, owner: string) => !!(await env.DB.prepare('SELECT 1 FROM users WHERE id = ? AND admin = 1').bind(owner).first());
 
 export async function agents(env: Env, owner: string) {
   return (await env.DB.prepare('SELECT id, name, created, opens FROM agents WHERE owner = ? AND revoked IS NULL ORDER BY created DESC').bind(owner).all<AgentRow>()).results;

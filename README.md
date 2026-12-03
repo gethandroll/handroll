@@ -4,15 +4,15 @@
 Just ask your agent.<br>
 Works with: Claude, ChatGPT, Gemini
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gethandroll/handroll)
+
+It sets up a Handroll of your own on your Cloudflare account. [`docs/deploy.md`](docs/deploy.md) has what to have ready and every step.
+
 Handroll is an open-source alternative to Claude's installable apps: your AI agent builds small personal web apps that install on your phone. Your agent writes each app over MCP, you approve it with a passkey, and the app's data lives as typed records in a database in your own Cloudflare account.
 
 ![Demo: an agent's create_app request, the approval page, signing in with a passkey and approving, then the new Bookmarks app opened on a phone and confirmed with the passkey](docs/media/demo.gif)
 
 [Watch the 30-second video (MP4)](docs/media/demo.mp4). It was recorded from a local copy.
-
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gethandroll/handroll)
-
-"Deploy your own" below says what the button needs and what to do after it.
 
 ## How it works
 
@@ -47,74 +47,19 @@ Not there yet:
 
 ## Deploy your own
 
-Handroll runs as one Cloudflare Worker with D1, KV, R2, Workers AI and Dynamic Workers, on your own Cloudflare account and domain.
+Handroll runs as one Cloudflare Worker with D1, KV, R2, Workers AI and Dynamic Workers, on your own Cloudflare account and domain. The button at the top of this page sets it up, and [`docs/deploy.md`](docs/deploy.md) is the guide: follow it from its first line. In short, you need:
 
-### Before you press the button
+- **The Workers Paid plan** (5 US dollars a month).
+- **A domain on the same Cloudflare account**, with nothing else on it that you want to keep, and two DNS records on it.
+- **A GitHub or GitLab account**, which gets your copy of this repository.
 
-- **The Workers Paid plan** (5 US dollars a month). App scripts run in Dynamic Workers, which the free plan does not have, and the deploy fails without them.
-- **A domain on the same Cloudflare account**, with nothing else on it that you want to keep. Every app lives on its own subdomain (`recipes.example.com`, and its draft on `recipes--preview.example.com`), so Handroll takes the whole domain: `example.com` and `*.example.com`. An address on `workers.dev` cannot do this.
-- **A GitHub or GitLab account.** The button copies this repository into it. That copy is yours: Cloudflare builds and deploys from it on every push.
+The button then asks for two things: a setup secret of your choosing, and your domain. After the deploy you create your passkey and connect your agent.
 
-If your account has never used R2, open R2 in the Cloudflare dashboard once and turn it on first.
-
-### What the button asks for
-
-It makes a D1 database, a KV namespace and an R2 bucket for you, and asks for four secrets. Make them on your own computer and keep all four in your password manager:
-
-| Secret | How to make it |
-|---|---|
-| `SETUP_SECRET` | `openssl rand -base64 32`. You type it once, to create your first passkey. Keep it: it is the way back in if you lose every passkey. |
-| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | The key pair for notifications. `curl -fsSL https://raw.githubusercontent.com/gethandroll/handroll/main/scripts/vapid.mjs \| node --input-type=module -` prints both ([the script](scripts/vapid.mjs) is 13 lines and only makes a key pair). Keep the pair, because a new one ends notifications on every phone. |
-| `SECRETS_KEY` | `openssl rand -base64 32`. Keys you save for outside services are encrypted under it. Never change it. |
-
-Leave the build command and the deploy command as the button fills them in: they run the `build` and `deploy` scripts in `package.json`, and `deploy` sets up the database tables before it deploys.
-
-### After you deploy
-
-The first deploy puts a Worker on your account that answers nothing yet: it does not know its domain. Four steps finish the job. In them, `example.com` stands for your domain.
-
-1. **Add two DNS records** to the domain (Cloudflare dashboard, your domain, DNS). Both are type `AAAA`, content `100::`, proxied (orange cloud): one named `@` and one named `*`. They point nowhere; they only let Cloudflare hand the requests to the Worker.
-
-2. **Tell Handroll its domain.** In your copy of the repository, edit `wrangler.jsonc`: remove the `//` in front of the four `routes` lines, and put your domain in place of `example.com` in the two routes and in the var `BASE_HOST`. That var is the only place the domain goes besides the routes. Commit and push. Cloudflare builds and deploys again in a few minutes.
-
-   ```jsonc
-   "routes": [
-     { "pattern": "example.com/*", "zone_name": "example.com" },
-     { "pattern": "*.example.com/*", "zone_name": "example.com" }
-   ],
-   ```
-
-   Do this in the file and not in the dashboard: every deploy sets the routes and vars from the file again.
-
-3. **Create your passkey.** Open `https://example.com/signin`, enter the setup secret where it asks for the setup code, and let your phone or computer make a passkey. That makes you the owner. From then on the setup secret opens nothing while a passkey exists.
-
-4. **Connect your agent**, as the next section says.
-
-Two things are optional:
-
-- **AI in app scripts.** A script you allow to use a model reaches Workers AI through an AI Gateway. Create one named `handroll-scripts` in the dashboard (AI, then AI Gateway). The deploy does not make it, and until it exists a script's AI call fails. Everything else works without it.
-- **Checking the deploy.** [`docs/deploy.md`](docs/deploy.md) has a script that goes through a new deploy end to end. The same page covers deploying from your own computer without the button, a subdomain in place of a whole domain, and moving to another domain.
-
-Pick the domain with care. Passkeys are tied to it, so moving to another domain later means enrolling again.
+The same guide covers checking a new deploy end to end, deploying from your own computer without the button, moving to another domain, and taking a newer version of Handroll.
 
 ### What it costs to run
 
 The Workers Paid plan is 5 US dollars a month, and for one person Handroll stays inside what that includes: 10 million requests, the D1 database (5 GB), KV (1 GB), R2 (10 GB) and 1,000 Dynamic Workers a month. Each app with a script counts as one Dynamic Worker on each day its script runs. Workers AI is charged by use, only when a script you allowed asks a model, and Handroll stops each app at 50 requests a day. Cloudflare's [pricing page](https://developers.cloudflare.com/workers/platform/pricing/) has the current numbers.
-
-### Updating
-
-Your copy does not follow this repository by itself. This repository gets a new snapshot from time to time; to take one, in a clone of your copy:
-
-```sh
-git remote add template https://github.com/gethandroll/handroll.git   # once
-git fetch template
-git rm -rq . && git checkout template/main -- .    # every file as the new snapshot has it
-git checkout HEAD -- wrangler.jsonc                 # but keep your own config: your ids and your domain
-git diff template/main -- wrangler.jsonc            # see whether the snapshot's config gained anything yours lacks
-git commit -m "Update Handroll" && git push
-```
-
-The push deploys it, and new database migrations are applied before the new code goes live. If you have changed the code yourself, merge instead: `git merge template/main --allow-unrelated-histories` the first time, and plain `git merge template/main` after that.
 
 ## Connect your agent
 
@@ -130,12 +75,12 @@ You need Node 22 and pnpm (the version is pinned in `package.json`).
 
 ```sh
 pnpm install
-cp .dev.vars.example .dev.vars     # then fill in the four values, as the file says
+node scripts/secrets.mjs > .dev.vars     # the four secrets, freshly made
 pnpm migrate:local
 pnpm dev
 ```
 
-The super app is then at `http://handroll.localhost:8787`. Enrol your first passkey there with the setup secret. An app is served at `<slug>.handroll.localhost:8787` and its draft at `<slug>--preview.handroll.localhost:8787`, and an agent on the same machine connects to `http://handroll.localhost:8787/mcp`. `PORT` moves every local command, so several checkouts can run side by side. `.dev.vars` is gitignored.
+The super app is then at `http://handroll.localhost:8787`. Enrol your first passkey there with the setup secret. An app is served at `<slug>--<username>.apps.localhost:8787` and its draft at `<slug>--<username>--preview.apps.localhost:8787`, and an agent on the same machine connects to `http://handroll.localhost:8787/mcp`. `PORT` moves every local command, so several checkouts can run side by side. `.dev.vars` is gitignored.
 
 | Command | Does |
 |---|---|
@@ -148,7 +93,7 @@ The super app is then at `http://handroll.localhost:8787`. Enrol your first pass
 
 ## What this repository is
 
-This is the full source of Handroll as it is deployed, comments and all, under the AGPL (version 3 only). It is developed in a private repository and arrives here as snapshots, one commit each, so there is no pull request to send: open an issue, and a change lands with a later snapshot. [CHANGELOG.md](CHANGELOG.md) says what each one brought.
+This is the full source of Handroll as it is deployed, comments and all, under the AGPL (version 3 only). It is developed in a private repository and arrives here as snapshots, one commit each, so there is no pull request to send: open an issue, and a change lands with a later snapshot. [CHANGELOG.md](CHANGELOG.md) says what each one brought, and [`CONTRIBUTING.md`](CONTRIBUTING.md) says what makes an issue easy to act on.
 
 The test suite is not included. It runs on this same code before each snapshot is published, and the snapshot itself is type-checked and built; here you have `pnpm typecheck`, `pnpm build` and the deploy check in [`docs/deploy.md`](docs/deploy.md).
 
@@ -158,4 +103,4 @@ Handroll is free software under the GNU Affero General Public License, version 3
 
 ## Problems
 
-Open an issue at [github.com/gethandroll/handroll/issues](https://github.com/gethandroll/handroll/issues). For a security problem, please do not open a public issue: use "Report a vulnerability" on the repository's Security tab.
+Open an issue at [github.com/gethandroll/handroll/issues](https://github.com/gethandroll/handroll/issues). For a security problem, please do not open a public issue: use "Report a vulnerability" on the repository's Security tab, as [`SECURITY.md`](SECURITY.md) describes.

@@ -42,8 +42,8 @@ export async function registerGrant(env: Env, props: AgentProps, clientId: strin
   return { ...props, agentId: id };
 }
 
-/** Whether this grant's agent may still call. */
+/** Whether this grant's agent may still call: not disconnected, and its owner not suspended. */
 export async function agentActive(env: Env, props: AgentProps | undefined): Promise<boolean> {
   if (!props?.agentId) return false;
-  return !!(await env.DB.prepare('SELECT 1 FROM agents WHERE id = ? AND owner = ? AND revoked IS NULL').bind(props.agentId, props.owner).first());
+  return !!(await env.DB.prepare('SELECT 1 FROM agents g JOIN users u ON u.id = g.owner WHERE g.id = ? AND g.owner = ? AND g.revoked IS NULL AND u.suspended IS NULL').bind(props.agentId, props.owner).first());
 }

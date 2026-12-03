@@ -10,23 +10,14 @@
     "build:client": "node client/build.mjs",
     "typecheck": "wrangler types src/env.d.ts --strict-vars false && tsc && tsc -p web",
     "migrate:local": "wrangler d1 migrations apply DB --local --env dev",
-    "deploy": "wrangler d1 migrations apply DB --env=\"\" --remote && wrangler deploy --config web/dist/*/wrangler.json",
+    "deploy": "wrangler d1 migrations apply DB --env=\"\" --remote && node scripts/deploy.mjs",
     "smoke": "node scripts/smoke.mjs",
     "check:deploy": "node e2e/deploy/check.mjs"
   },
   "cloudflare": {
     "bindings": {
       "SETUP_SECRET": {
-        "description": "What you type once to enrol the first passkey. Any long random string: `openssl rand -base64 32`. Keep it: it is the way back in if you lose every passkey."
-      },
-      "VAPID_PUBLIC_KEY": {
-        "description": "The public half of the Web Push key pair. Run `node scripts/vapid.mjs` in a copy of this repo; it prints both halves."
-      },
-      "VAPID_PRIVATE_KEY": {
-        "description": "The private half of the same pair, from the same run of `node scripts/vapid.mjs`. Keep the pair: a new one ends every phone's notifications."
-      },
-      "SECRETS_KEY": {
-        "description": "The key that saved connector keys are encrypted under: `openssl rand -base64 32`. Never change it."
+        "description": "What you type once to create your first passkey. Any long random string, such as a new password from your password manager. Keep it: it is the way back in if you lose every passkey."
       },
       "DB": {
         "description": "The D1 database that holds your apps, records and passkeys."
@@ -41,7 +32,7 @@
         "description": "Runs app scripts in Dynamic Workers. Needs the Workers Paid plan."
       },
       "AI": {
-        "description": "Workers AI, for app scripts you allow to use a model. It goes through the AI Gateway named in `AI_GATEWAY`, which you create yourself."
+        "description": "Workers AI, for app scripts you allow to use a model. It goes through an AI Gateway named `handroll-scripts`, which you create yourself."
       },
       "ASSETS": {
         "description": "The super app's built files."
@@ -55,41 +46,14 @@
       "RATE_MCP": {
         "description": "Slows a connected agent that calls far faster than an agent at work does."
       },
+      "RATE_WRITE": {
+        "description": "Slows one person's record writes when they come far faster than an app in use makes them."
+      },
+      "RATE_JOIN": {
+        "description": "Slows repeated tries at an invite, a recovery code or a copy link from one address."
+      },
       "BASE_HOST": {
-        "description": "Your domain, for example `example.com`. The super app is on it and each app on `<app>.<domain>`. The only var you set."
-      },
-      "SUPER_HOST": {
-        "description": "Leave empty: the super app is on `BASE_HOST`."
-      },
-      "RP_ID": {
-        "description": "Leave empty: passkeys are tied to `BASE_HOST`."
-      },
-      "ENV_SUFFIX": {
-        "description": "Leave empty."
-      },
-      "APPROVAL_VIEW": {
-        "description": "How approvals are shown. Leave as `simple`."
-      },
-      "COMMIT": {
-        "description": "The commit a build was made from; the build fills it in. Leave empty."
-      },
-      "VAPID_SUBJECT": {
-        "description": "Leave empty: push services are given `https://<BASE_HOST>` as the contact."
-      },
-      "AI_GATEWAY": {
-        "description": "The name of the AI Gateway that script AI calls go through. Create one with this name under AI > AI Gateway."
-      },
-      "ARTIFACTS": {
-        "description": "Leave `off`."
-      },
-      "TWA_PACKAGE": {
-        "description": "Leave empty unless you publish an Android wrapper app; set it to its package name (for example `com.example.handroll`)."
-      },
-      "TWA_SHA256_FINGERPRINTS": {
-        "description": "Leave empty unless you publish an Android wrapper app; comma-separated SHA-256 signing certificate fingerprints for Digital Asset Links."
-      },
-      "TWA_PREFER_PLAY": {
-        "description": "Leave empty, or set to `true` to prefer the Play Store app over installing from the browser when `TWA_PACKAGE` is set."
+        "description": "Your domain, for example `example.com`. It must be on this Cloudflare account, with nothing else on it that you want to keep: the super app is on it and each app on `<app>.<domain>`."
       }
     }
   },
@@ -108,7 +72,6 @@
     "memfs": "4.80.1",
     "preact": "11.2.0",
     "workbox-background-sync": "7.4.1",
-    "workbox-core": "7.4.1",
     "workbox-precaching": "7.4.1",
     "workbox-routing": "7.4.1",
     "zod": "4.6.7"

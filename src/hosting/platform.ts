@@ -2,18 +2,16 @@
 import clientJs from '../../client/client.js?raw';
 import baseCss from '../../client/base.css?raw';
 import uiJs from '../../client/dist/ui.js?raw';
-import grantJs from '../../client/dist/grant.js?raw';
 import swBody from '../../client/dist/sw.js?raw';
 import { sha256Hex } from '../core/auth';
 import { liveFiles } from '../core/apps';
 
 const JS = 'text/javascript; charset=utf-8';
 
-const files: Record<string, { body: string; type: string; precache: boolean }> = {
-  '/_handroll/client.js': { body: clientJs, type: JS, precache: true },
-  '/_handroll/base.css': { body: baseCss, type: 'text/css; charset=utf-8', precache: true },
-  '/_handroll/ui.js': { body: uiJs, type: JS, precache: true },
-  '/_handroll/grant.js': { body: grantJs, type: JS, precache: false }, // only the grant screen uses it, online
+const files: Record<string, { body: string; type: string }> = {
+  '/_handroll/client.js': { body: clientJs, type: JS },
+  '/_handroll/base.css': { body: baseCss, type: 'text/css; charset=utf-8' },
+  '/_handroll/ui.js': { body: uiJs, type: JS },
 };
 
 let hashes: Promise<Record<string, string>> | undefined;
@@ -30,7 +28,7 @@ export async function serviceWorker(env: Env, appId: string) {
   const hashes = await platformHashes();
   const manifest = [
     ...(await liveFiles(env, appId)).filter((f) => f.path !== 'script.js').map((f) => ({ url: `/${f.path}`, revision: f.blob })),
-    ...Object.keys(files).filter((p) => files[p].precache).map((p) => ({ url: p, revision: hashes[p] })),
+    ...Object.keys(files).map((p) => ({ url: p, revision: hashes[p] })),
   ];
   return `const MANIFEST = ${JSON.stringify(manifest)};\n${swBody}`;
 }

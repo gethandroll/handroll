@@ -1,5 +1,6 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { useState } from 'preact/hooks';
+import { USERNAME_RULE, usernameProblem } from './account-words';
 import { ApiError, call } from './api';
 import { Heading, Link, Problem, useAction } from './ui';
 import { Mark } from './mark';
@@ -17,31 +18,76 @@ const friendly = (e: unknown) =>
   : e instanceof Error && e.name === 'SecurityError' ? 'Passkeys do not work at this address. Open Handroll at the address it was set up on.'
   : 'Your passkey could not be used here. Try again, or open this page in another browser.';
 
-async function ceremony<T>(kind: 'login' | 'enroll', extra: Record<string, unknown>, ask: (options: any) => Promise<T>) {
-  const { challenge_id, options } = await call<{ challenge_id: string; options: any }>(`/auth/${kind}/options`, 'POST', extra);
+/** Both requests carry `body`; `only` adds what goes with one of them. */
+async function ceremony<T>(kind: 'login' | 'enroll' | 'join' | 'recover', body: Record<string, unknown>, ask: (options: any) => Promise<unknown>, only: { options?: object; verify?: object } = {}) {
+  const { challenge_id, options } = await call<{ challenge_id: string; options: any }>(`/auth/${kind}/options`, 'POST', { ...body, ...only.options });
   const asked = Date.now();
   const response = await ask(options).catch((e) => {
     throw Object.assign(e, { ms: Date.now() - asked }); // how long the prompt was up, for `friendly`
   });
-  await call(`/auth/${kind}/verify`, 'POST', { ...extra, challenge_id, response });
+  return call<T>(`/auth/${kind}/verify`, 'POST', { ...body, ...only.verify, challenge_id, response });
 }
 
-/** Add a passkey while signed in (Settings). */
-export const addPasskey = (name: string) => ceremony('enroll', { name }, (optionsJSON) => startRegistration({ optionsJSON }));
+/** A ceremony that makes a passkey. */
+export const register = <T,>(kind: 'enroll' | 'join' | 'recover', body: Record<string, unknown>, only?: { options?: object; verify?: object }) =>
+  ceremony<T>(kind, body, (optionsJSON) => startRegistration({ optionsJSON }), only);
+
+/**
+ * Add a passkey while signed in (Settings). A passkey the account already has is asked for first, and that answer goes
+ * with the options request, which spends it. `cancelled` words a prompt that was dismissed.
+ */
+export async function addPasskey(name: string, cancelled: (e: unknown) => never) {
+  const { challenge_id, options } = await call<{ challenge_id: string; options: any }>('/auth/enroll/step-up', 'POST');
+  const assertion = await startAuthentication({ optionsJSON: options }).catch(cancelled);
+  await register('enroll', { name }, { options: { assert_challenge_id: challenge_id, assertion } }).catch(cancelled);
+}
+
+/**
+ * The state of a form that runs a passkey ceremony. A refusal of the username is told under its field; a 404 is
+ * `notFound`, where a form has one answer for it.
+ */
+export function usePasskey(notFound?: string) {
+  const act = useAction();
+  const [fieldError, setFieldError] = useState('');
+  const run = (fn: () => Promise<unknown>) => {
+    setFieldError('');
+    return act.run(async () => {
+      try {
+        await fn();
+      } catch (e) {
+        if (e instanceof ApiError && e.body?.error?.field === 'username') return setFieldError(e.message);
+        throw new Error(notFound && e instanceof ApiError && e.status === 404 ? notFound : friendly(e));
+      }
+    });
+  };
+  return { ...act, run, fieldError };
+}
+
+/** The field a username is picked in: the rule, what is wrong as it is typed, and the server's refusal under it. */
+export function UsernameField({ error }: { error: string }) {
+  const [name, setName] = useState('');
+  const problem = usernameProblem(name);
+  return (
+    <>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" required autocomplete="username" autocapitalize="none" autoCorrect="off" spellcheck={false} aria-describedby="username-rule" aria-invalid={!!(problem || error)} value={name} onInput={(e) => setName(e.currentTarget.value)} />
+      <p class="muted" id="username-rule">{USERNAME_RULE}</p>
+      <p class="muted" role="status">{problem}</p>
+      <Problem>{error}</Problem>
+    </>
+  );
+}
 
 export function SignIn({ firstRun, onDone }: { firstRun: boolean; onDone: () => void }) {
-  const { busy, error, run } = useAction();
+  const { busy, error, fieldError, run } = usePasskey();
   const [show, setShow] = useState(false);
   const submit = (e: Event) => {
     e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    const setup_secret = firstRun ? (new FormData(form).get('code') as string).trim() : undefined;
+    const data = new FormData(e.currentTarget as HTMLFormElement);
     void run(async () => {
-      try {
-        await (firstRun ? ceremony('enroll', { setup_secret }, (optionsJSON) => startRegistration({ optionsJSON })) : ceremony('login', {}, (optionsJSON) => startAuthentication({ optionsJSON })));
-      } catch (e) {
-        throw new Error(friendly(e));
-      }
+      await (firstRun
+        ? register('enroll', { setup_secret: (data.get('code') as string).trim(), username: data.get('username') as string })
+        : ceremony('login', {}, (optionsJSON) => startAuthentication({ optionsJSON })));
       onDone();
     });
   };
@@ -53,7 +99,7 @@ export function SignIn({ firstRun, onDone }: { firstRun: boolean; onDone: () => 
       <form onSubmit={submit}>
         {firstRun ? (
           <>
-            <p>Enter the setup code you were given. Then your phone or computer will ask you to create a passkey, which replaces a password.</p>
+            <p>Enter the setup code you were given and pick a username. Then your phone or computer will ask you to create a passkey, which replaces a password.</p>
             <label for="code">Setup code</label>
             <div class="field-wrap">
               {/* The code is case-sensitive, so a shown code must not be capitalised or corrected as it is typed.
@@ -63,6 +109,7 @@ export function SignIn({ firstRun, onDone }: { firstRun: boolean; onDone: () => 
               <input id="code" name="code" type={(show ? 'text' : 'password') as 'text'} autocomplete="off" autocapitalize="off" autoCorrect="off" spellcheck={false} required />
               <button type="button" class="plain" aria-controls="code" onClick={() => setShow((s) => !s)}>{show ? 'Hide code' : 'Show code'}</button>
             </div>
+            <UsernameField error={fieldError} />
           </>
         ) : (
           <p>Sign in with the passkey on this phone or computer.</p>
@@ -73,9 +120,10 @@ export function SignIn({ firstRun, onDone }: { firstRun: boolean; onDone: () => 
       {!firstRun && (
         <details>
           <summary>Need help signing in?</summary>
-          <p class="muted">Signing in on a new device? Choose your phone or another device when the passkey prompt appears, or add a passkey from Settings on a device already signed in. Lost every passkey? Whoever set up your Handroll can clear the old passkeys. Then this page asks for your setup code so you can make a new one, and your apps and records stay.</p>
+          <p class="muted">Signing in on a new device? Choose your phone or another device when the passkey prompt appears, or add a passkey from Settings on a device already signed in. Lost every passkey? <Link to="/recover">Use your recovery code</Link>.</p>
         </details>
       )}
+      {!firstRun && <p class="center-link"><Link to="/recover">Use a recovery code</Link></p>}
       <p class="center-link"><Link to="/explore">Browse ideas first</Link></p>
     </main>
   );

@@ -57,6 +57,10 @@ export const scriptGrants = z.looseObject({
         host: z.string().describe('The exact lowercase name of one service, like "api.example.com": no "https://", port, path, wildcard or IP address.'),
         methods: z.array(z.enum(HOST_METHODS)).optional().describe('What the script may do there. Leave it out for GET only; ask for no more than the script uses.'),
         secret: z.string().optional().describe('The name of a connector key or connection the user set up for this same host (list_connector_keys shows them). Handroll adds it to each request; the script never sees it.'),
+        token_path: z
+          .string()
+          .optional()
+          .describe('Only with a "secret" that is a key the user pasted, for a service whose key is traded for a short-lived token (its docs say the key "is exchanged for" or "buys" a token): the path on this same host where the key is sent, like "/personalapitoken-service/personal-api/personal-api-key/token". Handroll then sends the key only there and each request with "Authorization: Bearer <token>". Leave it out for a service that takes the key on every request.'),
       }),
     )
     .optional()

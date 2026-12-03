@@ -2,7 +2,8 @@
 // After a deploy: is the thing we just released answering?
 // Usage: node scripts/smoke.mjs <super app origin> [an app origin that has no app]
 //   node scripts/smoke.mjs https://example.com
-// The second origin defaults to smoke-none.<super host>; give it when app hosts carry a suffix (ENV_SUFFIX).
+// The second origin defaults to smoke--none.<super host>: give it when apps are on a domain of their own or app
+// hosts carry a suffix (ENV_SUFFIX). It is an app host that parses and has no app behind it.
 // Exits non-zero on the first check that still fails after a few tries, so a pipeline's build goes red.
 const origin = (value) => {
   try {
@@ -17,7 +18,7 @@ if (!base) {
   process.exit(2);
 }
 const superHost = new URL(base).host;
-const noApp = origin(process.argv[3] ?? `${new URL(base).protocol}//smoke-none.${superHost}`);
+const noApp = origin(process.argv[3] ?? `${new URL(base).protocol}//smoke--none.${superHost}`);
 
 const checks = [
   ['health check names this environment', `${base}/healthz`, async (r) => r.status === 200 && (await r.json()).env === superHost],

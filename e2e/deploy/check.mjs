@@ -7,7 +7,7 @@
 //   1. the smoke check (scripts/smoke.mjs): health, landing page, super app, MCP, OAuth metadata, an unknown app host;
 //   2. the first passkey is enrolled with the setup secret (a virtual passkey, kept in .deploy-passkey.json);
 //   3. an agent connects over MCP with OAuth and the passkey (the KV namespace), creates an app (D1), uploads a
-//      page, an image and a script (R2), opens the preview on <slug>--preview.<domain> (the wildcard route) and gets
+//      page, an image and a script (R2), opens the preview on <slug>--<user>--preview.<domain> (the wildcard route) and gets
 //      the image back byte for byte;
 //   4. the script runs once as a dry run (the Dynamic Worker loader, LOADER);
 //   5. the script asks the model one question (Workers AI through the AI Gateway). Skipped on a local server,
@@ -132,7 +132,7 @@ try {
     if (!secret) throw new Error('Set SETUP_SECRET to the setup secret you gave the deploy.');
     const wrong = await ceremony('enroll', { setup_secret: `${secret}-wrong` });
     check('a wrong setup secret enrols nothing', wrong === 403, `status ${wrong}`);
-    const status = await ceremony('enroll', { setup_secret: secret });
+    const status = await ceremony('enroll', { setup_secret: secret, username: 'owner' });
     check('the first passkey enrols with the setup secret', status === 200, status === 403 ? 'status 403: the secret is wrong, or a passkey already exists on this Handroll' : `status ${status}`);
     if (status === 200) {
       const [c] = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
@@ -146,7 +146,7 @@ try {
       return { status: res.status, body: await res.json().catch(() => null) };
     }, [path, method, body]);
   const me = await session('/s/me');
-  check('the owner is signed in', me.body?.signed_in === true && me.body?.has_passkey === true, brief(me.body));
+  check('the owner is signed in', me.body?.signed_in === true, brief(me.body));
   if (me.body?.signed_in !== true) throw new Error('Not signed in, so the rest cannot run.');
   check('the super app names its MCP server on this domain', me.body.mcp_url === `${SUPER}/mcp`, me.body.mcp_url);
 
@@ -214,7 +214,7 @@ try {
 
   const pre = await call('preview_app', { app: slug });
   const link = new URL(pre.body.url ?? SUPER);
-  const appHost = `${slug}--preview.${new URL(SUPER).host}`;
+  const appHost = `${slug}--${me.body.username}--preview.${new URL(SUPER).host}`;
   check('preview_app gives a link on the app\'s own subdomain', !pre.isError && link.host === appHost, `${link.host}, expected ${appHost}`);
   const opened = await fetch(link, { redirect: 'manual' }).catch((e) => ({ status: 0, error: String(e.cause ?? e), headers: new Headers() }));
   const cookie = /__Host-app=([^;]+)/.exec(opened.headers.getSetCookie?.().join(';') ?? '')?.[1] ?? '';
@@ -233,7 +233,7 @@ try {
   else {
     const trial = await call('dry_run_script', { app: slug, handler: 'scheduled', script_grants: { ai: true } });
     const ai = trial.body.result?.ai;
-    check('the model answers through the AI Gateway (AI)', typeof ai?.response === 'string', ai?.refused ? `${ai.refused.code}: ${ai.refused.message}. Is the AI Gateway named in the AI_GATEWAY var created? See README.md, "After you deploy"` : brief(trial.body));
+    check('the model answers through the AI Gateway (AI)', typeof ai?.response === 'string', ai?.refused ? `${ai.refused.code}: ${ai.refused.message}. Is the AI Gateway named in the AI_GATEWAY var created? See docs/deploy.md, "After you deploy"` : brief(trial.body));
   }
 
   // ---- 6. the cron trigger ----

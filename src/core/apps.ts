@@ -26,12 +26,14 @@ import {
   type RecordGrants,
   type ScriptGrants,
 } from '../contract';
-import { isOutsideHost, parseHost, superHost } from '../host';
-import { DEFAULT_GATES, originOf } from './auth';
+import { appHost, isOutsideHost, isSlug, isTokenPath, superHost } from '../host';
+import { DEFAULT_GATES, originOf, sha256Hex } from './auth';
 import { riskyPattern } from './redos';
 import { blobs } from './blobs';
 import { artifactsOn, gitOff, repos } from './git';
 import { nextRun, scriptState } from './scripts';
+import { quota } from './quota';
+import { users } from './users';
 
 /** Only the owner's session and agents change apps; app and preview tokens never do. */
 export type Author = Extract<Actor, { type: 'session' | 'agent' }>;
@@ -132,15 +134,19 @@ export async function commit(env: Env, statements: D1PreparedStatement[]) {
 
 // ---- reading ---------------------------------------------------------------
 
-/** Where an app with this slug lives: its own host under `BASE_HOST`, which is not always the super host's. */
-export const appOrigin = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, slug: string) => originOf(`${slug}${env.ENV_SUFFIX}.${env.BASE_HOST}`);
+/** Where an owner's app with this slug lives: its own host under `BASE_HOST`, named by the slug and the owner's username. */
+export const appOrigin = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, slug: string, username: string) => originOf(appHost(env, slug, username));
 
-const summary = (env: Env, row: AppRow): AppSummary => ({
+/** Where the super app loads an app's icon from. The hash makes a changed icon a new address, so the answer can be kept long. */
+export const iconVersion = async (icon: string) => (await sha256Hex(icon)).slice(0, 12);
+
+const summary = async (env: Env, row: AppRow, username: string): Promise<AppSummary> => ({
   id: row.id,
   slug: row.slug,
   name: row.name,
   accent: row.accent,
-  url: appOrigin(env, row.slug),
+  icon_url: `/s/apps/${row.id}/icon.svg?v=${await iconVersion(row.icon)}`,
+  url: appOrigin(env, row.slug, username),
   live_version: row.live_version,
   draft_version: row.draft_version,
 });
@@ -159,10 +165,14 @@ const loadKinds = async (env: Env, appId: string) =>
     search_fields: JSON.parse(k.search_fields) as string[],
   }));
 
+/** The active app with this slug in the owner's namespace. */
+export const ownedAppBySlug = (env: Env, owner: Owner, slug: string) =>
+  env.DB.prepare('SELECT id, slug, name, draft_version FROM apps WHERE owner = ? AND slug = ? AND deleted IS NULL').bind(owner, slug).first<Pick<AppRow, 'id' | 'slug' | 'name' | 'draft_version'>>();
+
 /** What the hosting layer needs to know about an app before anyone has signed in to it. */
-export async function appBySlug(env: Env, slug: string): Promise<(AppSummary & { owner: Owner; icon: string; grants: AppGrants }) | null> {
-  const row = await env.DB.prepare('SELECT * FROM apps WHERE slug = ? AND deleted IS NULL').bind(slug).first<AppRow>();
-  return row && { ...summary(env, row), owner: row.owner, icon: row.icon, grants: JSON.parse(row.grants) };
+export async function appBySlug(env: Env, slug: string, username: string): Promise<(AppSummary & { owner: Owner; icon: string; grants: AppGrants }) | null> {
+  const row = await env.DB.prepare('SELECT a.* FROM apps a JOIN users u ON u.id = a.owner WHERE a.slug = ? AND u.username = ? AND a.deleted IS NULL AND u.suspended IS NULL').bind(slug, username).first<AppRow>();
+  return row && { ...(await summary(env, row, username)), owner: row.owner, icon: row.icon, grants: JSON.parse(row.grants) };
 }
 
 /** Paths and blobs of the live version: the hosting layer's service worker precache list, before auth. */
@@ -174,7 +184,8 @@ export const gatesOf = async (env: Env, owner: Owner): Promise<Gates> => ({
   ...JSON.parse((await env.DB.prepare('SELECT gates FROM settings WHERE owner = ?').bind(owner).first<string>('gates')) ?? '{}'),
 });
 
-export const approvalView = (env: Env, row: ApprovalRow): ApprovalView => {
+/** `username` is the approval's owner's: a new app's address carries it. */
+export const approvalView = (env: Env, row: ApprovalRow, username: string): ApprovalView => {
   const payload = JSON.parse(row.payload) as ApprovalPayload;
   return {
     id: row.id,
@@ -187,7 +198,7 @@ export const approvalView = (env: Env, row: ApprovalRow): ApprovalView => {
     status: row.status,
     result: row.result === null ? null : JSON.parse(row.result),
     url: `${originOf(superHost(env))}/approvals/${row.id}`,
-    app_url: payload.type === 'create_app' ? appOrigin(env, payload.app.slug) : null,
+    app_url: payload.type === 'create_app' ? appOrigin(env, payload.app.slug, username) : null,
     created: row.created,
     decided: row.decided,
   };
@@ -334,15 +345,13 @@ type CopyOf = { app_id: string; name: string; version: number };
 async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?: CopyOf): Promise<Plan> {
   if (!isObject(input)) throw new CoreError(400, 'bad_request', 'Missing the app definition');
   const { slug, name, icon, accent } = input;
-  // Asking the host parser keeps one grammar and one reserved list for slugs.
-  const host = typeof slug === 'string' ? parseHost(`${slug}${env.ENV_SUFFIX}.${env.BASE_HOST}`, env) : null;
-  if (!host || host.kind !== 'app' || host.preview || host.slug !== slug) throw invalid('slug', 'A slug is 2 to 31 lowercase letters and digits, starts with a letter and is not a reserved name');
+  if (!isSlug(slug)) throw invalid('slug', 'A slug is 2 to 31 lowercase letters and digits, starts with a letter and is not a reserved name');
   checkName(name);
   checkAccent(accent);
   checkIcon(icon);
   const kinds = checkKinds(input.kinds);
   const grants = checkAppGrants(input.grants, kinds.map((k) => k.name));
-  if (await env.DB.prepare('SELECT 1 FROM apps WHERE slug = ?').bind(slug).first()) throw taken(slug);
+  if (await ownedAppBySlug(env, actor.owner, slug)) throw taken(slug);
   // A copy: the source must still be there, with the version that was shown.
   const source = from && (await loadApp(env, actor, from.app_id));
   if (source && !(await env.DB.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?').bind(source.id, from.version).first())) throw new CoreError(404, 'not_found', `"${source.name}" has no version ${from.version}`);
@@ -356,12 +365,13 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
       env.DB.prepare('INSERT INTO apps (id, owner, slug, name, icon, accent, grants, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, actor.owner, slug, name.trim(), icon, accent.toLowerCase(), JSON.stringify(grants), now),
       ...kinds.map((k) => env.DB.prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, k.name, actor.owner, JSON.stringify(k.schema), JSON.stringify(k.search_fields), now, now)),
       event(env, actor, id, 'app.create', { after: { slug, name: name.trim(), accent, kinds, grants, ...(from && { from }) } }),
+      ...(await quota.appGuard(env, actor.owner)),
       // Version 1 of a copy is a draft with the source version's files. The blobs are shared: nothing is copied in R2.
       ...(source
         ? [
             env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)').bind(id, note, now, actor.name),
             env.DB.prepare('INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?').bind(id, source.id, from.version),
-            env.DB.prepare('UPDATE apps SET draft_version = 1 WHERE id = ?').bind(id),
+            env.DB.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
           ]
         : []),
     ],
@@ -407,7 +417,7 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
         : []),
       env.DB.prepare(
         `INSERT INTO kinds (app_id, name, owner, schema, search_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (app_id, name) DO UPDATE SET schema = excluded.schema, search_fields = excluded.search_fields, updated = excluded.updated`,
+         ON CONFLICT (app_id, name) DO UPDATE SET schema = excluded.schema, search_fields = excluded.search_fields, updated = excluded.updated WHERE kinds.owner = excluded.owner`,
       ).bind(app.id, kind.name, app.owner, JSON.stringify(kind.schema), JSON.stringify(kind.search_fields), now, now),
       event(env, actor, app.id, 'kind.change', { kind: kind.name, before: before ?? null, after: kind }),
     ];
@@ -415,7 +425,7 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
   if (Object.keys(added).length) {
     const before = JSON.parse(app.grants) as AppGrants;
     statements.push(
-      env.DB.prepare('UPDATE apps SET grants = json_patch(grants, ?) WHERE id = ?').bind(JSON.stringify({ records: added }), app.id),
+      env.DB.prepare('UPDATE apps SET grants = json_patch(grants, ?) WHERE id = ? AND owner = ?').bind(JSON.stringify({ records: added }), app.id, actor.owner),
       event(env, actor, app.id, 'grants.change', { before, after: { ...before, records: { ...before.records, ...added } } }),
     );
   }
@@ -432,7 +442,7 @@ async function planGrants(env: Env, actor: Author, appId: string, input: AppGran
     statements: [
       // Checked against the grants this was compared with: a change committed meanwhile makes this one a 409, so a removal never turns into an unapproved addition.
       guard(env, '(SELECT grants FROM apps WHERE id = ?) IS ?', app.id, app.grants),
-      env.DB.prepare('UPDATE apps SET grants = ? WHERE id = ?').bind(JSON.stringify(grants), app.id),
+      env.DB.prepare('UPDATE apps SET grants = ? WHERE id = ? AND owner = ?').bind(JSON.stringify(grants), app.id, actor.owner),
       event(env, actor, app.id, 'grants.change', { before, after: grants }),
     ],
   };
@@ -452,25 +462,26 @@ async function planIdentity(env: Env, actor: Author, appId: string, input: AppId
   return {
     appId: app.id,
     statements: [
-      env.DB.prepare('UPDATE apps SET name = ?, icon = ?, accent = ? WHERE id = ?').bind(next.name, next.icon, next.accent, app.id),
+      env.DB.prepare('UPDATE apps SET name = ?, icon = ?, accent = ? WHERE id = ? AND owner = ?').bind(next.name, next.icon, next.accent, app.id, actor.owner),
       event(env, actor, app.id, 'identity.change', { before: changed(app), after: changed(next) }),
     ],
   };
 }
 
 const GRANT_KEYS = ['schedule', 'on_record', 'records', 'notify', 'ai', 'hosts'];
+const HOST_KEYS = ['host', 'methods', 'secret', 'token_path'];
 
-type SavedKey = { name: string; host: string; broken: number | null };
+type SavedKey = { name: string; host: string; broken: number | null; connection: number };
 
 /** The hosts of a grant set in one form: one entry a host, sorted by host, each with its methods spelled out and sorted. */
 function checkHosts(value: unknown, env: Env, keys: SavedKey[]): HostGrant[] {
   const bad = (message: string) => invalid('script_grants.hosts', message);
-  const shape = 'hosts is a list of {"host": "api.example.com", "methods"?: ["GET", "POST"], "secret"?: "the name of a saved key"}';
+  const shape = 'hosts is a list of {"host": "api.example.com", "methods"?: ["GET", "POST"], "secret"?: "the name of a saved key", "token_path"?: "/where/the/key/buys/a/token"}';
   if (!Array.isArray(value)) throw bad(shape);
   if (value.length > LIMITS.script_hosts) throw bad(`hosts names ${value.length} hosts; a script may reach at most ${LIMITS.script_hosts}`);
   const hosts = value.map((entry): HostGrant => {
-    if (!isObject(entry) || Object.keys(entry).some((k) => k !== 'host' && k !== 'methods' && k !== 'secret')) throw bad(shape);
-    const { host, methods = ['GET'], secret } = entry;
+    if (!isObject(entry) || Object.keys(entry).some((k) => !HOST_KEYS.includes(k))) throw bad(shape);
+    const { host, methods = ['GET'], secret, token_path } = entry;
     if (!isOutsideHost(host, env)) {
       throw bad(`${JSON.stringify(host)} is not a host a script may reach. Give the exact lowercase name, like "api.example.com": no "https://", port, path, wildcard or IP address, and not a private or Handroll host.`);
     }
@@ -481,8 +492,15 @@ function checkHosts(value: unknown, env: Env, keys: SavedKey[]): HostGrant[] {
       if (!key) throw bad(`${host} needs the key ${JSON.stringify(secret)}, and no key of that name is saved in Handroll. A key is saved in Handroll under Settings, "Keys & connected services"; an agent sees the saved names with list_connector_keys.`);
       if (key.host !== host) throw bad(`The key "${key.name}" was saved for ${key.host} and can only be sent there, not to ${host}`);
       if (key.broken !== null) throw bad(`${host} needs the connection "${key.name}", and the service has stopped accepting it. Only the user can reconnect it, in Handroll under Settings, "Keys & connected services".`);
+      if (token_path !== undefined && key.connection) throw bad(`token_path of ${host} is for a key the user pasted, and "${key.name}" is a connection, which Handroll already renews: leave token_path out`);
     }
-    return { host, methods: HOST_METHODS.filter((m) => methods.includes(m)), ...(secret !== undefined && { secret: secret as string }) };
+    if (token_path !== undefined) {
+      if (secret === undefined) throw bad(`token_path of ${host} is where a saved key is traded for a token, so it needs a "secret" too`);
+      if (!isTokenPath(token_path, host)) {
+        throw bad(`token_path of ${host} is a path on that same host, like "/oauth/token": it starts with "/", has at most ${LIMITS.token_path_chars} characters, and has no "https://", host, query, "#", "%", "\\", "//", "." or ".." part`);
+      }
+    }
+    return { host, methods: HOST_METHODS.filter((m) => methods.includes(m)), ...(secret !== undefined && { secret: secret as string }), ...(token_path !== undefined && { token_path }) };
   });
   const twice = hosts.find((h, i) => hosts.findIndex((o) => o.host === h.host) !== i);
   if (twice) throw bad(`hosts names ${twice.host} twice; name each host once, with all its methods`);
@@ -533,7 +551,8 @@ function checkGrants(input: unknown, kinds: string[], env: Env, keys: SavedKey[]
  * Would `after` let the script do anything `before` did not? That is what the owner must approve. It adds when:
  * a kind becomes readable or writable (`records`) or a trigger (`on_record`) that was not; `notify` turns on;
  * there is a schedule that is not exactly the old one (a different schedule counts even when it runs less often);
- * `ai` turns on; or a host is new, gains a method, or is given a key it did not have (a different key included).
+ * `ai` turns on; or a host is new, gains a method, or is given a key it did not have (a different key included), or
+ * its key's `token_path` is set, changed or dropped (dropping it sends the key itself on every request).
  */
 export function addsGrants(before: ScriptGrants, after: ScriptGrants) {
   const beyond = (now: string[] = [], was: string[] = []) => now.some((kind) => !was.includes(kind));
@@ -545,7 +564,7 @@ export function addsGrants(before: ScriptGrants, after: ScriptGrants) {
     (!!after.ai && !before.ai) ||
     (after.hosts ?? []).some((host) => {
       const was = before.hosts?.find((h) => h.host === host.host);
-      return !was || beyond(host.methods ?? ['GET'], was.methods ?? ['GET']) || (host.secret !== undefined && host.secret !== was.secret);
+      return !was || beyond(host.methods ?? ['GET'], was.methods ?? ['GET']) || (host.secret !== undefined && (host.secret !== was.secret || host.token_path !== was.token_path));
     })
   );
 }
@@ -553,7 +572,7 @@ export function addsGrants(before: ScriptGrants, after: ScriptGrants) {
 /** A proposed grant set, checked against the app's kinds exactly as a change of grants is. */
 export async function checkScriptGrants(env: Env, appId: string, input: unknown) {
   // Read here, not through `secrets`: only the names and hosts are needed, to hold a grant's `secret` to the host its key was saved for.
-  const keys = await env.DB.prepare('SELECT name, host, broken FROM connector_keys WHERE owner = (SELECT owner FROM apps WHERE id = ?)').bind(appId).all<SavedKey>();
+  const keys = await env.DB.prepare('SELECT name, host, broken, oauth IS NOT NULL AS connection FROM connector_keys WHERE owner = (SELECT owner FROM apps WHERE id = ?)').bind(appId).all<SavedKey>();
   return checkGrants(input, (await loadKinds(env, appId)).map((k) => k.name), env, keys.results);
 }
 
@@ -577,7 +596,7 @@ async function planScript(env: Env, actor: Author, appId: string, input: ScriptG
         `INSERT INTO scripts (app_id, owner, grants, cursor, next_run) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(id), 0) FROM events), ?4)
          ON CONFLICT (app_id) DO UPDATE SET grants = excluded.grants,
            cursor = CASE WHEN ?5 THEN excluded.cursor ELSE cursor END,
-           next_run = CASE WHEN ?6 THEN next_run ELSE excluded.next_run END`,
+           next_run = CASE WHEN ?6 THEN next_run ELSE excluded.next_run END WHERE scripts.owner = excluded.owner`,
       ).bind(app.id, app.owner, JSON.stringify(grants), nextRun(grants.schedule, Date.now()), +listens, +sameSchedule),
     ],
   };
@@ -620,7 +639,7 @@ async function planPublish(env: Env, actor: Author, appId: string, version: numb
         : []),
       ...(commit ? [guard(env, '(SELECT "commit" FROM app_versions WHERE app_id = ? AND version = ?) IS ?', app.id, version, commit)] : []),
       // Publishing the draft ends it; rolling back to an older version leaves a draft in progress alone.
-      env.DB.prepare('UPDATE apps SET live_version = ?1, draft_version = CASE WHEN draft_version = ?1 THEN NULL ELSE draft_version END WHERE id = ?2').bind(version, app.id),
+      env.DB.prepare('UPDATE apps SET live_version = ?1, draft_version = CASE WHEN draft_version = ?1 THEN NULL ELSE draft_version END WHERE id = ?2 AND owner = ?3').bind(version, app.id, actor.owner),
       env.DB.prepare('UPDATE app_versions SET published = COALESCE(published, ?) WHERE app_id = ? AND version = ?').bind(now, app.id, version),
       event(env, actor, app.id, 'app.publish', { before: { live_version: app.live_version }, after: { live_version: version } }),
     ],
@@ -669,7 +688,7 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
       decided: null,
     };
     await env.DB.prepare('INSERT INTO approvals (id, owner, agent_id, agent_name, type, app_id, payload, reason, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(row.id, row.owner, row.agent_id, row.agent_name, row.type, row.app_id, row.payload, row.reason, row.created).run();
-    return { status: 'pending', approval: approvalView(env, row) };
+    return { status: 'pending', approval: approvalView(env, row, await users.usernameOf(env, row.owner)) };
   }
   await commit(env, change.statements);
   await change.after?.();
@@ -739,7 +758,7 @@ async function writeDraft(env: Env, actor: Actor, appId: string, files: Record<s
     statements.push(
       env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, ?, ?, ?, ?)').bind(app.id, version, note ?? null, Date.now(), actor.name),
       env.DB.prepare('INSERT INTO app_files (app_id, version, path, blob, size, content_type, git) SELECT app_id, ?, path, blob, size, content_type, git FROM app_files WHERE app_id = ? AND version = ?').bind(version, app.id, app.live_version),
-      env.DB.prepare('UPDATE apps SET draft_version = ? WHERE id = ?').bind(version, app.id),
+      env.DB.prepare('UPDATE apps SET draft_version = ? WHERE id = ? AND owner = ?').bind(version, app.id, actor.owner),
     );
   } else {
     // The draft's files are about to change, so the commit it had no longer names them. The commit after this batch sets the new one.
@@ -761,6 +780,7 @@ async function writeDraft(env: Env, actor: Actor, appId: string, files: Record<s
   statements.push(
     guard(env, '(SELECT COALESCE(SUM(size), 0) FROM app_files WHERE app_id = ? AND version = ?) <= ?', app.id, version, LIMITS.version_bytes),
     guard(env, '(SELECT COUNT(*) FROM app_files WHERE app_id = ? AND version = ?) <= ?', app.id, version, LIMITS.version_files),
+    ...(await quota.bytesGuard(env, actor.owner, app.id, version)),
   );
 
   statements.push(event(env, actor, app.id, 'app.update', { after: { version, note: note ?? null, files: Object.fromEntries(Object.entries(files).map(([path, content]) => [path, content === null ? 'deleted' : 'written'])) } }));
@@ -916,7 +936,7 @@ async function syncDraft(env: Env, actor: Author, appId: string, note?: string):
     version = ((await env.DB.prepare('SELECT MAX(version) AS v FROM app_versions WHERE app_id = ?').bind(app.id).first<number>('v')) ?? 0) + 1;
     statements.push(
       env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by, "commit") VALUES (?, ?, ?, ?, ?, ?)').bind(app.id, version, text ?? null, Date.now(), actor.name, head),
-      env.DB.prepare('UPDATE apps SET draft_version = ? WHERE id = ?').bind(version, app.id),
+      env.DB.prepare('UPDATE apps SET draft_version = ? WHERE id = ? AND owner = ?').bind(version, app.id, actor.owner),
     );
   } else {
     statements.push(
@@ -950,11 +970,12 @@ export const apps: AppsCore = {
        WHERE a.owner = ?1 AND a.deleted IS NULL AND (?2 IS NULL OR a.id = ?2) ORDER BY a.name`,
     ).bind(actor.owner, 'appId' in actor ? actor.appId : null).all<AppRow & { script_paused: AppListItem['script_paused'] }>();
     // An installed app is told nothing of its script, as in `get`.
-    return rows.results.map((row) => ({ ...summary(env, row), script_paused: actor.type === 'app' ? null : row.script_paused }));
+    const username = await users.usernameOf(env, actor.owner);
+    return Promise.all(rows.results.map(async (row) => ({ ...(await summary(env, row, username)), script_paused: actor.type === 'app' ? null : row.script_paused })));
   },
 
   async get(env, actor, ref) {
-    const app = await loadApp(env, actor, ref);
+    const [app, username] = await Promise.all([loadApp(env, actor, ref), users.usernameOf(env, actor.owner)]);
     // A session sees every pending approval, an agent its own, an app token none.
     const asker = actor.type === 'session' ? null : actor.type === 'agent' ? actor.id : '';
     const [counts, versions, files, pending] = await env.DB.batch([
@@ -968,7 +989,7 @@ export const apps: AppsCore = {
     // An app actor never learns of kinds its grants keep from it.
     const visible = (kind: string) => actor.type !== 'app' || kind in grants.records;
     return {
-      ...summary(env, app),
+      ...(await summary(env, app, username)),
       icon: app.icon,
       kinds: (await loadKinds(env, app.id)).filter((k) => visible(k.name)).map((k) => ({ ...k, record_count: count.get(k.name) ?? 0 })),
       grants,
@@ -977,7 +998,7 @@ export const apps: AppsCore = {
       // What the script may touch names kinds, so an installed app, which is kept from some, is not told.
       script: actor.type === 'app' ? null : await scriptState(env, app),
       git: actor.type === 'app' || !artifactsOn(env) ? null : await gitState(env, app.id),
-      pending_approvals: (pending.results as ApprovalRow[]).map((row) => approvalView(env, row)),
+      pending_approvals: (pending.results as ApprovalRow[]).map((row) => approvalView(env, row, username)),
     };
   },
 
@@ -1061,13 +1082,12 @@ export const apps: AppsCore = {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can remove an app');
     const app = await loadApp(env, actor, appId);
     await commit(env, [
-      // The slug column is unique across removed apps too, so a removed app gives its name back.
-      env.DB.prepare("UPDATE apps SET deleted = ?, slug = slug || '--removed--' || id WHERE id = ?").bind(Date.now(), app.id),
+      env.DB.prepare('UPDATE apps SET deleted = ? WHERE id = ? AND owner = ?').bind(Date.now(), app.id, actor.owner),
       event(env, actor, app.id, 'app.remove', { before: { slug: app.slug, name: app.name } }),
-      env.DB.prepare('DELETE FROM push_subscriptions WHERE app_id = ?').bind(app.id), // a removed app has nobody to notify
-      env.DB.prepare('DELETE FROM scripts WHERE app_id = ?').bind(app.id), // and no script left to run
-      env.DB.prepare("UPDATE approvals SET status = 'denied', result = ?, decided = ? WHERE app_id = ? AND status = 'pending'")
-        .bind(JSON.stringify(new CoreError(404, 'not_found', 'The app was removed').toJSON()), Date.now(), app.id),
+      env.DB.prepare('DELETE FROM push_subscriptions WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // a removed app has nobody to notify
+      env.DB.prepare('DELETE FROM scripts WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // and no script left to run
+      env.DB.prepare("UPDATE approvals SET status = 'denied', result = ?, decided = ? WHERE app_id = ? AND owner = ? AND status = 'pending'")
+        .bind(JSON.stringify(new CoreError(404, 'not_found', 'The app was removed').toJSON()), Date.now(), app.id, actor.owner),
     ]);
     await repos.remove(env, app.id); // which ends every git token for it; a failure is left on its app_repos row
   },

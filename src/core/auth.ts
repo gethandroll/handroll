@@ -9,7 +9,10 @@ import {
 } from '@simplewebauthn/server';
 import { parse } from 'hono/utils/cookie';
 import { CoreError, type AuthCore, type FreshAssertion, type Gates, type Owner } from '../contract';
-import { rpId, superHost } from '../host';
+import { rpId } from '../host';
+import { guard } from './apps';
+import { push } from './push';
+import { checkUsername } from './users';
 
 export const SESSION_COOKIE = '__Host-session';
 export const APP_COOKIE = '__Host-app';
@@ -23,7 +26,7 @@ export const DEFAULT_GATES: Gates = { create_app: true, change_kinds: true, chan
 const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
 export const sha256Hex = async (text: string) => hex(await sha256(text));
-const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+export const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 
 /** `http` for localhost and its subdomains, `https` everywhere else. */
 export const originOf = (host: string) => `${/^([a-z0-9-]+\.)*localhost(:\d+)?$/.test(host) ? 'http' : 'https'}://${host}`;
@@ -43,7 +46,7 @@ async function saveChallenge(env: Env, challenge: string, purpose: string) {
 }
 
 /** Single use: the row is gone whether or not what follows succeeds. */
-async function takeChallenge(env: Env, id: unknown) {
+export async function takeChallenge(env: Env, id: unknown) {
   const row = await env.DB.prepare('DELETE FROM challenges WHERE id = ? RETURNING challenge, purpose, expires')
     .bind(String(id))
     .first<{ challenge: string; purpose: string; expires: number }>();
@@ -75,48 +78,30 @@ export async function endSession(env: Env, req: Request) {
   if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(token)).run();
 }
 
-/** Who may enrol a passkey: a signed-in owner, or the setup secret while no passkey exists at all. */
-async function enrollSession(env: Env, req: Request, setupSecret: unknown) {
-  const session = await auth.session(env, req);
-  if (session) return session;
-  const closed = new CoreError(403, 'forbidden', 'Enrollment is closed');
-  if (typeof setupSecret !== 'string' || !env.SETUP_SECRET) throw closed;
-  // Hashing first gives timingSafeEqual the equal lengths it needs.
-  // The cast: tsconfig has no "lib", so `crypto` resolves to the DOM type, which lacks the Workers-only timingSafeEqual.
-  const subtle = crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
-  if (!subtle.timingSafeEqual(await sha256(setupSecret), await sha256(env.SETUP_SECRET))) throw closed;
-  if (await env.DB.prepare('SELECT 1 FROM passkeys LIMIT 1').first()) throw closed;
-  return null;
-}
+/** The `purpose` of the assertion a signed-in owner makes before adding a passkey. */
+export const ENROLL_PURPOSE = 'enroll-step-up';
 
-export async function enrollOptions(env: Env, req: Request, setupSecret: unknown) {
-  const session = await enrollSession(env, req, setupSecret);
-  // With the setup secret and no passkey left, the owner who already exists gets the new passkey and keeps their apps
-  // and records. That is the way back in after a passkey is lost or the RP ID changes.
-  const owner = session?.owner ?? (await env.DB.prepare('SELECT id FROM users ORDER BY created LIMIT 1').first<{ id: string }>())?.id ?? crypto.randomUUID();
+const closed = () => new CoreError(403, 'forbidden', 'Enrollment is closed');
+
+/** Registration options for one more passkey of `owner`, which the passkey picker shows as `username`. `purpose` binds the challenge to its ceremony. */
+export async function registrationOptions(env: Env, owner: Owner, username: string, purpose: string) {
   const existing = await env.DB.prepare('SELECT id FROM passkeys WHERE owner = ?').bind(owner).all<{ id: string }>();
   const options = await generateRegistrationOptions({
     rpName: 'Handroll',
     rpID: rpId(env),
-    // A second Handroll on the same domain shares the RP ID, so its passkeys say which one they are for.
-    userName: superHost(env) === env.BASE_HOST ? 'Handroll' : `Handroll (${superHost(env).split(':')[0]})`,
+    userName: username,
     userID: new TextEncoder().encode(owner),
     excludeCredentials: existing.results.map((p) => ({ id: p.id })),
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
   });
-  // The owner rides in the purpose, so the first passkey's user handle and the users row agree.
-  return { challenge_id: await saveChallenge(env, options.challenge, `enroll:${owner}`), options };
+  return { challenge_id: await saveChallenge(env, options.challenge, purpose), options };
 }
 
-/** Stores the passkey; the first one also creates the user and their settings. `signedIn` is false when the caller still needs a session. */
-export async function enrollVerify(env: Env, req: Request, body: { challenge_id?: unknown; response?: unknown; setup_secret?: unknown; name?: unknown }) {
-  const session = await enrollSession(env, req, body.setup_secret);
-  const challenge = await takeChallenge(env, body.challenge_id);
-  const owner = challenge.purpose.replace(/^enroll:/, '');
-  if (challenge.purpose !== `enroll:${session?.owner ?? owner}`) throw new CoreError(400, 'bad_request', 'That challenge is not for this enrollment');
+/** Verifies a registration against a challenge already taken, and gives the statement that stores the passkey for `owner`. */
+export async function verifiedPasskey(env: Env, req: Request, challenge: string, response: unknown, owner: Owner, name: unknown) {
   const result = await verifyRegistrationResponse({
-    response: body.response as RegistrationResponseJSON,
-    expectedChallenge: challenge.challenge,
+    response: response as RegistrationResponseJSON,
+    expectedChallenge: challenge,
     expectedOrigin: requestOrigin(req),
     expectedRPID: rpId(env),
     requireUserVerification: true,
@@ -126,19 +111,86 @@ export async function enrollVerify(env: Env, req: Request, body: { challenge_id?
   const now = Date.now();
   // Unnamed, it is named by the day it was added (UTC), which says more than a bare "Passkey". It can be renamed later.
   const day = new Date(now).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, NAME_MAX) : `Passkey added ${day}`;
-  // The first passkey is checked again inside the batch, so two enrollments racing with the secret make one owner.
-  const first = session ? [] : [env.DB.prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM passkeys) THEN json('closed') ELSE 1 END")];
-  await env.DB.batch([
-    ...first,
-    env.DB.prepare('INSERT OR IGNORE INTO users (id, created) VALUES (?, ?)').bind(owner, now),
-    env.DB.prepare('INSERT OR IGNORE INTO settings (owner, gates) VALUES (?, ?)').bind(owner, JSON.stringify(DEFAULT_GATES)),
-    env.DB.prepare('INSERT INTO passkeys (id, owner, public_key, counter, transports, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, owner, publicKey, counter, JSON.stringify(transports ?? []), name, now),
-  ]).catch((error) => {
-    if (first.length && String(error).includes('malformed JSON')) throw new CoreError(403, 'forbidden', 'Enrollment is closed');
+  const label = typeof name === 'string' && name.trim() ? name.trim().slice(0, NAME_MAX) : `Passkey added ${day}`;
+  const insert = env.DB.prepare('INSERT INTO passkeys (id, owner, public_key, counter, transports, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, owner, publicKey, counter, JSON.stringify(transports ?? []), label, now);
+  return { id, insert };
+}
+
+/** Tells the owner's super-app devices that their account has one more passkey. Never rejects. */
+export async function passkeyAdded(env: Env, owner: Owner) {
+  try {
+    await push.send(env, owner, null, { title: 'A passkey was added to your Handroll', body: 'If this was not you, remove it in Settings.', url: '/settings' });
+  } catch (error) {
+    console.error('passkey push failed', error);
+  }
+}
+
+/**
+ * The setup secret, compared in constant time, and whether it opens anything: the admin while they have no passkey
+ * (the admin's row is returned), or a database with no user (null). Anything else is closed.
+ */
+async function setupOpen(env: Env, setupSecret: unknown) {
+  if (typeof setupSecret !== 'string' || !env.SETUP_SECRET) throw closed();
+  // Hashing first gives timingSafeEqual the equal lengths it needs.
+  // The cast: tsconfig has no "lib", so `crypto` resolves to the DOM type, which lacks the Workers-only timingSafeEqual.
+  const subtle = crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
+  if (!subtle.timingSafeEqual(await sha256(setupSecret), await sha256(env.SETUP_SECRET))) throw closed();
+  const admin = await env.DB.prepare('SELECT id, username FROM users WHERE admin = 1 ORDER BY created LIMIT 1').first<{ id: string; username: string | null }>();
+  if (admin ? await env.DB.prepare('SELECT 1 FROM passkeys WHERE owner = ?').bind(admin.id).first() : await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first()) throw closed();
+  return admin;
+}
+
+type EnrollBody = { setup_secret?: unknown; username?: unknown; assert_challenge_id?: unknown; assertion?: unknown; challenge_id?: unknown; response?: unknown; name?: unknown };
+
+/**
+ * Who may enrol a passkey. Signed in: the owner, after a fresh touch of a passkey they already have. Otherwise the
+ * setup secret: for the admin while they have no passkey, or, on a database with no user, for the first user, who
+ * becomes the admin with the username they chose. Each way leaves its own challenge purpose, which verify checks.
+ */
+export async function enrollOptions(env: Env, req: Request, body: EnrollBody) {
+  const session = await auth.session(env, req);
+  if (session) {
+    if (body.assert_challenge_id === undefined || body.assertion === undefined) throw new CoreError(403, 'forbidden', 'Confirm with a passkey you already have first.');
+    const proof = await auth.verifyAssertion(env, String(body.assert_challenge_id), ENROLL_PURPOSE, body.assertion, requestOrigin(req));
+    if (proof.owner !== session.owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
+    return registrationOptions(env, session.owner, session.username || 'Handroll', `enroll:${session.owner}`);
+  }
+  // With no passkey left, the admin gets the new one and keeps their apps and records: the way back in after a
+  // passkey is lost or the RP ID changes. An account from before accounts has no username until it picks one.
+  const admin = await setupOpen(env, body.setup_secret);
+  if (admin) return registrationOptions(env, admin.id, admin.username || 'Handroll', `setup:${admin.id}:`);
+  const username = await checkUsername(env, body.username);
+  const owner = crypto.randomUUID();
+  return registrationOptions(env, owner, username, `setup:${owner}:${username}`);
+}
+
+/** Stores the passkey; on an empty database it also creates the admin and their settings. `signedIn` is false when the caller still needs a session. */
+export async function enrollVerify(env: Env, req: Request, body: EnrollBody) {
+  const session = await auth.session(env, req);
+  if (!session) await setupOpen(env, body.setup_secret);
+  const challenge = await takeChallenge(env, body.challenge_id);
+  const setup = /^setup:([^:]+):(.*)$/.exec(challenge.purpose);
+  if (session ? challenge.purpose !== `enroll:${session.owner}` : !setup) throw new CoreError(403, 'forbidden', session ? 'Confirm with a passkey you already have first.' : 'Enrollment is closed');
+  const owner = session?.owner ?? setup![1]!;
+  const username = setup?.[2] ?? '';
+  const passkey = await verifiedPasskey(env, req, challenge.challenge, body.response, owner, body.name);
+  // The conditions are checked again inside the batch, so two enrollments racing with the secret make one passkey or one admin.
+  const statements = session
+    ? [passkey.insert]
+    : username
+      ? [
+          guard(env, 'NOT EXISTS (SELECT 1 FROM users)'),
+          env.DB.prepare('INSERT INTO users (id, username, admin, created) VALUES (?, ?, 1, ?)').bind(owner, username, Date.now()),
+          env.DB.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?)').bind(owner, JSON.stringify(DEFAULT_GATES)),
+          passkey.insert,
+        ]
+      : [guard(env, 'NOT EXISTS (SELECT 1 FROM passkeys WHERE owner = ?)', owner), passkey.insert];
+  await env.DB.batch(statements).catch((error) => {
+    if (!session && String(error).includes('malformed JSON')) throw closed();
     throw error;
   });
-  return { owner, signedIn: !!session, passkeyId: id };
+  if (session) await passkeyAdded(env, owner);
+  return { owner, signedIn: !!session, passkeyId: passkey.id };
 }
 
 /** The `purpose` of the assertion that removing a passkey needs. */
@@ -160,6 +212,11 @@ export async function renamePasskey(env: Env, owner: Owner, id: string, name: un
 export async function removePasskey(env: Env, owner: Owner, id: string, assertion: FreshAssertion) {
   const proof = await auth.verifyAssertion(env, assertion?.challengeId, PASSKEY_PURPOSE, assertion?.response, assertion?.origin);
   if (proof.owner !== owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
+  await dropPasskey(env, owner, id);
+}
+
+/** Removes one of the owner's passkeys and what it signed in. The last one stays (409). */
+export async function dropPasskey(env: Env, owner: Owner, id: string) {
   // One transaction: the count is read as the row goes, and what it signed in ends only if it really went.
   const gone = 'NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?)';
   const [removed] = await env.DB.batch([
@@ -174,10 +231,16 @@ export async function removePasskey(env: Env, owner: Owner, id: string, assertio
   throw new CoreError(404, 'not_found', 'No such passkey');
 }
 
+/** The stored hash of this request's session cookie, or null without one. */
+export const sessionHash = async (req: Request) => {
+  const token = cookie(req, SESSION_COOKIE);
+  return token ? sha256Hex(token) : null;
+};
+
 /** A raw app token (cookie value, or `?t=` on a preview host) → its actor, if it is live and for this app. */
 export async function appTokenActor(env: Env, token: string, appId: string) {
   const row = await env.DB.prepare(
-    `SELECT t.owner, t.type, t.actor_id, t.actor_name FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.deleted IS NULL
+    `SELECT t.owner, t.type, t.actor_id, t.actor_name FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
      WHERE t.token_hash = ? AND t.app_id = ? AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
   )
     .bind(await sha256Hex(token), appId, Date.now())
@@ -211,9 +274,10 @@ export const auth: AuthCore = {
   async session(env, req) {
     const token = cookie(req, SESSION_COOKIE);
     if (!token) return null;
-    const row = await env.DB.prepare('SELECT owner FROM sessions WHERE token_hash = ? AND expires > ?').bind(await sha256Hex(token), Date.now()).first<{ owner: string }>();
-    // One owner, one person: events read "You", and the id is the owner so it survives signing in again.
-    return row ? { type: 'session', owner: row.owner, id: row.owner, name: 'You' } : null;
+    const row = await env.DB.prepare('SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL').bind(await sha256Hex(token), Date.now()).first<{ owner: string; username: string | null }>();
+    // One owner, one person: events read "You", and the id is the owner so it survives signing in again. A suspended
+    // owner has no session until the admin lifts it.
+    return row ? { type: 'session', owner: row.owner, id: row.owner, name: 'You', username: row.username ?? '' } : null;
   },
 
   async appToken(env, req, appId) {

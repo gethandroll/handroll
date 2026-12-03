@@ -8,7 +8,7 @@ export type Owner = string;
 
 /** Who is making a call. Built by the auth layer, trusted by core. */
 export type Actor =
-  | { type: 'session'; owner: Owner; id: string; name: string } // passkey session on the super host
+  | { type: 'session'; owner: Owner; id: string; name: string; username: string } // passkey session on the super host; `name` is always 'You', `username` is the account's
   | { type: 'agent'; owner: Owner; id: string; name: string } // OAuth grant; id = agents.id
   | { type: 'app'; owner: Owner; id: string; name: string; appId: string } // installed-app token; limited by the app's `grants`
   | { type: 'preview'; owner: Owner; id: string; name: string; appId: string } // preview token; acts as the agent, one app
@@ -52,7 +52,9 @@ export interface AppSummary {
   slug: string;
   name: string;
   accent: string;
-  url: string; // https://<slug><env>.<base>
+  /** The address the super app loads the icon from: it carries a hash of the icon, so a new icon is a new address. */
+  icon_url: string;
+  url: string; // the origin of appHost() in src/host.ts: https://<slug>--<username><env>.<base>
   live_version: number | null;
   draft_version: number | null;
 }
@@ -91,6 +93,14 @@ export const LIMITS = {
   file_bytes: 10_000_000, // one file
   version_bytes: 25_000_000, // all files of one version
   version_files: 2_000, // files in one version; a pushed commit's tree with more is refused before any file is read
+  // per owner, across all their apps (src/core/quota.ts)
+  user_apps: 20, // apps not removed
+  user_file_bytes: 250_000_000, // distinct blobs across all the owner's versions
+  user_records: 20_000, // records not in the trash
+  user_record_bytes: 50_000_000, // their data, as stored
+  user_agents: 5, // connected agents not revoked
+  user_ai_per_day: 100, // AI requests per UTC day; the per-app `ai_per_day` still applies
+  user_notifications_per_day: 50, // the per-app `notifications_per_day` still applies
   script_cpu_ms: 50, // a fuse, not a meter: the cut-off lands after about 2 s whatever this says
   script_subrequests: 50, // every capability call, AI call and outbound request counts as one
   script_wall_ms: 25_000, // the parent abandons a run that has not settled; under the 30 s a `waitUntil` has after a record write
@@ -103,6 +113,7 @@ export const LIMITS = {
   ai_call_ms: 20_000, // one AI request; a slower model is an `upstream` refusal the script can catch. Under `script_wall_ms`
   script_hosts: 10, // hosts in one grant set
   egress_body_bytes: 1_000_000, // the body of one outbound request
+  token_path_chars: 200, // a host's `token_path`
   failures_to_pause: 5, // failed runs in a row
   last_runs: 10, // runs `ScriptState.last_runs` lists, newest first, dry runs included
   // versions in git
@@ -279,6 +290,13 @@ export interface HostGrant {
   methods?: HostMethod[];
   /** The name of a connector key or connection the owner set up for this same host. `Egress` adds it to each request; the script never sees it. */
   secret?: string;
+  /**
+   * Only with a `secret` that is a pasted key, not a connection: a path on this same host where the key is traded for
+   * a short-lived token. `Egress` then sends the key only there (POST, no body) and sends each of the script's requests
+   * with `authorization: Bearer <token>`. It begins with `/`, at most `LIMITS.token_path_chars` characters of letters,
+   * digits and `-._~!$&'()*+,;=:@/`, with no `//`, no `.` or `..` segment, no query and no fragment.
+   */
+  token_path?: string;
 }
 
 // ---- AI (src/scripts/ai.ts) ------------------------------------------------
@@ -383,6 +401,11 @@ export interface FreshAssertion {
 /** The `purpose` of the assertion that saving a connector key, and connecting or reconnecting a service, needs. */
 export const SECRET_PURPOSE = 'connector-key';
 
+/** What `secrets.token` gives `Egress`. `trade.status` is the token address's answer, null when it gave none. */
+export type TokenReveal =
+  | { ok: true; value: string; trade: { status: number | null } | null }
+  | { ok: false; why: 'gone' | 'refused' | 'unreachable'; trade: { status: number | null } | null };
+
 export interface SecretsCore {
   /** The owner's keys, by name. Session or agent (so an agent can write `hosts[].secret`); 403 for any other actor. */
   list(env: Env, actor: Actor): Promise<ConnectorKeyView[]>;
@@ -406,6 +429,19 @@ export interface SecretsCore {
    * notified once) and, for this request only, when the token endpoint cannot be reached or answers badly.
    */
   reveal(env: Env, owner: Owner, name: string, host: string): Promise<{ header: string; value: string } | null>;
+  /**
+   * For a host whose grant has a `token_path`: the `authorization` value, "Bearer <token>", for a request to `host`,
+   * where the token is what the owner's key `name` (a pasted key for exactly that host, not a connection) buys at
+   * `https://<host><path>`. A token kept for this key and path that runs out more than a minute from now is used
+   * again, unless it is `stale`, the value the service just answered 401 to; else the key is traded (`tradeKey`)
+   * and the token kept, sealed on the key's row, until it runs out. A key saved again, removed or replaced by a
+   * connection takes its token with it; a token kept for another path is not used. `trade` is the trade made, if one
+   * was, for `Egress` to list. `why`: `gone` when there is no such key (or it does not decrypt), `refused` when the
+   * service said no to the key (400, 401 or 403), `unreachable` for anything else; a failed trade keeps no token, and for
+   * a minute the same key and path get the same `why` again without a trade.
+   * Sets `last_used`. Called by `Egress` and by nothing else; throws only as `reveal` does.
+   */
+  token(env: Env, owner: Owner, name: string, host: string, path: string, stale?: string): Promise<TokenReveal>;
   /**
    * Start connecting a service: validate, spend the passkey assertion (as `save`), keep a single-use flow for ten
    * minutes and answer the address to send the owner's browser to (authorization code flow, PKCE S256, `state`).
@@ -431,7 +467,7 @@ export interface EgressLogView {
   host: string;
   path: string; // without the query string
   allowed: boolean;
-  status: number | null; // the host's answer; 403 when Egress refused it; null when the host could not be reached
+  status: number | null; // the host's answer; 403 when Egress refused it (502 when the token it needed could not be bought); null when the host could not be reached
   created: number;
 }
 
@@ -674,7 +710,7 @@ export interface ApprovalView {
   status: 'pending' | 'approved' | 'denied';
   result: unknown;
   url: string; // https://<super host>/approvals/<id>
-  app_url: string | null; // create_app: where the new app will live, https://<slug><ENV_SUFFIX>.<BASE_HOST>; else null
+  app_url: string | null; // create_app: where the new app will live, the origin of appHost() in src/host.ts; else null
   created: number;
   decided: number | null;
 }
@@ -696,6 +732,7 @@ export class CoreError extends Error {
       | 'not_found'
       | 'stale' // 409: `detail.current` is the current RecordView
       | 'conflict' // 409: slug taken, undo no longer possible, ...
+      | 'quota' // 409: a per-owner limit; `detail.limit`, `detail.used`, and a message saying what to remove
       | 'invalid' // 422: `detail.field`, `detail.schema`
       | 'breaking_schema' // 422: change would invalidate existing records; `detail.why`
       | 'upstream', // 502: a service Handroll called failed: the AI model, for a script; or Artifacts, for `apps.gitAccess` and `apps.syncPush`
@@ -876,7 +913,7 @@ export interface AuthCore {
   issueAppToken(env: Env, t: { owner: Owner; appId: string; type: 'installed' | 'preview'; actorId: string; actorName: string; ttlMs?: number }): Promise<string>;
   /**
    * A passkey assertion for any purpose and origin (sign-in on the super host,
-   * the per-app grant on an app host). RP ID is rpId(env) (src/host.ts) everywhere.
+   * the grant on the super host's /grant page). RP ID is rpId(env) (src/host.ts) everywhere, and only the super host runs a ceremony.
    * With `owner`, the browser is told that owner's passkeys and offers no other. Pass it wherever the owner is
    * known before the touch: every Handroll on a domain shares the RP ID, and a removed passkey stays in its
    * password manager, so an open prompt also offers passkeys this Handroll cannot verify.
@@ -889,4 +926,196 @@ export interface AuthCore {
    * typed, known from where consent sent the browser back (`claude.ai` or `chatgpt.com`); null for any other agent.
    */
   registerAgent(env: Env, a: { owner: Owner; name: string; clientId: string; grantId: string; redirectUri?: string | null; opens?: 'claude' | 'chatgpt' | null }): Promise<{ id: string }>;
+}
+
+// ---- accounts ------------------------------------------------------------------------------------------------
+
+/** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
+export const TERMS_VERSION = '2027-01-05';
+
+/** How long an invite lasts unless the admin sets another expiry. */
+export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
+/** How long a grant's one-time code and its `__Host-grant` cookie last. */
+export const GRANT_CODE_TTL_MS = 60_000;
+export const GRANT_STATE_TTL_MS = 5 * 60_000;
+/** The cookie an app host sets before it sends the browser to the super host's /grant page. */
+export const GRANT_COOKIE = '__Host-grant';
+
+/** One account as the admin's people list and `/s/me` see it. */
+export interface User {
+  id: Owner;
+  username: string;
+  admin: boolean;
+  suspended: boolean;
+  created: number;
+}
+
+/** One row of Admin → People. The only read across owners besides invites and feedback; it never holds a record, a file or a key. */
+export interface PersonView extends User {
+  invited_by_username: string | null;
+  apps: number;
+  storage_bytes: number; // distinct blobs across all the person's versions, as the file quota counts them
+  removed: number | null; // when the account was removed; its username stays taken until `users.releaseUsername`
+}
+
+export interface InviteView {
+  id: string;
+  kind: 'join' | 'recover';
+  note: string;
+  created: number;
+  expires: number;
+  used: number | null;
+  used_by_username: string | null;
+  revoked: number | null;
+}
+
+/** What a join or a recovery answers, once: the code is stored only as its hash. */
+export interface Enrolled {
+  owner: Owner;
+  /** 100 random bits in groups of four. Shown once. */
+  recovery_code: string;
+}
+
+type AdminSession = Extract<Actor, { type: 'session' }>;
+
+/**
+ * src/core/users.ts. Every `admin` argument is a session whose user has `admin = 1`; anyone else gets 404 `not_found`.
+ * Refusals: an unknown, used, revoked or expired invite is one 404 `not_found` with one message; a username that
+ * fails `USERNAME` or is in `RESERVED_USERNAMES` is 422 `invalid`, and one that is taken is 409 `conflict`, each with `field: 'username'`.
+ */
+export interface UsersCore {
+  /** The username in an app's host. `''` only for an owner who has none yet, who then has no app host. */
+  usernameOf(env: Env, owner: Owner): Promise<string>;
+  /**
+   * Gives the session's own account its username, once: only an account that has none can call it (the owner of a
+   * database from before accounts, who is asked at their next sign-in). 409 `conflict` when the account has one.
+   */
+  claimUsername(env: Env, session: AdminSession, username: unknown): Promise<void>;
+  /** Registration options for a new account. Checks the invite and the username, spends nothing. */
+  joinOptions(env: Env, req: Request, input: { code: unknown; username: unknown }): Promise<{ challenge_id: string; options: unknown }>;
+  /** Creates the user, settings, passkey and recovery hash and spends the invite, in one batch. `terms` must equal `TERMS_VERSION`. */
+  joinVerify(env: Env, req: Request, body: { challenge_id?: unknown; response?: unknown; code?: unknown; username?: unknown; terms?: unknown; name?: unknown }): Promise<Enrolled>;
+  /** Registration options for one more passkey: `{username, code}` with a recovery code, or `{invite}` with a recovery invite. A wrong pair is 404. */
+  recoverOptions(env: Env, req: Request, input: { username?: unknown; code?: unknown; invite?: unknown }): Promise<{ challenge_id: string; options: unknown }>;
+  /** Enrols the passkey, replaces the recovery hash and answers the new code. */
+  recoverVerify(env: Env, req: Request, body: { challenge_id?: unknown; response?: unknown; username?: unknown; code?: unknown; invite?: unknown; name?: unknown }): Promise<Enrolled>;
+  invites: {
+    /** `kind: 'recover'` needs `owner`. The code is 128 random bits in base32; `url` is `/join/<code>` on the super host. */
+    create(env: Env, admin: AdminSession, input: { kind: 'join' | 'recover'; note: string; owner?: Owner; expires?: number }): Promise<{ code: string; url: string }>;
+    list(env: Env, admin: AdminSession): Promise<InviteView[]>;
+    revoke(env: Env, admin: AdminSession, id: string): Promise<void>;
+  };
+  users: {
+    list(env: Env, admin: AdminSession): Promise<PersonView[]>;
+    /** Suspending revokes the person's phone tokens. Their session, agents and app hosts stop until `on` is false again. */
+    suspend(env: Env, admin: AdminSession, owner: Owner, on: boolean): Promise<void>;
+    /** Clears the username of a removed account so it can be taken again. 409 `conflict` for an account that is not removed. */
+    releaseUsername(env: Env, admin: AdminSession, owner: Owner): Promise<void>;
+  };
+  passkeys: {
+    /** Removes one of the session's own passkeys. Never the last: 409 `conflict`. */
+    remove(env: Env, session: AdminSession, id: string): Promise<void>;
+  };
+  sessions: {
+    /** Deletes every session of the owner but the caller's; `req` carries the caller's cookie. */
+    endAll(env: Env, session: AdminSession, req: Request): Promise<void>;
+  };
+}
+
+/**
+ * src/core/grantcodes.ts: the grant as a redirect. An app host with no cookie sends the browser to the super host's
+ * /grant page; the owner confirms there; the super host sends it back with a one-time code the app host trades for
+ * its `__Host-app` cookie. Hashes are sha-256 in hex.
+ */
+export interface GrantCore {
+  /**
+   * The app host's side of step 1: the super host URL to redirect to, `https://<SUPER_HOST>/grant?app=&state=&path=`.
+   * `stateHash` is the hash of the `__Host-grant` cookie the caller sets. 400 `bad_request` unless `path` starts with exactly one `/`.
+   */
+  start(env: Env, appId: string, stateHash: string, path: string): Promise<string>;
+  /**
+   * The super host's side, once `who` has confirmed (a passkey assertion, or a live session). Stores the code and
+   * returns the URL to send the browser back to: `https://<the app's host>/auth/grant/callback?code=<code>`, the host
+   * built from the app's slug and its owner's username, never from the request. 403 `forbidden`
+   * "This app belongs to another Handroll account" when the app is not `who.owner`'s; 404 for no such app.
+   */
+  issue(env: Env, who: { owner: Owner; id: string; name: string }, appId: string, stateHash: string, path: string): Promise<string>;
+  /**
+   * The app host's callback: takes the code (`DELETE … RETURNING`), and unless it is for this app, unexpired, and
+   * the hash of `state` (the `__Host-grant` cookie) is the stored one, 400 `bad_request` "That link expired. Open the app again."
+   * Otherwise issues the phone token and answers it with the path to land on.
+   */
+  redeem(env: Env, code: unknown, appId: string, state: string | undefined): Promise<{ token: string; path: string }>;
+}
+
+/**
+ * src/core/quota.ts: per-owner limits, checked in the same batch as the write so they cannot be raced past.
+ * Each returns guard statements (`guard` in src/core/apps.ts) for the caller's batch; a guard that fails is
+ * 409 `quota` with `limit`, `used` and a sentence saying what to remove.
+ */
+export interface QuotaCore {
+  /** One more app for this owner. */
+  appGuard(env: Env, owner: Owner): Promise<D1PreparedStatement[]>;
+  /** The owner's file bytes (distinct blobs across all their versions) once `version` of `appId` is written. */
+  bytesGuard(env: Env, owner: Owner, appId: string, version: number): Promise<D1PreparedStatement[]>;
+  /** `n` more records for this owner. */
+  recordsGuard(env: Env, owner: Owner, n: number): Promise<D1PreparedStatement[]>;
+}
+
+/** One example in the gallery and in `get_example` without a name. */
+export interface ExampleView {
+  name: string;
+  title: string;
+  about: string;
+}
+
+/** What `/copy/<code>` shows before the receiver accepts: nothing but what the giver chose to give. */
+export interface CopyOffer {
+  name: string;
+  icon_url: string;
+  accent: string;
+  kinds: string[];
+  from_username: string;
+  expires: number;
+}
+
+/** One open copy link on the giver's app page. */
+export interface CopyLink {
+  id: string;
+  created: number;
+  expires: number;
+}
+
+export const FEEDBACK_DEVICES = ['Android', 'iPad', 'iPhone', 'computer'] as const;
+
+/** What a person typed in the super app's feedback box, for the admin. */
+export interface TesterFeedback {
+  id: string;
+  username: string;
+  app_id: string | null;
+  text: string;
+  device: (typeof FEEDBACK_DEVICES)[number];
+  created: number;
+  status: 'new' | 'triaged';
+}
+
+/**
+ * `GET /s/export`: everything a person keeps, as one JSON file. It never holds a key, a token, a secret or a
+ * passkey's public key. File bytes are base64, for the live and draft versions only.
+ */
+export interface AccountExport {
+  exported: number;
+  user: { username: string; created: number };
+  apps: {
+    app: AppDetail;
+    files: { version: number; path: string; content_type: string; base64: string }[];
+    records: RecordView[];
+    events: EventView[];
+  }[];
+  approvals: ApprovalView[];
+  requests: { id: string; text: string; created: number }[];
+  agents: { name: string; created: number; revoked: number | null }[];
+  passkeys: { name: string; created: number; last_used: number | null }[];
+  connector_keys: { name: string; host: string }[];
+  feedback: TesterFeedback[];
 }

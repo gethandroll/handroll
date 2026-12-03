@@ -1,12 +1,13 @@
 // Connector keys: what the owner saved for one host each, encrypted under the platform secret SECRETS_KEY.
 // A connection is a key whose value is an OAuth access token that `reveal` keeps fresh (src/core/oauth.ts speaks to
-// the service). All SQL on `connector_keys` and `oauth_flows` lives here, but for the one read of names and hosts in
-// `checkScriptGrants` (src/core/apps.ts). A value leaves this file only through `reveal`, which `Egress` calls and
-// nothing else does.
+// the service). A key may instead be traded for a short-lived token at a grant's `token_path`, which `token` buys,
+// keeps sealed on the key's row and sends in its place. All SQL on `connector_keys` and `oauth_flows` lives here, but
+// for the one read of names and hosts in `checkScriptGrants` (src/core/apps.ts). A value leaves this file only through
+// `reveal` and `token`, which `Egress` calls and nothing else does.
 import { CoreError, SECRET_PURPOSE, type Actor, type ConnectorKeyView, type FreshAssertion, type Owner, type SecretsCore } from '../contract';
-import { isOutsideHost } from '../host';
+import { isOutsideHost, isTokenPath } from '../host';
 import { auth, sha256Hex } from './auth';
-import { CLIENT_ID, CLIENT_SECRET, authorizationUrl, challengeOf, isClientAuth, outsideUrl, randomText, redirectUrl, requestTokens, scopeList, type OAuthSettings, type Tokens } from './oauth';
+import { CLIENT_ID, CLIENT_SECRET, authorizationUrl, challengeOf, isClientAuth, outsideUrl, randomText, redirectUrl, requestTokens, scopeList, tradeKey, type OAuthSettings, type Tokens } from './oauth';
 import { push } from './push';
 
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,38}[A-Za-z0-9._-])?$/; // 1 to 40, never ending in a space
@@ -31,7 +32,7 @@ const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 /** The stored parts of a connection that are sealed, each under its own name so one never decrypts as another. */
-type Field = 'access_token' | 'refresh_token' | 'client_secret';
+type Field = 'access_token' | 'refresh_token' | 'client_secret' | 'token';
 /** What a sealed value is bound to. A key's value has no field. */
 type Bound = { owner: Owner; name: string; host: string; field?: Field };
 const aad = ({ owner, name, host, field }: Bound) => new TextEncoder().encode(`${owner}\n${name}\n${host}${field ? `\n${field}` : ''}`);
@@ -84,6 +85,7 @@ const FLOW_TTL_MS = 10 * 60_000; // long enough to sign in to the service, short
 const SKEW_MS = 60_000; // a token this close to running out is renewed first
 const LEASE_MS = 30_000; // well past the token endpoint's 10 s: a live renewal never loses its lease
 const WAIT_MS = 12_000;
+const FAILED_TRADE_MS = 60_000; // a trade that failed is not tried again for this long, so a script that keeps asking does not send the key each time
 
 type Session = Extract<Actor, { type: 'session' }>;
 const SESSION = /^[0-9a-f]{64}$/;
@@ -188,6 +190,9 @@ async function accessToken(env: Env, to: At): Promise<string | null> {
   }
 }
 
+/** Failed trades of this isolate, by key (its IV included, so a key saved again is traded at once) and path. */
+const failedTrades = new Map<string, { until: number; why: 'refused' | 'unreachable' }>();
+
 export const secrets: SecretsCore = {
   async list(env, actor) {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'Only the owner and their agents can list connector keys');
@@ -242,6 +247,44 @@ export const secrets: SecretsCore = {
     if (value === null) return null;
     await env.DB.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`).bind(Date.now(), owner, name, host).run();
     return { header: row.header, value: row.scheme === null ? value : `${row.scheme} ${value}` };
+  },
+
+  async token(env, owner, name, host, path, stale) {
+    await platformKey(env);
+    if (!isTokenPath(path, host)) return { ok: false, why: 'unreachable', trade: null }; // checked again here: the key goes nowhere else
+    const to = { owner, name, host };
+    const row = await env.DB.prepare(`SELECT header, scheme, iv, ciphertext, oauth IS NOT NULL AS connection, token, token_path, token_expires FROM connector_keys WHERE ${WHERE}`)
+      .bind(...at(to))
+      .first<{ header: string; scheme: string | null; iv: string; ciphertext: string; connection: number; token: string | null; token_path: string | null; token_expires: number | null }>();
+    if (!row || row.connection) return { ok: false, why: 'gone', trade: null };
+    const now = Date.now();
+    // The token kept for this key and this path, unless it has run out, is about to, or is the one the service just turned down.
+    if (row.token !== null && row.token_path === path && row.token_expires !== null && row.token_expires - SKEW_MS > now) {
+      const kept = await openText(env, { ...to, field: 'token' }, row.token);
+      if (kept !== null && `Bearer ${kept}` !== stale) {
+        await env.DB.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`).bind(now, ...at(to)).run();
+        return { ok: true, value: `Bearer ${kept}`, trade: null };
+      }
+    }
+    const failure = `${owner}\n${name}\n${host}\n${path}\n${row.iv}`;
+    const failed = failedTrades.get(failure);
+    if (failed && failed.until > now) return { ok: false, why: failed.why, trade: null };
+    failedTrades.delete(failure);
+    const key = await open(env, to, row.iv, row.ciphertext);
+    if (key === null) return { ok: false, why: 'gone', trade: null };
+    const traded = await tradeKey(env, `https://${host}${path}`, row.header, row.scheme === null ? key : `${row.scheme} ${key}`);
+    const trade = { status: traded.status };
+    // Written only onto the key that was traded: a key replaced meanwhile has a new IV, and its row is left alone.
+    // One statement, so two runs that trade at once each leave a whole token, and the last one stays.
+    if (!traded.ok) {
+      const why = traded.refused ? 'refused' : 'unreachable';
+      failedTrades.set(failure, { until: Date.now() + FAILED_TRADE_MS, why });
+      await env.DB.prepare(`UPDATE connector_keys SET token = NULL, token_path = NULL, token_expires = NULL WHERE ${WHERE} AND iv = ? AND token IS ?`).bind(...at(to), row.iv, row.token).run();
+      return { ok: false, why, trade };
+    }
+    const sealed = await sealText(env, { ...to, field: 'token' }, traded.token);
+    await env.DB.prepare(`UPDATE connector_keys SET token = ?, token_path = ?, token_expires = ?, last_used = ? WHERE ${WHERE} AND iv = ?`).bind(sealed, path, traded.expires, Date.now(), ...at(to), row.iv).run();
+    return { ok: true, value: `Bearer ${traded.token}`, trade };
   },
 
   async connect(env, actor, input, assertion, session) {

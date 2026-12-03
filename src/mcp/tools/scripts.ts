@@ -12,7 +12,7 @@ tool({
   name: 'change_script_grants',
   title: 'Change what a script may do',
   description:
-    'Set what an app\'s script.js may do: its schedule, the kinds it reads and writes (records) and listens to, notifications, AI, and the outside hosts its fetch may reach. The set is whole: what you leave out is removed, and {} removes every grant. Adding anything (access to a kind, notify, ai, a new or different schedule, a host, a method or a key on a host) always needs the user\'s approval, shown to them in plain words: until they approve, the result is "pending" and nothing has changed. A change that only removes applies at once. Kinds must already exist. Try a set first with dry_run_script.',
+    'Set what an app\'s script.js may do: its schedule, the kinds it reads and writes (records) and listens to, notifications, AI, and the outside hosts its fetch may reach. The set is whole: what you leave out is removed, and {} removes every grant. Adding anything (access to a kind, notify, ai, a new or different schedule, a host, a method or a key on a host, a token_path set or changed) always needs the user\'s approval, shown to them in plain words: until they approve, the result is "pending" and nothing has changed. A change that only removes applies at once. Kinds must already exist. Try a set first with dry_run_script.',
   input: z.strictObject({ app: slug, script_grants: scriptGrants.describe('Everything the script may do, as the full set.'), reason }),
   output: gatedOutput,
   annotations: CHANGES,
@@ -76,12 +76,12 @@ tool({
   name: 'dry_run_script',
   title: 'Dry-run a script',
   description:
-    'Run one handler of an app\'s script.js once, as a dry run: reads are real, nothing is written or sent, and "writes" and "notifications" list what a real run would do. With "script_grants" it runs with a proposed set of grants, before the user has approved any: nothing is stored and nothing is asked of them. Without it the script may do only what the user approved, and a call outside the grants throws inside the script. Outbound requests are GET only. The run is recorded in get_app\'s last runs, and an AI request counts toward the app\'s daily limit.',
+    'Run one handler of an app\'s script.js once, as a dry run: reads are real, nothing is written or sent, and "writes" and "notifications" list what a real run would do. With "script_grants" it runs with a proposed set of grants, before the user has approved any: nothing is stored and nothing is asked of them. Without it the script may do only what the user approved, and a call outside the grants throws inside the script. Outbound requests are GET only; the one POST Handroll may send itself is a trade of a key for a token at a host\'s token_path, with the approved grants only. The run is recorded in get_app\'s last runs, and an AI request counts toward the app\'s daily limit.',
   input: z.strictObject({
     ...run,
     script_grants: scriptGrants
       .optional()
-      .describe('A proposed grant set to run with in place of the approved one, in the shape change_script_grants takes (the full set; kinds must exist). A proposed set never gets a connector key: a request to a host that names a "secret" is refused, so test the real request in a dry run after the user has approved.'),
+      .describe('A proposed grant set to run with in place of the approved one, in the shape change_script_grants takes (the full set; kinds must exist). A proposed set never gets a connector key, nor trades one for a token: a request to a host that names a "secret" is refused, so test the real request in a dry run after the user has approved.'),
   }),
   output: outcome,
   // Nothing of the user's is changed; the script may still read from the services it is granted.

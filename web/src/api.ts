@@ -6,7 +6,8 @@ export class ApiError extends Error {
   }
 }
 
-export interface Me { signed_in: true; name: string; has_passkey: boolean; approval_view: 'simple' | 'technical'; mcp_url: string; starter: string }
+/** `username` is '' for an account that has yet to pick one. `first_run`: there is no user yet. */
+export interface Me { signed_in: true; name: string; username: string; admin: boolean; first_run: boolean; approval_view: 'simple' | 'technical'; mcp_url: string; starter: string }
 export type TrashedRecord = RecordView & { delete_event: number | null };
 /** `opens`: the web app that takes a first message in its address, by where the agent was connected from. */
 export interface Agent { id: string; name: string; created: number; opens: 'claude' | 'chatgpt' | null }
@@ -33,7 +34,7 @@ export async function call<T = unknown>(path: string, method = 'GET', body?: unk
 }
 
 export const get = {
-  me: () => call<Me | { signed_in: false; has_passkey: boolean }>('/s/me'),
+  me: () => call<Me | { signed_in: false; first_run: boolean }>('/s/me'),
   apps: () => call<{ apps: AppListItem[] }>('/s/apps').then((r) => r.apps),
   app: (ref: string) => call<AppDetail>(`/s/apps/${ref}`),
   /** What making version `to` live would change. */

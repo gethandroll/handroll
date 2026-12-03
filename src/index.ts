@@ -14,7 +14,7 @@ export { Capabilities, Egress } from './scripts';
 // Every well-known file is the OAuth provider's except assetlinks.json, which belongs to the super app's Android build.
 const MCP_PATH = /^\/(mcp|oauth\/|\.well-known\/(?!assetlinks\.json$))/;
 
-// One year, every subdomain (each app is a subdomain of BASE_HOST), and no `preload`: preload is all but permanent and
+// One year, every subdomain (each app is a name under BASE_HOST, the apps' domain), and no `preload`: preload is all but permanent and
 // binds every name under the zone, so it waits until the whole zone is known to be HTTPS-only for good.
 const HSTS = 'max-age=31536000; includeSubDomains';
 const LOCAL = /^([a-z0-9-]+\.)*localhost$/;

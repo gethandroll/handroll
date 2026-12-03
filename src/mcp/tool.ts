@@ -2,7 +2,7 @@ import { CLIENT_CAPABILITIES_META_KEY, type CallToolResult, type ClientCapabilit
 import { getMcpAuthContext } from 'agents/mcp/server';
 import type { z } from 'zod';
 import { CoreError, type Actor } from '../contract';
-import { appBySlug } from '../core/apps';
+import { ownedAppBySlug } from '../core/apps';
 import type { AgentProps } from './grants';
 
 // What every tool is made of. A tool is a thin caller of core: it names itself for people (`title`), says what it
@@ -55,8 +55,8 @@ export function agent(): Agent {
 
 /** A slug the agent named → the app, if it is this owner's. */
 export async function appOf(env: Env, actor: Agent, slug: string) {
-  const app = await appBySlug(env, slug);
-  if (!app || app.owner !== actor.owner) throw new CoreError(404, 'not_found', `No app "${slug}". Call list_apps to see the apps that exist.`);
+  const app = await ownedAppBySlug(env, actor.owner, slug);
+  if (!app) throw new CoreError(404, 'not_found', `No app "${slug}". Call list_apps to see the apps that exist.`);
   return app;
 }
 
