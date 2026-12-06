@@ -91,7 +91,11 @@ async function flush(why) {
         if (res.status >= 400) {
           const url = new URL(head.request.url);
           const body = await head.request.clone().text();
-          const entry = { status: res.status, body: await res.json().catch(() => null), request: { method: head.request.method, path: url.pathname + url.search, body: body ? JSON.parse(body) : null } };
+          const entry = {
+            status: res.status,
+            body: await res.json().catch(() => null),
+            request: { method: head.request.method, path: url.pathname + url.search, body: body ? JSON.parse(body) : null },
+          };
           await (await rejected()).put(`/_rejected/${crypto.randomUUID()}`, Response.json(entry));
         }
         await queue.shiftRequest(); // safe under the lock: new writes are appended, so the head is still this entry

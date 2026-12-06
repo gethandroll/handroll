@@ -27,7 +27,10 @@ const PAIR = ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'];
  */
 export function toSend(onWorker, given, made) {
   const count = (from) => PAIR.filter((name) => from(name)).length;
-  if (count((name) => onWorker.includes(name)) === 1) throw new Error(`the Worker has one of ${PAIR.join(' and ')} and not the other. Put the missing half back with \`wrangler secret put\`, or delete the one it has to get a new pair (which ends every phone's notifications)`);
+  if (count((name) => onWorker.includes(name)) === 1)
+    throw new Error(
+      `the Worker has one of ${PAIR.join(' and ')} and not the other. Put the missing half back with \`wrangler secret put\`, or delete the one it has to get a new pair (which ends every phone's notifications)`,
+    );
   if (count((name) => given[name]) === 1) throw new Error(`set both ${PAIR.join(' and ')}, or neither: they are one key pair`);
   const send = {};
   for (const name of ['SETUP_SECRET', ...GENERATED]) {
@@ -59,21 +62,31 @@ export function configProblems(config) {
   if (!host || host === NO_DOMAIN || !config.routes?.length) {
     problems.push({
       title: `no domain is set: BASE_HOST is ${JSON.stringify(host ?? '')}`,
-      fix: ['In wrangler.jsonc, put your domain in place of example.com in "vars": { "BASE_HOST": ... }.', 'Then build and deploy again (with the Deploy to Cloudflare button: commit and push).'],
+      fix: [
+        'In wrangler.jsonc, put your domain in place of example.com in "vars": { "BASE_HOST": ... }.',
+        'Then build and deploy again (with the Deploy to Cloudflare button: commit and push).',
+      ],
     });
   }
   const placeholder = (id) => typeof id !== 'string' || /^0+(-0+)*$/.test(id);
   if ((config.d1_databases ?? []).some((db) => placeholder(db.database_id))) {
-    problems.push({ title: 'the D1 database id in wrangler.jsonc is still the placeholder', fix: ['pnpm exec wrangler d1 create handroll-db', 'Put the database_id it prints in "d1_databases" in wrangler.jsonc.'] });
+    problems.push({
+      title: 'the D1 database id in wrangler.jsonc is still the placeholder',
+      fix: ['pnpm exec wrangler d1 create handroll-db', 'Put the database_id it prints in "d1_databases" in wrangler.jsonc.'],
+    });
   }
   if ((config.kv_namespaces ?? []).some((kv) => placeholder(kv.id))) {
-    problems.push({ title: 'the KV namespace id in wrangler.jsonc is still the placeholder', fix: ['pnpm exec wrangler kv namespace create OAUTH_KV', 'Put the id it prints in "kv_namespaces" in wrangler.jsonc.'] });
+    problems.push({
+      title: 'the KV namespace id in wrangler.jsonc is still the placeholder',
+      fix: ['pnpm exec wrangler kv namespace create OAUTH_KV', 'Put the id it prints in "kv_namespaces" in wrangler.jsonc.'],
+    });
   }
   return problems;
 }
 
 /** The command that makes the proxied record `name` needs. Its content, 100::, points nowhere: the route answers. */
-export const dnsCommand = (name, zone) => `cf dns records create --zone ${zone} --body '${JSON.stringify({ type: 'AAAA', name, content: '100::', proxied: true })}'`;
+export const dnsCommand = (name, zone) =>
+  `cf dns records create --zone ${zone} --body '${JSON.stringify({ type: 'AAAA', name, content: '100::', proxied: true })}'`;
 
 /**
  * What is wrong with the DNS of one name, given the addresses it resolves to: null, or { title, fix }. `record` is
@@ -84,16 +97,29 @@ export function dnsProblem(name, addresses, record, zone) {
   if (addresses.length && !addresses.every((address) => address === '100::')) return null;
   const subdomain = ['If your domain is a subdomain (apps.example.com), give --zone the domain it is under (example.com).'];
   if (addresses.length) {
-    return { title: `the DNS record for ${record} is not proxied, so requests never reach the Worker`, fix: [`Turn the proxy on for it (the orange cloud): Cloudflare dashboard, ${zone}, DNS. Or delete it and run:`, dnsCommand(record, zone), ...subdomain] };
+    return {
+      title: `the DNS record for ${record} is not proxied, so requests never reach the Worker`,
+      fix: [`Turn the proxy on for it (the orange cloud): Cloudflare dashboard, ${zone}, DNS. Or delete it and run:`, dnsCommand(record, zone), ...subdomain],
+    };
   }
-  return { title: `${name} does not resolve: the DNS record for ${record} is missing`, fix: ['Add it (once: npm install --global cf && cf auth login):', dnsCommand(record, zone), ...subdomain, `Or in the dashboard: ${zone}, DNS, add a record of type AAAA, name ${record}, content 100::, proxied.`] };
+  return {
+    title: `${name} does not resolve: the DNS record for ${record} is missing`,
+    fix: [
+      'Add it (once: npm install --global cf && cf auth login):',
+      dnsCommand(record, zone),
+      ...subdomain,
+      `Or in the dashboard: ${zone}, DNS, add a record of type AAAA, name ${record}, content 100::, proxied.`,
+    ],
+  };
 }
 
 /** The addresses a name resolves to in public DNS, asked over HTTPS so that no local cache answers. */
 async function resolve(name) {
   const addresses = [];
   for (const type of ['A', 'AAAA']) {
-    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`, { headers: { accept: 'application/dns-json' } });
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`, {
+      headers: { accept: 'application/dns-json' },
+    });
     if (!res.ok) throw new Error(`the DNS lookup of ${name} answered HTTP ${res.status}`);
     for (const answer of (await res.json()).Answer ?? []) if (answer.type === 1 || answer.type === 28) addresses.push(answer.data);
   }
@@ -126,14 +152,23 @@ if (import.meta.filename === process.argv[1]) {
   // stops the deploy, so that a Worker's keys are never replaced because a request failed.
   let onWorker;
   try {
-    onWorker = JSON.parse(wrangler(['secret', 'list', '--config', config, '--format', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).map((secret) => secret.name);
+    onWorker = JSON.parse(wrangler(['secret', 'list', '--config', config, '--format', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).map(
+      (secret) => secret.name,
+    );
   } catch (e) {
     const output = `${e.stdout ?? ''}${e.stderr ?? ''}`;
-    if (!/Worker "[^"]*" not found/.test(output)) fail({ title: 'could not read which secrets the Worker has, so nothing was deployed', fix: [...(output || e.message).trim().split('\n'), 'If you are not signed in: pnpm exec wrangler login'] });
+    if (!/Worker "[^"]*" not found/.test(output))
+      fail({
+        title: 'could not read which secrets the Worker has, so nothing was deployed',
+        fix: [...(output || e.message).trim().split('\n'), 'If you are not signed in: pnpm exec wrangler login'],
+      });
     onWorker = [];
   }
   if (!onWorker.includes('SETUP_SECRET') && !process.env.SETUP_SECRET) {
-    fail({ title: 'the Worker has no SETUP_SECRET, and without one nobody can create the first passkey', fix: ["SETUP_SECRET='<a long random string you keep>' pnpm run deploy", 'To make one: openssl rand -base64 32'] });
+    fail({
+      title: 'the Worker has no SETUP_SECRET, and without one nobody can create the first passkey',
+      fix: ["SETUP_SECRET='<a long random string you keep>' pnpm run deploy", 'To make one: openssl rand -base64 32'],
+    });
   }
 
   let send;
@@ -147,7 +182,10 @@ if (import.meta.filename === process.argv[1]) {
   // it would succeed and the domain would not even resolve.
   const missing = [];
   try {
-    for (const [name, record, zone] of [[superHost, superHost, superHost], [noApp, wildcard, domain]]) {
+    for (const [name, record, zone] of [
+      [superHost, superHost, superHost],
+      [noApp, wildcard, domain],
+    ]) {
       const problem = dnsProblem(name, await resolve(name), record, zone);
       if (problem) missing.push(problem);
     }
@@ -159,7 +197,10 @@ if (import.meta.filename === process.argv[1]) {
   try {
     wrangler(['d1', 'migrations', 'apply', 'DB', '--env=', '--remote']);
   } catch {
-    fail({ title: 'the database migrations did not apply, so nothing was deployed', fix: ['Wrangler says why, above. To run this step alone:', 'pnpm exec wrangler d1 migrations apply DB --env="" --remote'] });
+    fail({
+      title: 'the database migrations did not apply, so nothing was deployed',
+      fix: ['Wrangler says why, above. To run this step alone:', 'pnpm exec wrangler d1 migrations apply DB --env="" --remote'],
+    });
   }
 
   const names = Object.keys(send);

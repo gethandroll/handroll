@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { askUrl } from '../../src/agents';
 import { askPointer, askPrompt } from '../../src/mcp/instructions';
-import { call, type Agent } from './api';
+import { api, send as request, type Agent } from './api';
 import { Link, Problem, copyText } from './ui';
 
 // The ask box: what you would like, handed to your own agent as a prompt. The words are saved in Handroll first, then
@@ -10,8 +10,22 @@ import { Link, Problem, copyText } from './ui';
 /** Six openers, rolled one after another above the box. */
 export type Phrases = [string, string, string, string, string, string];
 
-export const NEW_APP: Phrases = ['There should be an app for…', 'I keep a spreadsheet just for…', 'I wish I could keep track of…', 'Every week I end up…', 'My family keeps forgetting…', 'I’d happily pay for an app that…'];
-export const CHANGE: Phrases = ['I wish this app would…', 'It would be great if it could…', 'It’s a little annoying that…', 'Every time I open it, I…', 'It should remind me to…', 'Could it also…'];
+export const NEW_APP: Phrases = [
+  'There should be an app for…',
+  'I keep a spreadsheet just for…',
+  'I wish I could keep track of…',
+  'Every week I end up…',
+  'My family keeps forgetting…',
+  'I’d happily pay for an app that…',
+];
+export const CHANGE: Phrases = [
+  'I wish this app would…',
+  'It would be great if it could…',
+  'It’s a little annoying that…',
+  'Every time I open it, I…',
+  'It should remind me to…',
+  'Could it also…',
+];
 
 type Target = { id: string; label: string; button: string; open?: (text: string) => string };
 
@@ -55,7 +69,17 @@ const remember = (id: string) => {
   } catch {}
 };
 
-export function Ask({ id, label, phrases, title, app, agents, initial = '', tone = 'action', wide = false }: {
+export function Ask({
+  id,
+  label,
+  phrases,
+  title,
+  app,
+  agents,
+  initial = '',
+  tone = 'action',
+  wide = false,
+}: {
   id: string;
   /** What the box is for, for screen readers (the rolling openers are decoration). */
   label: string;
@@ -159,7 +183,7 @@ export function Ask({ id, label, phrases, title, app, agents, initial = '', tone
     const prompt = askPrompt(words, app);
     // The id is made here, so a link too long for the words can name the saved request in the same tap.
     const id = crypto.randomUUID();
-    call('/s/requests', 'POST', { id, text: words, app_id: app?.id ?? null }).catch((e: Error) => setProblem(e.message));
+    request(api.requests.$post({ json: { id, text: words, app_id: app?.id ?? null } })).catch((e: Error) => setProblem(e.message));
     if (t.open) {
       // A page is not told whether the agent's own app took the link, so the note says what was tried, not what happened.
       window.open(askUrl(t.open, prompt, askPointer(id, app)), '_blank', 'noopener');
@@ -167,7 +191,10 @@ export function Ask({ id, label, phrases, title, app, agents, initial = '', tone
     } else if (t.id === 'share') {
       navigator.share({ text: prompt }).catch(() => {});
     } else {
-      copyText(prompt).then(() => setNote(`Copied. Paste it into ${t === COPY ? 'your agent' : t.label}.`), () => setNote('Could not copy. Select the text and copy it.'));
+      copyText(prompt).then(
+        () => setNote(`Copied. Paste it into ${t === COPY ? 'your agent' : t.label}.`),
+        () => setNote('Could not copy. Select the text and copy it.'),
+      );
     }
   };
   // Choosing only sets what the main button does, and sends nothing: focus goes to that button, or to the box while it
@@ -184,20 +211,48 @@ export function Ask({ id, label, phrases, title, app, agents, initial = '', tone
   return (
     <div class={text.trim().length > 0 ? 'ask typing' : 'ask'} onFocusCapture={settle}>
       {title ? (
-        <label id={`${id}-label`} for={id} class="ask-title">{title}</label>
+        <label id={`${id}-label`} for={id} class="ask-title">
+          {title}
+        </label>
       ) : (
         <>
-          <label id={`${id}-label`} for={id} class="hidden">{label}</label>
+          <label id={`${id}-label`} for={id} class="hidden">
+            {label}
+          </label>
           <p class="roll" aria-hidden="true">
-            <span ref={roll}>{[...phrases!, phrases![0]].map((p, i) => <span key={i}>{p}</span>)}</span>
+            <span ref={roll}>
+              {[...phrases!, phrases![0]].map((p, i) => (
+                <span key={i}>{p}</span>
+              ))}
+            </span>
           </p>
         </>
       )}
-      <textarea id={id} ref={box} rows={title ? 4 : 2} maxLength={2000} value={text} placeholder={title ? undefined : 'Finish the thought, however it comes to you'} onInput={(e) => setText(e.currentTarget.value)} />
+      <textarea
+        id={id}
+        ref={box}
+        rows={title ? 4 : 2}
+        maxLength={2000}
+        value={text}
+        placeholder={title ? undefined : 'Finish the thought, however it comes to you'}
+        onInput={(e) => setText(e.currentTarget.value)}
+      />
       <div class={wide ? 'split wide' : 'split'} ref={split}>
-        <button type="button" ref={main} class={tone === 'action' ? 'action' : undefined} onClick={() => send(target)}>{target.button}</button>
-        <button type="button" ref={more} class={tone === 'action' ? 'action more' : 'more'} aria-label="Choose who to ask" aria-expanded={open} aria-controls={`${id}-who`} onClick={() => setOpen(!open)}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        <button type="button" ref={main} class={tone === 'action' ? 'action' : undefined} onClick={() => send(target)}>
+          {target.button}
+        </button>
+        <button
+          type="button"
+          ref={more}
+          class={tone === 'action' ? 'action more' : 'more'}
+          aria-label="Choose who to ask"
+          aria-expanded={open}
+          aria-controls={`${id}-who`}
+          onClick={() => setOpen(!open)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 9l6 6 6-6" />
+          </svg>
         </button>
         {open && (
           <div id={`${id}-who`} ref={who} class={up ? 'who up' : 'who'}>
@@ -205,7 +260,9 @@ export function Ask({ id, label, phrases, title, app, agents, initial = '', tone
             <ul>
               {list.map((t) => (
                 <li key={t.id} class={t.id === 'copy' && list[0].id !== 'copy' ? 'apart' : undefined}>
-                  <button type="button" class="plain" aria-current={t.id === target.id ? 'true' : undefined} onClick={() => choose(t)}>{t.label}</button>
+                  <button type="button" class="plain" aria-current={t.id === target.id ? 'true' : undefined} onClick={() => choose(t)}>
+                    {t.label}
+                  </button>
                 </li>
               ))}
             </ul>
@@ -214,7 +271,9 @@ export function Ask({ id, label, phrases, title, app, agents, initial = '', tone
         )}
       </div>
       <Problem>{problem}</Problem>
-      <p class="muted" role="status">{note}</p>
+      <p class="muted" role="status">
+        {note}
+      </p>
     </div>
   );
 }

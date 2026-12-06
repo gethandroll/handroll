@@ -9,7 +9,8 @@ import { ADDS, CHANGES, appOf, ok, tool } from '../tool';
 // Versions in git: with it on, every version of an app is also a commit in the app's own repo, and an agent can clone,
 // work with real tools and push. All three tools are refused when this Handroll keeps no git (get_app: "git": null).
 
-const TOKEN_RULES = 'The token is a credential for this one repo: pass it only in the http.extraHeader of a git command, as the commands in "message" do. Never put it in a remote URL, in .git/config, in a file or a record, and never show it to the user.';
+const TOKEN_RULES =
+  'The token is a credential for this one repo: pass it only in the http.extraHeader of a git command, as the commands in "message" do. Never put it in a remote URL, in .git/config, in a file or a record, and never show it to the user.';
 const TREE_RULES = `The repo holds the app's files and nothing else, at the paths they are served from: no .gitignore, no README for yourself, no dot files or dot directories, no node_modules, no symlinks or submodules, none of the paths the platform owns, and the same limits as write_app_files (${MB(LIMITS.file_bytes)} a file, ${MB(LIMITS.version_bytes)} for all of them). Keep anything else outside the clone (use .git/info/exclude, not .gitignore).`;
 const GIT_OFF = 'Refused as "conflict" when this Handroll does not keep versions in git (get_app shows "git": null).';
 
@@ -45,7 +46,14 @@ tool({
   name: 'git_sync',
   title: 'Take a git push as the draft',
   description: `After you pushed to "main" with git: make the pushed commit the app's draft. Handroll does not see a push by itself. The files of the head commit become the draft's whole file list (a file deleted in git is deleted from the draft), exactly as if you had sent them all with write_app_files, and nothing is published. A commit that breaks a rule of the repo (git_token's "message" lists them) is refused as "invalid" with "field": "files.<path>" naming the file, and nothing is written: push a fix and sync again. At most ${LIMITS.sync_files} added or changed files in one sync. "upstream" means the git service did not answer: wait and call again. ${GIT_OFF}`,
-  input: z.strictObject({ app: slug, note: z.string().max(200).optional().describe('A short note on this draft, shown in the version history. Default: the first line of the pushed commit\'s message.') }),
+  input: z.strictObject({
+    app: slug,
+    note: z
+      .string()
+      .max(200)
+      .optional()
+      .describe("A short note on this draft, shown in the version history. Default: the first line of the pushed commit's message."),
+  }),
   output: z.looseObject({
     status: z.enum(['synced', 'unchanged']).describe('"unchanged": "main" is already the app\'s newest version, so there was nothing to take.'),
     commit: z.string().nullable().describe('The commit that is now the draft.'),
@@ -70,13 +78,18 @@ tool({
   description: `Make a new app that starts as a copy of another: the files of the source's live version become the new app's first draft, and its kinds and grants are copied. Not copied: the records (the copy starts empty), what its script may do (a copied script.js runs nothing until the user approves its own grants), the devices it is installed on, and the version history. The source must have been published at least once. Needs the user's approval like create_app: until they approve, the result is "pending" and nothing exists. ${GIT_OFF}`,
   input: z.strictObject({
     app: z.string().describe('The slug of the app to copy, as list_apps returns it.'),
-    slug: z.string().describe('The new app\'s slug: lowercase letters and digits, starting with a letter, 2 to 31 characters. It becomes the copy\'s hostname and cannot change later.'),
+    slug: z
+      .string()
+      .describe(
+        "The new app's slug: lowercase letters and digits, starting with a letter, 2 to 31 characters. It becomes the copy's hostname and cannot change later.",
+      ),
     name: appName,
-    icon: appIcon.optional().describe('The copy\'s icon as SVG source. Leave it out to keep the source app\'s icon.'),
-    accent: appAccent.optional().describe('The copy\'s accent colour as #rrggbb. Leave it out to keep the source app\'s.'),
+    icon: appIcon.optional().describe("The copy's icon as SVG source. Leave it out to keep the source app's icon."),
+    accent: appAccent.optional().describe("The copy's accent colour as #rrggbb. Leave it out to keep the source app's."),
     reason,
   }),
   output: gatedOutput,
   annotations: ADDS,
-  run: async ({ app, reason, ...input }, call) => gated(call, async () => apps.duplicate(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, input, reason)),
+  run: async ({ app, reason, ...input }, call) =>
+    gated(call, async () => apps.duplicate(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, input, reason)),
 });

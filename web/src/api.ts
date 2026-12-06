@@ -1,56 +1,83 @@
-import type { AppDetail, AppListItem, ApprovalView, ConnectorKeyView, EgressLogView, EventView, Gates, PushDevice, RecordView, ScriptRunView, VersionDiff } from '../../src/contract';
+import { hc } from 'hono/client';
+// Made by `pnpm typecheck` (tsc), from the Worker's routes in src/super/api.ts.
+import type { SuperApi } from '../../.types/src/super/api';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public body: any) {
+  constructor(
+    public status: number,
+    message: string,
+    public body: any,
+  ) {
     super(message);
   }
 }
 
-/** `username` is '' for an account that has yet to pick one. `first_run`: there is no user yet. */
-export interface Me { signed_in: true; name: string; username: string; admin: boolean; first_run: boolean; approval_view: 'simple' | 'technical'; mcp_url: string; starter: string }
-export type TrashedRecord = RecordView & { delete_event: number | null };
-/** `opens`: the web app that takes a first message in its address, by where the agent was connected from. */
-export interface Agent { id: string; name: string; created: number; opens: 'claude' | 'chatgpt' | null }
-/** `current`: this browser signed in with it. */
-export interface Passkey { id: string; name: string; created: number; last_used: number | null; current: boolean }
-/** A saved key for another service, or a connection to one, and the apps allowed to use it. Never the key itself. */
-export type SavedKey = ConnectorKeyView & { used_by: string[] };
-export interface Feedback { id: string; type: string; message: string; status: 'new' | 'triaged'; created: number; agent_name: string; app_id: string | null; app_name: string | null }
-
 /** Fired when the server says the session is gone, so the shell can show the sign-in screen. */
 export const SIGNED_OUT = 'handroll:signed-out';
 
-export async function call<T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const res = await fetch(path, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => {
+/** The super app's API, typed by its routes: a wrong path, method, body or field of the answer does not compile. */
+export const api = hc<SuperApi>('/s');
+
+/** The body of a successful answer from `api`. */
+type Answer<R> = R extends { json(): Promise<infer T> } ? T : never;
+
+/**
+ * The JSON of a successful answer, or an `ApiError` that says what went wrong in words for a screen. A 401 means
+ * the session is gone, so the shell hears SIGNED_OUT.
+ */
+export async function send<R extends { ok: boolean; status: number; json(): Promise<unknown> }>(request: Promise<R>): Promise<Answer<R>> {
+  const res = await request.catch(() => {
     // It never reached the server (no connection, say): the browser's own words, like "Failed to fetch", are not for a screen.
     throw new ApiError(0, 'Could not reach Handroll. Check your connection and try again.', null);
   });
-  const json = await res.json().catch(() => null);
+  const json = (await res.json().catch(() => null)) as any;
   if (!res.ok) {
     if (res.status === 401) dispatchEvent(new Event(SIGNED_OUT));
     throw new ApiError(res.status, json?.error?.message ?? 'Something went wrong. Try again.', json);
   }
-  return json as T;
+  return json;
 }
 
+/** A request outside the typed API (sign-in under /auth, and static files), answered as `send` answers. */
+export const call = <T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> =>
+  send(
+    fetch(path, {
+      method,
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  ) as Promise<T>;
+
 export const get = {
-  me: () => call<Me | { signed_in: false; first_run: boolean }>('/s/me'),
-  apps: () => call<{ apps: AppListItem[] }>('/s/apps').then((r) => r.apps),
-  app: (ref: string) => call<AppDetail>(`/s/apps/${ref}`),
+  me: () => send(api.me.$get()),
+  apps: () => send(api.apps.$get()).then((r) => r.apps),
+  app: (ref: string) => send(api.apps[':ref'].$get({ param: { ref } })),
   /** What making version `to` live would change. */
-  diff: (app: string, to: number) => call<VersionDiff>(`/s/apps/${app}/diff?to=${to}`),
-  run: (app: string, run: string) => call<ScriptRunView>(`/s/apps/${app}/runs/${run}`),
-  pending: () => call<{ approvals: ApprovalView[] }>('/s/approvals?status=pending').then((r) => r.approvals),
-  approval: (id: string) => call<ApprovalView>(`/s/approvals/${id}`),
-  events: (app?: string | null, cursor?: number | null) => call<{ events: EventView[]; cursor: number | null }>(`/s/events?limit=50${app ? `&app=${app}` : ''}${cursor ? `&cursor=${cursor}` : ''}`),
-  trash: (id: string) => call<{ records: TrashedRecord[] }>(`/s/apps/${id}/trash`).then((r) => r.records),
-  gates: () => call<Gates>('/s/settings/gates'),
-  agents: () => call<{ agents: Agent[] }>('/s/agents').then((r) => r.agents),
-  push: () => call<{ public_key: string; devices: PushDevice[] }>('/s/push'),
-  passkeys: () => call<{ passkeys: Passkey[] }>('/s/passkeys').then((r) => r.passkeys),
+  diff: (app: string, to: number) => send(api.apps[':id'].diff.$get({ param: { id: app }, query: { to: String(to) } })),
+  run: (app: string, run: string) => send(api.apps[':id'].runs[':run'].$get({ param: { id: app, run } })),
+  pending: () => send(api.approvals.$get({ query: { status: 'pending' } })).then((r) => r.approvals),
+  approval: (id: string) => send(api.approvals[':id'].$get({ param: { id } })),
+  events: (app?: string | null, cursor?: number | null) =>
+    send(api.events.$get({ query: { limit: '50', app: app || undefined, cursor: cursor ? String(cursor) : undefined } })),
+  trash: (id: string) => send(api.apps[':id'].trash.$get({ param: { id } })).then((r) => r.records),
+  gates: () => send(api.settings.gates.$get()),
+  agents: () => send(api.agents.$get()).then((r) => r.agents),
+  push: () => send(api.push.$get()),
+  passkeys: () => send(api.passkeys.$get()).then((r) => r.passkeys),
   /** `redirect_url` is the address a service sends the owner back to when they connect it. */
-  services: () => call<{ keys: SavedKey[]; redirect_url: string }>('/s/secrets'),
+  services: () => send(api.secrets.$get()),
   keys: () => get.services().then((r) => r.keys),
-  requests: (id: string) => call<{ requests: EgressLogView[] }>(`/s/apps/${id}/egress`).then((r) => r.requests),
-  feedback: () => call<{ feedback: Feedback[] }>('/s/feedback').then((r) => r.feedback),
+  requests: (id: string) => send(api.apps[':id'].egress.$get({ param: { id } })).then((r) => r.requests),
+  feedback: () => send(api.feedback.$get()).then((r) => r.feedback),
 };
+
+type Loaded<F extends (...args: any[]) => Promise<unknown>> = Awaited<ReturnType<F>>;
+/** `username` is '' for an account that has yet to pick one. `first_run`: there is no user yet. */
+export type Me = Extract<Loaded<typeof get.me>, { signed_in: true }>;
+export type TrashedRecord = Loaded<typeof get.trash>[number];
+/** `opens`: the web app that takes a first message in its address, by where the agent was connected from. */
+export type Agent = Loaded<typeof get.agents>[number];
+/** `current`: this browser signed in with it. */
+export type Passkey = Loaded<typeof get.passkeys>[number];
+/** A saved key for another service, or a connection to one, and the apps allowed to use it. Never the key itself. */
+export type SavedKey = Loaded<typeof get.keys>[number];

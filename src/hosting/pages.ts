@@ -94,7 +94,7 @@ export const installPage = (nonce: string, app: App) =>
 <button id="install" class="primary" type="button" hidden>Install ${app.name}</button>
 <p id="status" class="status" role="status"></p>
 ${ANDROID_STEPS}
-<p id="in-app" class="hint muted" data-os="android">No such entry in the menu? This page opened inside another app. <a id="chrome">Open it in Chrome</a>.</p>
+<p id="in-app" class="hint muted" data-os="android">No such entry in the menu? This page opened inside another app: choose <strong>Open in browser</strong> from that app’s menu first.</p>
 ${IOS_STEPS}
 <p class="hint muted" data-os="ios">No <strong>Add to Home Screen</strong> in the list? This page opened inside another app: open it in Safari first.</p>
 <p class="hint muted" data-os="other">On a computer, use the install icon in the address bar of Chrome or Edge. On a phone, open this page there.</p>
@@ -137,7 +137,6 @@ const show = () => {
   button.hidden = !prompt;
   for (const el of byHand) el.hidden = os !== 'android' || installed || !!prompt;
 };
-document.getElementById('chrome').href = 'intent://' + location.host + '/install#Intent;scheme=' + location.protocol.slice(0, -1) + ';package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(location.origin + '/install') + ';end';
 show();
 // The manifest names the app as its own related application, so Chrome can say whether it is installed already.
 navigator.getInstalledRelatedApps?.().then((related) => {

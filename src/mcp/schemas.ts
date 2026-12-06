@@ -11,31 +11,41 @@ export const MB = (bytes: number) => `${bytes / 1e6} MB`;
 
 export const slug = z.string().describe('The app\'s slug: the short lowercase name in its URL, as list_apps returns it (for example "recipes").');
 
-export const reason = z.string().min(1).max(1000).describe('One or two plain sentences saying why you want this. The user reads them on the approval page as your words.');
+export const reason = z
+  .string()
+  .min(1)
+  .max(1000)
+  .describe('One or two plain sentences saying why you want this. The user reads them on the approval page as your words.');
 
 export const kindDef = z.strictObject({
   name: z.string().describe('The kind\'s name: lowercase letters, digits and underscores, singular (for example "recipe"). Records name their kind with it.'),
   schema: z
     .record(z.string(), z.unknown())
-    .describe('A JSON Schema with type "object" describing one record\'s data. Validation is strict: a field that is not in "properties" is rejected. Later changes must be additive (new optional fields); anything that would invalidate existing records is refused.'),
+    .describe(
+      'A JSON Schema with type "object" describing one record\'s data. Validation is strict: a field that is not in "properties" is rejected. Later changes must be additive (new optional fields); anything that would invalidate existing records is refused.',
+    ),
   search_fields: z.array(z.string()).optional().describe('Top-level string (or string-array) fields that feed full-text search. Default: all of them.'),
 });
 
-export const recordGrants = z.record(z.string(), z.enum(['read', 'write'])).describe('Access to records by kind name: "read", or "write" (which includes reading). A kind left out gets no access.');
+export const recordGrants = z
+  .record(z.string(), z.enum(['read', 'write']))
+  .describe('Access to records by kind name: "read", or "write" (which includes reading). A kind left out gets no access.');
 
-export const shareTarget = z.boolean().describe('Whether the installed app appears in the device\'s share sheet, receiving shared links and text at /share.');
+export const shareTarget = z.boolean().describe("Whether the installed app appears in the device's share sheet, receiving shared links and text at /share.");
 
 /** What the installed app may do, as create_app and change_app_grants take it and get_app returns it. */
 export const appGrants = z
   .strictObject({
-    records: recordGrants.describe(`What the app's own pages may do with each kind. ${recordGrants.description} Give every kind the pages use. Agents are not limited by it, and the app's script has script_grants of its own.`),
+    records: recordGrants.describe(
+      `What the app's own pages may do with each kind. ${recordGrants.description} Give every kind the pages use. Agents are not limited by it, and the app's script has script_grants of its own.`,
+    ),
     share_target: shareTarget.optional().describe(`${shareTarget.description} False when left out.`),
   })
-  .describe('What the installed app (the app\'s own pages, on any device the user opens it on) may do. Always the whole set: what you leave out is removed.');
+  .describe("What the installed app (the app's own pages, on any device the user opens it on) may do. Always the whole set: what you leave out is removed.");
 
-export const appName = z.string().describe('The name shown under the app\'s icon. Short.');
+export const appName = z.string().describe("The name shown under the app's icon. Short.");
 export const appIcon = z.string().describe('The app icon as SVG source, at most 20 kB. Square viewBox, no scripts or external references.');
-export const appAccent = z.string().describe('The app\'s accent colour as #rrggbb.');
+export const appAccent = z.string().describe("The app's accent colour as #rrggbb.");
 
 const kindNames = (what: string) => z.array(z.string()).optional().describe(what);
 
@@ -43,24 +53,49 @@ const kindNames = (what: string) => z.array(z.string()).optional().describe(what
 // a key that is not a grant reaches core and is refused by name.
 export const scriptGrants = z.looseObject({
   schedule: z
-    .union([z.literal('hourly'), z.object({ daily: z.number().int().describe('The hour of the day, 0 to 23, on the clock of "tz": 7 is 7 AM.'), tz: z.string().describe('The user\'s IANA time zone, for example "Europe/London". Ask them; do not guess.') })])
+    .union([
+      z.literal('hourly'),
+      z.object({
+        daily: z.number().int().describe('The hour of the day, 0 to 23, on the clock of "tz": 7 is 7 AM.'),
+        tz: z.string().describe('The user\'s IANA time zone, for example "Europe/London". Ask them; do not guess.'),
+      }),
+    ])
     .optional()
-    .describe('When scheduled(ctx) runs: "hourly" (at the top of each hour) or {"daily": 7, "tz": "Europe/London"} (once a day at that hour). Leave it out for no schedule.'),
-  on_record: kindNames('Kinds whose record changes call onRecord(events, ctx). Each must also be in "records". Leave out a kind the script itself writes unless other writers change it too.'),
-  records: recordGrants.optional().describe(`What the script may do with each kind: "read", or "write" to also create, change and delete its records. ${recordGrants.description}`),
+    .describe(
+      'When scheduled(ctx) runs: "hourly" (at the top of each hour) or {"daily": 7, "tz": "Europe/London"} (once a day at that hour). Leave it out for no schedule.',
+    ),
+  on_record: kindNames(
+    'Kinds whose record changes call onRecord(events, ctx). Each must also be in "records". Leave out a kind the script itself writes unless other writers change it too.',
+  ),
+  records: recordGrants
+    .optional()
+    .describe(`What the script may do with each kind: "read", or "write" to also create, change and delete its records. ${recordGrants.description}`),
   notify: z.boolean().optional().describe('Whether the script may send notifications with ctx.notify.'),
   // Untyped here, so that anything but true or false reaches core and is refused there by field name.
-  ai: z.unknown().optional().describe(`true or false: whether the script may ask an AI model with ctx.ai.run, at most ${LIMITS.ai_per_day} requests a day for the app.`),
+  ai: z
+    .unknown()
+    .optional()
+    .describe(`true or false: whether the script may ask an AI model with ctx.ai.run, at most ${LIMITS.ai_per_day} requests a day for the app.`),
   hosts: z
     .array(
       z.looseObject({
         host: z.string().describe('The exact lowercase name of one service, like "api.example.com": no "https://", port, path, wildcard or IP address.'),
-        methods: z.array(z.enum(HOST_METHODS)).optional().describe('What the script may do there. Leave it out for GET only; ask for no more than the script uses.'),
-        secret: z.string().optional().describe('The name of a connector key or connection the user set up for this same host (list_connector_keys shows them). Handroll adds it to each request; the script never sees it.'),
+        methods: z
+          .array(z.enum(HOST_METHODS))
+          .optional()
+          .describe('What the script may do there. Leave it out for GET only; ask for no more than the script uses.'),
+        secret: z
+          .string()
+          .optional()
+          .describe(
+            'The name of a connector key or connection the user set up for this same host (list_connector_keys shows them). Handroll adds it to each request; the script never sees it.',
+          ),
         token_path: z
           .string()
           .optional()
-          .describe('Only with a "secret" that is a key the user pasted, for a service whose key is traded for a short-lived token (its docs say the key "is exchanged for" or "buys" a token): the path on this same host where the key is sent, like "/personalapitoken-service/personal-api/personal-api-key/token". Handroll then sends the key only there and each request with "Authorization: Bearer <token>". Leave it out for a service that takes the key on every request.'),
+          .describe(
+            'Only with a "secret" that is a key the user pasted, for a service whose key is traded for a short-lived token (its docs say the key "is exchanged for" or "buys" a token): the path on this same host where the key is sent, like "/personalapitoken-service/personal-api/personal-api-key/token". Handroll then sends the key only there and each request with "Authorization: Bearer <token>". Leave it out for a service that takes the key on every request.',
+          ),
       }),
     )
     .optional()
@@ -87,21 +122,35 @@ const versions = z.array(
     created: time,
     created_by: z.string(),
     published: time.nullable().describe('When this version last went live; null if it never did.'),
-    commit: z.string().nullable().describe('The sha-1 of the git commit that holds exactly this version\'s files. Null when it has none: written before git was kept, or its commit failed.'),
+    commit: z
+      .string()
+      .nullable()
+      .describe(
+        "The sha-1 of the git commit that holds exactly this version's files. Null when it has none: written before git was kept, or its commit failed.",
+      ),
   }),
 );
 
 const git = z
   .looseObject({
     head: z.string().nullable().describe('The commit of the newest version: where Handroll last left the branch "main".'),
-    error: z.string().nullable().describe('Why the newest version has no commit yet, when the last try failed. Handroll tries again by itself; the version is saved and works all the same.'),
+    error: z
+      .string()
+      .nullable()
+      .describe(
+        'Why the newest version has no commit yet, when the last try failed. Handroll tries again by itself; the version is saved and works all the same.',
+      ),
   })
   .nullable()
-  .describe('Null when this Handroll does not keep versions in git: git_token, git_sync and duplicate_app are then refused, and everything else works as usual. "head" and "error" both null right after a write means the commit is still being made: ask again in a few seconds.');
+  .describe(
+    'Null when this Handroll does not keep versions in git: git_token, git_sync and duplicate_app are then refused, and everything else works as usual. "head" and "error" both null right after a write means the commit is still being made: ask again in a few seconds.',
+  );
 
-const appGrantsOut = z.looseObject({ records: z.record(z.string(), z.enum(['read', 'write'])), share_target: z.boolean() }).describe('What the installed app may do, in the shape change_app_grants takes.');
+const appGrantsOut = z
+  .looseObject({ records: z.record(z.string(), z.enum(['read', 'write'])), share_target: z.boolean() })
+  .describe('What the installed app may do, in the shape change_app_grants takes.');
 
-const grantsOut = z.record(z.string(), z.unknown()).describe('What the user has approved for the app\'s script, in the shape change_script_grants takes.');
+const grantsOut = z.record(z.string(), z.unknown()).describe("What the user has approved for the app's script, in the shape change_script_grants takes.");
 
 const approval = z.looseObject({
   id: z.string().describe('The approval_id that get_approval takes.'),
@@ -137,7 +186,9 @@ const script = z
   .looseObject({
     version: count.nullable().describe('The live version whose script.js the triggers run; null until one is published.'),
     grants: grantsOut,
-    paused: time.nullable().describe(`When the triggers were paused: by the user, or after ${LIMITS.failures_to_pause} failed runs in a row. Only the user resumes them.`),
+    paused: time
+      .nullable()
+      .describe(`When the triggers were paused: by the user, or after ${LIMITS.failures_to_pause} failed runs in a row. Only the user resumes them.`),
     paused_reason: z.enum(['owner', 'failures']).nullable(),
   })
   .nullable()
@@ -170,7 +221,14 @@ const scriptWithRuns = z
 export const appDetail = z.looseObject({
   ...appSummary.shape,
   icon: z.string().describe('SVG source.'),
-  kinds: z.array(z.looseObject({ name: z.string(), schema: z.record(z.string(), z.unknown()).describe('The JSON Schema of one record\'s data.'), search_fields: z.array(z.string()).optional(), record_count: count })),
+  kinds: z.array(
+    z.looseObject({
+      name: z.string(),
+      schema: z.record(z.string(), z.unknown()).describe("The JSON Schema of one record's data."),
+      search_fields: z.array(z.string()).optional(),
+      record_count: count,
+    }),
+  ),
   grants: appGrantsOut,
   versions: versions.describe('Oldest first.'),
   files: z.array(fileEntry).describe('The files of the draft, or of the live version when there is no draft.'),
@@ -217,7 +275,9 @@ const appAfter = z.looseObject({ id: z.string(), slug: z.string(), name: z.strin
 
 /** What a call that may need the user's approval answers, and what get_approval answers about one. */
 export const gated = z.looseObject({
-  status: z.enum(['applied', 'pending', 'denied']).describe('"applied": done, "value" is the app. "pending": nothing has changed yet; the user decides at approval.url. "denied": not applied.'),
+  status: z
+    .enum(['applied', 'pending', 'denied'])
+    .describe('"applied": done, "value" is the app. "pending": nothing has changed yet; the user decides at approval.url. "denied": not applied.'),
   value: appAfter.optional().describe('Only when applied: the app after the change, whole, with every field get_app returns (its result schema names them).'),
   approval: approval.optional().describe('The request to the user. Only when pending or denied.'),
   message: z.string().optional().describe('What to do next.'),
@@ -232,7 +292,14 @@ export const approvalList = z.looseObject({ approvals: z.array(approval).describ
 /** The app with each run's logs cut to their last lines, so that no result carries ten runs of a hundred lines each. */
 export const appView = (app: AppDetail) => ({
   ...app,
-  script: app.script && { ...app.script, last_runs: app.script.last_runs.map(({ logs, ...run }) => ({ ...run, logs: logs.slice(-RUN_LOG_LINES), logs_cut: Math.max(0, logs.length - RUN_LOG_LINES) })) },
+  script: app.script && {
+    ...app.script,
+    last_runs: app.script.last_runs.map(({ logs, ...run }) => ({
+      ...run,
+      logs: logs.slice(-RUN_LOG_LINES),
+      logs_cut: Math.max(0, logs.length - RUN_LOG_LINES),
+    })),
+  },
   pending_approvals: app.pending_approvals.map(approvalBrief),
 });
 

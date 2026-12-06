@@ -1,8 +1,8 @@
-import { startAuthentication } from '@simplewebauthn/browser';
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Gates } from '../../src/contract';
+import type { ClientAuth, Gates, PushSubscriptionInput } from '../../src/contract';
 import { GATE_LABELS } from '../../src/headline';
-import { call, get, type Me, type Passkey, type SavedKey } from './api';
+import { api, call, get, send, type Me, type Passkey, type SavedKey } from './api';
 import { useInstall } from './install';
 import { addPasskey } from './signin';
 import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, go, useAction, useLoad } from './ui';
@@ -19,7 +19,7 @@ function AskBefore() {
   // The switch moves at once; it moves back if the change could not be saved.
   const toggle = async (key: keyof Gates, on: boolean) => {
     setShown({ ...gates, [key]: on });
-    if (!(await act.run(() => call<Gates>('/s/settings/gates', 'PUT', { ...gates, [key]: on })))) setShown(gates);
+    if (!(await act.run(() => send(api.settings.gates.$put({ json: { ...gates, [key]: on } }))))) setShown(gates);
   };
   return (
     <fieldset>
@@ -39,7 +39,8 @@ function AskBefore() {
 // device finds itself there by the hash of its own endpoint, so no endpoint ever comes back from the server.
 const BLOCKED = 'Notifications are blocked for Handroll in this browser. Allow them in the browser’s settings for this site, then come back.';
 type PushState = 'checking' | 'unsupported' | 'blocked' | 'off' | 'on';
-const hash = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const hash = async (text: string) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const bytes = (b64url: string) => Uint8Array.from(atob(b64url.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 function Notifications() {
@@ -67,7 +68,7 @@ function Notifications() {
         if ((await Notification.requestPermission()) !== 'granted') return;
         const sub = await (await ready()).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) });
         const { endpoint, keys } = sub.toJSON();
-        await call('/s/push', 'POST', { endpoint, keys });
+        await send(api.push.$post({ json: { endpoint: endpoint!, keys: keys as PushSubscriptionInput['keys'] } }));
         subscribed = true;
       })
       .then(() => setState(subscribed ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'off'));
@@ -78,7 +79,7 @@ function Notifications() {
       .run(async () => {
         const sub = await (await ready()).pushManager.getSubscription();
         if (sub) {
-          await call('/s/push', 'DELETE', { endpoint: sub.endpoint });
+          await send(api.push.$delete({ json: { endpoint: sub.endpoint } }));
           await sub.unsubscribe();
         }
       })
@@ -90,11 +91,20 @@ function Notifications() {
       {state === 'blocked' && <p>{BLOCKED}</p>}
       {(state === 'off' || state === 'on' || state === 'checking') && (
         <label class="check">
-          <input type="checkbox" checked={state === 'on'} disabled={state === 'checking' || act.busy} onChange={(e) => (e.currentTarget.checked ? turnOn() : turnOff())} />
+          <input
+            type="checkbox"
+            checked={state === 'on'}
+            disabled={state === 'checking' || act.busy}
+            onChange={(e) => (e.currentTarget.checked ? turnOn() : turnOff())}
+          />
           Tell me when an agent needs my approval
         </label>
       )}
-      {!act.busy && (state === 'off' || state === 'on') && <p class="muted" role="status">{state === 'on' ? 'On for this device.' : 'Off for this device. Each of your devices has its own switch.'}</p>}
+      {!act.busy && (state === 'off' || state === 'on') && (
+        <p class="muted" role="status">
+          {state === 'on' ? 'On for this device.' : 'Off for this device. Each of your devices has its own switch.'}
+        </p>
+      )}
       <Problem>{act.error}</Problem>
     </>
   );
@@ -106,12 +116,15 @@ function Notifications() {
 function InstallHere() {
   const install = useInstall();
   if (!install) return null;
-  const ask = () => void install().then(() => requestAnimationFrame(() => document.activeElement === document.body && document.getElementById('s-notify')?.focus()));
+  const ask = () =>
+    void install().then(() => requestAnimationFrame(() => document.activeElement === document.body && document.getElementById('s-notify')?.focus()));
   return (
     <section aria-labelledby="s-install">
       <h2 id="s-install">Install on this device</h2>
       <p>Install Handroll to open it like your other apps.</p>
-      <button type="button" onClick={ask}>Install</button>
+      <button type="button" onClick={ask}>
+        Install
+      </button>
     </section>
   );
 }
@@ -127,7 +140,11 @@ function Agents({ me }: { me: Me }) {
   const { data, error, reload } = useLoad(get.agents);
   const act = useAction();
   const [revoking, setRevoking] = useState<{ id: string; name: string } | null>(null);
-  const revoke = (id: string) => act.run(async () => { await call(`/s/agents/${id}`, 'DELETE'); reload(); });
+  const revoke = (id: string) =>
+    act.run(async () => {
+      await send(api.agents[':id'].$delete({ param: { id } }));
+      reload();
+    });
   useEffect(() => {
     if (location.hash !== '#connect' || !(data || error)) return;
     history.replaceState(history.state, '', location.pathname);
@@ -142,18 +159,37 @@ function Agents({ me }: { me: Me }) {
   }, [data, error]);
   return (
     <>
-      {error ? <Failed error={error} /> : !data ? <Loading /> : data.length === 0 ? <p>No agents are connected.</p> : (
+      {error ? (
+        <Failed error={error} />
+      ) : !data ? (
+        <Loading />
+      ) : data.length === 0 ? (
+        <p>No agents are connected.</p>
+      ) : (
         <ul class="cards">
           {data.map((a) => (
             <li key={a.id}>
-              <div><strong>{a.name}</strong><div class="muted">Connected {when(a.created)}</div></div>
-              <button class="danger" disabled={act.busy} aria-label={`Revoke ${a.name}`} onClick={() => setRevoking(a)}>Revoke</button>
+              <div>
+                <strong>{a.name}</strong>
+                <div class="muted">Connected {when(a.created)}</div>
+              </div>
+              <button class="danger" disabled={act.busy} aria-label={`Revoke ${a.name}`} onClick={() => setRevoking(a)}>
+                Revoke
+              </button>
             </li>
           ))}
         </ul>
       )}
       {revoking && (
-        <Confirm title={`Revoke ${revoking.name}?`} yes="Revoke" onYes={() => { setRevoking(null); void revoke(revoking.id); }} onNo={() => setRevoking(null)}>
+        <Confirm
+          title={`Revoke ${revoking.name}?`}
+          yes="Revoke"
+          onYes={() => {
+            setRevoking(null);
+            void revoke(revoking.id);
+          }}
+          onNo={() => setRevoking(null)}
+        >
           It loses access at once. To use it again you connect it again.
         </Confirm>
       )}
@@ -163,15 +199,19 @@ function Agents({ me }: { me: Me }) {
           <summary>Connect another agent</summary>
           <ConnectCard me={me} />
         </details>
-      ) : <ConnectCard me={me} />}
+      ) : (
+        <ConnectCard me={me} />
+      )}
     </>
   );
 }
 
 // A cancelled passkey prompt is told in our words, not the browser's. `what` finishes "…, so …".
-const cancelled = (what: string) => (e: unknown): never => {
-  throw e instanceof Error && e.name === 'NotAllowedError' ? new Error(`That was cancelled, so ${what}. Try again when you are ready.`) : e;
-};
+const cancelled =
+  (what: string) =>
+  (e: unknown): never => {
+    throw e instanceof Error && e.name === 'NotAllowedError' ? new Error(`That was cancelled, so ${what}. Try again when you are ready.`) : e;
+  };
 
 function Passkeys() {
   const { data, error, reload } = useLoad(get.passkeys);
@@ -196,7 +236,7 @@ function Passkeys() {
     setNote('');
     void act.run(async () => {
       if (renaming) {
-        await call(`/s/passkeys/${renaming.id}`, 'PATCH', { name });
+        await send(api.passkeys[':id'].$patch({ param: { id: renaming.id }, json: { name } }));
         setNote(`Renamed to ${name}.`);
         stopRenaming(renaming);
       } else await addPasskey(name, cancelled('no passkey was added'));
@@ -210,9 +250,9 @@ function Passkeys() {
     void act
       .run(async () => {
         // Any of the owner's passkeys will do for the touch, the one going included.
-        const { challengeId, options } = await call<{ challengeId: string; options: any }>('/s/passkeys/options', 'POST');
-        const response = await startAuthentication({ optionsJSON: options }).catch(cancelled('nothing was removed'));
-        await call(`/s/passkeys/${p.id}`, 'DELETE', { challengeId, response });
+        const { challengeId, options } = await send(api.passkeys.options.$post());
+        const response = await startAuthentication({ optionsJSON: requestOptions(options) }).catch(cancelled('nothing was removed'));
+        await send(api.passkeys[':id'].$delete({ param: { id: p.id }, json: { challengeId, response } }));
         // The password manager still holds the removed passkey and would go on offering it at sign-in, where it can
         // only fail. Where the browser can pass the word on, tell it that this one is gone.
         void (PublicKeyCredential as any).signalUnknownCredential?.({ rpId: options.rpId, credentialId: p.id }).catch(() => {});
@@ -226,10 +266,24 @@ function Passkeys() {
   const form = (
     <form onSubmit={save}>
       <label for="passkey-name">{renaming ? 'Name' : 'Device name (optional)'}</label>
-      <input ref={(el) => void (renaming && el?.focus())} id="passkey-name" name="name" type="text" maxLength={60} autocomplete="off" defaultValue={renaming?.name} />
+      <input
+        ref={(el) => void (renaming && el?.focus())}
+        id="passkey-name"
+        name="name"
+        type="text"
+        maxLength={60}
+        autocomplete="off"
+        defaultValue={renaming?.name}
+      />
       <div class="row">
-        <button type="submit" class="plain" disabled={act.busy}>{renaming ? 'Save' : 'Add a passkey'}</button>
-        {renaming && <button type="button" class="plain" onClick={() => stopRenaming(renaming)}>Cancel</button>}
+        <button type="submit" class="plain" disabled={act.busy}>
+          {renaming ? 'Save' : 'Add a passkey'}
+        </button>
+        {renaming && (
+          <button type="button" class="plain" onClick={() => stopRenaming(renaming)}>
+            Cancel
+          </button>
+        )}
       </div>
     </form>
   );
@@ -244,12 +298,21 @@ function Passkeys() {
               <>
                 <div>
                   <strong>{p.name}</strong>
-                  <div class="muted">Added {when(p.created)}{p.last_used ? ` · last used ${when(p.last_used)}` : ''}</div>
+                  <div class="muted">
+                    Added {when(p.created)}
+                    {p.last_used ? ` · last used ${when(p.last_used)}` : ''}
+                  </div>
                   {p.current && <div class="muted">You signed in here with it.</div>}
                 </div>
                 <div class="row">
-                  <button id={`rename-${p.id}`} class="plain" disabled={act.busy} aria-label={`Rename ${p.name}`} onClick={() => setRenaming(p)}>Rename</button>
-                  {data.length > 1 && <button class="danger" disabled={act.busy} aria-label={`Remove ${p.name}`} onClick={() => setRemoving(p)}>Remove</button>}
+                  <button id={`rename-${p.id}`} class="plain" disabled={act.busy} aria-label={`Rename ${p.name}`} onClick={() => setRenaming(p)}>
+                    Rename
+                  </button>
+                  {data.length > 1 && (
+                    <button class="danger" disabled={act.busy} aria-label={`Remove ${p.name}`} onClick={() => setRemoving(p)}>
+                      Remove
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -257,10 +320,20 @@ function Passkeys() {
         ))}
       </ul>
       {data.length === 1 && <p class="muted">Add another passkey before removing this one.</p>}
-      <p class="muted" role="status" tabIndex={-1} ref={noteRef}>{note}</p>
+      <p class="muted" role="status" tabIndex={-1} ref={noteRef}>
+        {note}
+      </p>
       <Problem>{act.error}</Problem>
       {removing && (
-        <Confirm title={`Remove ${removing.name}?`} yes="Remove with your passkey" onYes={() => { setRemoving(null); remove(removing); }} onNo={() => setRemoving(null)}>
+        <Confirm
+          title={`Remove ${removing.name}?`}
+          yes="Remove with your passkey"
+          onYes={() => {
+            setRemoving(null);
+            remove(removing);
+          }}
+          onNo={() => setRemoving(null)}
+        >
           It can no longer sign in or open your apps, and anywhere it signed in is signed out.
         </Confirm>
       )}
@@ -270,11 +343,19 @@ function Passkeys() {
   );
 }
 
+type Proof = { challengeId: string; response: unknown };
+
+/**
+ * The server's assertion options as they arrive. Its type allows binary extension inputs that JSON cannot carry, so
+ * the answer's type cannot say they arrived; the server sets no extensions.
+ */
+const requestOptions = (options: unknown) => options as PublicKeyCredentialRequestOptionsJSON;
+
 /** The passkey touch that saving a key, and connecting a service, each take. `what` finishes "…, so …". */
-async function touch(what: string) {
-  const { challengeId, options } = await call<{ challengeId: string; options: any }>('/s/secrets/options', 'POST');
+async function touch(what: string): Promise<Proof> {
+  const { challengeId, options } = await send(api.secrets.options.$post());
   try {
-    return { challengeId, response: await startAuthentication({ optionsJSON: options }) };
+    return { challengeId, response: await startAuthentication({ optionsJSON: requestOptions(options) }) };
   } catch {
     throw new Error(`That was cancelled, so ${what}. Try again when you are ready.`);
   }
@@ -343,7 +424,14 @@ function Keys() {
     const [list, waiting] = await Promise.all([
       get.services(),
       initial.returnTo
-        ? get.approval(initial.returnTo.slice('/approvals/'.length)).then(async (a) => (a.status === 'pending' && a.payload.type === 'change_script_grants' && a.app_id ? { hosts: a.payload.grants.hosts ?? [], appName: (await get.app(a.app_id)).name } : null)).catch(() => null)
+        ? get
+            .approval(initial.returnTo.slice('/approvals/'.length))
+            .then(async (a) =>
+              a.status === 'pending' && a.payload.type === 'change_script_grants' && a.app_id
+                ? { hosts: a.payload.grants.hosts ?? [], appName: (await get.app(a.app_id)).name }
+                : null,
+            )
+            .catch(() => null)
         : null,
     ]);
     return { ...list, waiting, moment: after };
@@ -433,7 +521,18 @@ function Keys() {
   const save = (e: Event) => {
     const { form, body } = fields(e);
     void run('save', async () => {
-      const saved = await call<SavedKey>('/s/secrets', 'POST', { ...body, header: body.header.toLowerCase() || undefined, scheme: body.scheme || null, ...(await touch('the key was not saved')) });
+      const saved = await send(
+        api.secrets.$post({
+          json: {
+            name: body.name,
+            host: body.host,
+            value: body.value,
+            header: body.header.toLowerCase() || undefined,
+            scheme: body.scheme || null,
+            ...(await touch('the key was not saved')),
+          },
+        }),
+      );
       form.reset();
       setKeyForm((f) => ({ ...f, name: '', host: '' }));
       moment.current = { saved: saved.name };
@@ -442,19 +541,22 @@ function Keys() {
   };
   // The answer is the service's own sign-in page; it sends you back here when you are done. `name` is the connection
   // the trip is for: the one to reconnect, or the one a new connection sets up.
-  const leave = (here: typeof at, path: string, body: object, name: string) =>
+  const leave = (here: typeof at, request: (proof: Proof) => Promise<{ redirect: string }>, name: string) =>
     run(here, async () => {
-      const { redirect } = await call<{ redirect: string }>(path, 'POST', { ...body, ...(await touch('nothing was connected')) });
+      const { redirect } = await request(await touch('nothing was connected'));
       swapTrip(waiting ? { returnTo: initial.returnTo!, name, connections: [...connections, name] } : null);
       location.assign(redirect);
     });
   const connect = (e: Event) => {
     const { body } = fields(e);
-    void leave('connect', '/s/connections', { ...body, client_secret: body.client_secret || undefined }, body.name);
+    const { name, host, authorization_url, token_url, client_id, client_secret, scopes, client_auth } = body;
+    const connection = { name, host, authorization_url, token_url, client_id, client_secret: client_secret || undefined, scopes };
+    // The form's choices are the ClientAuth values; the server refuses anything else.
+    void leave('connect', (proof) => send(api.connections.$post({ json: { ...connection, client_auth: client_auth as ClientAuth, ...proof } })), name);
   };
   const remove = (key: SavedKey) =>
     run('list', async () => {
-      await call(`/s/secrets/${encodeURIComponent(key.name)}`, 'DELETE');
+      await send(api.secrets[':name'].$delete({ param: { name: encodeURIComponent(key.name) } }));
       // Nothing in the list will say it was a connection.
       if (key.connection) setConnections((c) => [...c, key.name]);
       moment.current = { removed: key.name, connection: !!key.connection };
@@ -463,23 +565,45 @@ function Keys() {
   return (
     <>
       {/* One live region, always on the page, so each new note is announced; the way back is outside it. */}
-      <p class={banner ? 'notice' : 'muted'} role="status" tabIndex={-1} ref={noticeRef}>{banner?.text}</p>
+      <p class={banner ? 'notice' : 'muted'} role="status" tabIndex={-1} ref={noticeRef}>
+        {banner?.text}
+      </p>
       <Problem>{note?.error && note.text}</Problem>
       {waiting && (
         <div class={done ? undefined : 'notice'}>
           {next && <p>{hint(next)} below, then come back to approve.</p>}
-          <p><Link to={initial.returnTo!} id={done ? 'step' : undefined} class={done ? 'button action' : undefined}>{`Return to approve ${waiting.appName}`}</Link></p>
+          <p>
+            <Link
+              to={initial.returnTo!}
+              id={done ? 'step' : undefined}
+              class={done ? 'button action' : undefined}
+            >{`Return to approve ${waiting.appName}`}</Link>
+          </p>
         </div>
       )}
-      <p>Some apps fetch things for you from another service, like the weather or your fitness data. A key is what lets them in. Handroll sends each key only to the address you save it for, and nobody can read it back: not you, not your apps, not your agents.</p>
-      {data.length === 0 ? <p class="muted">You have not saved any keys.</p> : (
+      <p>
+        Some apps fetch things for you from another service, like the weather or your fitness data. A key is what lets them in. Handroll sends each key only to
+        the address you save it for, and nobody can read it back: not you, not your apps, not your agents.
+      </p>
+      {data.length === 0 ? (
+        <p class="muted">You have not saved any keys.</p>
+      ) : (
         <ul class="cards">
           {data.map((k) => (
             <li key={k.name}>
               <div>
                 <strong>{k.name}</strong>
-                <div class="muted">{k.host} · {k.last_used ? `last used ${when(k.last_used)}` : 'not used yet'}</div>
-                {k.connection && (k.connection.connected ? <div class="muted">Connected · kept fresh {when(k.connection.refreshed)}</div> : <div><strong>Needs reconnecting.</strong> The service stopped accepting it.</div>)}
+                <div class="muted">
+                  {k.host} · {k.last_used ? `last used ${when(k.last_used)}` : 'not used yet'}
+                </div>
+                {k.connection &&
+                  (k.connection.connected ? (
+                    <div class="muted">Connected · kept fresh {when(k.connection.refreshed)}</div>
+                  ) : (
+                    <div>
+                      <strong>Needs reconnecting.</strong> The service stopped accepting it.
+                    </div>
+                  ))}
                 <div class="muted">{k.used_by.length ? `Used by ${list(k.used_by)}` : 'No app uses it'}</div>
               </div>
               {k.connection && (
@@ -488,12 +612,20 @@ function Keys() {
                   class={vermilion('reconnect', k.name) ? 'action' : 'plain'}
                   disabled={act.busy}
                   aria-label={`Reconnect ${k.name}`}
-                  onClick={() => void leave('list', `/s/connections/${encodeURIComponent(k.name)}/reconnect`, {}, k.name)}
+                  onClick={() =>
+                    void leave(
+                      'list',
+                      (proof) => send(api.connections[':name'].reconnect.$post({ param: { name: encodeURIComponent(k.name) }, json: proof })),
+                      k.name,
+                    )
+                  }
                 >
                   Reconnect
                 </button>
               )}
-              <button class="danger" disabled={act.busy} aria-label={`Remove the ${k.name} ${noun(k)}`} onClick={() => setRemoving(k)}>Remove</button>
+              <button class="danger" disabled={act.busy} aria-label={`Remove the ${k.name} ${noun(k)}`} onClick={() => setRemoving(k)}>
+                Remove
+              </button>
             </li>
           ))}
         </ul>
@@ -503,10 +635,29 @@ function Keys() {
         <summary>Add a key</summary>
         <form onSubmit={save}>
           <label for="key-name">What to call it</label>
-          <input id="key-name" name="name" type="text" required maxLength={40} autocomplete="off" placeholder="Garmin" {...typed(keyForm, setKeyForm, 'name')} />
+          <input
+            id="key-name"
+            name="name"
+            type="text"
+            required
+            maxLength={40}
+            autocomplete="off"
+            placeholder="Garmin"
+            {...typed(keyForm, setKeyForm, 'name')}
+          />
           {replaces && <p class="muted">You already have a key called {keyForm.name.trim()}. Saving replaces it.</p>}
           <label for="key-host">The service’s address</label>
-          <input id="key-host" name="host" type="text" required autocomplete="off" autocapitalize="none" spellcheck={false} placeholder="api.example.com" {...typed(keyForm, setKeyForm, 'host')} />
+          <input
+            id="key-host"
+            name="host"
+            type="text"
+            required
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck={false}
+            placeholder="api.example.com"
+            {...typed(keyForm, setKeyForm, 'host')}
+          />
           <label for="key-value">The key</label>
           <input id="key-value" name="value" type="password" required autocomplete="off" />
           <details>
@@ -518,25 +669,69 @@ function Keys() {
             <input id="key-scheme" name="scheme" type="text" autocomplete="off" spellcheck={false} defaultValue="Bearer" />
           </details>
           {problem('save')}
-          <button type="submit" class={vermilion('save') ? 'action' : 'plain'} disabled={act.busy}>Save with your passkey</button>
+          <button type="submit" class={vermilion('save') ? 'action' : 'plain'} disabled={act.busy}>
+            Save with your passkey
+          </button>
         </form>
       </details>
       <details {...fold(linkForm, setLinkForm)}>
         <summary>Connect a service</summary>
-        <p>Some services have no key to copy: you sign in to them and say yes, and Handroll keeps that sign-in fresh for your apps. It takes a few details from the service’s developer page, where you set Handroll up as an app of your own. Your agent can tell you where that page is and what to copy.</p>
+        <p>
+          Some services have no key to copy: you sign in to them and say yes, and Handroll keeps that sign-in fresh for your apps. It takes a few details from
+          the service’s developer page, where you set Handroll up as an app of your own. Your agent can tell you where that page is and what to copy.
+        </p>
         <p>When the service asks where to send you back (it may say “redirect” or “callback” address), give it this:</p>
         <CopyBox value={loaded.redirect_url} label="Callback address" buttonLabel="Copy address" />
         <form onSubmit={connect}>
           <label for="link-name">What to call this connection</label>
-          <input id="link-name" name="name" type="text" required maxLength={40} autocomplete="off" placeholder="Strava" {...typed(linkForm, setLinkForm, 'name')} />
+          <input
+            id="link-name"
+            name="name"
+            type="text"
+            required
+            maxLength={40}
+            autocomplete="off"
+            placeholder="Strava"
+            {...typed(linkForm, setLinkForm, 'name')}
+          />
           <label for="link-host">Where your apps will reach it</label>
-          <input id="link-host" name="host" type="text" required autocomplete="off" autocapitalize="none" spellcheck={false} placeholder="api.example.com" {...typed(linkForm, setLinkForm, 'host')} />
+          <input
+            id="link-host"
+            name="host"
+            type="text"
+            required
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck={false}
+            placeholder="api.example.com"
+            {...typed(linkForm, setLinkForm, 'host')}
+          />
           <fieldset>
             <legend>Copy these from the service’s developer page</legend>
             <label for="link-authorize">Authorization URL</label>
-            <input id="link-authorize" name="authorization_url" type="text" inputmode="url" required autocomplete="off" autocapitalize="none" spellcheck={false} placeholder="https://example.com/oauth/authorize" />
+            <input
+              id="link-authorize"
+              name="authorization_url"
+              type="text"
+              inputmode="url"
+              required
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck={false}
+              placeholder="https://example.com/oauth/authorize"
+            />
             <label for="link-token">Token URL</label>
-            <input id="link-token" name="token_url" type="text" inputmode="url" required autocomplete="off" autocapitalize="none" spellcheck={false} placeholder="https://example.com/oauth/token" />
+            <input
+              id="link-token"
+              name="token_url"
+              type="text"
+              inputmode="url"
+              required
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck={false}
+              placeholder="https://example.com/oauth/token"
+            />
             <label for="link-id">Client ID</label>
             <input id="link-id" name="client_id" type="text" required autocomplete="off" autocapitalize="none" spellcheck={false} />
             <label for="link-secret">Client secret (leave empty if the service gave none)</label>
@@ -555,11 +750,21 @@ function Keys() {
           </details>
           <p class="muted">Next you go to the service to sign in, and it sends you back here.</p>
           {problem('connect')}
-          <button type="submit" class={vermilion('connect') ? 'action' : 'plain'} disabled={act.busy}>Connect with your passkey</button>
+          <button type="submit" class={vermilion('connect') ? 'action' : 'plain'} disabled={act.busy}>
+            Connect with your passkey
+          </button>
         </form>
       </details>
       {removing && (
-        <Confirm title={`Remove the ${removing.name} ${noun(removing)}?`} yes="Remove" onYes={() => { setRemoving(null); void remove(removing); }} onNo={() => setRemoving(null)}>
+        <Confirm
+          title={`Remove the ${removing.name} ${noun(removing)}?`}
+          yes="Remove"
+          onYes={() => {
+            setRemoving(null);
+            void remove(removing);
+          }}
+          onNo={() => setRemoving(null)}
+        >
           {removing.used_by.length
             ? `${list(removing.used_by)} ${removing.used_by.length === 1 ? 'uses' : 'use'} it. Without it, what ${removing.used_by.length === 1 ? 'it asks' : 'they ask'} of ${removing.host} will be refused until you ${removing.connection ? 'connect a service' : 'save a key'} with this name again.`
             : `No app uses it. Handroll forgets it for good.`}
@@ -575,7 +780,11 @@ function FeedbackList() {
   if (error) return <Failed error={error} />;
   if (!data) return <Loading />;
   if (!data.length) return <p>Your agents have not left any notes yet.</p>;
-  const triage = (id: string) => act.run(async () => { await call(`/s/feedback/${id}/triage`, 'POST'); reload(); });
+  const triage = (id: string) =>
+    act.run(async () => {
+      await send(api.feedback[':id'].triage.$post({ param: { id } }));
+      reload();
+    });
   return (
     <>
       <ul class="cards">
@@ -584,9 +793,18 @@ function FeedbackList() {
             <div>
               <strong>{FEEDBACK_TYPE[f.type] ?? f.type}</strong>
               <p>{f.message}</p>
-              <div class="muted">{f.agent_name}{f.app_name ? ` · ${f.app_name}` : ''} · {when(f.created)}</div>
+              <div class="muted">
+                {f.agent_name}
+                {f.app_name ? ` · ${f.app_name}` : ''} · {when(f.created)}
+              </div>
             </div>
-            {f.status === 'new' ? <button class="plain" disabled={act.busy} onClick={() => triage(f.id)}>Mark as triaged</button> : <span class="tag">Triaged</span>}
+            {f.status === 'new' ? (
+              <button class="plain" disabled={act.busy} onClick={() => triage(f.id)}>
+                Mark as triaged
+              </button>
+            ) : (
+              <span class="tag">Triaged</span>
+            )}
           </li>
         ))}
       </ul>
@@ -603,7 +821,9 @@ const Row = ({ to, label, hint, badge }: { to: string; label: string; hint?: str
         {hint && <span class="muted">{hint}</span>}
         {badge && <span class="row-badge">{badge}</span>}
       </span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 6l6 6-6 6" />
+      </svg>
     </Link>
   </li>
 );
@@ -616,17 +836,29 @@ function SignOutEverywhere() {
   const end = () => {
     setNote('');
     void act.run(async () => {
-      await call('/s/sessions/end-all', 'POST');
+      await send(api.sessions['end-all'].$post());
       setNote('Signed out everywhere else.');
     });
   };
   return (
     <>
-      <button type="button" class="plain wide" disabled={act.busy} onClick={() => setAsking(true)}>Sign out everywhere</button>
-      <p class="muted" role="status">{note}</p>
+      <button type="button" class="plain wide" disabled={act.busy} onClick={() => setAsking(true)}>
+        Sign out everywhere
+      </button>
+      <p class="muted" role="status">
+        {note}
+      </p>
       <Problem>{act.error}</Problem>
       {asking && (
-        <Confirm title="Sign out everywhere?" yes="Sign out everywhere" onYes={() => { setAsking(false); end(); }} onNo={() => setAsking(false)}>
+        <Confirm
+          title="Sign out everywhere?"
+          yes="Sign out everywhere"
+          onYes={() => {
+            setAsking(false);
+            end();
+          }}
+          onNo={() => setAsking(false)}
+        >
           Every other browser signed in to your Handroll is signed out. This one stays signed in.
         </Confirm>
       )}
@@ -647,7 +879,9 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
       </section>
       <InstallHere />
       <section aria-labelledby="s-notify">
-        <h2 id="s-notify" tabIndex={-1}>Notifications</h2>
+        <h2 id="s-notify" tabIndex={-1}>
+          Notifications
+        </h2>
         <Notifications />
       </section>
       <section aria-labelledby="s-keys">
@@ -657,7 +891,12 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
       <section aria-labelledby="s-yours">
         <h2 id="s-yours">Your stuff</h2>
         <ul class="rows">
-          <Row to="/settings/services" label="Keys & connected services" hint="Keys and sign-ins your apps use for other services" badge={brokenCount ? `${brokenCount} ${brokenCount === 1 ? 'needs' : 'need'} reconnecting` : undefined} />
+          <Row
+            to="/settings/services"
+            label="Keys & connected services"
+            hint="Keys and sign-ins your apps use for other services"
+            badge={brokenCount ? `${brokenCount} ${brokenCount === 1 ? 'needs' : 'need'} reconnecting` : undefined}
+          />
           <Row to="/settings/history" label="Everything that changed" hint="Activity log and undo" />
           <Row to="/settings/builders" label="For builders" hint="Approval rules, connection address and notes from your agents" />
           {me.admin && <Row to="/admin" label="Admin" hint="Invites and people" />}
@@ -666,8 +905,25 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
       <section aria-label="Signing out">
         <SignOutEverywhere />
         <Problem>{act.error}</Problem>
-        <button class="danger wide" disabled={act.busy} onClick={() => act.run(async () => { await call('/auth/logout', 'POST'); await self.caches?.delete('apps'); onSignOut(); })}>Sign out</button>
+        <button
+          class="danger wide"
+          disabled={act.busy}
+          onClick={() =>
+            act.run(async () => {
+              await call('/auth/logout', 'POST');
+              await self.caches?.delete('apps');
+              onSignOut();
+            })
+          }
+        >
+          Sign out
+        </button>
       </section>
+      {me.policies && (
+        <p class="muted">
+          <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
+        </p>
+      )}
     </>
   );
 }

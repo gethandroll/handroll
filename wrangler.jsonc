@@ -13,7 +13,7 @@
     "directory": "web/dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": true
+    "run_worker_first": true,
   },
 
   // The ids below are placeholders. The Deploy to Cloudflare button makes a database, a namespace and a bucket on
@@ -28,13 +28,13 @@
   "ai": { "binding": "AI" },
   // Per-address brakes on the public endpoints that write (src/core/ratelimit.ts).
   // RATE_AUTH: passkey challenges, 30 a minute. RATE_SIGNUP: OAuth client registration, 10 a minute.
-  // RATE_MCP is per connected agent, not per address: 600 MCP requests a minute, far above an agent at work.
+  // RATE_MCP is per owner, shared by their agents, not per address: 600 MCP requests a minute, far above an agent at work.
   "ratelimits": [
     { "name": "RATE_AUTH", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
     { "name": "RATE_SIGNUP", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
     { "name": "RATE_MCP", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } },
     { "name": "RATE_WRITE", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } },
-    { "name": "RATE_JOIN", "namespace_id": "1005", "simple": { "limit": 5, "period": 60 } }
+    { "name": "RATE_JOIN", "namespace_id": "1005", "simple": { "limit": 5, "period": 60 } },
   ],
   // The script tick: due schedules, and record events a lost waitUntil left undelivered.
   "triggers": { "crons": ["*/5 * * * *"] },
@@ -65,7 +65,7 @@
         { "name": "RATE_SIGNUP", "namespace_id": "1902", "simple": { "limit": 10, "period": 60 } },
         { "name": "RATE_MCP", "namespace_id": "1903", "simple": { "limit": 600, "period": 60 } },
         { "name": "RATE_WRITE", "namespace_id": "1904", "simple": { "limit": 120, "period": 60 } },
-        { "name": "RATE_JOIN", "namespace_id": "1905", "simple": { "limit": 5, "period": 60 } }
+        { "name": "RATE_JOIN", "namespace_id": "1905", "simple": { "limit": 5, "period": 60 } },
       ],
       "triggers": { "crons": ["*/5 * * * *"] },
       "secrets": { "required": ["SETUP_SECRET", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "SECRETS_KEY"] },
@@ -84,8 +84,10 @@
         "ARTIFACTS": "on",
         "TWA_PACKAGE": "",
         "TWA_SHA256_FINGERPRINTS": "",
-        "TWA_PREFER_PLAY": ""
-      }
-    }
-  }
+        "TWA_PREFER_PLAY": "",
+        "POLICIES": "",
+        "REVIEW_OWNER": "",
+      },
+    },
+  },
 }

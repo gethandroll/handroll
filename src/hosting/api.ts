@@ -37,7 +37,12 @@ apiRoutes.get('/me', async (c) => {
     accent: app.accent,
     actor: { type: actor.type, name: actor.name },
     // `apps.get` already keeps from an installed app the kinds its grants do not name.
-    kinds: app.kinds.map((k) => ({ name: k.name, schema: k.schema, search_fields: k.search_fields, access: actor.type === 'app' ? app.grants.records[k.name] : 'write' })),
+    kinds: app.kinds.map((k) => ({
+      name: k.name,
+      schema: k.schema,
+      search_fields: k.search_fields,
+      access: actor.type === 'app' ? app.grants.records[k.name] : 'write',
+    })),
   });
 });
 
@@ -52,7 +57,13 @@ apiRoutes.get('/records/:id', async (c) => c.json(await records.get(c.env, c.get
 
 apiRoutes.post('/records', async (c) => {
   const { kind, data, id } = await body(c);
-  const res = await records.put(c.env, c.get('actor'), c.get('app').id, [{ kind: kind as string, data: data as Record<string, unknown>, id: id as string | undefined }], key(c));
+  const res = await records.put(
+    c.env,
+    c.get('actor'),
+    c.get('app').id,
+    [{ kind: kind as string, data: data as Record<string, unknown>, id: id as string | undefined }],
+    key(c),
+  );
   return c.json({ record: res.records[0], event_id: res.event_ids[0] }, 201);
 });
 
@@ -81,7 +92,9 @@ apiRoutes.post('/undo', async (c) => {
 
 // Notifications for this app on this device. The installed-app token only: a preview has no service worker, so core refuses it.
 apiRoutes.get('/push', async (c) => c.json({ public_key: c.env.VAPID_PUBLIC_KEY, devices: await push.list(c.env, c.get('actor'), c.get('app').id) }));
-apiRoutes.post('/push', async (c) => c.json(await push.subscribe(c.env, c.get('actor'), c.get('app').id, (await body(c)) as unknown as PushSubscriptionInput), 201));
+apiRoutes.post('/push', async (c) =>
+  c.json(await push.subscribe(c.env, c.get('actor'), c.get('app').id, (await body(c)) as unknown as PushSubscriptionInput), 201),
+);
 apiRoutes.delete('/push', async (c) => {
   await push.unsubscribe(c.env, c.get('actor'), c.get('app').id, (await body(c)).endpoint as string);
   return c.json({ ok: true });

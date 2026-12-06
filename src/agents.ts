@@ -21,4 +21,5 @@ export function askUrl(open: (message: string) => string, words: string, pointer
  * The address that opens Claude's own "Add custom connector" box with this Handroll's name and address filled in.
  * Claude shows where the values came from and adds nothing until the person confirms.
  */
-export const claudeConnectUrl = (mcpUrl: string) => `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Handroll&connectorUrl=${encodeURIComponent(mcpUrl)}`;
+export const claudeConnectUrl = (mcpUrl: string) =>
+  `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Handroll&connectorUrl=${encodeURIComponent(mcpUrl)}`;

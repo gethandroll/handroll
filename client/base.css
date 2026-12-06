@@ -34,8 +34,12 @@
     margin: 0;
     min-height: 100dvh;
     padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    /* A long word or address in a record wraps instead of widening the page past the phone. */
+    overflow-wrap: break-word;
+    -webkit-text-size-adjust: 100%;
   }
-  h1, h2, h3 { line-height: 1.2; margin: 0 0 var(--gap); }
+  h1, h2, h3 { line-height: 1.2; margin: 0 0 var(--gap); text-wrap: balance; }
+  p { text-wrap: pretty; }
   a { color: inherit; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 2px; }
   img, svg { max-width: 100%; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -49,6 +53,7 @@
     border-radius: var(--radius);
     background: var(--bg);
   }
+  ::placeholder { color: var(--muted); opacity: 1; }
   label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
   button {
     min-height: 44px; /* a comfortable touch target */
@@ -57,12 +62,19 @@
     border-radius: var(--radius);
     background: var(--surface);
     cursor: pointer;
+    /* The press below is the feedback, so the grey flash a phone adds on tap is not needed. */
+    -webkit-tap-highlight-color: transparent;
+    transition: scale 150ms ease-out;
   }
+  /* A tap that is felt: the button gives a little under the finger. Never on a disabled one. */
+  button:not(:disabled):active { scale: 0.96; }
   button.primary, button[type='submit'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   button:disabled { opacity: 0.55; cursor: default; }
 
   ul.list { list-style: none; margin: 0; padding: 0; }
   ul.list > li { display: flex; align-items: center; gap: var(--gap); padding: 0.7rem 0; border-bottom: 1px solid var(--line); }
+  /* Without this a flex child with a long title refuses to shrink and pushes the row off the screen. */
+  ul.list > li > * { min-width: 0; }
   .muted { color: var(--muted); }
 
   /* UI SDK parts are unstyled; these defaults make them usable before the app styles them. */
@@ -71,14 +83,37 @@
     position: fixed; inset: 0; margin: auto; height: fit-content;
     width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto;
     padding: 1.25rem; border-radius: var(--radius); background: var(--bg); box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
+    /* High-contrast modes drop shadows; a transparent border still draws an edge there. */
+    border: 1px solid transparent;
   }
   ui-menu-content, ui-combobox-content {
     min-width: 10rem; padding: 0.25rem; border: 1px solid var(--line); border-radius: var(--radius);
     background: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+    transform-origin: var(--transform-origin);
   }
+  /* Scrolling to the end of a dialog or a list does not go on to scroll the page behind it. */
+  ui-dialog-content, ui-menu-content, ui-combobox-content { overscroll-behavior: contain; }
   ui-menu-item, ui-combobox-item { display: block; padding: 0.5rem 0.75rem; border-radius: 6px; cursor: pointer; }
   ui-menu-item[data-highlighted], ui-combobox-item[data-highlighted] { background: var(--surface); }
   ui-toast-region { position: fixed; inset-inline: 1rem; bottom: max(1rem, env(safe-area-inset-bottom)); display: grid; gap: 0.5rem; justify-items: center; }
   ui-toast { display: flex; gap: var(--gap); align-items: center; padding: 0.6rem 0.9rem; border-radius: var(--radius); background: var(--fg); color: var(--bg); }
   ui-toast button { min-height: 36px; background: transparent; color: inherit; border-color: currentColor; }
+
+  /* Opening and closing. The components mark the first frame with data-starting-style and the way out with
+     data-ending-style, and stay in the page until the exit transition ends. Exits are shorter than entrances.
+     Everything fades; only when the user has not asked for less motion does anything move or scale. */
+  ui-dialog-backdrop, ui-dialog-content { transition: opacity 350ms cubic-bezier(0.2, 0, 0, 1); }
+  ui-menu-content, ui-combobox-content { transition: opacity 250ms ease-out; }
+  ui-toast { transition: opacity 150ms ease-out; }
+  :is(ui-dialog-backdrop, ui-dialog-content, ui-menu-content, ui-combobox-content, ui-toast):is([data-starting-style], [data-ending-style]) { opacity: 0; }
+  :is(ui-dialog-backdrop, ui-dialog-content)[data-ending-style] { transition-duration: 200ms; }
+  :is(ui-menu-content, ui-combobox-content, ui-toast)[data-ending-style] { transition-duration: 150ms; }
+  @media (prefers-reduced-motion: no-preference) {
+    ui-dialog-content { transition-property: opacity, scale; }
+    ui-dialog-content:is([data-starting-style], [data-ending-style]) { scale: 0.98; }
+    ui-menu-content, ui-combobox-content { transition-property: opacity, scale; }
+    :is(ui-menu-content, ui-combobox-content):is([data-starting-style], [data-ending-style]) { scale: 0.96; }
+    ui-toast { transition-property: opacity, translate; }
+    ui-toast:is([data-starting-style], [data-ending-style]) { translate: 0 8px; }
+  }
 }

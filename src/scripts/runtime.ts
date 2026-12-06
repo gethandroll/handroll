@@ -4,8 +4,14 @@
 // - CPU, subrequest and memory limits, a hang and a failed load all reach the parent as an exception from the call.
 // - Locally the limits are not enforced, and a spinning script freezes the runtime.
 import { exports } from 'cloudflare:workers';
-import { LIMITS, type EgressProps, type ScriptOutcome, type ScriptRuntime, type ScriptTrigger, type ScriptWrite } from '../contract';
+import * as Cause from 'effect/Cause';
+import * as Clock from 'effect/Clock';
+import * as Context from 'effect/Context';
+import * as Data from 'effect/Data';
+import * as Effect from 'effect/Effect';
+import { LIMITS, type EgressProps, type ScriptJob, type ScriptOutcome, type ScriptRuntime, type ScriptTrigger, type ScriptWrite } from '../contract';
 import { sha256Hex } from '../core/auth';
+import { run as runEffect } from '../core/effect';
 import { checkNotification } from '../core/push';
 import type { CapabilityProps } from './capabilities';
 import { BINDING, MAIN_MODULE, MAX_LOG_CHARS, MAX_LOG_LINES, MAX_RESULT_CHARS, SCRIPT_MODULE, WRAPPER } from './wrapper';
@@ -18,7 +24,9 @@ const MAX_REPORT_CHARS = 2_000_000;
 type Handler = 'scheduled' | 'onRecord';
 /** What `ctx.trigger` holds. A manual run looks to the script like the trigger it stands in for. */
 type SeenTrigger = Exclude<ScriptTrigger, { type: 'manual' }>;
-interface Entry { run(call: { runId: string; handler: Handler; trigger: SeenTrigger; now: number }): Promise<unknown> }
+export interface Entry {
+  run(call: { runId: string; handler: Handler; trigger: SeenTrigger; now: number }): Promise<unknown>;
+}
 
 const NO_USAGE = { calls: 0, writes: 0, notifications: 0 };
 const count = (n: unknown) => (typeof n === 'number' && n > 0 ? Math.trunc(n) : 0);
@@ -54,40 +62,72 @@ const message = (e: unknown) => {
   return (name && name !== 'Error' ? `${name}: ${message}` : message).slice(0, MAX_ERROR_CHARS);
 };
 
+/** Loads a job's script in its Dynamic Worker and hands back the entry to call. A service, so a test can give `run` an entry of its own. */
+export class Sandbox extends Context.Service<Sandbox, { load(job: ScriptJob): Promise<Entry> }>()('handroll/scripts/Sandbox') {}
+
+/** The script could not be loaded or called, or reported what `clean` refuses; `cause` is what was thrown. */
+class RunFailed extends Data.TaggedError('RunFailed')<{ cause: unknown }> {}
+class WallReached extends Data.TaggedError('WallReached') {}
+
+const failed = (error: string, ms: number): ScriptOutcome => ({
+  ok: false,
+  result: null,
+  error,
+  logs: [],
+  writes: [],
+  notifications: [],
+  usage: { ...NO_USAGE },
+  ms,
+});
+
+/**
+ * One run, as an Effect that never fails: every failure is an outcome with `ok: false`. The call is given up after
+ * `LIMITS.script_wall_ms` ("timed out after 25 s"). An RPC call into the sandbox takes no signal, so a run given up
+ * on is abandoned, not stopped; the sandbox's own CPU limit and the request's end stop it.
+ */
+export const run = (job: ScriptJob): Effect.Effect<ScriptOutcome, never, Sandbox> =>
+  Effect.gen(function* () {
+    const started = yield* Clock.currentTimeMillis;
+    const sandbox = yield* Sandbox;
+    const t = job.trigger;
+    const handler: Handler = t.type === 'manual' ? t.handler : t.type === 'scheduled' ? 'scheduled' : 'onRecord';
+    const trigger: SeenTrigger =
+      handler === 'scheduled'
+        ? { type: 'scheduled', at: t.type === 'scheduled' ? t.at : started }
+        : { type: 'records', events: (t.type !== 'scheduled' && t.events) || [] };
+
+    const reported = yield* Effect.gen(function* () {
+      const entry = yield* Effect.tryPromise({ try: () => sandbox.load(job), catch: (cause) => new RunFailed({ cause }) });
+      const raw = yield* Effect.tryPromise({
+        try: () => entry.run({ runId: job.actor.run, handler, trigger, now: started }),
+        catch: (cause) => new RunFailed({ cause }),
+      }).pipe(Effect.timeoutOrElse({ duration: LIMITS.script_wall_ms, orElse: () => Effect.fail(new WallReached()) }));
+      return yield* Effect.try({ try: () => clean(raw), catch: (cause) => new RunFailed({ cause }) });
+    }).pipe(Effect.exit);
+    const ms = (yield* Clock.currentTimeMillis) - started;
+    if (reported._tag === 'Success') return { ...reported.value, ms };
+    const why = Cause.squash(reported.cause);
+    return failed(why instanceof WallReached ? `timed out after ${LIMITS.script_wall_ms / 1000} s` : message(why instanceof RunFailed ? why.cause : why), ms);
+  });
+
+/** The Dynamic Worker for a job: its id hashes everything in props, so `get(id)` never hands back a worker loaded for other grants. */
+async function load(env: Env, job: ScriptJob): Promise<Entry> {
+  const { run: _, ...actor } = job.actor;
+  const props: CapabilityProps = { actor, grants: job.grants, dryRun: job.dryRun };
+  // Outbound requests go to `Egress` when the grants name hosts, and nowhere otherwise. Its props repeat what `props` holds, so the id covers them.
+  const hosts = job.grants.hosts ?? [];
+  const egress: EgressProps = { appId: actor.appId, owner: actor.owner, hosts, dryRun: job.dryRun, trial: actor.trial !== undefined };
+  const worker = env.LOADER.get(`${actor.appId}:${actor.version}:${await sha256Hex(JSON.stringify([job.source, props]))}`, () => ({
+    compatibilityDate: '2026-11-01',
+    compatibilityFlags: ['nodejs_als'], // the wrapper's AsyncLocalStorage, nothing else of Node
+    mainModule: MAIN_MODULE,
+    modules: { [MAIN_MODULE]: WRAPPER, [SCRIPT_MODULE]: job.source },
+    env: { [BINDING]: exports.Capabilities({ props }) },
+    globalOutbound: hosts.length ? exports.Egress({ props: egress }) : null,
+  }));
+  return worker.getEntrypoint(undefined, { limits: { cpuMs: LIMITS.script_cpu_ms, subRequests: LIMITS.script_subrequests } }) as unknown as Entry;
+}
+
 export const runtime: ScriptRuntime = {
-  async run(env, job) {
-    const started = Date.now();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const { run: runId, ...actor } = job.actor;
-      const props: CapabilityProps = { actor, grants: job.grants, dryRun: job.dryRun };
-      // Outbound requests go to `Egress` when the grants name hosts, and nowhere otherwise. Its props repeat what `props` holds, so the id covers them.
-      const hosts = job.grants.hosts ?? [];
-      const egress: EgressProps = { appId: actor.appId, owner: actor.owner, hosts, dryRun: job.dryRun, trial: actor.trial !== undefined };
-      const worker = env.LOADER.get(`${actor.appId}:${actor.version}:${await sha256Hex(JSON.stringify([job.source, props]))}`, () => ({
-        compatibilityDate: '2026-11-01',
-        compatibilityFlags: ['nodejs_als'], // the wrapper's AsyncLocalStorage, nothing else of Node
-        mainModule: MAIN_MODULE,
-        modules: { [MAIN_MODULE]: WRAPPER, [SCRIPT_MODULE]: job.source },
-        env: { [BINDING]: exports.Capabilities({ props }) },
-        globalOutbound: hosts.length ? exports.Egress({ props: egress }) : null,
-      }));
-      const entry = worker.getEntrypoint(undefined, { limits: { cpuMs: LIMITS.script_cpu_ms, subRequests: LIMITS.script_subrequests } }) as unknown as Entry;
-
-      const t = job.trigger;
-      const handler: Handler = t.type === 'manual' ? t.handler : t.type === 'scheduled' ? 'scheduled' : 'onRecord';
-      const trigger: SeenTrigger = handler === 'scheduled' ? { type: 'scheduled', at: t.type === 'scheduled' ? t.at : started } : { type: 'records', events: (t.type !== 'scheduled' && t.events) || [] };
-
-      const call = entry.run({ runId, handler, trigger, now: started });
-      call.catch(() => {}); // an abandoned run may still fail later; nobody is left to hear it
-      const wall = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`timed out after ${LIMITS.script_wall_ms / 1000} s`)), LIMITS.script_wall_ms);
-      });
-      return { ...clean(await Promise.race([call, wall])), ms: Date.now() - started };
-    } catch (e) {
-      return { ok: false, result: null, error: message(e), logs: [], writes: [], notifications: [], usage: { ...NO_USAGE }, ms: Date.now() - started };
-    } finally {
-      clearTimeout(timer);
-    }
-  },
+  run: (env, job) => runEffect(run(job).pipe(Effect.provideService(Sandbox, { load: (j) => load(env, j) }))),
 };

@@ -57,7 +57,14 @@ export async function createServer() {
   for (const t of tools) {
     server.registerTool(
       t.name,
-      { title: t.title, description: t.description, inputSchema: t.input, ...(t.output && { outputSchema: t.output }), annotations: { title: t.title, ...t.annotations }, ...(t.meta && { _meta: t.meta }) },
+      {
+        title: t.title,
+        description: t.description,
+        inputSchema: t.input,
+        ...(t.output && { outputSchema: t.output }),
+        annotations: { title: t.title, ...t.annotations },
+        ...(t.meta && { _meta: t.meta }),
+      },
       async (args, ctx) => {
         try {
           return await t.run(args as never, { actor: agent(), env, ctx });
@@ -79,12 +86,30 @@ export async function createServer() {
   const exampleUri = (name: string) => EXAMPLE_URI.replace('{name}', name);
   server.registerResource(
     'example',
-    new ResourceTemplate(EXAMPLE_URI, { list: async () => ({ resources: Object.values(examples).map((e) => ({ uri: exampleUri(e.name), name: e.name, title: e.app.name, description: e.about, mimeType: 'application/json', annotations: { audience: ['assistant' as const], priority: 0.5 } })) }) }),
-    { title: 'Example apps', description: 'Working apps to start from: create_app arguments ("app") and write_app_files files ("files"). Adapt them to what the user asked for.', mimeType: 'application/json', cacheHint: SHARED },
+    new ResourceTemplate(EXAMPLE_URI, {
+      list: async () => ({
+        resources: Object.values(examples).map((e) => ({
+          uri: exampleUri(e.name),
+          name: e.name,
+          title: e.app.name,
+          description: e.about,
+          mimeType: 'application/json',
+          annotations: { audience: ['assistant' as const], priority: 0.5 },
+        })),
+      }),
+    }),
+    {
+      title: 'Example apps',
+      description: 'Working apps to start from: create_app arguments ("app") and write_app_files files ("files"). Adapt them to what the user asked for.',
+      mimeType: 'application/json',
+      cacheHint: SHARED,
+    },
     async (uri, { name }) => {
       const example = examples[String(name)];
       if (!example) throw new ResourceNotFoundError(uri.href, `No example "${name}". List resources to see the examples.`);
-      return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify({ about: example.about, app: example.app, files: example.files }) }] };
+      return {
+        contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify({ about: example.about, app: example.app, files: example.files }) }],
+      };
     },
   );
 

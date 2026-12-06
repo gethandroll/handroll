@@ -28,8 +28,12 @@ import { followsTasks, ok, type Agent, type Call } from './tool';
  */
 export async function settled(env: Env, actor: Agent, a: ApprovalView) {
   if (a.status === 'approved') {
-    const app = a.app_id ? await apps.get(env, actor, a.app_id).catch((error) => (error instanceof CoreError && error.code === 'not_found' ? null : Promise.reject(error))) : null;
-    return app ? { status: 'applied' as const, value: appView(app) } : { status: 'applied' as const, message: 'The change was applied. The app has since been removed.' };
+    const app = a.app_id
+      ? await apps.get(env, actor, a.app_id).catch((error) => (error instanceof CoreError && error.code === 'not_found' ? null : Promise.reject(error)))
+      : null;
+    return app
+      ? { status: 'applied' as const, value: appView(app) }
+      : { status: 'applied' as const, message: 'The change was applied. The app has since been removed.' };
   }
   const message =
     a.status === 'pending'
@@ -38,7 +42,8 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView) {
   return { status: a.status === 'pending' ? ('pending' as const) : ('denied' as const), approval: approvalBrief(a), message };
 }
 
-const outcome = async (env: Env, actor: Agent, g: Gated<AppDetail>) => (g.status === 'applied' ? { status: g.status, value: appView(g.value) } : settled(env, actor, g.approval));
+const outcome = async (env: Env, actor: Agent, g: Gated<AppDetail>) =>
+  g.status === 'applied' ? { status: g.status, value: appView(g.value) } : settled(env, actor, g.approval);
 
 // ---- the approval as a task ------------------------------------------------------------------------------------
 
@@ -56,10 +61,21 @@ const iso = (ms: number) => new Date(ms).toISOString();
  */
 export async function taskOf(env: Env, actor: Agent, a: ApprovalView) {
   const task = { taskId: taskIdOf(a.id), createdAt: iso(a.created), lastUpdatedAt: iso(a.decided ?? a.created), ttlMs: null };
-  if (a.status !== 'pending') return { ...task, status: 'completed' as const, statusMessage: a.status === 'approved' ? 'The user approved it.' : 'The user did not approve it.', result: ok(await settled(env, actor, a)) };
+  if (a.status !== 'pending')
+    return {
+      ...task,
+      status: 'completed' as const,
+      statusMessage: a.status === 'approved' ? 'The user approved it.' : 'The user did not approve it.',
+      result: ok(await settled(env, actor, a)),
+    };
   // People decide in seconds when they are there and in hours when they are not: ask often at first, then rarely.
   const age = Date.now() - a.created;
-  return { ...task, status: 'working' as const, statusMessage: `Waiting for the user to approve at ${a.url}`, pollIntervalMs: age < 120_000 ? 3_000 : age < 600_000 ? 10_000 : 30_000 };
+  return {
+    ...task,
+    status: 'working' as const,
+    statusMessage: `Waiting for the user to approve at ${a.url}`,
+    pollIntervalMs: age < 120_000 ? 3_000 : age < 600_000 ? 10_000 : 30_000,
+  };
 }
 
 /**

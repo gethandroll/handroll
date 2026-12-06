@@ -19,12 +19,22 @@ export const SCRIPT_ASKS = 'Letting an app’s script do something new on its ow
 /** `appName` is the app the change is for; a request to create an app names it itself. */
 export function approvalHeadline(agentName: string, payload: ApprovalPayload, appName = 'an app') {
   switch (payload.type) {
-    case 'create_app': return payload.from ? `${agentName} wants to make a copy of ${payload.from.name} called ${payload.app.name}` : `${agentName} wants to create an app called ${payload.app.name}`;
-    case 'change_kinds': return `${agentName} wants to change what ${appName} keeps`;
-    case 'change_grants': return `${agentName} wants to change what you can do in ${appName}`;
-    case 'change_identity': return payload.name === undefined ? `${agentName} wants to change how ${appName} looks` : `${agentName} wants to rename ${appName} to ${payload.name}${payload.icon === undefined && payload.accent === undefined ? '' : ' and change how it looks'}`;
-    case 'change_script_grants': return `${agentName} wants to change what ${appName} may do on its own`;
-    case 'publish': return `${agentName} wants to make version ${payload.version} of ${appName} live`;
+    case 'create_app':
+      return payload.from
+        ? `${agentName} wants to make a copy of ${payload.from.name} called ${payload.app.name}`
+        : `${agentName} wants to create an app called ${payload.app.name}`;
+    case 'change_kinds':
+      return `${agentName} wants to change what ${appName} keeps`;
+    case 'change_grants':
+      return `${agentName} wants to change what you can do in ${appName}`;
+    case 'change_identity':
+      return payload.name === undefined
+        ? `${agentName} wants to change how ${appName} looks`
+        : `${agentName} wants to rename ${appName} to ${payload.name}${payload.icon === undefined && payload.accent === undefined ? '' : ' and change how it looks'}`;
+    case 'change_script_grants':
+      return `${agentName} wants to change what ${appName} may do on its own`;
+    case 'publish':
+      return `${agentName} wants to make version ${payload.version} of ${appName} live`;
   }
 }
 
@@ -38,7 +48,8 @@ function plural(kind: string) {
 const listOf = (kinds: string[], type: 'conjunction' | 'disjunction') => new Intl.ListFormat('en-GB', { type }).format(kinds.map(plural));
 
 // The parts every sentence about grants is made of, so a whole set and a change to one are worded alike.
-const clock = (schedule: NonNullable<ScriptGrants['schedule']>) => (schedule === 'hourly' ? 'every hour' : `each day at ${schedule.daily % 12 || 12} ${schedule.daily < 12 ? 'AM' : 'PM'} (${schedule.tz} time)`);
+const clock = (schedule: NonNullable<ScriptGrants['schedule']>) =>
+  schedule === 'hourly' ? 'every hour' : `each day at ${schedule.daily % 12 || 12} ${schedule.daily < 12 ? 'AM' : 'PM'} (${schedule.tz} time)`;
 const onChange = (kinds: string[]) => `when ${listOf(kinds, 'disjunction')} change`;
 const runs = (appName: string, when: string) => `${appName} may run code ${when}`;
 const reading = (kinds: string[]) => `read ${listOf(kinds, 'conjunction')}`;
@@ -47,7 +58,11 @@ const NOTIFIES = `It can send you notifications (at most ${LIMITS.notifications_
 const USES_AI = `It can use AI (at most ${LIMITS.ai_per_day} requests a day)`;
 /** "read only", "read and send", "send and delete": GET reads, POST, PUT and PATCH send, DELETE deletes. */
 function reach(methods: string[] = ['GET']) {
-  const does = [methods.includes('GET') && 'read', methods.some((m) => m === 'POST' || m === 'PUT' || m === 'PATCH') && 'send', methods.includes('DELETE') && 'delete'].filter((word) => word !== false);
+  const does = [
+    methods.includes('GET') && 'read',
+    methods.some((m) => m === 'POST' || m === 'PUT' || m === 'PATCH') && 'send',
+    methods.includes('DELETE') && 'delete',
+  ].filter((word) => word !== false);
   return does.length === 1 ? `${does[0]} only` : new Intl.ListFormat('en-GB').format(does);
 }
 // A key the owner called "Garmin key" reads "the Garmin key", not "the Garmin key key"; a connection likewise.
@@ -56,7 +71,11 @@ const using = (name: string, connections: readonly string[]) =>
   connections.includes(name) ? `, using the ${name.replace(/\s+connection$/i, '')} connection you set up` : `, using ${keyName(name)}`;
 // A key with a `token_path` is sent only to that path, and buys the token each request carries.
 const sends = (host: HostGrant, connections: readonly string[]) =>
-  host.secret === undefined ? '' : host.token_path === undefined ? using(host.secret, connections) : `, trading ${keyName(host.secret)} for a short-lived token there`;
+  host.secret === undefined
+    ? ''
+    : host.token_path === undefined
+      ? using(host.secret, connections)
+      : `, trading ${keyName(host.secret)} for a short-lived token there`;
 const contacts = (connections: readonly string[]) => (host: HostGrant) => `It can contact ${host.host} (${reach(host.methods)})${sends(host, connections)}`;
 
 /**
@@ -70,7 +89,8 @@ export function grantSentences(grants: ScriptGrants, appName: string, connection
   const on = [...new Set(grants.on_record ?? [])];
   const [readOnly, write] = [kindsGranted(grants.records, 'read'), kindsGranted(grants.records, 'write')];
   const hosts = grants.hosts ?? [];
-  if (!schedule && !on.length && !readOnly.length && !write.length && !grants.notify && !grants.ai && !hosts.length) return [`The script of ${appName} may do nothing`];
+  if (!schedule && !on.length && !readOnly.length && !write.length && !grants.notify && !grants.ai && !hosts.length)
+    return [`The script of ${appName} may do nothing`];
 
   const changes = on.length ? onChange(on) : '';
   const can = [readOnly.length && reading(readOnly), write.length && writing(write)].filter(Boolean);
@@ -87,7 +107,11 @@ export function grantSentences(grants: ScriptGrants, appName: string, connection
 /** Whether a host in a new grant set reaches further than `before` let it: it is new, or gains a method or a key, or its key's `token_path` changes. */
 const gainsHost = (before: ScriptGrants) => (host: HostGrant) => {
   const was = before.hosts?.find((h) => h.host === host.host);
-  return !was || (host.methods ?? ['GET']).some((m) => !(was.methods ?? ['GET']).includes(m)) || (host.secret !== undefined && (host.secret !== was.secret || host.token_path !== was.token_path));
+  return (
+    !was ||
+    (host.methods ?? ['GET']).some((m) => !(was.methods ?? ['GET']).includes(m)) ||
+    (host.secret !== undefined && (host.secret !== was.secret || host.token_path !== was.token_path))
+  );
 };
 
 /**

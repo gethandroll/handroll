@@ -53,7 +53,11 @@ const holds = (form: Form, n: Need) => form.name.trim() === n.name && bareAddres
 function needs(f: Facts): Need[] {
   const grants = f.waiting ?? f.keys.filter((k) => k.name === f.cameFor).map((k) => ({ host: k.host, secret: k.name }));
   const lapsed = lapsedConnections(grants, f.keys);
-  const all = [...missingKeys(grants, f.keys), ...lapsed].map((h): Need => ({ name: h.secret!, host: h.host, by: lapsed.includes(h) ? 'reconnect' : f.connections.includes(h.secret!) ? 'connect' : 'save' }));
+  const all = [...missingKeys(grants, f.keys), ...lapsed].map((h): Need => ({
+    name: h.secret!,
+    host: h.host,
+    by: lapsed.includes(h) ? 'reconnect' : f.connections.includes(h.secret!) ? 'connect' : 'save',
+  }));
   const rank = (n: Need) => (n.name === f.cameFor ? 0 : n.by === 'reconnect' ? 3 : holds(f[formOf(n)], n) ? 1 : 2);
   return all.sort((a, b) => rank(a) - rank(b));
 }
@@ -94,17 +98,26 @@ export function settle(f: Facts, m: Moment): Settled {
   const done = !!f.waiting && !next;
   const fill = all.find((n) => n.by !== 'reconnect');
   const set: Record<'key' | 'link', Partial<Form>> = { key: {}, link: {} };
-  if (fill && !f[formOf(fill)].name && !f[formOf(fill)].host && (!('addKey' in m) || (fill.name === m.addKey?.name && fill.host === m.addKey.host))) set[formOf(fill)] = { name: fill.name, host: fill.host };
+  if (fill && !f[formOf(fill)].name && !f[formOf(fill)].host && (!('addKey' in m) || (fill.name === m.addKey?.name && fill.host === m.addKey.host)))
+    set[formOf(fill)] = { name: fill.name, host: fill.host };
   // The step's form, once it holds the step, opens with focus in the field to type in next: when it is filled in for it
   // now, or is open already. One shut by hand stays shut.
   const form = next && next.by !== 'reconnect' ? formOf(next) : null;
-  const field = form && (f[form].open || 'name' in set[form]) && holds({ ...f[form], ...set[form] }, next!) ? (form === 'key' ? 'key-value' : 'link-authorize') : null;
+  const field =
+    form && (f[form].open || 'name' in set[form]) && holds({ ...f[form], ...set[form] }, next!) ? (form === 'key' ? 'key-value' : 'link-authorize') : null;
   if (form && field) set[form].open = true;
   // A save empties the form for keys; it closes once the approval waits on no more keys.
   if ('saved' in m && f.waiting && !all.some((n) => n.by === 'save')) set.key.open = false;
-  const note = 'saved' in m ? { text: `Saved the ${m.saved} key.` } : 'removed' in m ? { text: `Removed the ${m.removed} ${m.connection ? 'connection' : 'key'}.` } : 'back' in m ? cameBack(m.back, f.keys) : null;
+  const note =
+    'saved' in m
+      ? { text: `Saved the ${m.saved} key.` }
+      : 'removed' in m
+        ? { text: `Removed the ${m.removed} ${m.connection ? 'connection' : 'key'}.` }
+        : 'back' in m
+          ? cameBack(m.back, f.keys)
+          : null;
   // With no step to go to after a save or a removal, focus goes to the note, when the button pressed lost it.
-  const focus = done || next?.by === 'reconnect' ? 'step' : field ?? ('saved' in m || 'removed' in m ? 'note' : null);
+  const focus = done || next?.by === 'reconnect' ? 'step' : (field ?? ('saved' in m || 'removed' in m ? 'note' : null));
   // What the way back from a service said stays in view, as does what a save or a removal did when the way back is
   // right under it, or nothing else takes focus.
   return { note, ...set, focus, keep: !!note && ('back' in m || done || focus === 'note') };

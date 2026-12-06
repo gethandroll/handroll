@@ -5,7 +5,12 @@
     "moduleResolution": "bundler",
     "strict": true,
     "noUnusedLocals": true,
-    "noEmit": true,
+    // Emits only declarations, into .types/ (gitignored): the super app's client is typed against the Worker's routes
+    // through them (web/src/api.ts), since the browser's types and the Worker's cannot share one program.
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "outDir": ".types",
+    "rootDir": ".",
     "skipLibCheck": true,
     "types": []
   },

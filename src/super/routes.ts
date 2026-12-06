@@ -19,7 +19,9 @@ superRoutes.route('/', landingRoutes);
 // An unknown API path is a 404, never the app's page.
 const noPage = (c: Context) => c.json({ error: { code: 'not_found', message: 'No such page' } }, 404);
 // Every /auth route is a POST, so any other method there is a 405, never the app's page.
-superRoutes.all('/auth/*', (c) => (c.req.method === 'POST' ? noPage(c) : c.json({ error: { code: 'method_not_allowed', message: 'Use POST' } }, 405, { Allow: 'POST' })));
+superRoutes.all('/auth/*', (c) =>
+  c.req.method === 'POST' ? noPage(c) : c.json({ error: { code: 'method_not_allowed', message: 'Use POST' } }, 405, { Allow: 'POST' }),
+);
 superRoutes.all('/s/*', noPage);
 
 // Paths the Android app must never take over: the passkey and OAuth consent pages, the agent endpoints, sign-in, and
@@ -29,7 +31,9 @@ const NOT_IN_APP = ['/grant', '/grant/*', '/oauth/*', '/mcp', '/mcp/*', '/auth/*
 // Digital Asset Links for the Android (Trusted Web Activity) build of the super app. With no package or fingerprint
 // configured, a self-hosted Handroll has no Android app, so there is nothing to claim.
 superRoutes.get('/.well-known/assetlinks.json', (c) => {
-  const fingerprints = c.env.TWA_SHA256_FINGERPRINTS.split(',').map((f) => f.trim()).filter(Boolean);
+  const fingerprints = c.env.TWA_SHA256_FINGERPRINTS.split(',')
+    .map((f) => f.trim())
+    .filter(Boolean);
   if (!c.env.TWA_PACKAGE || !fingerprints.length) return c.notFound();
   const handleAll = 'delegate_permission/common.handle_all_urls';
   const statement = {
@@ -52,11 +56,14 @@ superRoutes.get('/manifest.webmanifest', async (c) => {
     manifest.related_applications = [{ platform: 'play', url: `https://play.google.com/store/apps/details?id=${pkg}`, id: pkg }];
     if (c.env.TWA_PREFER_PLAY === 'true') manifest.prefer_related_applications = true;
   }
-  return new Response(JSON.stringify(manifest), { headers: { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' } });
+  return new Response(JSON.stringify(manifest), {
+    headers: { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' },
+  });
 });
 
 // Self only, nothing inline. Icons arrive through <img> from our own origin, so img-src needs no more.
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 // The landing page uses none of these, so it asks for none of them.
 const LANDING_PERMISSIONS = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';

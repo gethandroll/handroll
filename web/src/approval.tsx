@@ -1,14 +1,33 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { AppDetail, ApprovalView, KindDef, RecordGrants, VersionDiff } from '../../src/contract';
 import { approvalHeadline, grantChanges, grantSentences, grantsKept } from '../../src/headline';
-import { ApiError, call, get, type Me } from './api';
+import { ApiError, api, send, get, type Me } from './api';
 import { AppIcon, Back, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
-import { PICTURES, cap, changeSummary, fields, fileChange, list, loadsPictures, connectionNames, lapsedConnections, missingKeys, patchLines, youCan, plural, sameFiles, scriptChange, shortRef } from './words';
+import {
+  PICTURES,
+  cap,
+  changeSummary,
+  fields,
+  fileChange,
+  list,
+  loadsPictures,
+  connectionNames,
+  lapsedConnections,
+  missingKeys,
+  patchLines,
+  youCan,
+  plural,
+  sameFiles,
+  scriptChange,
+  shortRef,
+} from './words';
 
 const keeps = (kinds: KindDef[]) => (
   <ul class="plainlist">
     {kinds.map((k) => (
-      <li key={k.name}><strong>{cap(plural(k.name))}</strong>: {fields(k).join(', ')}</li>
+      <li key={k.name}>
+        <strong>{cap(plural(k.name))}</strong>: {fields(k).join(', ')}
+      </li>
     ))}
   </ul>
 );
@@ -29,10 +48,18 @@ function ScopeTable({ scope }: { scope: RecordGrants }) {
   return (
     <table>
       <caption>What the phone may do, by kind of record</caption>
-      <thead><tr><th scope="col">Kind</th><th scope="col">Phone access</th></tr></thead>
+      <thead>
+        <tr>
+          <th scope="col">Kind</th>
+          <th scope="col">Phone access</th>
+        </tr>
+      </thead>
       <tbody>
         {Object.entries(scope).map(([kind, level]) => (
-          <tr key={kind}><th scope="row">{kind}</th><td>{word[level]}</td></tr>
+          <tr key={kind}>
+            <th scope="row">{kind}</th>
+            <td>{word[level]}</td>
+          </tr>
         ))}
       </tbody>
     </table>
@@ -50,7 +77,11 @@ function Changes({ diff, name, open, version, commit }: { diff: VersionDiff; nam
   return (
     <>
       <p>{changeSummary(diff)}</p>
-      {script && <p><strong>{script}</strong></p>}
+      {script && (
+        <p>
+          <strong>{script}</strong>
+        </p>
+      )}
       {diff.files.length > 0 && (
         <details open={open}>
           <summary>Show what changed</summary>
@@ -61,21 +92,51 @@ function Changes({ diff, name, open, version, commit }: { diff: VersionDiff; nam
                 <div class="muted">{fileChange(f)}</div>
                 {f.patch !== null && (
                   <pre class="patch">
-                    {patchLines(f.patch).map((l, i) => (l.type === 'at' ? <span key={i} class="at">{l.text}</span> : <span key={i} class={l.type}>{MARK[l.type]}{l.text}{'\n'}</span>))}
+                    {patchLines(f.patch).map((l, i) =>
+                      l.type === 'at' ? (
+                        <span key={i} class="at">
+                          {l.text}
+                        </span>
+                      ) : (
+                        <span key={i} class={l.type}>
+                          {MARK[l.type]}
+                          {l.text}
+                          {'\n'}
+                        </span>
+                      ),
+                    )}
                   </pre>
                 )}
               </li>
             ))}
           </ul>
-          <p class="muted">Lines marked + are new; lines marked - are taken out.{diff.files.some((f) => f.patch === null) ? ' A file with no lines here is not text, or is too large to show line by line.' : ''}</p>
-          <p class="muted">Version {version}{commit ? `, commit ${shortRef(commit)}` : ''}.</p>
+          <p class="muted">
+            Lines marked + are new; lines marked - are taken out.
+            {diff.files.some((f) => f.patch === null) ? ' A file with no lines here is not text, or is too large to show line by line.' : ''}
+          </p>
+          <p class="muted">
+            Version {version}
+            {commit ? `, commit ${shortRef(commit)}` : ''}.
+          </p>
         </details>
       )}
     </>
   );
 }
 
-function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app: AppDetail | null; connections: string[]; diff: { data?: VersionDiff | null; error?: unknown }; technical: boolean }) {
+function Facts({
+  a,
+  app,
+  connections,
+  diff,
+  technical,
+}: {
+  a: ApprovalView;
+  app: AppDetail | null;
+  connections: string[];
+  diff: { data?: VersionDiff | null; error?: unknown };
+  technical: boolean;
+}) {
   const p = a.payload;
   const name = app?.name ?? 'the app';
   if (p.type === 'create_app') {
@@ -89,7 +150,11 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
             {a.app_url && <div class="muted">{new URL(a.app_url).host}</div>}
           </div>
         </div>
-        {p.from && <p>It starts as a copy of {p.from.name}, version {p.from.version}. What you saved in {p.from.name} is not copied.</p>}
+        {p.from && (
+          <p>
+            It starts as a copy of {p.from.name}, version {p.from.version}. What you saved in {p.from.name} is not copied.
+          </p>
+        )}
         <h2>It will keep</h2>
         {keeps(p.app.kinds)}
         <p>{youCan(p.app.grants.records, true)}.</p>
@@ -105,7 +170,11 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
         {more.length > 0 && (
           <>
             <h2>What is new</h2>
-            <ul class="plainlist">{more.map((m) => <li key={m}>{m}</li>)}</ul>
+            <ul class="plainlist">
+              {more.map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
           </>
         )}
         <h2>It will keep</h2>
@@ -119,7 +188,11 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
     return (
       <>
         <p>{youCan(p.grants.records, true)}.</p>
-        {p.grants.share_target ? <p>{name} will show up when you share a page from your phone.</p> : app?.grants.share_target && a.status === 'pending' && <p>{name} will no longer show up when you share a page.</p>}
+        {p.grants.share_target ? (
+          <p>{name} will show up when you share a page from your phone.</p>
+        ) : (
+          app?.grants.share_target && a.status === 'pending' && <p>{name} will no longer show up when you share a page.</p>
+        )}
       </>
     );
   }
@@ -127,8 +200,17 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
     const accent = p.accent ?? app?.accent;
     return (
       <>
-        {p.name !== undefined && <p>It will be called <strong>{p.name}</strong>{app && app.name !== p.name ? `, not ${app.name}` : ''}.</p>}
-        {p.accent !== undefined && <p>Its colour will be <span class="icon" style={{ background: p.accent, width: '1em', height: '1em', verticalAlign: 'middle' }} /> {p.accent}.</p>}
+        {p.name !== undefined && (
+          <p>
+            It will be called <strong>{p.name}</strong>
+            {app && app.name !== p.name ? `, not ${app.name}` : ''}.
+          </p>
+        )}
+        {p.accent !== undefined && (
+          <p>
+            Its colour will be <span class="icon" style={{ background: p.accent, width: '1em', height: '1em', verticalAlign: 'middle' }} /> {p.accent}.
+          </p>
+        )}
         {p.icon !== undefined && (
           <p>
             It will get this icon:{' '}
@@ -152,21 +234,39 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
         {more.length > 0 ? (
           <>
             <h2>What is new</h2>
-            <ul class="plainlist">{more.map((m) => <li key={m}>{m}</li>)}</ul>
+            <ul class="plainlist">
+              {more.map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
             {kept.length > 0 && (
               <>
                 <h2>Already allowed</h2>
-                <ul class="plainlist">{kept.map((s) => <li key={s}>{s}</li>)}</ul>
+                <ul class="plainlist">
+                  {kept.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
               </>
             )}
           </>
         ) : (
           <>
             <h2>What {name} will be allowed to do</h2>
-            <ul class="plainlist">{grantSentences(p.grants, name, connections).map((s) => <li key={s}>{s}</li>)}</ul>
+            <ul class="plainlist">
+              {grantSentences(p.grants, name, connections).map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+            </ul>
           </>
         )}
-        {!!p.grants.hosts?.length && <p>It can contact only the {p.grants.hosts.length === 1 ? 'address' : 'addresses'} listed here{p.grants.hosts.some((h) => h.secret !== undefined) ? ', and it never sees your key: Handroll adds it on the way out' : ''}. Everything it sends is listed on the app’s page.</p>}
+        {!!p.grants.hosts?.length && (
+          <p>
+            It can contact only the {p.grants.hosts.length === 1 ? 'address' : 'addresses'} listed here
+            {p.grants.hosts.some((h) => h.secret !== undefined) ? ', and it never sees your key: Handroll adds it on the way out' : ''}. Everything it sends is
+            listed on the app’s page.
+          </p>
+        )}
         <p>It runs with nobody watching. You can pause it, and undo what a run changed, from the app’s page.</p>
       </>
     );
@@ -175,7 +275,16 @@ function Facts({ a, app, connections, diff, technical }: { a: ApprovalView; app:
   return (
     <>
       <p>{goingBack ? `${name} will go back to version ${p.version}.` : `Version ${p.version} of ${name} will become the one you use.`}</p>
-      {a.status === 'pending' && (diff.data ? <Changes diff={diff.data} name={name} open={technical} version={p.version} commit={p.commit} /> : diff.error ? <p class="muted">We could not load what this changes. Reload the page to try again.</p> : <p class="muted" role="status">Loading what this changes…</p>)}
+      {a.status === 'pending' &&
+        (diff.data ? (
+          <Changes diff={diff.data} name={name} open={technical} version={p.version} commit={p.commit} />
+        ) : diff.error ? (
+          <p class="muted">We could not load what this changes. Reload the page to try again.</p>
+        ) : (
+          <p class="muted" role="status">
+            Loading what this changes…
+          </p>
+        ))}
     </>
   );
 }
@@ -186,13 +295,19 @@ function Technical({ a }: { a: ApprovalView }) {
     <>
       {p.type === 'create_app' && <ScopeTable scope={p.app.grants.records} />}
       {(p.type === 'change_grants' || p.type === 'change_kinds') && p.grants && <ScopeTable scope={p.grants.records} />}
-      {(p.type === 'create_app' || p.type === 'change_kinds') && (p.type === 'create_app' ? p.app.kinds : p.kinds).map((k) => (
-        <section key={k.name}>
-          <h3>Schema: {k.name}</h3>
-          <pre tabIndex={0}>{JSON.stringify(k.schema, null, 2)}</pre>
-        </section>
-      ))}
-      {p.type === 'publish' && <p>Version {p.version}{p.commit ? `, commit ${shortRef(p.commit)}` : ''}.</p>}
+      {(p.type === 'create_app' || p.type === 'change_kinds') &&
+        (p.type === 'create_app' ? p.app.kinds : p.kinds).map((k) => (
+          <section key={k.name}>
+            <h3>Schema: {k.name}</h3>
+            <pre tabIndex={0}>{JSON.stringify(k.schema, null, 2)}</pre>
+          </section>
+        ))}
+      {p.type === 'publish' && (
+        <p>
+          Version {p.version}
+          {p.commit ? `, commit ${shortRef(p.commit)}` : ''}.
+        </p>
+      )}
       {p.type === 'change_script_grants' && (
         <section>
           <h3>Script grants</h3>
@@ -218,7 +333,8 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
   const missing = missingKeys(hosts, keys.data ?? []);
   const lapsed = lapsedConnections(hosts, keys.data ?? []);
   // A publish that waits shows what it would change. It is asked for once the approval is known, and never holds the page up.
-  const publishes = loaded?.status === 'pending' && loaded.payload.type === 'publish' && loaded.app_id ? { app: loaded.app_id, version: loaded.payload.version } : null;
+  const publishes =
+    loaded?.status === 'pending' && loaded.payload.type === 'publish' && loaded.app_id ? { app: loaded.app_id, version: loaded.payload.version } : null;
   const diff = useLoad(() => (publishes ? get.diff(publishes.app, publishes.version) : Promise.resolve(null)), [publishes?.app, publishes?.version]);
   const [decided, setDecided] = useState<ApprovalView | null>(null);
   // What still waits once this one is decided, asked for afresh: another may have been decided elsewhere meanwhile.
@@ -238,12 +354,18 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
   // Core refuses a publish whose files are no longer the ones that were asked for. When the page can already see that
   // (the version is the draft, whose files it has), it says so before the owner taps.
   const wanted = view.payload;
-  const moved = view.status === 'pending' && wanted.type === 'publish' && !!wanted.files && !!current && current.draft_version === wanted.version && !sameFiles(wanted.files, current.files);
+  const moved =
+    view.status === 'pending' &&
+    wanted.type === 'publish' &&
+    !!wanted.files &&
+    !!current &&
+    current.draft_version === wanted.version &&
+    !sameFiles(wanted.files, current.files);
   const decide = (approve: boolean) =>
     act.run(async () => {
       let done: ApprovalView;
       try {
-        done = await call<ApprovalView>(`/s/approvals/${id}/decide`, 'POST', { approve });
+        done = await send(api.approvals[':id'].decide.$post({ param: { id }, json: { approve } }));
       } catch (e) {
         // A failed approval is recorded as not allowed, so the page reads it again. A request that got no answer
         // leaves the page and its buttons as they were, with the alert above them, so it can be tapped again.
@@ -256,11 +378,14 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
       // The decision is made, so it is shown at once. The next request is offered only once the list of what still
       // waits arrives, or, if it cannot be fetched, from the list the page already had, less this one.
       setDecided(done);
-      void get.pending().catch(() => pending).then((all) => {
-        const list = all.filter((x) => x.id !== id);
-        onPending?.(list);
-        setWaiting({ after: id, list });
-      });
+      void get
+        .pending()
+        .catch(() => pending)
+        .then((all) => {
+          const list = all.filter((x) => x.id !== id);
+          onPending?.(list);
+          setWaiting({ after: id, list });
+        });
     });
 
   if (resolved) {
@@ -273,23 +398,47 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
         {(isPublish || next.length > 0) && <Back to="/" name="Apps" />}
         <Heading title={ok ? 'Approved' : 'Not allowed'} />
         <p>{ok ? 'The change has been made.' : 'Nothing was changed.'}</p>
-        <p><strong>You can go back to your agent now.</strong></p>
+        <p>
+          <strong>You can go back to your agent now.</strong>
+        </p>
         <div class="row">
           {isPublish ? (
             <>
-              <a href={result!.url} class="button action">Open {result!.name}</a>
-              {result!.slug && <Link to={`/apps/${result!.slug}`} class="button plain">See {result!.name}</Link>}
-              {next.length > 0 && <Link to={`/approvals/${next[0].id}`} class="button plain">Review next request ({next.length} waiting)</Link>}
+              <a href={result!.url} class="button action">
+                Open {result!.name}
+              </a>
+              {result!.slug && (
+                <Link to={`/apps/${result!.slug}`} class="button plain">
+                  See {result!.name}
+                </Link>
+              )}
+              {next.length > 0 && (
+                <Link to={`/approvals/${next[0].id}`} class="button plain">
+                  Review next request ({next.length} waiting)
+                </Link>
+              )}
             </>
           ) : next.length > 0 ? (
             <>
-              <Link to={`/approvals/${next[0].id}`} class="button action">Review next request ({next.length} waiting)</Link>
-              {ok && result?.slug && <Link to={`/apps/${result.slug}`} class="button plain">See {result.name}</Link>}
+              <Link to={`/approvals/${next[0].id}`} class="button action">
+                Review next request ({next.length} waiting)
+              </Link>
+              {ok && result?.slug && (
+                <Link to={`/apps/${result.slug}`} class="button plain">
+                  See {result.name}
+                </Link>
+              )}
             </>
           ) : (
             <>
-              {ok && result?.slug && <Link to={`/apps/${result.slug}`} class="button plain">See {result.name}</Link>}
-              <Link to="/" class="button plain">Back to Apps</Link>
+              {ok && result?.slug && (
+                <Link to={`/apps/${result.slug}`} class="button plain">
+                  See {result.name}
+                </Link>
+              )}
+              <Link to="/" class="button plain">
+                Back to Apps
+              </Link>
             </>
           )}
         </div>
@@ -297,7 +446,11 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
     );
   }
 
-  const hideDetails = view.payload.type === 'publish' && view.status === 'pending' && !diff.error && (diff.data === undefined || (diff.data !== null && diff.data.files.length > 0));
+  const hideDetails =
+    view.payload.type === 'publish' &&
+    view.status === 'pending' &&
+    !diff.error &&
+    (diff.data === undefined || (diff.data !== null && diff.data.files.length > 0));
 
   return (
     <>
@@ -327,7 +480,12 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
             <Problem>
               <span>
                 This needs {list(missing.map((h) => `the ${h.secret} key for ${h.host}`))}, which you have not saved.{' '}
-                <Link to={`/settings/services?addKey=${encodeURIComponent(missing[0].secret!)}&host=${encodeURIComponent(missing[0].host)}&returnTo=${encodeURIComponent(`/approvals/${id}`)}`}>Add it in Settings</Link>, then come back to approve.
+                <Link
+                  to={`/settings/services?addKey=${encodeURIComponent(missing[0].secret!)}&host=${encodeURIComponent(missing[0].host)}&returnTo=${encodeURIComponent(`/approvals/${id}`)}`}
+                >
+                  Add it in Settings
+                </Link>
+                , then come back to approve.
               </span>
             </Problem>
           )}
@@ -335,21 +493,39 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
             <Problem>
               <span>
                 This needs {list(lapsed.map((h) => `the ${h.secret} connection to ${h.host}`))}, which the service has stopped accepting.{' '}
-                <Link to={`/settings/services?reconnect=${encodeURIComponent(lapsed[0].secret!)}&returnTo=${encodeURIComponent(`/approvals/${id}`)}`}>Reconnect it in Settings</Link>, then come back to approve.
+                <Link to={`/settings/services?reconnect=${encodeURIComponent(lapsed[0].secret!)}&returnTo=${encodeURIComponent(`/approvals/${id}`)}`}>
+                  Reconnect it in Settings
+                </Link>
+                , then come back to approve.
               </span>
             </Problem>
           )}
-          {moved && <Problem>The files of this version changed after {view.agent_name} asked, so what would go live is no longer what was asked for. It cannot be approved. Ask {view.agent_name} to ask again.</Problem>}
+          {moved && (
+            <Problem>
+              The files of this version changed after {view.agent_name} asked, so what would go live is no longer what was asked for. It cannot be approved. Ask{' '}
+              {view.agent_name} to ask again.
+            </Problem>
+          )}
           <div class="row">
-            <button class="action" disabled={act.busy || moved || (needsKeys && (!keys.data || missing.length > 0 || lapsed.length > 0))} onClick={() => decide(true)}>Approve</button>
-            <button class="plain" disabled={act.busy} onClick={() => decide(false)}>Don’t allow</button>
+            <button
+              class="action"
+              disabled={act.busy || moved || (needsKeys && (!keys.data || missing.length > 0 || lapsed.length > 0))}
+              onClick={() => decide(true)}
+            >
+              Approve
+            </button>
+            <button class="plain" disabled={act.busy} onClick={() => decide(false)}>
+              Don’t allow
+            </button>
           </div>
         </>
       ) : (
         <>
           {/* An approval that could not be applied is recorded as not allowed; why stays on the page. */}
           <Problem>{act.error}</Problem>
-          <p role="status"><strong>{view.status === 'approved' ? 'You approved this.' : 'This was not allowed.'}</strong></p>
+          <p role="status">
+            <strong>{view.status === 'approved' ? 'You approved this.' : 'This was not allowed.'}</strong>
+          </p>
         </>
       )}
     </>

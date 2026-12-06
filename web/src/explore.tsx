@@ -32,14 +32,20 @@ export function Explore({ me }: { me: Me | null }) {
       <Heading title="Explore" />
       <h2 class="red">{PITCH.title}</h2>
       <p class="muted">{PITCH.line}</p>
-      <label for="search" class="hidden">Search ideas</label>
+      <label for="search" class="hidden">
+        Search ideas
+      </label>
       <input id="search" type="search" placeholder="Search ideas" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
       <div class="chips" role="group" aria-label="Shelves">
         {SHELVES.map((s) => (
-          <button key={s.id} type="button" aria-pressed={shelf === s.id} onClick={() => setShelf(shelf === s.id ? null : s.id)}>{s.label}</button>
+          <button key={s.id} type="button" aria-pressed={shelf === s.id} onClick={() => setShelf(shelf === s.id ? null : s.id)}>
+            {s.label}
+          </button>
         ))}
       </div>
-      <p class="muted" role="status">{joined}</p>
+      <p class="muted" role="status">
+        {joined}
+      </p>
       {all.error ? (
         <Failed error={all.error} />
       ) : !all.data ? (
@@ -49,7 +55,16 @@ export function Explore({ me }: { me: Me | null }) {
           // The search finds ideas, only on other shelves: offer those before asking for something new.
           <p class="muted">
             Nothing {SHELVES.find((s) => s.id === shelf)!.label.toLowerCase()} matches “{query.trim()}”.{' '}
-            <button type="button" class="link" onClick={() => { setShelf(null); document.getElementById('search')?.focus(); }}>Search every shelf</button>
+            <button
+              type="button"
+              class="link"
+              onClick={() => {
+                setShelf(null);
+                document.getElementById('search')?.focus();
+              }}
+            >
+              Search every shelf
+            </button>
           </p>
         ) : agents === null ? (
           <AgentsUnknown check={check} />
@@ -67,7 +82,9 @@ export function Explore({ me }: { me: Me | null }) {
             <ConnectCard me={me} primary />
           </>
         ) : (
-          <p class="muted">No ideas match “{query.trim()}”. <Link to="/signin">Sign in</Link> to ask for exactly what you want.</p>
+          <p class="muted">
+            No ideas match “{query.trim()}”. <Link to="/signin">Sign in</Link> to ask for exactly what you want.
+          </p>
         )
       ) : (
         SHELVES.filter((s) => shown.some((i) => i.shelf === s.id)).map((s) => (
@@ -77,14 +94,19 @@ export function Explore({ me }: { me: Me | null }) {
               <p class="muted">{s.line}</p>
             </div>
             <ul class="ideas">
-              {shown.filter((i) => i.shelf === s.id).map((i) => (
-                <li key={i.slug}>
-                  <Link to={`/explore/${i.slug}`}>
-                    <Logo slug={i.slug} size={56} />
-                    <span><strong>{i.name}</strong><span class="muted">{i.about}</span></span>
-                  </Link>
-                </li>
-              ))}
+              {shown
+                .filter((i) => i.shelf === s.id)
+                .map((i) => (
+                  <li key={i.slug}>
+                    <Link to={`/explore/${i.slug}`}>
+                      <Logo slug={i.slug} size={56} />
+                      <span>
+                        <strong>{i.name}</strong>
+                        <span class="muted">{i.about}</span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
             </ul>
           </section>
         ))
@@ -96,7 +118,13 @@ export function Explore({ me }: { me: Me | null }) {
 export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
   const { agents, check, joined } = useAgents(!!me);
   const all = useLoad(ideas);
-  if (all.error) return <><Back to="/explore" name="Explore" /><Failed error={all.error} /></>;
+  if (all.error)
+    return (
+      <>
+        <Back to="/explore" name="Explore" />
+        <Failed error={all.error} />
+      </>
+    );
   if (!all.data) return <Loading />;
   const idea = all.data.find((i) => i.slug === slug);
   if (!idea) return <NotFound to="/explore" name="Explore" />;
@@ -111,12 +139,20 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
           <p class="muted">{idea.about}</p>
         </div>
       </div>
-      <p class="muted"><strong>{shelf.label}.</strong> {shelf.line}</p>
+      <p class="muted">
+        <strong>{shelf.label}.</strong> {shelf.line}
+      </p>
       <section class="card" aria-labelledby="gets">
         <h2 id="gets">What you get</h2>
-        <ul class="checks">{idea.gets.map((g) => <li key={g}>{g}</li>)}</ul>
+        <ul class="checks">
+          {idea.gets.map((g) => (
+            <li key={g}>{g}</li>
+          ))}
+        </ul>
       </section>
-      <p class="muted" role="status">{joined}</p>
+      <p class="muted" role="status">
+        {joined}
+      </p>
       {agents === null ? (
         <AgentsUnknown check={check} />
       ) : agents === undefined ? (
@@ -129,7 +165,11 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
       ) : agents.length === 0 ? (
         <section class="card" aria-labelledby="connect-first">
           <h2 id="connect-first">Sign in to make this app yours</h2>
-          <p><Link to="/signin" class="button action">Sign in</Link></p>
+          <p>
+            <Link to="/signin" class="button action">
+              Sign in
+            </Link>
+          </p>
         </section>
       ) : (
         <>

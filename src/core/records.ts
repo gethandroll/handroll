@@ -8,7 +8,21 @@
 // Three kinds of caller are narrowed here, whatever the layer above let through: an installed app by its phone
 // scope, a preview to its own app, and an app's script to its own app and the kinds the owner granted it.
 import { waitUntil } from 'cloudflare:workers';
-import { CoreError, type Actor, type EventAction, type KindDef, type RecordAccess, type RecordGrants, type PutRecord, type RecordView, type RecordsCore, type ScriptGrants } from '../contract';
+import {
+  CoreError,
+  type Actor,
+  type EventAction,
+  type KindDef,
+  type RecordAccess,
+  type RecordGrants,
+  type PutRecord,
+  type RecordView,
+  type RecordsCore,
+  type ScriptGrants,
+} from '../contract';
+import { quotaRefused } from './apps';
+import { quota } from './quota';
+import { countWrite } from './ratelimit';
 import { mustBeRunning, scripts, storedGrants } from './scripts';
 import { validateRecord } from './validate';
 
@@ -28,10 +42,15 @@ export interface AppCtx {
 
 /** Load an app the actor may address: 403 outside an app, preview or script actor's own app, 404 if missing or another owner's. */
 export async function loadApp(env: Env, actor: Actor, appId: string): Promise<AppCtx> {
-  if ('appId' in actor && actor.appId !== appId) throw new CoreError(403, 'forbidden', actor.type === 'script' ? 'a script reaches only its own app' : 'this token covers another app');
-  const app = await env.DB.prepare("SELECT owner, grants -> '$.records' AS records FROM apps WHERE id = ? AND deleted IS NULL").bind(appId).first<{ owner: string; records: string }>();
+  if ('appId' in actor && actor.appId !== appId)
+    throw new CoreError(403, 'forbidden', actor.type === 'script' ? 'a script reaches only its own app' : 'this token covers another app');
+  const app = await env.DB.prepare("SELECT owner, grants -> '$.records' AS records FROM apps WHERE id = ? AND deleted IS NULL")
+    .bind(appId)
+    .first<{ owner: string; records: string }>();
   if (!app || app.owner !== actor.owner) throw new CoreError(404, 'not_found', `no app ${appId}`);
-  const { results } = await env.DB.prepare('SELECT name, schema, search_fields FROM kinds WHERE app_id = ?').bind(appId).all<{ name: string; schema: string; search_fields: string }>();
+  const { results } = await env.DB.prepare('SELECT name, schema, search_fields FROM kinds WHERE app_id = ?')
+    .bind(appId)
+    .all<{ name: string; schema: string; search_fields: string }>();
   const kinds = new Map(results.map((k) => [k.name, { name: k.name, schema: JSON.parse(k.schema), search_fields: JSON.parse(k.search_fields) } as KindDef]));
   return { id: appId, records: JSON.parse(app.records), kinds, grants: actor.type === 'script' ? (actor.trial ?? (await storedGrants(env, appId))) : {} };
 }
@@ -49,7 +68,8 @@ export function readableKinds(actor: Actor, ctx: AppCtx): string[] | null {
 
 function need(actor: Actor, ctx: AppCtx, kind: string, level: 'read' | 'write') {
   const a = access(actor, ctx, kind);
-  if (a === 'none' || (level === 'write' && a === 'read')) throw new CoreError(403, 'forbidden', `this ${actor.type === 'script' ? 'script' : 'app'} may not ${level} ${kind}`);
+  if (a === 'none' || (level === 'write' && a === 'read'))
+    throw new CoreError(403, 'forbidden', `this ${actor.type === 'script' ? 'script' : 'app'} may not ${level} ${kind}`);
 }
 
 /**
@@ -69,67 +89,163 @@ function kindOf(actor: Actor, ctx: AppCtx, name: string): KindDef {
   throw new CoreError(422, 'invalid', `unknown kind "${name}"; this app has: ${known.join(', ') || 'none'}`, { field: 'kind', kinds: known });
 }
 
-interface Row { id: string; kind: string; data: string; version: number; created: number; updated: number; deleted: number | null }
-const view = (r: Row): RecordView => ({ id: r.id, kind: r.kind, data: JSON.parse(r.data), version: r.version, created: r.created, updated: r.updated, deleted: r.deleted });
+interface Row {
+  id: string;
+  kind: string;
+  data: string;
+  version: number;
+  created: number;
+  updated: number;
+  deleted: number | null;
+}
+const view = (r: Row): RecordView => ({
+  id: r.id,
+  kind: r.kind,
+  data: JSON.parse(r.data),
+  version: r.version,
+  created: r.created,
+  updated: r.updated,
+  deleted: r.deleted,
+});
 
 async function readRows(env: Env, ctx: AppCtx, owner: string, ids: string[]): Promise<Map<string, RecordView>> {
   if (!ids.length) return new Map();
-  const { results } = await env.DB.prepare(`SELECT * FROM records WHERE app_id = ? AND owner = ? AND id IN (${ids.map(() => '?').join(',')})`).bind(ctx.id, owner, ...ids).all<Row>();
+  const { results } = await env.DB.prepare(`SELECT * FROM records WHERE app_id = ? AND owner = ? AND id IN (${ids.map(() => '?').join(',')})`)
+    .bind(ctx.id, owner, ...ids)
+    .all<Row>();
   return new Map(results.map((r) => [r.id, view(r)]));
 }
 
 function searchText(kind: KindDef, data: Record<string, unknown>): string {
   const fields = kind.search_fields ?? Object.keys(data); // a stored [] means "search nothing"
   return fields
-    .flatMap((f) => { const v = data[f]; return typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; })
+    .flatMap((f) => {
+      const v = data[f];
+      return typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+    })
     .join(' ');
 }
 
 /** Statements that move a record to `next` (fts rows included), plus its event. The event comes last: idempotency reads last_insert_rowid(). */
-function writeStmts(env: Env, actor: Actor, ctx: AppCtx, action: EventAction, prev: RecordView | null, next: RecordView | null, undoes: number | null = null): D1PreparedStatement[] {
+function writeStmts(
+  env: Env,
+  actor: Actor,
+  ctx: AppCtx,
+  action: EventAction,
+  prev: RecordView | null,
+  next: RecordView | null,
+  undoes: number | null = null,
+): D1PreparedStatement[] {
   const db = env.DB;
   const r = (next ?? prev)!;
   const s: D1PreparedStatement[] = [];
-  if (!prev) s.push(db.prepare('INSERT INTO records (id, owner, app_id, kind, data, version, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(r.id, actor.owner, ctx.id, r.kind, JSON.stringify(r.data), r.version, r.created, r.updated));
-  else if (!next) s.push(db.prepare('DELETE FROM records WHERE id = ? AND version = ?').bind(prev.id, prev.version), db.prepare(GUARD));
-  else s.push(db.prepare('UPDATE records SET data = ?, version = ?, updated = ?, deleted = ? WHERE id = ? AND version = ?').bind(JSON.stringify(next.data), next.version, next.updated, next.deleted, prev.id, prev.version), db.prepare(GUARD));
+  if (!prev)
+    s.push(
+      db
+        .prepare('INSERT INTO records (id, owner, app_id, kind, data, version, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(r.id, actor.owner, ctx.id, r.kind, JSON.stringify(r.data), r.version, r.created, r.updated),
+    );
+  else if (!next)
+    s.push(db.prepare('DELETE FROM records WHERE id = ? AND owner = ? AND version = ?').bind(prev.id, actor.owner, prev.version), db.prepare(GUARD));
+  else
+    s.push(
+      db
+        .prepare('UPDATE records SET data = ?, version = ?, updated = ?, deleted = ? WHERE id = ? AND owner = ? AND version = ?')
+        .bind(JSON.stringify(next.data), next.version, next.updated, next.deleted, prev.id, actor.owner, prev.version),
+      db.prepare(GUARD),
+    );
   if (prev && !prev.deleted) s.push(db.prepare('DELETE FROM records_fts WHERE record_id = ?').bind(r.id)); // A known limit: this scans the fts table; key it by rowid if apps grow past ~100k records
-  if (next && !next.deleted) s.push(db.prepare('INSERT INTO records_fts (record_id, app_id, kind, text) VALUES (?, ?, ?, ?)').bind(r.id, ctx.id, r.kind, searchText(ctx.kinds.get(r.kind) ?? { name: r.kind, schema: {} }, next.data)));
+  if (next && !next.deleted)
+    s.push(
+      db
+        .prepare('INSERT INTO records_fts (record_id, app_id, kind, text) VALUES (?, ?, ?, ?)')
+        .bind(r.id, ctx.id, r.kind, searchText(ctx.kinds.get(r.kind) ?? { name: r.kind, schema: {} }, next.data)),
+    );
   s.push(
-    db.prepare('INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, before, after, undoes, run_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
-      .bind(actor.owner, ctx.id, actor.type, actor.id, actor.name, action, r.id, r.kind, prev && JSON.stringify(prev), next && JSON.stringify(next), undoes, actor.type === 'script' ? actor.run : null, Date.now()),
+    db
+      .prepare(
+        'INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, before, after, undoes, run_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
+      )
+      .bind(
+        actor.owner,
+        ctx.id,
+        actor.type,
+        actor.id,
+        actor.name,
+        action,
+        r.id,
+        r.kind,
+        prev && JSON.stringify(prev),
+        next && JSON.stringify(next),
+        undoes,
+        actor.type === 'script' ? actor.run : null,
+        Date.now(),
+      ),
   );
   return s;
 }
+
+/** The bytes of a record's data as stored, or 0 for one in the trash or none: what the record-bytes quota counts. */
+const storedBytes = (r: RecordView | null | undefined) => (r && !r.deleted ? new TextEncoder().encode(JSON.stringify(r.data)).length : 0);
+
+/**
+ * The quota guards for a batch that moves each record from `prev` to `next`, to go last in it so they count what it
+ * wrote. A batch that adds no live record and no bytes gets none, so an edit that shrinks a record or a delete is never
+ * refused, even for an owner already past a quota. One pair for the whole batch: each guard reads all the owner's records.
+ */
+async function quotaGuards(env: Env, actor: Actor, changes: [RecordView | null | undefined, RecordView][]) {
+  const added = changes.reduce((n, [prev, next]) => n + (next.deleted ? 0 : 1) - (prev && !prev.deleted ? 1 : 0), 0);
+  const grown = changes.reduce((n, [prev, next]) => n + storedBytes(next) - storedBytes(prev), 0);
+  return added > 0 || grown > 0 ? quota.recordsGuard(env, actor.owner, added) : [];
+}
+
+/** An undo's batch failed: a quota refusal as it is, anything else as the record or event having moved. */
+const undoFailed = (error: unknown, conflict: string) =>
+  error instanceof CoreError && error.code === 'quota' ? error : new CoreError(409, 'conflict', conflict);
 
 /** An idempotency key belongs to one caller and one operation: a replay never crosses actors, and a put key never answers a remove. */
 const idemKey = (actor: Actor, op: 'put' | 'remove', key: string) => `${op}:${actor.type}:${actor.id}:${key}`;
 
 async function stored<T>(env: Env, owner: string, appId: string, key: string): Promise<T | null> {
-  const row = await env.DB.prepare('SELECT response FROM idempotency WHERE owner = ? AND app_id = ? AND key = ?').bind(owner, appId, key).first<{ response: string }>();
+  const row = await env.DB.prepare('SELECT response FROM idempotency WHERE owner = ? AND app_id = ? AND key = ?')
+    .bind(owner, appId, key)
+    .first<{ response: string }>();
   return row && JSON.parse(row.response);
 }
 
 /** A client id that any record anywhere already uses: 409, without saying whose. */
 async function takenIds(env: Env, ids: string[]) {
   if (!ids.length) return;
-  const row = await env.DB.prepare(`SELECT id FROM records WHERE id IN (${ids.map(() => '?').join(',')}) LIMIT 1`).bind(...ids).first<{ id: string }>();
+  const row = await env.DB.prepare(`SELECT id FROM records WHERE id IN (${ids.map(() => '?').join(',')}) LIMIT 1`)
+    .bind(...ids)
+    .first<{ id: string }>();
   if (row) throw new CoreError(409, 'conflict', `the id ${row.id} is already taken; leave id out to get a fresh one`);
 }
 
 /** Runs the batch; returns the ids from every `RETURNING id` statement, in order. */
 async function commit(env: Env, stmts: D1PreparedStatement[]): Promise<number[]> {
-  const results = await env.DB.batch<{ id: number }>(stmts);
+  const results = await env.DB.batch<{ id: number }>(stmts).catch((error: unknown) => {
+    throw quotaRefused(error) ?? error;
+  });
   return results.flatMap((r) => (r.results[0]?.id === undefined ? [] : [r.results[0].id]));
 }
 
 /** The write that takes back each record event. */
-const REVERSE: Partial<Record<EventAction, EventAction>> = { 'record.create': 'record.delete', 'record.restore': 'record.delete', 'record.update': 'record.update', 'record.delete': 'record.restore' };
+const REVERSE: Partial<Record<EventAction, EventAction>> = {
+  'record.create': 'record.delete',
+  'record.restore': 'record.delete',
+  'record.update': 'record.update',
+  'record.delete': 'record.restore',
+};
 
 const toLimit = (n: number | undefined) => Math.min(Math.max(Math.trunc(n ?? 50) || 50, 1), 200);
 
 function kindFilter(actor: Actor, ctx: AppCtx, kind: string | undefined): string[] | null {
-  if (kind) { kindOf(actor, ctx, kind); need(actor, ctx, kind, 'read'); return [kind]; }
+  if (kind) {
+    kindOf(actor, ctx, kind);
+    need(actor, ctx, kind, 'read');
+    return [kind];
+  }
   return readableKinds(actor, ctx);
 }
 const inList = (col: string, kinds: string[] | null) => (kinds ? ` AND ${col} IN (${kinds.map(() => '?').join(',') || 'NULL'})` : '');
@@ -143,12 +259,16 @@ export const records: RecordsCore = {
     const args: unknown[] = [appId, actor.owner, ...(kinds ?? [])];
     if (q.cursor) {
       let c: unknown;
-      try { c = JSON.parse(atob(q.cursor)); } catch {}
+      try {
+        c = JSON.parse(atob(q.cursor));
+      } catch {}
       if (!Array.isArray(c) || typeof c[0] !== 'number' || typeof c[1] !== 'string') throw new CoreError(400, 'bad_request', 'bad cursor');
       sql += ' AND (updated < ? OR (updated = ? AND id < ?))';
       args.push(c[0], c[0], c[1]);
     }
-    const { results } = await env.DB.prepare(`${sql} ORDER BY updated DESC, id DESC LIMIT ?`).bind(...args, limit + 1).all<Row>();
+    const { results } = await env.DB.prepare(`${sql} ORDER BY updated DESC, id DESC LIMIT ?`)
+      .bind(...args, limit + 1)
+      .all<Row>();
     const page = results.slice(0, limit).map(view);
     const last = page[page.length - 1];
     return { records: page, cursor: results.length > limit ? btoa(JSON.stringify([last.updated, last.id])) : null };
@@ -160,12 +280,18 @@ export const records: RecordsCore = {
     // Quote every term so FTS syntax in user input is literal; prefix-match the last.
     if (typeof q.query !== 'string') throw new CoreError(400, 'bad_request', 'query must be text');
     // Control characters (NUL among them) mean nothing to a search, and FTS5 raises on them.
-    const terms = q.query.replace(/[\u0000-\u001f\u007f]/g, ' ').split(/\s+/).filter(Boolean).map((t) => `"${t.replace(/"/g, '""')}"`);
+    const terms = q.query
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t) => `"${t.replace(/"/g, '""')}"`);
     if (!terms.length) return { records: [] };
     const match = `${terms.join(' ')}*`;
     const { results } = await env.DB.prepare(
       `SELECT r.* FROM records_fts f JOIN records r ON r.id = f.record_id WHERE f.records_fts MATCH ? AND f.app_id = ? AND r.owner = ? AND r.deleted IS NULL${inList('f.kind', kinds)} ORDER BY f.rank LIMIT ?`,
-    ).bind(match, appId, actor.owner, ...(kinds ?? []), toLimit(q.limit)).all<Row>();
+    )
+      .bind(match, appId, actor.owner, ...(kinds ?? []), toLimit(q.limit))
+      .all<Row>();
     return { records: results.map(view) };
   },
 
@@ -178,29 +304,38 @@ export const records: RecordsCore = {
   },
 
   async put(env, actor, appId, input, idempotencyKey) {
+    await countWrite(env, actor);
     const ctx = await loadApp(env, actor, appId);
     if (!input.length || input.length > MAX_PUT) throw new CoreError(400, 'bad_request', `put takes 1 to ${MAX_PUT} records`);
     const ids = input.flatMap((p) => (p.id === undefined ? [] : [p.id]));
-    if (ids.some((id) => typeof id !== 'string' || !UUID.test(id))) throw new CoreError(400, 'bad_request', 'id must be a uuid; leave it out to get a fresh one');
+    if (ids.some((id) => typeof id !== 'string' || !UUID.test(id)))
+      throw new CoreError(400, 'bad_request', 'id must be a uuid; leave it out to get a fresh one');
     if (new Set(ids).size !== ids.length) throw new CoreError(400, 'bad_request', 'the same id appears twice');
     input.forEach((p) => {
       const kind = kindOf(actor, ctx, p.kind);
       need(actor, ctx, kind.name, 'write');
       const size = new TextEncoder().encode(JSON.stringify(p.data) ?? '').length;
-      if (size > MAX_RECORD) throw new CoreError(422, 'invalid', `${kind.name}: a record is at most 256 kB of JSON; this one is ${size} bytes`, { field: '', schema: kind.schema });
+      if (size > MAX_RECORD)
+        throw new CoreError(422, 'invalid', `${kind.name}: a record is at most 256 kB of JSON; this one is ${size} bytes`, { field: '', schema: kind.schema });
       validateRecord(kind, p.data);
     });
     if (actor.type === 'script') await mustBeRunning(env, actor);
     // After the scope check, so a replay is authorised exactly like the first call.
     const key = idempotencyKey && idemKey(actor, 'put', idempotencyKey);
-    if (key) { const prior = await stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key); if (prior) return prior; }
+    if (key) {
+      const prior = await stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key);
+      if (prior) return prior;
+    }
 
     // Throws stale/conflict/not_found for anything the current rows rule out.
     const check = (current: Map<string, RecordView>) => {
       for (const p of input) {
         if (p.id === undefined) continue;
         const cur = current.get(p.id);
-        if (p.version === undefined) { if (cur) throw new CoreError(409, 'conflict', `record ${p.id} already exists`, { current: cur }); continue; }
+        if (p.version === undefined) {
+          if (cur) throw new CoreError(409, 'conflict', `record ${p.id} already exists`, { current: cur });
+          continue;
+        }
         if (!cur) throw new CoreError(404, 'not_found', `no record ${p.id}`);
         if (cur.kind !== p.kind) throw new CoreError(400, 'bad_request', `record ${p.id} is a ${cur.kind}, not a ${p.kind}`);
         if (cur.version !== p.version) throw new CoreError(409, 'stale', `record ${p.id} is at version ${cur.version}, not ${p.version}`, { current: cur });
@@ -209,18 +344,22 @@ export const records: RecordsCore = {
     };
     const current = await readRows(env, ctx, actor.owner, ids);
     check(current);
-    await takenIds(env, input.flatMap((p) => (p.id !== undefined && p.version === undefined ? [p.id] : [])));
+    await takenIds(
+      env,
+      input.flatMap((p) => (p.id !== undefined && p.version === undefined ? [p.id] : [])),
+    );
 
     const now = Date.now();
     const stmts: D1PreparedStatement[] = [];
-    const out = input.map((p: PutRecord) => {
+    const changes = input.map((p: PutRecord): [RecordView | null, RecordView] => {
       const prev = p.version === undefined ? null : current.get(p.id!)!;
       const next: RecordView = prev
         ? { ...prev, data: p.data, version: prev.version + 1, updated: now }
         : { id: p.id ?? crypto.randomUUID(), kind: p.kind, data: p.data, version: 1, created: now, updated: now, deleted: null };
       stmts.push(...writeStmts(env, actor, ctx, prev ? 'record.update' : 'record.create', prev, next));
-      return next;
+      return [prev, next];
     });
+    const out = changes.map(([, next]) => next);
     if (key) {
       stmts.push(
         env.DB.prepare(
@@ -228,12 +367,16 @@ export const records: RecordsCore = {
         ).bind(actor.owner, appId, key, JSON.stringify({ records: out }), input.length, now),
       );
     }
+    stmts.push(...(await quotaGuards(env, actor, changes)));
     try {
       const event_ids = await commit(env, stmts);
       kick(env, actor, appId);
       return { records: out, event_ids };
     } catch (err) {
-      if (key) { const prior = await stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key); if (prior) return prior; }
+      if (key) {
+        const prior = await stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key);
+        if (prior) return prior;
+      }
       check(await readRows(env, ctx, actor.owner, ids));
       // Another write took a client id between the check and the batch.
       if (String(err).includes('records.id')) throw new CoreError(409, 'conflict', 'a record id is already taken; leave id out to get a fresh one');
@@ -242,6 +385,7 @@ export const records: RecordsCore = {
   },
 
   async remove(env, actor, appId, id, version, idempotencyKey) {
+    await countWrite(env, actor);
     const ctx = await loadApp(env, actor, appId);
     const check = (cur: RecordView | undefined) => {
       if (!cur) throw new CoreError(404, 'not_found', `no record ${id}`);
@@ -254,15 +398,19 @@ export const records: RecordsCore = {
     if (cur) need(actor, ctx, cur.kind, 'write'); // before any replay, so a replay is authorised like the first call
     if (actor.type === 'script') await mustBeRunning(env, actor);
     const key = idempotencyKey && idemKey(actor, 'remove', idempotencyKey);
-    if (key) { const prior = await stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key); if (prior) return prior; }
+    if (key) {
+      const prior = await stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key);
+      if (prior) return prior;
+    }
     const prev = check(cur);
     const now = Date.now();
     const next = { ...prev, version: prev.version + 1, updated: now, deleted: now };
     const stmts = writeStmts(env, actor, ctx, 'record.delete', prev, next);
     if (key) {
       stmts.push(
-        env.DB.prepare("INSERT INTO idempotency (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_id', last_insert_rowid()), ?)")
-          .bind(actor.owner, appId, key, JSON.stringify({ record: next }), now),
+        env.DB.prepare(
+          "INSERT INTO idempotency (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_id', last_insert_rowid()), ?)",
+        ).bind(actor.owner, appId, key, JSON.stringify({ record: next }), now),
       );
     }
     try {
@@ -270,7 +418,10 @@ export const records: RecordsCore = {
       kick(env, actor, appId);
       return { record: next, event_id };
     } catch (err) {
-      if (key) { const prior = await stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key); if (prior) return prior; }
+      if (key) {
+        const prior = await stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key);
+        if (prior) return prior;
+      }
       check((await readRows(env, ctx, actor.owner, [id])).get(id));
       throw err;
     }
@@ -278,9 +429,11 @@ export const records: RecordsCore = {
 
   async undo(env, actor, appId, eventId) {
     if (actor.type === 'script') throw new CoreError(403, 'forbidden', 'a script cannot undo');
+    await countWrite(env, actor);
     const ctx = await loadApp(env, actor, appId);
     const ev = await env.DB.prepare('SELECT action, record_id, kind, before, after, undone_by FROM events WHERE id = ? AND owner = ? AND app_id = ?')
-      .bind(eventId, actor.owner, appId).first<{ action: EventAction; record_id: string | null; kind: string | null; before: string | null; after: string | null; undone_by: number | null }>();
+      .bind(eventId, actor.owner, appId)
+      .first<{ action: EventAction; record_id: string | null; kind: string | null; before: string | null; after: string | null; undone_by: number | null }>();
     if (!ev) throw new CoreError(404, 'not_found', `no event ${eventId} in this app`);
     const action = REVERSE[ev.action];
     if (!action || !ev.record_id || !ev.kind) throw new CoreError(400, 'bad_request', `${ev.action} cannot be undone`);
@@ -289,7 +442,8 @@ export const records: RecordsCore = {
     if (!ev.after) throw new CoreError(409, 'conflict', `record ${ev.record_id} was purged, so event ${eventId} cannot be undone`);
     const after = JSON.parse(ev.after!) as RecordView;
     const prev = (await readRows(env, ctx, actor.owner, [ev.record_id])).get(ev.record_id);
-    if (!prev || prev.version !== after.version) throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since event ${eventId}`, { current: prev ?? null });
+    if (!prev || prev.version !== after.version)
+      throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since event ${eventId}`, { current: prev ?? null });
 
     const now = Date.now();
     const next: RecordView = { ...prev, version: prev.version + 1, updated: now };
@@ -298,23 +452,30 @@ export const records: RecordsCore = {
     if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
     const stmts = [
       ...writeStmts(env, actor, ctx, action, prev, next, eventId),
-      env.DB.prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND undone_by IS NULL').bind(eventId),
+      env.DB.prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL').bind(eventId, actor.owner),
       env.DB.prepare(GUARD),
+      ...(await quotaGuards(env, actor, [[prev, next]])),
     ];
     try {
       const [event_id] = await commit(env, stmts);
       kick(env, actor, appId);
       return { record: next, event_id };
-    } catch {
-      throw new CoreError(409, 'conflict', `record ${ev.record_id} or event ${eventId} changed during the undo`);
+    } catch (error) {
+      throw undoFailed(error, `record ${ev.record_id} or event ${eventId} changed during the undo`);
     }
   },
 
   async undoRun(env, actor, appId, runId) {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can undo a script run');
+    await countWrite(env, actor);
     const ctx = await loadApp(env, actor, appId);
-    const { results } = await env.DB.prepare(`SELECT id, action, record_id, before, after, undone_by FROM events WHERE run_id = ? AND owner = ? AND app_id = ? AND action IN (${Object.keys(REVERSE).map(() => '?').join(',')}) ORDER BY id DESC`)
-      .bind(runId, actor.owner, appId, ...Object.keys(REVERSE)).all<{ id: number; action: EventAction; record_id: string; before: string | null; after: string | null; undone_by: number | null }>();
+    const { results } = await env.DB.prepare(
+      `SELECT id, action, record_id, before, after, undone_by FROM events WHERE run_id = ? AND owner = ? AND app_id = ? AND action IN (${Object.keys(REVERSE)
+        .map(() => '?')
+        .join(',')}) ORDER BY id DESC`,
+    )
+      .bind(runId, actor.owner, appId, ...Object.keys(REVERSE))
+      .all<{ id: number; action: EventAction; record_id: string; before: string | null; after: string | null; undone_by: number | null }>();
     if (!results.length) throw new CoreError(404, 'not_found', `run ${runId} changed no records in this app`);
     const todo = results.filter((ev) => !ev.undone_by);
     if (!todo.length) throw new CoreError(409, 'conflict', `run ${runId} was already undone`);
@@ -325,12 +486,14 @@ export const records: RecordsCore = {
     const walked = new Map<string, RecordView>(); // what the run's later write found: its earlier write must have left exactly that
     const now = Date.now();
     const stmts: D1PreparedStatement[] = [];
+    const changes: [RecordView, RecordView][] = [];
     for (const ev of todo) {
       if (!ev.after) throw new CoreError(409, 'conflict', `record ${ev.record_id} was purged, so run ${runId} cannot be undone`);
       const after = JSON.parse(ev.after) as RecordView;
       const prev = at.get(ev.record_id);
       const expected = walked.get(ev.record_id)?.version ?? prev?.version;
-      if (!prev || expected !== after.version) throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since run ${runId}`, { current: prev ?? null, record_id: ev.record_id });
+      if (!prev || expected !== after.version)
+        throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since run ${runId}`, { current: prev ?? null, record_id: ev.record_id });
       const action = REVERSE[ev.action]!;
       const next: RecordView = { ...prev, version: prev.version + 1, updated: now };
       if (action === 'record.delete') next.deleted = now;
@@ -338,18 +501,20 @@ export const records: RecordsCore = {
       if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
       stmts.push(
         ...writeStmts(env, actor, ctx, action, prev, next, ev.id),
-        env.DB.prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND undone_by IS NULL').bind(ev.id),
+        env.DB.prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL').bind(ev.id, actor.owner),
         env.DB.prepare(GUARD),
       );
+      changes.push([prev, next]);
       at.set(ev.record_id, next);
       if (ev.before) walked.set(ev.record_id, JSON.parse(ev.before) as RecordView);
     }
+    stmts.push(...(await quotaGuards(env, actor, changes)));
     try {
       const event_ids = await commit(env, stmts);
       kick(env, actor, appId);
       return { event_ids };
-    } catch {
-      throw new CoreError(409, 'conflict', `a record changed while run ${runId} was being undone; nothing was undone`);
+    } catch (error) {
+      throw undoFailed(error, `a record changed while run ${runId} was being undone; nothing was undone`);
     }
   },
 
@@ -363,10 +528,11 @@ export const records: RecordsCore = {
     const db = env.DB;
     try {
       await commit(env, [
-        db.prepare('DELETE FROM records WHERE id = ? AND version = ?').bind(prev.id, prev.version),
+        db.prepare('DELETE FROM records WHERE id = ? AND owner = ? AND version = ?').bind(prev.id, actor.owner, prev.version),
         db.prepare(GUARD),
         db.prepare('UPDATE events SET before = NULL, after = NULL WHERE owner = ? AND app_id = ? AND record_id = ?').bind(actor.owner, ctx.id, id),
-        db.prepare('INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        db
+          .prepare('INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .bind(actor.owner, ctx.id, actor.type, actor.id, actor.name, 'record.purge', id, prev.kind, Date.now()),
       ]);
     } catch {

@@ -34,7 +34,12 @@ const recoveryCode = () =>
     .join('')
     .replace(/(.{4})(?!$)/g, '$1-');
 /** Case, spaces and dashes do not matter when a code is typed back. */
-const codeHash = (code: unknown) => sha256Hex(String(code ?? '').toLowerCase().replace(/[\s-]/g, ''));
+const codeHash = (code: unknown) =>
+  sha256Hex(
+    String(code ?? '')
+      .toLowerCase()
+      .replace(/[\s-]/g, ''),
+  );
 
 const badName = (message: string) => new CoreError(422, 'invalid', message, { field: 'username' });
 
@@ -61,7 +66,9 @@ const noInvite = () => new CoreError(404, 'not_found', 'This invite link does no
 
 /** A live invite of `kind` by its code. Unknown, used, revoked and expired codes are one 404. */
 async function liveInvite(env: Env, code: unknown, kind: 'join' | 'recover') {
-  const row = await env.DB.prepare('SELECT id, owner, created_by FROM invites WHERE code_hash = ? AND kind = ? AND used IS NULL AND revoked IS NULL AND expires > ?')
+  const row = await env.DB.prepare(
+    'SELECT id, owner, created_by FROM invites WHERE code_hash = ? AND kind = ? AND used IS NULL AND revoked IS NULL AND expires > ?',
+  )
     .bind(await codeHash(code), kind, Date.now())
     .first<{ id: string; owner: string | null; created_by: string }>();
   if (!row) throw noInvite();
@@ -84,7 +91,9 @@ async function recoveryOwner(env: Env, input: { username?: unknown; code?: unkno
     if (username === null || username === undefined) throw noInvite();
     return { owner: invite.owner!, username, invite: invite.id, hash: null };
   }
-  const row = await env.DB.prepare('SELECT id, recovery_hash FROM users WHERE username = ? AND removed IS NULL').bind(String(input.username ?? '')).first<{ id: string; recovery_hash: string | null }>();
+  const row = await env.DB.prepare('SELECT id, recovery_hash FROM users WHERE username = ? AND removed IS NULL')
+    .bind(String(input.username ?? ''))
+    .first<{ id: string; recovery_hash: string | null }>();
   const hash = await codeHash(input.code);
   if (!row?.recovery_hash || row.recovery_hash !== hash || !input.code) throw wrongPair();
   return { owner: row.id, username: String(input.username), invite: null, hash };
@@ -92,7 +101,9 @@ async function recoveryOwner(env: Env, input: { username?: unknown; code?: unkno
 
 /** The session's account, if it is an admin's; anyone else is told there is nothing here. */
 async function asAdmin(env: Env, session: { owner: Owner } | null | undefined) {
-  const admin = session && (await env.DB.prepare('SELECT admin FROM users WHERE id = ? AND suspended IS NULL AND removed IS NULL').bind(session.owner).first<number>('admin'));
+  const admin =
+    session &&
+    (await env.DB.prepare('SELECT admin FROM users WHERE id = ? AND suspended IS NULL AND removed IS NULL').bind(session.owner).first<number>('admin'));
   if (admin !== 1) throw new CoreError(404, 'not_found', 'Not found');
 }
 
@@ -109,7 +120,14 @@ export async function joinVerify(env: Env, req: Request, body: Parameters<UsersC
   const recovery_code = recoveryCode();
   const now = Date.now();
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO users (id, username, created, invited_by, recovery_hash, terms) VALUES (?, ?, ?, ?, ?, ?)').bind(owner, username, now, invite.created_by, await codeHash(recovery_code), TERMS_VERSION),
+    env.DB.prepare('INSERT INTO users (id, username, created, invited_by, recovery_hash, terms) VALUES (?, ?, ?, ?, ?, ?)').bind(
+      owner,
+      username,
+      now,
+      invite.created_by,
+      await codeHash(recovery_code),
+      TERMS_VERSION,
+    ),
     env.DB.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?)').bind(owner, JSON.stringify(DEFAULT_GATES)),
     passkey.insert,
     ...spendInvite(env, invite.id, owner, now),
@@ -132,7 +150,11 @@ export async function recoverVerify(env: Env, req: Request, body: Parameters<Use
   const spend = who.invite
     ? spendInvite(env, who.invite, who.owner, now)
     : [env.DB.prepare('UPDATE users SET recovery_hash = NULL WHERE id = ? AND recovery_hash = ?').bind(who.owner, who.hash), guard(env, 'changes() = 1')];
-  await env.DB.batch([...spend, passkey.insert, env.DB.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').bind(await codeHash(recovery_code), who.owner)]).catch((error) => {
+  await env.DB.batch([
+    ...spend,
+    passkey.insert,
+    env.DB.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').bind(await codeHash(recovery_code), who.owner),
+  ]).catch((error) => {
     if (String(error).includes('malformed JSON')) throw who.invite ? noInvite() : wrongPair();
     throw error;
   });
@@ -145,7 +167,10 @@ export const users: UsersCore = {
 
   async claimUsername(env, session, username) {
     const name = await checkUsername(env, username);
-    const done = await env.DB.prepare('UPDATE users SET username = ? WHERE id = ? AND username IS NULL AND removed IS NULL').bind(name, session.owner).run().catch(nameRace);
+    const done = await env.DB.prepare('UPDATE users SET username = ? WHERE id = ? AND username IS NULL AND removed IS NULL')
+      .bind(name, session.owner)
+      .run()
+      .catch(nameRace);
     if (!done?.meta.changes) throw new CoreError(409, 'conflict', 'Your account already has a username, and it never changes.');
   },
 
@@ -169,7 +194,8 @@ export const users: UsersCore = {
   invites: {
     async create(env, admin, input) {
       await asAdmin(env, admin);
-      if (input?.kind !== 'join' && input?.kind !== 'recover') throw new CoreError(422, 'invalid', 'An invite is to join or to recover an account.', { field: 'kind' });
+      if (input?.kind !== 'join' && input?.kind !== 'recover')
+        throw new CoreError(422, 'invalid', 'An invite is to join or to recover an account.', { field: 'kind' });
       const note = typeof input.note === 'string' ? input.note.trim() : '';
       if (note.length > NOTE_MAX) throw new CoreError(422, 'invalid', `Keep the note to ${NOTE_MAX} characters.`, { field: 'note' });
       const now = Date.now();
@@ -177,7 +203,10 @@ export const users: UsersCore = {
       if (!Number.isFinite(expires) || expires <= now) throw new CoreError(422, 'invalid', 'Choose an expiry in the future.', { field: 'expires' });
       let owner: string | null = null;
       if (input.kind === 'recover') {
-        owner = (await env.DB.prepare('SELECT id FROM users WHERE id = ? AND removed IS NULL AND username IS NOT NULL').bind(String(input.owner ?? '')).first<string>('id')) ?? null;
+        owner =
+          (await env.DB.prepare('SELECT id FROM users WHERE id = ? AND removed IS NULL AND username IS NOT NULL')
+            .bind(String(input.owner ?? ''))
+            .first<string>('id')) ?? null;
         if (!owner) throw new CoreError(422, 'invalid', 'Choose whose account the invite recovers.', { field: 'owner' });
       }
       const code = inviteCode();
@@ -199,7 +228,8 @@ export const users: UsersCore = {
     async revoke(env, admin, id) {
       await asAdmin(env, admin);
       const done = await env.DB.prepare('UPDATE invites SET revoked = ? WHERE id = ? AND revoked IS NULL AND used IS NULL').bind(Date.now(), id).run();
-      if (!done.meta.changes && !(await env.DB.prepare('SELECT 1 FROM invites WHERE id = ?').bind(id).first())) throw new CoreError(404, 'not_found', 'No such invite');
+      if (!done.meta.changes && !(await env.DB.prepare('SELECT 1 FROM invites WHERE id = ?').bind(id).first()))
+        throw new CoreError(404, 'not_found', 'No such invite');
     },
   },
 
@@ -220,7 +250,9 @@ export const users: UsersCore = {
       if (owner === admin.owner) throw new CoreError(409, 'conflict', 'You cannot suspend your own account.');
       const now = Date.now();
       const [done] = await env.DB.batch([
-        on ? env.DB.prepare('UPDATE users SET suspended = COALESCE(suspended, ?) WHERE id = ?').bind(now, owner) : env.DB.prepare('UPDATE users SET suspended = NULL WHERE id = ?').bind(owner),
+        on
+          ? env.DB.prepare('UPDATE users SET suspended = COALESCE(suspended, ?) WHERE id = ?').bind(now, owner)
+          : env.DB.prepare('UPDATE users SET suspended = NULL WHERE id = ?').bind(owner),
         ...(on ? [env.DB.prepare('UPDATE app_tokens SET revoked = ? WHERE owner = ? AND revoked IS NULL').bind(now, owner)] : []),
       ]);
       if (!done!.meta.changes) throw new CoreError(404, 'not_found', 'No such person');
@@ -241,7 +273,9 @@ export const users: UsersCore = {
 
   sessions: {
     async endAll(env, session, req) {
-      await env.DB.prepare('DELETE FROM sessions WHERE owner = ? AND token_hash IS NOT ?').bind(session.owner, await sessionHash(req)).run();
+      await env.DB.prepare('DELETE FROM sessions WHERE owner = ? AND token_hash IS NOT ?')
+        .bind(session.owner, await sessionHash(req))
+        .run();
     },
   },
 };

@@ -16,9 +16,29 @@ const inAndroidApp = () => {
     return false;
   }
 };
+// The Android app names itself in the referrer of the first page it opens, `android-app://<package>`. Kept for the
+// visit, so a later page can hand a link to the app: see androidApp().
+const ANDROID_APP = 'handroll:android-app';
+const referred = /^android-app:\/\/([\w.]+)/.exec(document.referrer)?.[1];
+try {
+  if (referred) sessionStorage.setItem(ANDROID_APP, referred);
+} catch {}
+
+/** The package of the Android app this page runs inside, or null outside it. */
+export function androidApp() {
+  try {
+    return sessionStorage.getItem(ANDROID_APP);
+  } catch {
+    return null;
+  }
+}
+
 let installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://') || inAndroidApp();
 // The manifest names the Android app, so Chrome can say whether it is on this phone already.
-(navigator as any).getInstalledRelatedApps?.().then((apps: unknown[]) => apps.length && ((installed = true), changed()), () => {});
+(navigator as any).getInstalledRelatedApps?.().then(
+  (apps: unknown[]) => apps.length && ((installed = true), changed()),
+  () => {},
+);
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault(); // Settings offers it instead of the browser's own banner
   offer = e as Offer;

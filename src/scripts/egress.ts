@@ -13,7 +13,8 @@ const MAX_METHOD_CHARS = 20;
 
 // Never the script's to set. `host` and the forwarding headers claim another destination or sender; the override
 // headers ask a server to treat a GET as another method; `content-length` is set from the body that was read.
-const DROPPED = /^(host|content-length|forwarded|x-forwarded-.*|x-real-ip|true-client-ip|cf-connecting-ip|cf-worker|x-http-method-override|x-http-method|x-method-override)$/;
+const DROPPED =
+  /^(host|content-length|forwarded|x-forwarded-.*|x-real-ip|true-client-ip|cf-connecting-ip|cf-worker|x-http-method-override|x-http-method|x-method-override)$/;
 
 type Decision = { allowed: false; status: 403 | 502; say: string } | { allowed: true; status: number | null; response: Response };
 
@@ -55,7 +56,10 @@ function sameish(path: string) {
   try {
     decoded = decodeURIComponent(path);
   } catch {}
-  return decoded.toLowerCase().replace(/[\\/]+/g, '/').replace(/\/$/, '');
+  return decoded
+    .toLowerCase()
+    .replace(/[\\/]+/g, '/')
+    .replace(/\/$/, '');
 }
 
 export class Egress extends WorkerEntrypoint<Env, EgressProps> {
@@ -97,7 +101,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const entry = hosts.find((h) => h.host === host);
     if (!entry || !isOutsideHost(host, this.env)) return refuse(`this script is not allowed to contact ${named}`);
     // 3. The method, and no upgrade: a websocket would be a channel nothing here could see into.
-    if (!(entry.methods ?? ['GET']).includes(method as HostMethod)) return refuse(`this script is not allowed to send ${method.slice(0, MAX_METHOD_CHARS)} to ${named}`);
+    if (!(entry.methods ?? ['GET']).includes(method as HostMethod))
+      return refuse(`this script is not allowed to send ${method.slice(0, MAX_METHOD_CHARS)} to ${named}`);
     if (dryRun && method !== 'GET') return refuse(`a dry run only sends GET, so ${method} to ${named} was not sent`);
     if (request.headers.has('upgrade')) return refuse(`websockets and other upgrades are not allowed (${named})`);
     // 4. The body, read in full before anything is sent.
@@ -122,7 +127,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (entry.secret !== undefined) {
       const key = `the key "${entry.secret.slice(0, 40)}"`;
       if (trial) return refuse(`${named} needs ${key}, and a trial run with grants the owner has not approved never uses a key`);
-      if (entry.token_path !== undefined) return this.withToken(entry.secret, entry.token_path, key, named, { method, host: entry.host, path: url.pathname, headers }, send);
+      if (entry.token_path !== undefined)
+        return this.withToken(entry.secret, entry.token_path, key, named, { method, host: entry.host, path: url.pathname, headers }, send);
       const found = await secrets.reveal(this.env, owner, entry.secret, entry.host).catch(() => null);
       if (!found) return refuse(`${key} for ${named} is not saved any more, or its connection could not be renewed, so the request was not sent`);
       headers.delete('authorization');
@@ -143,14 +149,22 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
    * just bought, may mean the service ended it early: that answer is listed and dropped, and the key is traded once
    * more and the request sent once more, never again.
    */
-  private async withToken(secret: string, path: string, key: string, named: string, request: { method: string; host: string; path: string; headers: Headers }, send: () => Promise<Decision>): Promise<Decision> {
+  private async withToken(
+    secret: string,
+    path: string,
+    key: string,
+    named: string,
+    request: { method: string; host: string; path: string; headers: Headers },
+    send: () => Promise<Decision>,
+  ): Promise<Decision> {
     const { host, headers } = request;
     if (!isTokenPath(path, host)) return refuse(`the address where ${key} is traded for a token is not a path on ${named}, so the request was not sent`);
     // The token address is Handroll's alone: a request there would carry the token to where tokens are made, and its
     // answer could hand the script a token. Held to every spelling a server might read as that path, or under it
     // (`/token/x`, `/token;x`, `/token.json`), but not to another name that only begins the same (`/tokens`).
     const asked = sameish(request.path);
-    if (asked.startsWith(sameish(path)) && !/^[a-z0-9_-]/.test(asked.slice(sameish(path).length))) return refuse(`${path.slice(0, 100)} on ${named} is where Handroll trades ${key} for a token, and a script cannot send requests there`);
+    if (asked.startsWith(sameish(path)) && !/^[a-z0-9_-]/.test(asked.slice(sameish(path).length)))
+      return refuse(`${path.slice(0, 100)} on ${named} is where Handroll trades ${key} for a token, and a script cannot send requests there`);
     const token = async (stale?: string) => {
       const got = await secrets.token(this.env, this.ctx.props.owner, secret, host, path, stale).catch(() => null);
       if (got?.trade) this.log('POST', host, path, true, got.trade.status);
@@ -158,7 +172,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       if (!got.ok) {
         if (got.why === 'gone') return refuse(`${key} for ${named} is not saved any more, so the request was not sent`);
         if (got.why === 'refused') return refuse(`${key} was refused by ${named} when Handroll traded it for a token, so the request was not sent`);
-        return refuse(`the address where ${key} is traded for a token on ${named} could not be reached, or did not answer with a token, so the request was not sent`, 502);
+        return refuse(
+          `the address where ${key} is traded for a token on ${named} could not be reached, or did not answer with a token, so the request was not sent`,
+          502,
+        );
       }
       headers.set('authorization', got.value);
       return { kept: got.trade === null, value: got.value };
@@ -178,7 +195,16 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const { owner, appId } = this.ctx.props;
     this.ctx.waitUntil(
       this.env.DB.prepare('INSERT INTO egress_log (owner, app_id, method, host, path, allowed, status, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(owner, appId, method.slice(0, MAX_METHOD_CHARS), host.slice(0, MAX_HOST_CHARS), path.slice(0, MAX_PATH_CHARS), allowed ? 1 : 0, status, Date.now())
+        .bind(
+          owner,
+          appId,
+          method.slice(0, MAX_METHOD_CHARS),
+          host.slice(0, MAX_HOST_CHARS),
+          path.slice(0, MAX_PATH_CHARS),
+          allowed ? 1 : 0,
+          status,
+          Date.now(),
+        )
         .run()
         .catch(() => {}),
     );

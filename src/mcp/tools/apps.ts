@@ -7,7 +7,27 @@ import { blobs } from '../../core/blobs';
 import { users } from '../../core/users';
 import { appHost } from '../../host';
 import { gated, settled } from '../gated';
-import { MB, appAccent, appBrief, appBriefView, appDetail, appGrants, appIcon, appName, appSummary, appView, approvalBrief, approvalList, fileEntry, gated as gatedOutput, gatedAsked, kindDef, reason, recordGrants, slug } from '../schemas';
+import {
+  MB,
+  appAccent,
+  appBrief,
+  appBriefView,
+  appDetail,
+  appGrants,
+  appIcon,
+  appName,
+  appSummary,
+  appView,
+  approvalBrief,
+  approvalList,
+  fileEntry,
+  gated as gatedOutput,
+  gatedAsked,
+  kindDef,
+  reason,
+  recordGrants,
+  slug,
+} from '../schemas';
 import { GUIDE_SECTIONS, guideSection } from '../skills';
 import { ADDS, CHANGES, READS, appOf, ok, tool } from '../tool';
 
@@ -23,7 +43,14 @@ tool({
   title: 'Read the app authoring guide',
   description:
     'The authoring guide for Handroll apps: how to decide an app with the user, the work you keep doing with its records, the files an app is made of, the data client, the component library, the preview cycle and good practice. Without "section" it returns the core guide, which says when to read each other section. Read it before proposing an app or writing app files. The same text is the skill "build-a-handroll-app", for clients that load skills.',
-  input: z.strictObject({ section: z.enum(GUIDE_SECTIONS).optional().describe('One part of the guide in full: "scripts" (an app\'s server-side script.js), "ai" (a script asking an AI model), "connectors" (a script reaching another service), "git" (working on an app with git). Leave it out for the core guide.') }),
+  input: z.strictObject({
+    section: z
+      .enum(GUIDE_SECTIONS)
+      .optional()
+      .describe(
+        'One part of the guide in full: "design" (how the screens look, read and move, and the checks before publishing), "scripts" (an app\'s server-side script.js), "ai" (a script asking an AI model), "connectors" (a script reaching another service), "git" (working on an app with git). Leave it out for the core guide.',
+      ),
+  }),
   annotations: READS,
   // Prose that the agent is meant to read whole: let clients that cut long results keep it in the conversation.
   meta: { 'anthropic/maxResultSizeChars': 200_000 },
@@ -33,7 +60,7 @@ tool({
 tool({
   name: 'list_apps',
   title: 'List apps',
-  description: 'List the user\'s Handroll apps: slug, name, URL, and which version is live or in draft.',
+  description: "List the user's Handroll apps: slug, name, URL, and which version is live or in draft.",
   input: z.strictObject({}),
   output: z.looseObject({ apps: z.array(appSummary).describe('By name.') }),
   annotations: READS,
@@ -44,7 +71,7 @@ tool({
   name: 'get_app',
   title: 'Get an app',
   description:
-    'Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script\'s grants and last runs, its git state, and your requests for it that still wait for the user.',
+    "Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, its git state, and your requests for it that still wait for the user.",
   input: z.strictObject({ app: slug }),
   output: appDetail,
   annotations: READS,
@@ -62,7 +89,12 @@ function fromBase64(path: string, base64: string) {
   try {
     return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   } catch {
-    throw new CoreError(422, 'invalid', `files["${path}"].base64 is not valid base64. Send the file's bytes in standard base64 (A-Z, a-z, 0-9, +, /, = padding), with no data: URL prefix.`, { field: `files.${path}` });
+    throw new CoreError(
+      422,
+      'invalid',
+      `files["${path}"].base64 is not valid base64. Send the file's bytes in standard base64 (A-Z, a-z, 0-9, +, /, = padding), with no data: URL prefix.`,
+      { field: `files.${path}` },
+    );
   }
 }
 
@@ -74,7 +106,9 @@ function toBase64(bytes: Uint8Array) {
 
 /** What write_app_files' `files` hand to core: text as it is, base64 as bytes, null to delete. */
 const decoded = (files: Record<string, FileInput> = {}) =>
-  Object.fromEntries(Object.entries(files).map(([path, value]) => [path, value !== null && typeof value === 'object' ? fromBase64(path, value.base64) : value]));
+  Object.fromEntries(
+    Object.entries(files).map(([path, value]) => [path, value !== null && typeof value === 'object' ? fromBase64(path, value.base64) : value]),
+  );
 
 /**
  * One file of the draft (else live) with its bytes, or null. `text` is set when the file is text: its content
@@ -100,19 +134,37 @@ async function readFile(env: Env, appId: string, path: string, maxBinary = Infin
 }
 
 /** The full new text of each file named in `edits`: every old_string must occur exactly once. */
-async function edited(env: Env, appId: string, files: Record<string, FileInput> | undefined, edits: { path: string; old_string: string; new_string: string }[] = []) {
+async function edited(
+  env: Env,
+  appId: string,
+  files: Record<string, FileInput> | undefined,
+  edits: { path: string; old_string: string; new_string: string }[] = [],
+) {
   const out: Record<string, string> = {};
   for (const [i, { path, old_string, new_string }] of edits.entries()) {
-    if (files && path in files) throw new CoreError(400, 'bad_request', `"${path}" is in both files and edits. Send its full text in files, or edit it, not both.`);
+    if (files && path in files)
+      throw new CoreError(400, 'bad_request', `"${path}" is in both files and edits. Send its full text in files, or edit it, not both.`);
     let text = out[path];
     if (text === undefined) {
       const found = await readFile(env, appId, path);
       if (!found) throw new CoreError(404, 'not_found', `edits[${i}]: no file "${path}" to edit. get_app lists the files.`);
-      if (found.text === undefined) throw new CoreError(422, 'invalid', `edits[${i}]: "${path}" (${found.entry.content_type}) is not UTF-8 text, so it cannot be edited. Replace the whole file with files: {"${path}": {"base64": "..."}}.`, { field: `edits.${i}.path` });
+      if (found.text === undefined)
+        throw new CoreError(
+          422,
+          'invalid',
+          `edits[${i}]: "${path}" (${found.entry.content_type}) is not UTF-8 text, so it cannot be edited. Replace the whole file with files: {"${path}": {"base64": "..."}}.`,
+          { field: `edits.${i}.path` },
+        );
       text = found.text;
     }
     const count = text.split(old_string).length - 1;
-    if (count !== 1) throw new CoreError(409, 'conflict', `edits[${i}]: old_string occurs ${count} times in "${path}"; it must occur exactly once. ${count ? 'Include more surrounding text.' : 'Read the current text with get_app_file.'}`, { path, occurrences: count });
+    if (count !== 1)
+      throw new CoreError(
+        409,
+        'conflict',
+        `edits[${i}]: old_string occurs ${count} times in "${path}"; it must occur exactly once. ${count ? 'Include more surrounding text.' : 'Read the current text with get_app_file.'}`,
+        { path, occurrences: count },
+      );
     out[path] = text.replace(old_string, () => new_string);
   }
   return out;
@@ -123,7 +175,11 @@ tool({
   title: 'Read an app file',
   description: `Read one file of an app: from the draft when there is one, otherwise from the live version. A text file comes back in "content"; any other file in "base64". A file that is not text and is larger than ${MB(BASE64_READ_BYTES)} is refused, with its blob, size and content type in the error.`,
   input: z.strictObject({ app: slug, path: z.string().describe('A path from get_app\'s "files", for example "app.js".') }),
-  output: z.looseObject({ ...fileEntry.shape, content: z.string().optional().describe('The text of a text file.'), base64: z.string().optional().describe('The bytes of any other file, in standard base64.') }),
+  output: z.looseObject({
+    ...fileEntry.shape,
+    content: z.string().optional().describe('The text of a text file.'),
+    base64: z.string().optional().describe('The bytes of any other file, in standard base64.'),
+  }),
   annotations: READS,
   // A source file is read to be edited: let clients that cut long results keep one whole.
   meta: { 'anthropic/maxResultSizeChars': 500_000 },
@@ -132,8 +188,20 @@ tool({
     const found = await readFile(env, app.id, path, BASE64_READ_BYTES);
     if (!found) throw new CoreError(404, 'not_found', `No file "${path}" in this app. get_app lists its files.`);
     const { entry, bytes, text } = found;
-    if (!bytes) throw new CoreError(422, 'invalid', `"${path}" is ${entry.size} bytes of ${entry.content_type}; get_app_file returns a file that is not text only up to ${MB(BASE64_READ_BYTES)}. Its blob (sha-256) is ${entry.blob}, which tells you whether it is the file you expect; to see it, open the preview_app URL and load /${path} there.`, { field: 'path', ...entry });
-    return ok({ path, ...(text === undefined ? { base64: toBase64(bytes) } : { content: text }), blob: entry.blob, size: entry.size, content_type: entry.content_type });
+    if (!bytes)
+      throw new CoreError(
+        422,
+        'invalid',
+        `"${path}" is ${entry.size} bytes of ${entry.content_type}; get_app_file returns a file that is not text only up to ${MB(BASE64_READ_BYTES)}. Its blob (sha-256) is ${entry.blob}, which tells you whether it is the file you expect; to see it, open the preview_app URL and load /${path} there.`,
+        { field: 'path', ...entry },
+      );
+    return ok({
+      path,
+      ...(text === undefined ? { base64: toBase64(bytes) } : { content: text }),
+      blob: entry.blob,
+      size: entry.size,
+      content_type: entry.content_type,
+    });
   },
 });
 
@@ -145,13 +213,26 @@ tool({
   input: z.strictObject({
     app: slug,
     files: z
-      .record(z.string(), z.union([z.string(), z.strictObject({ base64: z.string().describe('The file\'s bytes in standard base64, with no data: URL prefix.') }), z.null()]))
+      .record(
+        z.string(),
+        z.union([z.string(), z.strictObject({ base64: z.string().describe("The file's bytes in standard base64, with no data: URL prefix.") }), z.null()]),
+      )
       .optional()
-      .describe(`Draft files by path (for example "index.html", "img/logo.png"): the file's full text as a string, {"base64": "..."} for a file that is not text (an image, a font, wasm), or null to delete it. Paths you do not name are kept. Any file type; the content type comes from the extension. At most ${MB(LIMITS.file_bytes)} per file, and ${MB(LIMITS.version_bytes)} and ${LIMITS.version_files} files for a version; one call's whole request is at most 4 MB, which is about 3 MB of bytes once they are base64, so send large files one to a call. A path is letters, digits, ".", "_", "-", "@" and "+" in segments joined by "/".`),
+      .describe(
+        `Draft files by path (for example "index.html", "img/logo.png"): the file's full text as a string, {"base64": "..."} for a file that is not text (an image, a font, wasm), or null to delete it. Paths you do not name are kept. Any file type; the content type comes from the extension. At most ${MB(LIMITS.file_bytes)} per file, and ${MB(LIMITS.version_bytes)} and ${LIMITS.version_files} files for a version; one call's whole request is at most 4 MB, which is about 3 MB of bytes once they are base64, so send large files one to a call. A path is letters, digits, ".", "_", "-", "@" and "+" in segments joined by "/".`,
+      ),
     edits: z
-      .array(z.strictObject({ path: z.string().describe('The file to edit.'), old_string: z.string().min(1).describe('Text that occurs exactly once in the file.'), new_string: z.string().describe('What replaces it; empty deletes it.') }))
+      .array(
+        z.strictObject({
+          path: z.string().describe('The file to edit.'),
+          old_string: z.string().min(1).describe('Text that occurs exactly once in the file.'),
+          new_string: z.string().describe('What replaces it; empty deletes it.'),
+        }),
+      )
       .optional()
-      .describe('Small changes to text files already in the draft (or live version): in "path", replace "old_string" with "new_string". old_string must occur exactly once, so include enough surrounding text; get_app_file returns the current text. Edits to one path apply in order. A path may not appear in both "files" and "edits".'),
+      .describe(
+        'Small changes to text files already in the draft (or live version): in "path", replace "old_string" with "new_string". old_string must occur exactly once, so include enough surrounding text; get_app_file returns the current text. Edits to one path apply in order. A path may not appear in both "files" and "edits".',
+      ),
     note: z.string().max(200).optional().describe('A short note on this draft, shown in the version history.'),
   }),
   output: z.looseObject({ app: appBrief }),
@@ -167,19 +248,33 @@ tool({
 tool({
   name: 'preview_app',
   title: 'Preview a draft',
-  description: 'Get a private link to an app\'s draft, to look at before publishing. The link opens once, in one browser, which then keeps the preview for an hour; it acts as you: it reads and writes the app\'s real records. Refused when the app has no draft.',
+  description:
+    "Get a private link to an app's draft, to look at before publishing. The link opens once, in one browser, which then keeps the preview for an hour; it acts as you: it reads and writes the app's real records. Refused when the app has no draft.",
   input: z.strictObject({ app: slug }),
-  output: z.looseObject({ url: z.string().describe('Open it in a browser you control. It carries the access, so it is not for the user.'), expires_in_seconds: z.number().int(), message: z.string() }),
+  output: z.looseObject({
+    url: z.string().describe('Open it in a browser you control. It carries the access, so it is not for the user.'),
+    expires_in_seconds: z.number().int(),
+    message: z.string(),
+  }),
   // It mints an access link each time, and changes nothing else.
   annotations: { ...ADDS, idempotentHint: true },
   run: async ({ app: appSlug }, { env, actor }) => {
     const app = await appOf(env, actor, appSlug);
-    if (app.draft_version === null) throw new CoreError(409, 'conflict', 'This app has no draft to preview. Upload files with write_app_files first; that starts a draft.');
-    const token = await auth.issueAppToken(env, { owner: actor.owner, appId: app.id, type: 'preview', actorId: actor.id, actorName: actor.name, ttlMs: PREVIEW_TTL_MS });
+    if (app.draft_version === null)
+      throw new CoreError(409, 'conflict', 'This app has no draft to preview. Upload files with write_app_files first; that starts a draft.');
+    const token = await auth.issueAppToken(env, {
+      owner: actor.owner,
+      appId: app.id,
+      type: 'preview',
+      actorId: actor.id,
+      actorName: actor.name,
+      ttlMs: PREVIEW_TTL_MS,
+    });
     return ok({
       url: `${originOf(appHost(env, app.slug, await users.usernameOf(env, actor.owner), true))}/?t=${token}`,
       expires_in_seconds: PREVIEW_TTL_MS / 1000,
-      message: 'Open this URL in your own browser (a browser tool or headless browser you control; do not send it to the user). It opens once: that browser keeps the preview for an hour, and another browser needs a new link. Look at the page, try the app, and check the console for errors. Then fix what you find with write_app_files and call preview_app again. Publish only once you have seen it work.',
+      message:
+        'Open this URL in your own browser (a browser tool or headless browser you control; do not send it to the user). It opens once: that browser keeps the preview for an hour, and another browser needs a new link. Look at the page, try the app, and check the console for errors. Then fix what you find with write_app_files and call preview_app again. Publish only once you have seen it work.',
     });
   },
 });
@@ -191,7 +286,9 @@ tool({
   title: 'Create an app',
   description: `Create a new app: its name, icon, colour, the kinds of record it stores and what the installed app may do with them (grants). No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, icon or colour is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
   input: z.strictObject({
-    slug: z.string().describe('Lowercase letters and digits, starting with a letter, 2 to 31 characters. Becomes the app\'s hostname, so it cannot change later.'),
+    slug: z
+      .string()
+      .describe("Lowercase letters and digits, starting with a letter, 2 to 31 characters. Becomes the app's hostname, so it cannot change later."),
     name: appName,
     icon: appIcon,
     accent: appAccent,
@@ -210,12 +307,17 @@ tool({
   description: `Make the draft the live version the installed app serves, or with "version" make an earlier version live again. ${NEEDS_APPROVAL} The user is shown what changes file by file, and the request holds to those exact files: change the draft before they decide and you ask again. Commits pushed with git are not in the draft until git_sync, and publishing a draft with an unsynced push is refused.`,
   input: z.strictObject({
     app: slug,
-    version: z.number().int().optional().describe('An earlier version number from get_app\'s "versions" to make live again (rollback). Leave it out to publish the current draft.'),
+    version: z
+      .number()
+      .int()
+      .optional()
+      .describe('An earlier version number from get_app\'s "versions" to make live again (rollback). Leave it out to publish the current draft.'),
     reason,
   }),
   output: gatedOutput,
   annotations: CHANGES,
-  run: async ({ app, version, reason }, call) => gated(call, async () => apps.publish(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, version, reason)),
+  run: async ({ app, version, reason }, call) =>
+    gated(call, async () => apps.publish(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, version, reason)),
 });
 
 tool({
@@ -228,12 +330,15 @@ tool({
     grants: z
       .strictObject({ records: recordGrants })
       .optional()
-      .describe('For kinds this call adds only: what the installed app may do with each, {"records": {"<kind>": "read" or "write"}}. It is approved together with the kinds. Access to kinds that already exist is changed with change_app_grants.'),
+      .describe(
+        'For kinds this call adds only: what the installed app may do with each, {"records": {"<kind>": "read" or "write"}}. It is approved together with the kinds. Access to kinds that already exist is changed with change_app_grants.',
+      ),
     reason,
   }),
   output: gatedOutput,
   annotations: ADDS,
-  run: async ({ app, kinds, grants, reason }, call) => gated(call, async () => apps.changeKinds(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, kinds, reason, grants?.records)),
+  run: async ({ app, kinds, grants, reason }, call) =>
+    gated(call, async () => apps.changeKinds(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, kinds, reason, grants?.records)),
 });
 
 tool({
@@ -244,7 +349,8 @@ tool({
   input: z.strictObject({ app: slug, grants: appGrants, reason }),
   output: gatedOutput,
   annotations: CHANGES,
-  run: async ({ app, grants, reason }, call) => gated(call, async () => apps.changeGrants(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, grants, reason)),
+  run: async ({ app, grants, reason }, call) =>
+    gated(call, async () => apps.changeGrants(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, grants, reason)),
 });
 
 tool({
@@ -255,7 +361,8 @@ tool({
   output: gatedOutput,
   annotations: CHANGES,
   run: async ({ app, name, icon, accent, reason }, call) => {
-    if (name === undefined && icon === undefined && accent === undefined) throw new CoreError(400, 'bad_request', 'change_app_identity needs "name", "icon" or "accent".');
+    if (name === undefined && icon === undefined && accent === undefined)
+      throw new CoreError(400, 'bad_request', 'change_app_identity needs "name", "icon" or "accent".');
     return gated(call, async () => apps.changeIdentity(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, { name, icon, accent }, reason));
   },
 });
@@ -265,7 +372,7 @@ tool({
 tool({
   name: 'get_approval',
   title: 'Check an approval',
-  description: 'Check one of your requests for the user\'s approval: still pending, denied, or applied, with the app as it is now. Changes nothing.',
+  description: "Check one of your requests for the user's approval: still pending, denied, or applied, with the app as it is now. Changes nothing.",
   input: z.strictObject({ approval_id: z.string().describe('The approval.id from a "pending" result, or from list_approvals.') }),
   output: gatedAsked,
   annotations: READS,
@@ -280,12 +387,13 @@ tool({
 tool({
   name: 'list_approvals',
   title: 'List approvals',
-  description: 'List your requests for the user\'s approval, newest first: the ones still waiting unless you ask for another status. Changes nothing.',
+  description: "List your requests for the user's approval, newest first: the ones still waiting unless you ask for another status. Changes nothing.",
   input: z.strictObject({
     status: z.enum(['pending', 'approved', 'denied']).optional().describe('Which requests to list. Default "pending".'),
     limit: z.number().int().min(1).max(100).optional().describe('Most requests to return. Default 20.'),
   }),
   output: approvalList,
   annotations: READS,
-  run: async ({ status = 'pending', limit = 20 }, { env, actor }) => ok({ approvals: (await approvals.list(env, actor, status)).slice(0, limit).map(approvalBrief) }),
+  run: async ({ status = 'pending', limit = 20 }, { env, actor }) =>
+    ok({ approvals: (await approvals.list(env, actor, status)).slice(0, limit).map(approvalBrief) }),
 });

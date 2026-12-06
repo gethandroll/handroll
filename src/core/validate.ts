@@ -22,9 +22,14 @@ export function validateRecord(kind: KindDef, data: unknown): void {
   if (!errors.length) return;
   // The library lists the failing chain outermost first; the last entry names the field.
   const e = errors[errors.length - 1];
-  const path = e.instanceLocation.replace(/^#\/?/, '').split('/').filter(Boolean).map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+  const path = e.instanceLocation
+    .replace(/^#\/?/, '')
+    .split('/')
+    .filter(Boolean)
+    .map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
   if (e.keyword === 'required') path.push(/"(.*)"/.exec(e.error)?.[1] ?? '');
   const field = path.join('.');
-  if (e.keyword === 'false' && path.length === 1) fail(field, `unknown field "${field}"; allowed: ${Object.keys((schema.properties as object) ?? {}).join(', ') || 'none'}`);
+  if (e.keyword === 'false' && path.length === 1)
+    fail(field, `unknown field "${field}"; allowed: ${Object.keys((schema.properties as object) ?? {}).join(', ') || 'none'}`);
   fail(field, field ? `${field}: ${e.error}` : e.error);
 }

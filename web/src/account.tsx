@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { TERMS_VERSION } from '../../src/contract';
 import { codeGroups } from './account-words';
-import { call } from './api';
+import { api, send } from './api';
 import { Mark } from './mark';
 import { register, usePasskey, UsernameField } from './signin';
 import { copyText, Heading, Link, Problem, useAction } from './ui';
@@ -11,7 +11,9 @@ const BAD_INVITE = 'This invite does not work. Ask the person who sent it for a 
 
 const Screen = ({ children }: { children: preact.ComponentChildren }) => (
   <main class="center">
-    <a href="/" aria-label="Handroll home"><Mark big /></a>
+    <a href="/" aria-label="Handroll home">
+      <Mark big />
+    </a>
     {children}
   </main>
 );
@@ -25,21 +27,41 @@ function Recovery({ code, onDone }: { code: string; onDone: () => void }) {
     <Screen>
       <Heading title="Your recovery code" />
       <p>If you ever lose your passkey, this code and your username get you back in, so keep it somewhere safe: it is not shown again.</p>
-      <p class="recovery"><code>{shown}</code></p>
-      <button type="button" class="plain" onClick={() => void copyText(code).then(() => setNote('Copied.'), () => setNote('Could not copy. Select the code and copy it.'))}>Copy code</button>
-      <p class="muted" role="status">{note}</p>
-      <button type="button" class="action" onClick={onDone}>Continue to your apps</button>
+      <p class="recovery">
+        <code>{shown}</code>
+      </p>
+      <button
+        type="button"
+        class="plain"
+        onClick={() =>
+          void copyText(code).then(
+            () => setNote('Copied.'),
+            () => setNote('Could not copy. Select the code and copy it.'),
+          )
+        }
+      >
+        Copy code
+      </button>
+      <p class="muted" role="status">
+        {note}
+      </p>
+      <button type="button" class="action" onClick={onDone}>
+        Continue to your apps
+      </button>
     </Screen>
   );
 }
 
-export function Join({ invite, onDone }: { invite: string; onDone: () => void }) {
+/** `policies`: this Handroll has a privacy note and terms for a new person to accept. */
+export function Join({ invite, policies, onDone }: { invite: string; policies: boolean; onDone: () => void }) {
   const form = usePasskey(BAD_INVITE);
   const [code, setCode] = useState('');
   const submit = (e: Event) => {
     e.preventDefault();
     const username = new FormData(e.currentTarget as HTMLFormElement).get('username') as string;
-    void form.run(async () => setCode((await register<{ recovery_code: string }>('join', { code: invite, username }, { verify: { terms: TERMS_VERSION } })).recovery_code));
+    void form.run(async () =>
+      setCode((await register<{ recovery_code: string }>('join', { code: invite, username }, { verify: { terms: TERMS_VERSION } })).recovery_code),
+    );
   };
   if (code) return <Recovery code={code} onDone={onDone} />;
   return (
@@ -48,8 +70,28 @@ export function Join({ invite, onDone }: { invite: string; onDone: () => void })
       <form onSubmit={submit}>
         <p>Pick a username. Then your phone or computer will ask you to create a passkey, which replaces a password.</p>
         <UsernameField error={form.fieldError} />
+        {policies && (
+          // `required` has the browser hold the form back until the box is ticked. The two texts open in a tab of
+          // their own, so reading them does not lose what was typed here.
+          <label class="check">
+            <input type="checkbox" required />
+            <span>
+              I accept the{' '}
+              <a href="/terms" target="_blank">
+                terms
+              </a>{' '}
+              and have read the{' '}
+              <a href="/privacy" target="_blank">
+                privacy note
+              </a>
+              .
+            </span>
+          </label>
+        )}
         <Problem>{form.error}</Problem>
-        <button type="submit" class="action" disabled={form.busy}>Create passkey</button>
+        <button type="submit" class="action" disabled={form.busy}>
+          Create passkey
+        </button>
       </form>
     </Screen>
   );
@@ -82,9 +124,13 @@ export function Recover({ invite, onDone }: { invite: string | null; onDone: () 
           </>
         )}
         <Problem>{form.error}</Problem>
-        <button type="submit" class="action" disabled={form.busy}>Create passkey</button>
+        <button type="submit" class="action" disabled={form.busy}>
+          Create passkey
+        </button>
       </form>
-      <p class="center-link"><Link to="/">Back to sign in</Link></p>
+      <p class="center-link">
+        <Link to="/">Back to sign in</Link>
+      </p>
     </Screen>
   );
 }
@@ -99,7 +145,7 @@ export function PickUsername({ onDone }: { onDone: () => void }) {
     setFieldError('');
     void act.run(async () => {
       try {
-        await call('/s/username', 'POST', { username });
+        await send(api.username.$post({ json: { username } }));
       } catch (e) {
         if ((e as { body?: any }).body?.error?.field !== 'username') throw e;
         return setFieldError((e as Error).message);
@@ -114,7 +160,9 @@ export function PickUsername({ onDone }: { onDone: () => void }) {
         <p>Your apps need it for their web addresses.</p>
         <UsernameField error={fieldError} />
         <Problem>{act.error}</Problem>
-        <button type="submit" class="action" disabled={act.busy}>Save</button>
+        <button type="submit" class="action" disabled={act.busy}>
+          Save
+        </button>
       </form>
     </Screen>
   );

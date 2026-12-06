@@ -11,7 +11,9 @@ function mine(actor: Actor) {
 
 async function load(env: Env, actor: Actor, id: string) {
   const { owner, agent } = mine(actor);
-  const row = await env.DB.prepare('SELECT * FROM approvals WHERE id = ?1 AND owner = ?2 AND (?3 IS NULL OR agent_id = ?3)').bind(id, owner, agent).first<ApprovalRow>();
+  const row = await env.DB.prepare('SELECT * FROM approvals WHERE id = ?1 AND owner = ?2 AND (?3 IS NULL OR agent_id = ?3)')
+    .bind(id, owner, agent)
+    .first<ApprovalRow>();
   if (!row) throw new CoreError(404, 'not_found', `No approval "${id}"`);
   return row;
 }
@@ -23,7 +25,11 @@ export const approvals: ApprovalsCore = {
 
   async list(env, actor, status) {
     const { owner, agent } = mine(actor);
-    const rows = await env.DB.prepare('SELECT * FROM approvals WHERE owner = ?1 AND (?2 IS NULL OR agent_id = ?2) AND (?3 IS NULL OR status = ?3) ORDER BY created DESC').bind(owner, agent, status ?? null).all<ApprovalRow>();
+    const rows = await env.DB.prepare(
+      'SELECT * FROM approvals WHERE owner = ?1 AND (?2 IS NULL OR agent_id = ?2) AND (?3 IS NULL OR status = ?3) ORDER BY created DESC',
+    )
+      .bind(owner, agent, status ?? null)
+      .all<ApprovalRow>();
     const username = await users.usernameOf(env, owner);
     return rows.results.map((row) => approvalView(env, row, username));
   },
@@ -38,7 +44,9 @@ export const approvals: ApprovalsCore = {
     if (row.status !== 'pending') throw (await decided())!;
     // Settling comes first in each batch, guarded on 'pending': of two decisions racing, exactly one commits, so the change applies at most once.
     const settle = (status: 'approved' | 'denied', result: unknown, appId: string | null) => [
-      env.DB.prepare("UPDATE approvals SET status = ?, result = ?, app_id = COALESCE(app_id, ?), decided = ? WHERE id = ? AND status = 'pending'").bind(status, result === null ? null : JSON.stringify(result), appId, Date.now(), id),
+      env.DB.prepare(
+        "UPDATE approvals SET status = ?, result = ?, app_id = COALESCE(app_id, ?), decided = ? WHERE id = ? AND owner = ? AND status = 'pending'",
+      ).bind(status, result === null ? null : JSON.stringify(result), appId, Date.now(), id, actor.owner),
       guard(env, 'changes() = 1'),
     ];
     const deny = async (result: unknown) => {
@@ -65,7 +73,10 @@ export const approvals: ApprovalsCore = {
         const lost = await decided();
         if (lost) throw lost;
         // Something moved between planning and the batch: planning again says what, if it can.
-        throw await plan(env, agent, payload, row.app_id).then(() => error, (why) => why);
+        throw await plan(env, agent, payload, row.app_id).then(
+          () => error,
+          (why) => why,
+        );
       }
       appId = change.appId;
       await change.after?.(); // what the change does outside D1: the repo of a copy. It never rejects.
@@ -74,7 +85,9 @@ export const approvals: ApprovalsCore = {
       await deny(error.toJSON()); // throws "already decided" instead when another decision won
       throw error;
     }
-    await env.DB.prepare('UPDATE approvals SET result = ? WHERE id = ?').bind(JSON.stringify(await apps.get(env, actor, appId)), id).run();
+    await env.DB.prepare('UPDATE approvals SET result = ? WHERE id = ? AND owner = ?')
+      .bind(JSON.stringify(await apps.get(env, actor, appId)), id, actor.owner)
+      .run();
     return approvals.get(env, actor, id);
   },
 
@@ -87,7 +100,9 @@ export const approvals: ApprovalsCore = {
       if (typeof gates?.[key] !== 'boolean') throw new CoreError(422, 'invalid', `${key} must be true or false`, { field: key });
       next[key] = gates[key];
     }
-    await env.DB.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET gates = excluded.gates').bind(actor.owner, JSON.stringify(next)).run();
+    await env.DB.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET gates = excluded.gates')
+      .bind(actor.owner, JSON.stringify(next))
+      .run();
     return next;
   },
 };

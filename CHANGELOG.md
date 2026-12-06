@@ -2,6 +2,24 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Limits for each account, device sign-out, privacy and terms pages
+
+Each account now has limits of its own, across all its apps: 20 apps, 250 MB of app files, 20,000 records, 50 MB of record data and 5 connected agents. An app or a record in the trash does not count. A change that would pass a limit is refused with `quota`. Each account also has a daily cap of 100 AI requests and 50 notifications, beside the caps each app already had. Record writes are limited to 120 a minute for each account, and an account's agents now share one allowance of MCP requests. A refusal says how long to wait (`rate_limited`, with `retry_after`). The numbers are `LIMITS` in `src/contract.ts`.
+
+An installed app's sign-in now ends when the app is not used for 90 days, and each use starts the 90 days again. The app's page in Handroll lists its signed-in devices, and you can sign one out. The migration `0005_limits.sql` gives every sign-in from before 90 days from the day it runs.
+
+`/privacy` and `/terms` are new pages, linked from the landing page. Setting `POLICIES` to `"true"` makes the join screen link both and ask for a tick before an account is made. The words in `web/public/privacy.html` and `web/public/terms.html` describe the hosted Handroll: write your own before you turn `POLICIES` on.
+
+Inside the Android app, Install on an app's page now opens the install page in the phone's default browser, where installing works, in place of the in-app browser. The install page no longer offers "Open it in Chrome", a link Chrome never followed.
+
+The guide an agent reads before it builds has a new part, "Designing the screens": layout, type, colour, motion, words and touch, and the checks to run in the preview before publishing. `client/base.css` now gives every app the defaults that part describes, such as buttons that give under the finger, dialogs and toasts that fade, and long words that wrap.
+
+Underneath: the super app's API calls are typed from the server's routes, the time limits for scripts, git and push are written with Effect inside `src/core`, and the code is formatted with oxfmt and linted with oxlint.
+
+One account can now sign in with a code in place of a passkey, for an app store's reviewer, who can hold no passkey. It is off unless you set both `REVIEW_OWNER`, that account's id, and the secret `REVIEW_CODE`.
+
+If you deployed before this: add `POLICIES` and `REVIEW_OWNER` to your `wrangler.jsonc` only if you want them. Both are off when missing.
+
 ## A deploy that would not answer now fails, and says how to fix it
 
 A deploy onto a domain with no DNS records used to end well, and the domain did not resolve. So did a deploy whose `BASE_HOST` still said `example.com`: it had no routes and answered nothing.

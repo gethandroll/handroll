@@ -66,10 +66,16 @@ function png() {
   head.set([8, 2, 0, 0, 0], 8);
   const rgb = Buffer.from([Date.now() & 255, (Date.now() >> 8) & 255, (Date.now() >> 16) & 255]);
   const row = Buffer.concat([Buffer.from([0]), ...Array.from({ length: 16 }, () => rgb)]);
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: 16 }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: 16 }, () => row)))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 const IMAGE = png();
-const PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Deploy check</title></head><body><h1>Deploy check</h1><img src="img/dot.png" alt=""></body></html>';
+const PAGE =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Deploy check</title></head><body><h1>Deploy check</h1><img src="img/dot.png" alt=""></body></html>';
 // One handler for every check: it always answers, asks the model when it may, and reports a refusal instead of failing.
 const SCRIPT = `// Deploy check (test).
 export async function scheduled(ctx) {
@@ -105,7 +111,16 @@ try {
   const owner = await context.newPage();
   const cdp = await context.newCDPSession(owner);
   await cdp.send('WebAuthn.enable');
-  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
   await owner.goto(`${SUPER}/healthz`);
   /** A passkey ceremony in the page, with the browser's own WebAuthn; resolves to the last HTTP status. */
   const ceremony = (kind, body = {}) =>
@@ -118,14 +133,24 @@ try {
         const credential = await (kind === 'enroll'
           ? navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) })
           : navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) }));
-        return (await post(`/auth/${kind}/verify`, { ...body, challenge_id, response: credential.toJSON(), ...(kind === 'enroll' && { name: 'Deploy check (virtual)' }) })).status;
+        return (
+          await post(`/auth/${kind}/verify`, {
+            ...body,
+            challenge_id,
+            response: credential.toJSON(),
+            ...(kind === 'enroll' && { name: 'Deploy check (virtual)' }),
+          })
+        ).status;
       },
       { kind, body },
     );
   if (existsSync(PASSKEY_FILE)) {
     // A second run: the passkey this check enrolled last time signs in.
     const saved = JSON.parse(readFileSync(PASSKEY_FILE, 'utf8'));
-    await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: { ...saved, isResidentCredential: true, signCount: Math.floor(Date.now() / 1000) } });
+    await cdp.send('WebAuthn.addCredential', {
+      authenticatorId,
+      credential: { ...saved, isResidentCredential: true, signCount: Math.floor(Date.now() / 1000) },
+    });
     const status = await ceremony('login');
     check(`sign-in with the passkey in ${PASSKEY_FILE} (enrolled by an earlier run)`, status === 200, `status ${status}`);
   } else {
@@ -133,7 +158,11 @@ try {
     const wrong = await ceremony('enroll', { setup_secret: `${secret}-wrong` });
     check('a wrong setup secret enrols nothing', wrong === 403, `status ${wrong}`);
     const status = await ceremony('enroll', { setup_secret: secret, username: 'owner' });
-    check('the first passkey enrols with the setup secret', status === 200, status === 403 ? 'status 403: the secret is wrong, or a passkey already exists on this Handroll' : `status ${status}`);
+    check(
+      'the first passkey enrols with the setup secret',
+      status === 200,
+      status === 403 ? 'status 403: the secret is wrong, or a passkey already exists on this Handroll' : `status ${status}`,
+    );
     if (status === 200) {
       const [c] = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
       writeFileSync(PASSKEY_FILE, JSON.stringify({ credentialId: c.credentialId, privateKey: c.privateKey, rpId: c.rpId, userHandle: c.userHandle }));
@@ -141,10 +170,13 @@ try {
     }
   }
   const session = (path, method = 'GET', body) =>
-    owner.evaluate(async ([path, method, body]) => {
-      const res = await fetch(path, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
-      return { status: res.status, body: await res.json().catch(() => null) };
-    }, [path, method, body]);
+    owner.evaluate(
+      async ([path, method, body]) => {
+        const res = await fetch(path, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+        return { status: res.status, body: await res.json().catch(() => null) };
+      },
+      [path, method, body],
+    );
   const me = await session('/s/me');
   check('the owner is signed in', me.body?.signed_in === true, brief(me.body));
   if (me.body?.signed_in !== true) throw new Error('Not signed in, so the rest cannot run.');
@@ -154,7 +186,13 @@ try {
   const store = {};
   const provider = {
     redirectUrl: REDIRECT,
-    clientMetadata: { client_name: 'Deploy check', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] },
+    clientMetadata: {
+      client_name: 'Deploy check',
+      redirect_uris: [REDIRECT],
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+    },
     clientInformation: () => store.client,
     saveClientInformation: (client) => void (store.client = client),
     tokens: () => store.tokens,
@@ -165,8 +203,15 @@ try {
   };
   const mcpUrl = new URL('/mcp', SUPER);
   const transport = new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider });
-  const refused = await new Client({ name: 'deploy-check', version: '0.0.0' }).connect(transport).then(() => null, (e) => e);
-  check('MCP without a token is refused and starts OAuth', refused instanceof UnauthorizedError && store.authorizeUrl?.pathname === '/oauth/authorize', String(refused));
+  const refused = await new Client({ name: 'deploy-check', version: '0.0.0' }).connect(transport).then(
+    () => null,
+    (e) => e,
+  );
+  check(
+    'MCP without a token is refused and starts OAuth',
+    refused instanceof UnauthorizedError && store.authorizeUrl?.pathname === '/oauth/authorize',
+    String(refused),
+  );
   await owner.goto(store.authorizeUrl.href);
   await owner.getByLabel('Name this agent').fill(`Deploy check ${slug}`);
   await owner.getByRole('button', { name: 'Allow' }).click();
@@ -174,7 +219,7 @@ try {
   await transport.finishAuth(new URL(owner.url()).searchParams);
   const client = new Client({ name: 'deploy-check', version: '0.0.0' });
   await client.connect(new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider }));
-  check('OAuth with the owner\'s consent gives the agent a connection (KV)', !!store.tokens?.access_token);
+  check("OAuth with the owner's consent gives the agent a connection (KV)", !!store.tokens?.access_token);
   await owner.goto(`${SUPER}/healthz`);
 
   const call = async (name, input) => {
@@ -209,23 +254,34 @@ try {
   });
   check('create_app, approved by the owner (D1)', !made.isError && made.body.status === 'applied', brief(made.body, 160));
 
-  const up = await call('write_app_files', { app: slug, files: { 'index.html': PAGE, 'script.js': SCRIPT, 'img/dot.png': { base64: IMAGE.toString('base64') } } });
+  const up = await call('write_app_files', {
+    app: slug,
+    files: { 'index.html': PAGE, 'script.js': SCRIPT, 'img/dot.png': { base64: IMAGE.toString('base64') } },
+  });
   check('write_app_files: a page, an image and a script are stored (R2)', !up.isError, brief(up.body));
 
   const pre = await call('preview_app', { app: slug });
   const link = new URL(pre.body.url ?? SUPER);
   const appHost = `${slug}--${me.body.username}--preview.${new URL(SUPER).host}`;
-  check('preview_app gives a link on the app\'s own subdomain', !pre.isError && link.host === appHost, `${link.host}, expected ${appHost}`);
+  check("preview_app gives a link on the app's own subdomain", !pre.isError && link.host === appHost, `${link.host}, expected ${appHost}`);
   const opened = await fetch(link, { redirect: 'manual' }).catch((e) => ({ status: 0, error: String(e.cause ?? e), headers: new Headers() }));
   const cookie = /__Host-app=([^;]+)/.exec(opened.headers.getSetCookie?.().join(';') ?? '')?.[1] ?? '';
   check('the preview host answers (the wildcard route and its DNS record)', opened.status === 302 && !!cookie, opened.error ?? `status ${opened.status}`);
   const image = cookie ? await fetch(new URL('/img/dot.png', link.origin), { headers: { cookie: `__Host-app=${cookie}` } }) : null;
   const served = image ? Buffer.from(await image.arrayBuffer()) : Buffer.alloc(0);
-  check('the image comes back from R2 byte for byte', image?.status === 200 && sha(served) === sha(IMAGE), `status ${image?.status}, ${served.length} of ${IMAGE.length} bytes`);
+  check(
+    'the image comes back from R2 byte for byte',
+    image?.status === 200 && sha(served) === sha(IMAGE),
+    `status ${image?.status}, ${served.length} of ${IMAGE.length} bytes`,
+  );
 
   // ---- 4. the script runs in a Dynamic Worker ----
   const dry = await call('dry_run_script', { app: slug, handler: 'scheduled' });
-  check('dry_run_script: the script runs in a Dynamic Worker (LOADER)', !dry.isError && dry.body.ok === true && dry.body.result?.ran === true, brief(dry.body.ok ? dry.body.result : dry.body));
+  check(
+    'dry_run_script: the script runs in a Dynamic Worker (LOADER)',
+    !dry.isError && dry.body.ok === true && dry.body.result?.ran === true,
+    brief(dry.body.ok ? dry.body.result : dry.body),
+  );
   check('without the ai grant the script is refused the model', dry.body.result?.ai?.refused?.code === 'forbidden', brief(dry.body.result?.ai));
 
   // ---- 5. the model answers ----
@@ -233,17 +289,29 @@ try {
   else {
     const trial = await call('dry_run_script', { app: slug, handler: 'scheduled', script_grants: { ai: true } });
     const ai = trial.body.result?.ai;
-    check('the model answers through the AI Gateway (AI)', typeof ai?.response === 'string', ai?.refused ? `${ai.refused.code}: ${ai.refused.message}. Is the AI Gateway named in the AI_GATEWAY var created? See docs/deploy.md, "After you deploy"` : brief(trial.body));
+    check(
+      'the model answers through the AI Gateway (AI)',
+      typeof ai?.response === 'string',
+      ai?.refused
+        ? `${ai.refused.code}: ${ai.refused.message}. Is the AI Gateway named in the AI_GATEWAY var created? See docs/deploy.md, "After you deploy"`
+        : brief(trial.body),
+    );
   }
 
   // ---- 6. the cron trigger ----
   if (cron) {
-    await gated('change_script_grants', { app: slug, script_grants: { schedule: 'hourly' }, reason: 'Deploy check: run once at the top of the hour, to see the cron trigger work.' });
+    await gated('change_script_grants', {
+      app: slug,
+      script_grants: { schedule: 'hourly' },
+      reason: 'Deploy check: run once at the top of the hour, to see the cron trigger work.',
+    });
     const pub = await gated('publish_app', { app: slug, reason: 'Deploy check: the scheduled script has to be live to run.' });
     check('the script is live with an hourly schedule', !pub.isError && pub.body.status === 'applied', brief(pub.body, 160));
     const due = (Math.floor(Date.now() / 3_600_000) + 1) * 3_600_000;
     const until = due + 6 * 60_000; // the trigger fires every 5 minutes
-    console.log(`WAIT  for the cron trigger: the schedule is due at ${new Date(due).toISOString()}; waiting until ${new Date(until).toISOString()} at the latest`);
+    console.log(
+      `WAIT  for the cron trigger: the schedule is due at ${new Date(due).toISOString()}; waiting until ${new Date(until).toISOString()} at the latest`,
+    );
     let run;
     while (!run && Date.now() < until) {
       await sleep(Math.max(1000, Math.min(60_000, due - Date.now() + 15_000)));
@@ -260,5 +328,7 @@ try {
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nAll passed');
-console.log(`Left behind on ${SUPER}: the app "${slug}" and the check's passkey (${PASSKEY_FILE}). docs/deploy.md says how to remove the passkey and enrol your own.`);
+console.log(
+  `Left behind on ${SUPER}: the app "${slug}" and the check's passkey (${PASSKEY_FILE}). docs/deploy.md says how to remove the passkey and enrol your own.`,
+);
 process.exit(failed ? 1 : 0);

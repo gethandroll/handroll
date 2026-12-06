@@ -1,4 +1,10 @@
-import { CLIENT_CAPABILITIES_META_KEY, type CallToolResult, type ClientCapabilities, type ServerContext, type ToolAnnotations } from '@modelcontextprotocol/server';
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  type CallToolResult,
+  type ClientCapabilities,
+  type ServerContext,
+  type ToolAnnotations,
+} from '@modelcontextprotocol/server';
 import { getMcpAuthContext } from 'agents/mcp/server';
 import type { z } from 'zod';
 import { CoreError, type Actor } from '../contract';
@@ -37,7 +43,8 @@ export interface Tool {
 export const tools: Tool[] = [];
 
 /** Adds a tool to the server's list. The order of calls is the order of `tools/list`, the same on every request. */
-export const tool = <S extends z.ZodObject>(t: Omit<Tool, 'input' | 'run'> & { input: S; run: (args: z.infer<S>, call: Call) => Promise<CallToolResult> }) => void tools.push(t as unknown as Tool);
+export const tool = <S extends z.ZodObject>(t: Omit<Tool, 'input' | 'run'> & { input: S; run: (args: z.infer<S>, call: Call) => Promise<CallToolResult> }) =>
+  void tools.push(t as unknown as Tool);
 
 // The four kinds of tool, by what they do. `openWorld` is set on the few that reach past Handroll.
 /** Changes nothing: safe to run without asking, side by side, and again. */
@@ -61,7 +68,10 @@ export async function appOf(env: Env, actor: Agent, slug: string) {
 }
 
 /** A tool's answer: the value as `structuredContent`, and the same JSON as text for clients that read only text. */
-export const ok = (value: object): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value as Record<string, unknown> });
+export const ok = (value: object): CallToolResult => ({
+  content: [{ type: 'text', text: JSON.stringify(value) }],
+  structuredContent: value as Record<string, unknown>,
+});
 
 /** A refusal the agent can act on: the same JSON an HTTP caller gets, marked as the tool's error. */
 export const refused = (error: CoreError): CallToolResult => ({ ...ok(error.toJSON()), isError: true });
@@ -75,7 +85,8 @@ export const TASKS = 'io.modelcontextprotocol/tasks';
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const capabilities = (ctx: ServerContext) => ((ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY] ?? {}) as ClientCapabilities;
+const capabilities = (ctx: ServerContext) =>
+  ((ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY] ?? {}) as ClientCapabilities;
 
 /** The client follows a long job as a task (the Tasks extension), so the call may be answered with one. */
 export const followsTasks = (ctx: ServerContext) => isObject(capabilities(ctx).extensions?.[TASKS]);

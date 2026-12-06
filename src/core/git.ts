@@ -4,11 +4,18 @@
 // The Worker never clones and never fetches. A commit is built in memory (isomorphic-git on a memfs volume) and sent
 // as one pack of the objects the repo lacks to the repo's git-receive-pack; reads go through the binding, one object
 // at a time. `app_files.git` says which files the repo already holds.
+import * as Cause from 'effect/Cause';
+import * as Clock from 'effect/Clock';
+import * as Data from 'effect/Data';
+import * as Effect from 'effect/Effect';
+import * as Fiber from 'effect/Fiber';
+import * as Stream from 'effect/Stream';
 import git from 'isomorphic-git';
 import { Volume, createFsFromVolume } from 'memfs';
 import { CoreError, LIMITS, type ReposCore } from '../contract';
 import { waitUntil } from 'cloudflare:workers';
 import { blobs } from './blobs';
+import { Thrown, call, messageOf, run } from './effect';
 
 /**
  * Is Artifacts on? The one reader of the var ARTIFACTS: "on" for local runs and tests, "off" in a deployed
@@ -18,7 +25,12 @@ export const artifactsOn = (env: Env) => env.ARTIFACTS === 'on' && !!env.REPOS;
 
 /** What every git-only call answers while Artifacts is off. Read by an agent and by the owner. */
 export const gitOff = () =>
-  new CoreError(409, 'conflict', 'This Handroll does not keep app versions in git, so there is nothing to clone, push to or copy from. Upload files with write_app_files; versions, publishing and going back to an earlier version work without git.', { feature: 'git' });
+  new CoreError(
+    409,
+    'conflict',
+    'This Handroll does not keep app versions in git, so there is nothing to clone, push to or copy from. Upload files with write_app_files; versions, publishing and going back to an earlier version work without git.',
+    { feature: 'git' },
+  );
 
 /** The repo of an app: a name Artifacts accepts, and one nobody else can pick. */
 export const repoName = (appId: string) => `app-${appId}`;
@@ -35,11 +47,18 @@ type Fs = ReturnType<typeof createFsFromVolume>;
 type TreeEntry = Parameters<NonNullable<Parameters<ReposCore['tree']>[3]>>[0];
 
 const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code;
-const why = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
+const why = (error: unknown) => messageOf(error).slice(0, 500);
 const pktLine = (line: string) => (line.length + 4).toString(16).padStart(4, '0') + line;
 
 /** A push the repo refused. `stale`: `main` moved since its head was read. `missing`: the commit reaches an object the repo lacks. */
 export type Refusal = { kind: 'stale' | 'missing' | 'other'; text: string };
+
+// How a try at a commit fails, besides a call that threw (`Thrown`). Each message is what `app_repos.error` says.
+class Refused extends Data.TaggedError('Refused')<{ message: string; refusal: Refusal }> {}
+class Changed extends Data.TaggedError('Changed')<{ message: string }> {}
+class Broken extends Data.TaggedError('Broken')<{ message: string }> {}
+class TimedOut extends Data.TaggedError('TimedOut')<{ message: string }> {}
+const refused = (refusal: Refusal) => new Refused({ refusal, message: `The app's repo refused the commit: ${refusal.text}` });
 
 /**
  * The calls whose answers Handroll depends on, each written to what the real service answers. The local simulator is
@@ -86,33 +105,46 @@ export const service = {
 
   /**
    * Every file under a root tree, flat. One level of folders per round, `TREE_READS` folders at a time, and a tree
-   * object that sits at several paths is read once. `seen` hears of every entry as it is listed and ends the walk by
-   * throwing.
+   * object that sits at several paths is read once. `seen` hears of every entry as it is listed, in order, and ends
+   * the walk by throwing: the reads still in flight are dropped.
    */
-  async files(repo: Pick<ArtifactsRepo, 'readTree'>, root: string, seen?: (entry: TreeEntry) => void) {
+  files(repo: Pick<ArtifactsRepo, 'readTree'>, root: string, seen?: (entry: TreeEntry) => void) {
+    return run(walk(repo, root, seen));
+  },
+};
+
+type Folder = { hash: string; prefix: string };
+
+const walk = (repo: Pick<ArtifactsRepo, 'readTree'>, root: string, seen?: (entry: TreeEntry) => void) =>
+  Effect.gen(function* () {
     const files: Awaited<ReturnType<ReposCore['tree']>> = [];
     const read = new Map<string, ReturnType<ArtifactsRepo['readTree']>>();
-    const list = (hash: string) => read.get(hash) ?? read.set(hash, repo.readTree(hash)).get(hash)!;
-    for (let level = [{ hash: root, prefix: '' }]; level.length; ) {
-      const next: typeof level = [];
-      for (let i = 0; i < level.length; i += TREE_READS) {
-        const dirs = level.slice(i, i + TREE_READS);
-        const listed = await Promise.all(dirs.map((dir) => list(dir.hash)));
-        for (const [j, entries] of listed.entries()) {
-          if (!entries) throw new Error(`The app's repo is missing the folder "${dirs[j]!.prefix}" of the commit`);
-          for (const entry of entries) {
-            const path = dirs[j]!.prefix + entry.name;
-            seen?.({ path, type: entry.type });
-            if (entry.type === 'tree') next.push({ hash: entry.hash, prefix: `${path}/` });
-            else files.push({ path, git: entry.hash, type: entry.type });
-          }
-        }
-      }
+    const list = (dir: Folder) =>
+      call(() => read.get(dir.hash) ?? read.set(dir.hash, repo.readTree(dir.hash)).get(dir.hash)!).pipe(Effect.map((entries) => ({ dir, entries })));
+    for (let level: Folder[] = [{ hash: root, prefix: '' }]; level.length;) {
+      const next: Folder[] = [];
+      // Read up to TREE_READS folders at once, and hear of them in the order they were listed.
+      yield* Stream.fromIterable(level).pipe(
+        Stream.mapEffect(list, { concurrency: TREE_READS }),
+        Stream.runForEach(({ dir, entries }) =>
+          Effect.try({
+            try: () => {
+              if (!entries) throw new Error(`The app's repo is missing the folder "${dir.prefix}" of the commit`);
+              for (const entry of entries) {
+                const path = dir.prefix + entry.name;
+                seen?.({ path, type: entry.type });
+                if (entry.type === 'tree') next.push({ hash: entry.hash, prefix: `${path}/` });
+                else files.push({ path, git: entry.hash, type: entry.type });
+              }
+            },
+            catch: (cause) => new Thrown({ cause }),
+          }),
+        ),
+      );
       level = next;
     }
     return files.sort((a, b) => (a.path < b.path ? -1 : 1));
-  },
-};
+  });
 
 /** The app's repo, or null when it has none. With `make`, a missing repo is made; `made` says it was, so it has no commit yet. */
 async function open(env: Env, appId: string, make: boolean): Promise<{ repo: ArtifactsRepo; made: boolean } | null> {
@@ -133,7 +165,9 @@ async function open(env: Env, appId: string, make: boolean): Promise<{ repo: Art
 
 /** The row of a repo that was made outside a commit (a token for an app with no version, a fork). */
 const rowFor = (env: Env, appId: string) =>
-  env.DB.prepare('INSERT INTO app_repos (app_id, owner, name, created) SELECT id, owner, ?2, ?3 FROM apps WHERE id = ?1 ON CONFLICT (app_id) DO NOTHING').bind(appId, repoName(appId), Date.now()).run();
+  env.DB.prepare('INSERT INTO app_repos (app_id, owner, name, created) SELECT id, owner, ?2, ?3 FROM apps WHERE id = ?1 ON CONFLICT (app_id) DO NOTHING')
+    .bind(appId, repoName(appId), Date.now())
+    .run();
 
 /**
  * Before a try at a commit: one more attempt on the row, and the tick's next try booked as if this one will fail,
@@ -141,21 +175,27 @@ const rowFor = (env: Env, appId: string) =>
  * that dies without a word (the Worker is stopped mid-push) is still tried again, and a repo that keeps failing is
  * tried less and less often.
  */
-const book = (env: Env, appId: string) =>
+const book = (env: Env, appId: string, now: number) =>
   env.DB.prepare(
     `INSERT INTO app_repos (app_id, owner, name, created, attempts, retry_at) SELECT id, owner, ?2, ?3, 1, ?3 + ?4 FROM apps WHERE id = ?1
      ON CONFLICT (app_id) DO UPDATE SET attempts = attempts + 1, retry_at = ?3 + MIN(?5, ?4 * (1 << MIN(attempts, 20)))`,
-  ).bind(appId, repoName(appId), Date.now(), LIMITS.repair_first_ms, LIMITS.repair_max_ms);
+  ).bind(appId, repoName(appId), now, LIMITS.repair_first_ms, LIMITS.repair_max_ms);
 
 /** After a commit: nothing failed, nothing to try again. */
-const settled = (env: Env, appId: string) => env.DB.prepare('UPDATE app_repos SET error = NULL, failed = NULL, attempts = 0, retry_at = NULL WHERE app_id = ?').bind(appId);
+const settled = (env: Env, appId: string) =>
+  env.DB.prepare('UPDATE app_repos SET error = NULL, failed = NULL, attempts = 0, retry_at = NULL WHERE app_id = ?').bind(appId);
 
 /** A try at a commit failed. Not written once the version has its commit: a try that was cut off late must not mark a repo that another try has since caught up. */
-const failed = (env: Env, appId: string, version: number, error: unknown) =>
-  env.DB.prepare('UPDATE app_repos SET error = ?2, failed = ?3 WHERE app_id = ?1 AND (SELECT "commit" FROM app_versions WHERE app_id = ?1 AND version = ?4) IS NULL').bind(appId, why(error), Date.now(), version).run();
+const failed = (env: Env, appId: string, version: number, error: unknown, now: number) =>
+  env.DB.prepare(
+    'UPDATE app_repos SET error = ?2, failed = ?3 WHERE app_id = ?1 AND (SELECT "commit" FROM app_versions WHERE app_id = ?1 AND version = ?4) IS NULL',
+  )
+    .bind(appId, why(error), now, version)
+    .run();
 
 const filesOf = async (env: Env, appId: string, version: number) =>
-  (await env.DB.prepare('SELECT path, blob, size, git FROM app_files WHERE app_id = ? AND version = ? ORDER BY path').bind(appId, version).all<FileRow>()).results;
+  (await env.DB.prepare('SELECT path, blob, size, git FROM app_files WHERE app_id = ? AND version = ? ORDER BY path').bind(appId, version).all<FileRow>())
+    .results;
 
 /** Writes the trees of a flat file list (path → git blob id) and returns the root's id. Every tree written is added to `oids`. */
 async function writeTrees(fs: Fs, files: Map<string, string>, oids: string[]) {
@@ -174,7 +214,11 @@ async function writeTrees(fs: Fs, files: Map<string, string>, oids: string[]) {
   const write = async (dir: Dir): Promise<string> => {
     const tree = [];
     for (const [name, entry] of dir) {
-      tree.push(typeof entry === 'string' ? { mode: '100644', path: name, oid: entry, type: 'blob' as const } : { mode: '040000', path: name, oid: await write(entry), type: 'tree' as const });
+      tree.push(
+        typeof entry === 'string'
+          ? { mode: '100644', path: name, oid: entry, type: 'blob' as const }
+          : { mode: '040000', path: name, oid: await write(entry), type: 'tree' as const },
+      );
     }
     const oid = await git.writeTree({ fs, dir: DIR, tree });
     oids.push(oid);
@@ -188,127 +232,180 @@ async function writeTrees(fs: Fs, files: Map<string, string>, oids: string[]) {
  * `LIMITS.commit_bytes` (one file is always one push); each push is a commit, the last one's tree is the whole
  * manifest, and each file's git id is stored as soon as its push is in, so a run that is cut short is not repeated.
  */
-async function commitFiles(env: Env, repo: ArtifactsRepo, made: boolean, appId: string, version: number, rows: FileRow[], message: string, author: string, signal: AbortSignal) {
-  let head = made ? null : await service.head(repo);
-  let access: { remote: string; token: string } | undefined;
-  const have = new Map(rows.flatMap((f) => (f.git ? [[f.path, f.git]] : [])));
-  const pending = rows.filter((f) => !f.git);
-  const parts: FileRow[][] = [];
-  let room = 0;
-  for (const file of pending) {
-    if (!parts.length || file.size > room) parts.push([]), (room = LIMITS.commit_bytes);
-    parts.at(-1)!.push(file);
-    room -= file.size;
-  }
-  if (!parts.length) parts.push([]);
-
-  for (const [i, part] of parts.entries()) {
-    signal.throwIfAborted();
-    const fs = createFsFromVolume(new Volume());
-    await git.init({ fs, dir: DIR, defaultBranch: BRANCH });
-    const oids: string[] = [];
-    const written: { path: string; blob: string; git: string }[] = [];
-    for (const file of part) {
-      const body = await blobs.get(env, file.blob);
-      if (!body) throw new Error(`The bytes of ${file.path} are missing from storage`);
-      const oid = await git.writeBlob({ fs, dir: DIR, blob: new Uint8Array(await new Response(body).arrayBuffer()) });
-      oids.push(oid);
-      have.set(file.path, oid);
-      written.push({ path: file.path, blob: file.blob, git: oid });
+const commitFiles = (env: Env, repo: ArtifactsRepo, made: boolean, appId: string, version: number, rows: FileRow[], message: string, author: string) =>
+  Effect.gen(function* () {
+    let head: Head = made ? null : yield* call(() => service.head(repo));
+    let access: { remote: string; token: string } | undefined;
+    const have = new Map(rows.flatMap((f) => (f.git ? [[f.path, f.git]] : [])));
+    const pending = rows.filter((f) => !f.git);
+    const parts: FileRow[][] = [];
+    let room = 0;
+    for (const file of pending) {
+      if (!parts.length || file.size > room) {
+        parts.push([]);
+        room = LIMITS.commit_bytes;
+      }
+      parts.at(-1)!.push(file);
+      room -= file.size;
     }
-    const tree = await writeTrees(fs, have, oids);
-    const text = parts.length > 1 && i < parts.length - 1 ? `${message} (part ${i + 1} of ${parts.length})` : message;
-    // Until the head holds exactly these files. It already may: nothing changed, or another try at this commit got there first.
-    for (let attempt = 0; head?.treeHash !== tree; attempt++) {
-      signal.throwIfAborted();
-      const stamp = { name: author, email: 'versions@handroll.invalid', timestamp: Math.floor(Date.now() / 1000), timezoneOffset: 0 };
-      const commit = await git.writeCommit({ fs, dir: DIR, commit: { message: text, tree, parent: head ? [head.hash] : [], author: stamp, committer: stamp } });
-      const { packfile } = await git.packObjects({ fs, dir: DIR, oids: [...new Set([...oids, commit])], write: false });
-      access ??= { remote: (await repo.info()).remote, token: (await repo.createToken('write', PUSH_TOKEN_SECONDS)).plaintext };
-      const refused = await service.push(access.remote, access.token, head?.hash ?? null, commit, packfile!, signal);
-      if (!refused) {
+    if (!parts.length) parts.push([]);
+
+    for (const [i, part] of parts.entries()) {
+      const fs = createFsFromVolume(new Volume());
+      yield* call(() => git.init({ fs, dir: DIR, defaultBranch: BRANCH }));
+      const oids: string[] = [];
+      const written: { path: string; blob: string; git: string }[] = [];
+      for (const file of part) {
+        const body = yield* call(() => blobs.get(env, file.blob));
+        if (!body) return yield* new Broken({ message: `The bytes of ${file.path} are missing from storage` });
+        const oid = yield* call(async () => git.writeBlob({ fs, dir: DIR, blob: new Uint8Array(await new Response(body).arrayBuffer()) }));
+        oids.push(oid);
+        have.set(file.path, oid);
+        written.push({ path: file.path, blob: file.blob, git: oid });
+      }
+      const tree = yield* call(() => writeTrees(fs, have, oids));
+      const text = parts.length > 1 && i < parts.length - 1 ? `${message} (part ${i + 1} of ${parts.length})` : message;
+      let tries = 0;
+      // Until the head holds exactly these files. It already may: nothing changed, or another try at this commit got there first.
+      const pushed = Effect.gen(function* () {
+        // A retry follows a stale push: someone pushed since the head was read, so commit on top of what is there now.
+        if (tries++) head = yield* call(() => service.head(repo));
+        if (head?.treeHash === tree) return;
+        const stamp = { name: author, email: 'versions@handroll.invalid', timestamp: Math.floor((yield* Clock.currentTimeMillis) / 1000), timezoneOffset: 0 };
+        const commit = yield* call(() =>
+          git.writeCommit({ fs, dir: DIR, commit: { message: text, tree, parent: head ? [head.hash] : [], author: stamp, committer: stamp } }),
+        );
+        const { packfile } = yield* call(() => git.packObjects({ fs, dir: DIR, oids: [...new Set([...oids, commit])], write: false }));
+        access ??= yield* call(async () => ({ remote: (await repo.info()).remote, token: (await repo.createToken('write', PUSH_TOKEN_SECONDS)).plaintext }));
+        const refusal = yield* call((signal) => service.push(access!.remote, access!.token, head?.hash ?? null, commit, packfile!, signal));
+        if (refusal) return yield* refused(refusal);
         head = { hash: commit, treeHash: tree };
-        break;
-      }
-      // Someone pushed since the head was read: commit on top of what is there now, once.
-      if (refused.kind === 'stale' && !attempt) {
-        head = await service.head(repo);
-        continue;
-      }
-      // A file this version was thought to share with the repo is not there: the next try sends every file.
-      if (refused.kind === 'missing') await env.DB.prepare('UPDATE app_files SET git = NULL WHERE app_id = ? AND version = ?').bind(appId, version).run();
-      throw new Error(`The app's repo refused the commit: ${refused.text}`);
+      }).pipe(
+        Effect.retry({ times: 1, while: (error) => error._tag === 'Refused' && error.refusal.kind === 'stale' }),
+        // A file this version was thought to share with the repo is not there: the next try sends every file.
+        Effect.tapError((error) =>
+          error._tag === 'Refused' && error.refusal.kind === 'missing'
+            ? call(() => env.DB.prepare('UPDATE app_files SET git = NULL WHERE app_id = ? AND version = ?').bind(appId, version).run())
+            : Effect.void,
+        ),
+      );
+      const store = written.length
+        ? call(() =>
+            env.DB.prepare(
+              `UPDATE app_files SET git = j.value ->> 'git' FROM json_each(?3) j
+               WHERE app_id = ?1 AND version = ?2 AND app_files.path = j.value ->> 'path' AND blob = j.value ->> 'blob'`,
+            )
+              .bind(appId, version, JSON.stringify(written))
+              .run(),
+          )
+        : Effect.void;
+      // A time limit can cut the push off (its fetch is aborted), but once the push is in, its files' ids are stored
+      // whatever happens next: a try cut off here loses nothing.
+      yield* Effect.uninterruptibleMask((restore) => Effect.andThen(restore(pushed), store));
     }
-    if (written.length) {
-      await env.DB.prepare(
-        `UPDATE app_files SET git = j.value ->> 'git' FROM json_each(?3) j
-         WHERE app_id = ?1 AND version = ?2 AND app_files.path = j.value ->> 'path' AND blob = j.value ->> 'blob'`,
-      ).bind(appId, version, JSON.stringify(written)).run();
+    return head!.hash;
+  });
+
+const commitVersion = (env: Env, appId: string, version: number, message: string) =>
+  Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const [, read] = yield* call(() =>
+      env.DB.batch<{ created_by: string; commit: string | null }>([
+        book(env, appId, now),
+        env.DB.prepare('SELECT created_by, "commit" FROM app_versions WHERE app_id = ? AND version = ?').bind(appId, version),
+      ]),
+    );
+    const row = read!.results[0];
+    if (!row) return yield* new Broken({ message: `The app has no version ${version}` });
+    // A write to a version clears its commit in the same batch, so a commit that is there names the files as they are.
+    if (row.commit) {
+      yield* call(() => settled(env, appId).run());
+      return row.commit;
     }
-  }
-  return head!.hash;
-}
+    // Opening the repo is a call to Artifacts like any other: a time limit cuts it off too. A handle that arrives after
+    // the cut is released when it arrives, since no release is waiting for it.
+    const { repo, made } = yield* Effect.acquireRelease(
+      Effect.suspend(() => {
+        const opening = open(env, appId, true);
+        return call(() => opening).pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(
+              () =>
+                void opening.then(
+                  (opened) => opened?.repo[Symbol.dispose](),
+                  () => {},
+                ),
+            ),
+          ),
+          Effect.map((opened) => opened!),
+        );
+      }),
+      ({ repo }) => Effect.sync(() => repo[Symbol.dispose]()),
+      { interruptible: true },
+    );
+    const author = row.created_by.replace(/[<>\n]/g, '').trim() || 'Handroll';
+    let rounds = 0;
+    return yield* Effect.gen(function* () {
+      const rows = yield* call(() => filesOf(env, appId, version));
+      const sha = yield* commitFiles(env, repo, made && !rounds++, appId, version, rows, message, author);
+      // The sha is stored only while the version still has exactly the files that were committed, in one statement: a
+      // write that landed meanwhile is never left with a commit that names older files.
+      const [stored] = yield* call(() =>
+        env.DB.batch([
+          env.DB.prepare(
+            `UPDATE app_versions SET "commit" = ?1 WHERE app_id = ?2 AND version = ?3
+             AND ?4 = (SELECT COALESCE(json_group_array(json_array(path, blob) ORDER BY path), '[]') FROM app_files WHERE app_id = ?2 AND version = ?3)`,
+          ).bind(sha, appId, version, JSON.stringify(rows.map((f) => [f.path, f.blob]))),
+          env.DB.prepare(
+            'UPDATE app_repos SET error = NULL, failed = NULL, attempts = 0, retry_at = NULL WHERE app_id = ?2 AND EXISTS (SELECT 1 FROM app_versions WHERE app_id = ?2 AND version = ?3 AND "commit" = ?1)',
+          ).bind(sha, appId, version),
+        ]),
+      );
+      if (!stored!.meta.changes) return yield* new Changed({ message: 'The files kept changing while they were being committed' });
+      return sha;
+    }).pipe(Effect.retry({ times: 1, while: (error) => error._tag === 'Changed' }));
+  }).pipe(Effect.scoped);
 
-async function commitVersion(env: Env, appId: string, version: number, message: string, signal: AbortSignal) {
-  const [, read] = await env.DB.batch<{ created_by: string; commit: string | null }>([book(env, appId), env.DB.prepare('SELECT created_by, "commit" FROM app_versions WHERE app_id = ? AND version = ?').bind(appId, version)]);
-  const row = read!.results[0];
-  if (!row) throw new Error(`The app has no version ${version}`);
-  // A write to a version clears its commit in the same batch, so a commit that is there names the files as they are.
-  if (row.commit) {
-    await settled(env, appId).run();
-    return row.commit;
-  }
-  const { repo, made } = (await open(env, appId, true))!;
-  using _ = repo;
-  for (let round = 0; ; round++) {
-    const rows = await filesOf(env, appId, version);
-    const sha = await commitFiles(env, repo, made && !round, appId, version, rows, message, row.created_by.replace(/[<>\n]/g, '').trim() || 'Handroll', signal);
-    // The sha is stored only while the version still has exactly the files that were committed, in one statement: a
-    // write that landed meanwhile is never left with a commit that names older files.
-    const [stored] = await env.DB.batch([
-      env.DB.prepare(
-        `UPDATE app_versions SET "commit" = ?1 WHERE app_id = ?2 AND version = ?3
-         AND ?4 = (SELECT COALESCE(json_group_array(json_array(path, blob) ORDER BY path), '[]') FROM app_files WHERE app_id = ?2 AND version = ?3)`,
-      ).bind(sha, appId, version, JSON.stringify(rows.map((f) => [f.path, f.blob]))),
-      env.DB.prepare('UPDATE app_repos SET error = NULL, failed = NULL, attempts = 0, retry_at = NULL WHERE app_id = ?2 AND EXISTS (SELECT 1 FROM app_versions WHERE app_id = ?2 AND version = ?3 AND "commit" = ?1)').bind(sha, appId, version),
-    ]);
-    if (stored!.meta.changes) return sha;
-    if (round) throw new Error('The files kept changing while they were being committed');
-  }
-}
+/**
+ * The commit of a version as Effects, for `repos.mirror` and for tests that drive time with a test clock.
+ * - `attempt`: one try, interrupted at `LIMITS.commit_ms`, which aborts the push in flight. Never fails: null when
+ *   the try failed, with why on the app's row.
+ * - `mirror`: starts `attempt` on its own fiber, kept alive with `waitUntil`, and waits `wait` ms for it. The commit
+ *   carries on after the answer. Two tries at one commit, from this request and another, do no harm: a push is a
+ *   compare-and-set on the head, and the one that loses finds the head already holds its files.
+ */
+export const commits = {
+  attempt: (env: Env, appId: string, version: number, message: string) =>
+    commitVersion(env, appId, version, message).pipe(
+      Effect.timeoutOrElse({
+        duration: LIMITS.commit_ms,
+        orElse: () =>
+          Effect.fail(
+            new TimedOut({
+              message: `The app's repo did not take the commit within ${LIMITS.commit_ms / 1000} seconds; what was pushed is kept, and the next try carries on from there`,
+            }),
+          ),
+      }),
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          yield* Effect.ignore(call(() => failed(env, appId, version, Cause.squash(cause), now)));
+          return null;
+        }),
+      ),
+    ),
 
-/** One try at making a version a commit, cut off at `LIMITS.commit_ms`. Never rejects: null when it failed, with why on the app's row. */
-async function attempt(env: Env, appId: string, version: number, message: string) {
-  const stop = new AbortController();
-  const late = new Promise<never>((_, reject) => stop.signal.addEventListener('abort', () => reject(stop.signal.reason)));
-  const timer = setTimeout(() => stop.abort(new Error(`The app's repo did not take the commit within ${LIMITS.commit_ms / 1000} seconds; what was pushed is kept, and the next try carries on from there`)), LIMITS.commit_ms);
-  try {
-    const work = commitVersion(env, appId, version, message, stop.signal);
-    work.catch(() => {}); // when it loses the race, its own failure is nobody's to handle
-    return await Promise.race([work, late]);
-  } catch (error) {
-    await failed(env, appId, version, error).catch(() => {});
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
+  mirror: (env: Env, appId: string, version: number, message: string, wait: number) =>
+    Effect.gen(function* () {
+      if (!artifactsOn(env)) return null;
+      const work = yield* Effect.forkDetach(commits.attempt(env, appId, version, message));
+      waitUntil(run(Fiber.join(work)));
+      return yield* Fiber.join(work).pipe(Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.succeed(null) }));
+    }),
+};
 
 export const repos: ReposCore = {
-  async mirror(env, appId, version, message, wait = LIMITS.mirror_ms) {
-    if (!artifactsOn(env)) return null;
-    // The caller waits `wait` and no longer; the commit carries on after its answer. Two tries at one commit, from
-    // this request and another, do no harm: a push is a compare-and-set on the head, and the one that loses finds the
-    // head already holds its files.
-    const work = attempt(env, appId, version, message);
-    waitUntil(work);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([work, new Promise<null>((resolve) => (timer = setTimeout(resolve, wait, null)))]);
-    } finally {
-      clearTimeout(timer);
-    }
-  },
+  mirror: (env, appId, version, message, wait = LIMITS.mirror_ms) => run(commits.mirror(env, appId, version, message, wait)),
 
   async head(env, appId) {
     using repo = (await open(env, appId, false))?.repo;
@@ -352,7 +449,10 @@ export const repos: ReposCore = {
       await env.REPOS.delete(repoName(appId));
       await env.DB.prepare('DELETE FROM app_repos WHERE app_id = ?').bind(appId).run();
     } catch (error) {
-      await env.DB.prepare('UPDATE app_repos SET error = ?, failed = ? WHERE app_id = ?').bind(why(error), Date.now(), appId).run().catch(() => {});
+      await env.DB.prepare('UPDATE app_repos SET error = ?, failed = ? WHERE app_id = ?')
+        .bind(why(error), Date.now(), appId)
+        .run()
+        .catch(() => {});
     }
   },
 
@@ -365,7 +465,9 @@ export const repos: ReposCore = {
         `SELECT r.app_id, v.version, v.note, v."commit" FROM app_repos r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
          JOIN app_versions v ON v.app_id = r.app_id AND v.version = (SELECT MAX(version) FROM app_versions WHERE app_id = r.app_id)
          WHERE r.retry_at <= ? ORDER BY r.retry_at LIMIT ?`,
-      ).bind(now, LIMITS.repair_apps).all<{ app_id: string; version: number; note: string | null; commit: string | null }>();
+      )
+        .bind(now, LIMITS.repair_apps)
+        .all<{ app_id: string; version: number; note: string | null; commit: string | null }>();
       for (const app of due.results) {
         // Each is waited for to its end, one app at a time. A version that has its commit needs none: `mirror` only clears what was booked.
         if (await repos.mirror(env, app.app_id, app.version, app.note ?? `Version ${app.version}`, LIMITS.commit_ms + 5_000)) repaired++;

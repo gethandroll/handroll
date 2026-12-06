@@ -14,7 +14,12 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 export function secrets() {
   const { d, x, y } = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });
   const publicKey = Buffer.concat([Buffer.from([4]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')]);
-  return { SETUP_SECRET: randomBytes(32).toString('base64'), VAPID_PUBLIC_KEY: publicKey.toString('base64url'), VAPID_PRIVATE_KEY: d, SECRETS_KEY: randomBytes(32).toString('base64') };
+  return {
+    SETUP_SECRET: randomBytes(32).toString('base64'),
+    VAPID_PUBLIC_KEY: publicKey.toString('base64url'),
+    VAPID_PRIVATE_KEY: d,
+    SECRETS_KEY: randomBytes(32).toString('base64'),
+  };
 }
 
 if (import.meta.filename === process.argv[1]) for (const [name, value] of Object.entries(secrets())) console.log(`${name}=${value}`);

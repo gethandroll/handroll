@@ -6,7 +6,17 @@
 // catches it. A refusal or a CoreError goes back as `{ error }`, in the shape of `CoreError.toJSON()`.
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
-import { CoreError, kindsGranted, type NotificationInput, type PushResult, type PutRecord, type RecordView, type ScriptActor, type ScriptGrants, type ScriptWrite } from '../contract';
+import {
+  CoreError,
+  kindsGranted,
+  type NotificationInput,
+  type PushResult,
+  type PutRecord,
+  type RecordView,
+  type ScriptActor,
+  type ScriptGrants,
+  type ScriptWrite,
+} from '../contract';
 import { checkNotification, push } from '../core/push';
 import { loadApp, records } from '../core/records';
 import { validateRecord } from '../core/validate';
@@ -31,7 +41,10 @@ const Input = {
   search: z.object({ query: z.string(), kind, limit }),
   get: z.object({ id: z.string() }),
   put: z.object({
-    records: z.array(z.object({ kind: z.string(), data: z.record(z.string(), z.unknown()), id: z.string().optional(), version: z.number().int().optional() })).min(1).max(100),
+    records: z
+      .array(z.object({ kind: z.string(), data: z.record(z.string(), z.unknown()), id: z.string().optional(), version: z.number().int().optional() }))
+      .min(1)
+      .max(100),
     idempotency_key: z.string().optional(),
   }),
   remove: z.object({ id: z.string(), version: z.number().int(), idempotency_key: z.string().optional() }),
@@ -43,7 +56,13 @@ const readable = (grants: ScriptGrants) => new Set(Object.keys(grants.records ??
 const writable = (grants: ScriptGrants) => new Set(kindsGranted(grants.records, 'write'));
 
 /** Parse the input, run `fn` as the script, and turn every failure into a value. */
-async function reply<S extends z.ZodType, T>(props: CapabilityProps, run: unknown, schema: S, input: unknown, fn: (actor: ScriptActor, input: z.output<S>, props: CapabilityProps) => Promise<Done<T>>): Promise<Reply<T>> {
+async function reply<S extends z.ZodType, T>(
+  props: CapabilityProps,
+  run: unknown,
+  schema: S,
+  input: unknown,
+  fn: (actor: ScriptActor, input: z.output<S>, props: CapabilityProps) => Promise<Done<T>>,
+): Promise<Reply<T>> {
   try {
     // The sandbox passes the run id, so it is only a claim: core takes a write or a notification under it only
     // while that run is in flight for this app (`mustBeRunning`).
@@ -116,7 +135,12 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
     return reply(this.ctx.props, run, Input.put, input, async (actor, q, { grants, dryRun }) => {
       const can = writable(grants);
       for (const r of q.records) if (!can.has(r.kind)) throw refuse(`write ${r.kind}`);
-      if (dryRun) return { value: { records: await checkPut(this.env, actor, q.records), event_ids: [] as number[] }, wrote: q.records.length, write: { op: 'put', records: q.records } };
+      if (dryRun)
+        return {
+          value: { records: await checkPut(this.env, actor, q.records), event_ids: [] as number[] },
+          wrote: q.records.length,
+          write: { op: 'put', records: q.records },
+        };
       const value = await records.put(this.env, actor, actor.appId, q.records, q.idempotency_key);
       return { value, wrote: value.records.length };
     });

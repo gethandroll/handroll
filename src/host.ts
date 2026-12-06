@@ -1,9 +1,6 @@
 import { LIMITS } from './contract';
 
-export type Host =
-  | { kind: 'super' }
-  | { kind: 'app'; slug: string; user: string; preview: boolean }
-  | { kind: 'unknown' };
+export type Host = { kind: 'super' } | { kind: 'app'; slug: string; user: string; preview: boolean } | { kind: 'unknown' };
 
 type HostVars = Pick<Env, 'BASE_HOST' | 'SUPER_HOST' | 'ENV_SUFFIX'>;
 export type OwnHosts = Pick<Env, 'BASE_HOST' | 'SUPER_HOST' | 'RP_ID'>;

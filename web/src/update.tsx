@@ -22,7 +22,11 @@ export function UpdateNotice() {
     if (!import.meta.env.PROD || ready) return; // in dev, Vite reloads the page itself
     const running = build(document);
     const check = () => {
-      if (document.visibilityState === 'visible') deployedBuild().then((b) => b && b !== running && setReady(true), () => {});
+      if (document.visibilityState === 'visible')
+        deployedBuild().then(
+          (b) => b && b !== running && setReady(true),
+          () => {},
+        );
     };
     document.addEventListener('visibilitychange', check);
     const timer = setInterval(check, HOUR);
@@ -34,7 +38,9 @@ export function UpdateNotice() {
   if (!ready) return null;
   return (
     <p class="update">
-      <button type="button" onClick={() => location.reload()}>Update ready, tap to reload</button>
+      <button type="button" onClick={() => location.reload()}>
+        Update ready, tap to reload
+      </button>
     </p>
   );
 }

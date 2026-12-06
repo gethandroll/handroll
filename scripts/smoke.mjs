@@ -25,7 +25,11 @@ const checks = [
   ['landing page for a visitor', `${base}/`, async (r) => r.status === 200 && (await r.text()).includes('href="/signin"')],
   ['super app page', `${base}/signin`, async (r) => r.status === 200 && (await r.text()).includes('<div id="app">')],
   ['super app manifest', `${base}/manifest.webmanifest`, async (r) => r.status === 200 && (await r.json()).display === 'standalone'],
-  ['super app service worker is JavaScript at the root, never cached', `${base}/sw.js`, async (r) => r.status === 200 && r.headers.get('content-type').includes('javascript') && r.headers.get('cache-control') === 'no-cache'],
+  [
+    'super app service worker is JavaScript at the root, never cached',
+    `${base}/sw.js`,
+    async (r) => r.status === 200 && r.headers.get('content-type').includes('javascript') && r.headers.get('cache-control') === 'no-cache',
+  ],
   ['MCP refuses a call without a token', `${base}/mcp`, async (r) => r.status === 401],
   ['OAuth metadata', `${base}/.well-known/oauth-authorization-server`, async (r) => r.status === 200 && (await r.json()).issuer === base],
   ['an unknown app host is a 404', `${noApp}/`, async (r) => r.status === 404],
@@ -38,7 +42,10 @@ for (const [name, url, ok] of checks) {
     try {
       const res = await fetch(url, { redirect: 'manual' });
       last = `HTTP ${res.status}`;
-      if (await ok(res)) { last = null; break; }
+      if (await ok(res)) {
+        last = null;
+        break;
+      }
     } catch (e) {
       last = String(e);
     }

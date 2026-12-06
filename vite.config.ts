@@ -17,7 +17,20 @@ const COMMIT = process.env.WORKERS_CI ? execSync('git rev-parse HEAD', { encodin
 // The vars most deployments never change. A wrangler.jsonc may leave any of them out and the build gives it this value,
 // so the Worker always sees a string. The Deploy to Cloudflare form asks for every var in wrangler.jsonc and takes no
 // empty answer: a config that names only BASE_HOST makes a form that asks only for the domain.
-const DEFAULT_VARS = { SUPER_HOST: '', RP_ID: '', VAPID_SUBJECT: '', ENV_SUFFIX: '', APPROVAL_VIEW: 'simple', AI_GATEWAY: 'handroll-scripts', ARTIFACTS: 'off', TWA_PACKAGE: '', TWA_SHA256_FINGERPRINTS: '', TWA_PREFER_PLAY: '' };
+const DEFAULT_VARS = {
+  SUPER_HOST: '',
+  RP_ID: '',
+  VAPID_SUBJECT: '',
+  ENV_SUFFIX: '',
+  APPROVAL_VIEW: 'simple',
+  AI_GATEWAY: 'handroll-scripts',
+  ARTIFACTS: 'off',
+  TWA_PACKAGE: '',
+  TWA_SHA256_FINGERPRINTS: '',
+  TWA_PREFER_PLAY: '',
+  POLICIES: '',
+  REVIEW_OWNER: '',
+};
 // The domain nobody owns that a new copy's wrangler.jsonc starts with. While BASE_HOST says it, the deploy has no routes.
 const NO_DOMAIN = 'example.com';
 

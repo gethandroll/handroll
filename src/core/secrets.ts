@@ -7,7 +7,21 @@
 import { CoreError, SECRET_PURPOSE, type Actor, type ConnectorKeyView, type FreshAssertion, type Owner, type SecretsCore } from '../contract';
 import { isOutsideHost, isTokenPath } from '../host';
 import { auth, sha256Hex } from './auth';
-import { CLIENT_ID, CLIENT_SECRET, authorizationUrl, challengeOf, isClientAuth, outsideUrl, randomText, redirectUrl, requestTokens, scopeList, tradeKey, type OAuthSettings, type Tokens } from './oauth';
+import {
+  CLIENT_ID,
+  CLIENT_SECRET,
+  authorizationUrl,
+  challengeOf,
+  isClientAuth,
+  outsideUrl,
+  randomText,
+  redirectUrl,
+  requestTokens,
+  scopeList,
+  tradeKey,
+  type OAuthSettings,
+  type Tokens,
+} from './oauth';
 import { push } from './push';
 
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,38}[A-Za-z0-9._-])?$/; // 1 to 40, never ending in a space
@@ -20,9 +34,28 @@ const VALUE = /^[\x20-\x7e]{1,4096}$/; // printable ASCII: nothing that could st
  * request is going, where it came from or how its body is framed. A key is a credential, not a way to rewrite the request.
  */
 const NO_HEADER = new Set([
-  'host', 'cookie', 'content-length', // the contract's
-  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', // hop by hop
-  'set-cookie', 'content-type', 'content-encoding', 'expect', 'origin', 'referer', 'user-agent', 'forwarded', 'via', 'accept-encoding',
+  'host',
+  'cookie',
+  'content-length', // the contract's
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade', // hop by hop
+  'set-cookie',
+  'content-type',
+  'content-encoding',
+  'expect',
+  'origin',
+  'referer',
+  'user-agent',
+  'forwarded',
+  'via',
+  'accept-encoding',
 ]);
 const NO_HEADER_PREFIX = /^(cf-|x-forwarded-|sec-|proxy-)/;
 
@@ -47,7 +80,8 @@ function platformKey(env: Env) {
   try {
     if (typeof text === 'string') bytes = unb64(text.trim());
   } catch {}
-  if (bytes?.length !== 32) throw new Error('SECRETS_KEY is missing or is not 32 bytes of base64 (openssl rand -base64 32): connector keys cannot be saved or used until it is set');
+  if (bytes?.length !== 32)
+    throw new Error('SECRETS_KEY is missing or is not 32 bytes of base64 (openssl rand -base64 32): connector keys cannot be saved or used until it is set');
   let key = imported.get(text as string);
   if (!key) imported.set(text as string, (key = crypto.subtle.importKey('raw', bytes as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt'])));
   return key;
@@ -62,7 +96,9 @@ async function seal(env: Env, to: Bound, value: string) {
 /** Null when it was moved from another owner, name, host or field, tampered with, or sealed under another platform key. */
 async function open(env: Env, to: Bound, iv: string, ciphertext: string) {
   try {
-    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv), additionalData: aad(to) }, await platformKey(env), unb64(ciphertext)));
+    return new TextDecoder().decode(
+      await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv), additionalData: aad(to) }, await platformKey(env), unb64(ciphertext)),
+    );
   } catch {
     return null;
   }
@@ -74,10 +110,13 @@ const openText = (env: Env, to: Bound, text: string) => open(env, to, ...(text.s
 const VIEW = 'name, host, header, scheme, created, last_used, oauth, expires, refreshed, broken';
 type ViewRow = Omit<ConnectorKeyView, 'connection'> & { oauth: string | null; expires: number | null; refreshed: number | null; broken: number | null };
 const view = ({ oauth, expires, refreshed, broken, ...key }: ViewRow): ConnectorKeyView =>
-  oauth === null ? key : { ...key, connection: { scopes: (JSON.parse(oauth) as OAuthSettings).scopes, connected: broken === null, expires, refreshed: refreshed! } };
+  oauth === null
+    ? key
+    : { ...key, connection: { scopes: (JSON.parse(oauth) as OAuthSettings).scopes, connected: broken === null, expires, refreshed: refreshed! } };
 
 const NAME_RULE = '1 to 40 letters, digits, spaces, dots, dashes or underscores, and starts with a letter or digit';
-const HOST_RULE = 'Give the exact address of the service, like "api.example.com": lowercase, with no "https://", port, path, wildcard or IP address, and not a private or Handroll address';
+const HOST_RULE =
+  'Give the exact address of the service, like "api.example.com": lowercase, with no "https://", port, path, wildcard or IP address, and not a private or Handroll address';
 
 // ---- connections ---------------------------------------------------------------
 
@@ -107,13 +146,23 @@ async function startFlow(env: Env, actor: Session, session: string, name: string
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare('DELETE FROM oauth_flows WHERE expires < ? OR (owner = ? AND name = ?)').bind(now, actor.owner, name),
-    env.DB.prepare('INSERT INTO oauth_flows (state, owner, session, name, host, oauth, client_secret, verifier, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(await sha256Hex(state), actor.owner, session, name, host, JSON.stringify(settings), clientSecret, verifier, now + FLOW_TTL_MS),
+    env.DB.prepare(
+      'INSERT INTO oauth_flows (state, owner, session, name, host, oauth, client_secret, verifier, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).bind(await sha256Hex(state), actor.owner, session, name, host, JSON.stringify(settings), clientSecret, verifier, now + FLOW_TTL_MS),
   ]);
   return { redirect: authorizationUrl(settings, redirectUrl(env), state, await challengeOf(verifier)) };
 }
 
-type TokenRow = { iv: string; ciphertext: string; oauth: string; client_secret: string | null; refresh_token: string | null; expires: number | null; refreshing_until: number | null; broken: number | null };
+type TokenRow = {
+  iv: string;
+  ciphertext: string;
+  oauth: string;
+  client_secret: string | null;
+  refresh_token: string | null;
+  expires: number | null;
+  refreshing_until: number | null;
+  broken: number | null;
+};
 type At = { owner: Owner; name: string; host: string };
 const WHERE = 'owner = ? AND name = ? AND host = ?';
 const at = ({ owner, name, host }: At) => [owner, name, host] as const;
@@ -124,11 +173,19 @@ const at = ({ owner, name, host }: At) => [owner, name, host] as const;
  * about a row that a newer holder is renewing or has renewed (a service that rotates refuses the token it saw twice).
  */
 async function needsOwner(env: Env, to: At, seen: string, lease: number) {
-  const marked = await env.DB.prepare(`UPDATE connector_keys SET broken = ?, refreshing_until = NULL WHERE ${WHERE} AND iv = ? AND refreshing_until = ? AND broken IS NULL`).bind(Date.now(), ...at(to), seen, lease).run();
+  const marked = await env.DB.prepare(
+    `UPDATE connector_keys SET broken = ?, refreshing_until = NULL WHERE ${WHERE} AND iv = ? AND refreshing_until = ? AND broken IS NULL`,
+  )
+    .bind(Date.now(), ...at(to), seen, lease)
+    .run();
   if (!marked.meta.changes) return;
   try {
     // The tap opens Keys & connected services with this connection's Reconnect button picked out and focused.
-    await push.send(env, to.owner, null, { title: `${to.name} needs reconnecting`, body: `Handroll could not renew its connection to ${to.host}. Your apps cannot use it until you reconnect it in Settings, under Keys & connected services.`, url: `/settings/services?reconnect=${encodeURIComponent(to.name)}` });
+    await push.send(env, to.owner, null, {
+      title: `${to.name} needs reconnecting`,
+      body: `Handroll could not renew its connection to ${to.host}. Your apps cannot use it until you reconnect it in Settings, under Keys & connected services.`,
+      url: `/settings/services?reconnect=${encodeURIComponent(to.name)}`,
+    });
   } catch (e) {
     console.error('reconnect push failed', e instanceof Error ? e.name : 'error');
   }
@@ -141,7 +198,11 @@ async function needsOwner(env: Env, to: At, seen: string, lease: number) {
  */
 async function renew(env: Env, to: At, row: TokenRow, lease: number): Promise<string | null> {
   const db = env.DB;
-  const release = () => db.prepare(`UPDATE connector_keys SET refreshing_until = NULL WHERE ${WHERE} AND refreshing_until = ?`).bind(...at(to), lease).run();
+  const release = () =>
+    db
+      .prepare(`UPDATE connector_keys SET refreshing_until = NULL WHERE ${WHERE} AND refreshing_until = ?`)
+      .bind(...at(to), lease)
+      .run();
   const refresh = row.refresh_token === null ? null : await openText(env, { ...to, field: 'refresh_token' }, row.refresh_token);
   const clientSecret = row.client_secret === null ? null : await openText(env, { ...to, field: 'client_secret' }, row.client_secret);
   if (refresh === null || (row.client_secret !== null && clientSecret === null)) {
@@ -159,15 +220,25 @@ async function renew(env: Env, to: At, row: TokenRow, lease: number): Promise<st
   // A service that rotates sends a new refresh token, and the old one is spent; one that does not keeps the old.
   const next = refresh_token === null ? row.refresh_token : await sealText(env, { ...to, field: 'refresh_token' }, refresh_token);
   const now = Date.now();
-  const stored = await db.prepare(`UPDATE connector_keys SET iv = ?, ciphertext = ?, refresh_token = ?, expires = ?, refreshed = ?, last_used = ?, refreshing_until = NULL WHERE ${WHERE} AND refreshing_until = ?`)
-    .bind(access.iv, access.ciphertext, next, expires, now, now, ...at(to), lease).run();
+  const stored = await db
+    .prepare(
+      `UPDATE connector_keys SET iv = ?, ciphertext = ?, refresh_token = ?, expires = ?, refreshed = ?, last_used = ?, refreshing_until = NULL WHERE ${WHERE} AND refreshing_until = ?`,
+    )
+    .bind(access.iv, access.ciphertext, next, expires, now, now, ...at(to), lease)
+    .run();
   return stored.meta.changes ? access_token : null;
 }
 
 /** A connection's access token, renewed first when it has run out or is about to. Null when there is none to give. */
 async function accessToken(env: Env, to: At): Promise<string | null> {
   const db = env.DB;
-  const read = () => db.prepare(`SELECT iv, ciphertext, oauth, client_secret, refresh_token, expires, refreshing_until, broken FROM connector_keys WHERE ${WHERE} AND oauth IS NOT NULL`).bind(...at(to)).first<TokenRow>();
+  const read = () =>
+    db
+      .prepare(
+        `SELECT iv, ciphertext, oauth, client_secret, refresh_token, expires, refreshing_until, broken FROM connector_keys WHERE ${WHERE} AND oauth IS NOT NULL`,
+      )
+      .bind(...at(to))
+      .first<TokenRow>();
   const deadline = Date.now() + WAIT_MS;
   for (let waited = 0; ; waited = Math.min(waited * 2 || 100, 1000)) {
     if (waited) await new Promise((done) => setTimeout(done, waited));
@@ -176,13 +247,22 @@ async function accessToken(env: Env, to: At): Promise<string | null> {
     const now = Date.now();
     if (row.expires === null || row.expires - SKEW_MS > now) {
       const token = await open(env, { ...to, field: 'access_token' }, row.iv, row.ciphertext);
-      if (token !== null) await db.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`).bind(now, ...at(to)).run();
+      if (token !== null)
+        await db
+          .prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`)
+          .bind(now, ...at(to))
+          .run();
       return token;
     }
     if (!waited) {
       // Compare-and-set on the token that was read (its IV is new with every token) and on a free or run-out lease.
       const lease = now + LEASE_MS;
-      const claimed = await db.prepare(`UPDATE connector_keys SET refreshing_until = ? WHERE ${WHERE} AND iv = ? AND broken IS NULL AND (refreshing_until IS NULL OR refreshing_until < ?)`).bind(lease, ...at(to), row.iv, now).run();
+      const claimed = await db
+        .prepare(
+          `UPDATE connector_keys SET refreshing_until = ? WHERE ${WHERE} AND iv = ? AND broken IS NULL AND (refreshing_until IS NULL OR refreshing_until < ?)`,
+        )
+        .bind(lease, ...at(to), row.iv, now)
+        .run();
       if (claimed.meta.changes) return renew(env, to, row, lease);
     } else if (row.refreshing_until === null || row.refreshing_until < now || now > deadline) {
       return null; // the one that was renewing it did not manage: this request goes without, and the next one tries
@@ -210,17 +290,23 @@ export const secrets: SecretsCore = {
     const scheme = input?.scheme === undefined ? 'Bearer' : input.scheme;
     if (typeof name !== 'string' || !NAME.test(name)) throw invalid('name', `A key's name is ${NAME_RULE}`);
     if (!isOutsideHost(host, env)) throw invalid('host', HOST_RULE);
-    if (typeof header !== 'string' || !HEADER.test(header)) throw invalid('header', 'header is a lowercase HTTP header name, like "authorization" or "x-api-key"');
-    if (NO_HEADER.has(header) || NO_HEADER_PREFIX.test(header)) throw invalid('header', `A key cannot be sent as "${header}". Use "authorization", or the header the service names for its key, like "x-api-key".`);
-    if (scheme !== null && (typeof scheme !== 'string' || !SCHEME.test(scheme))) throw invalid('scheme', 'scheme is one word of letters put before the key, like "Bearer", or null to send the key alone');
+    if (typeof header !== 'string' || !HEADER.test(header))
+      throw invalid('header', 'header is a lowercase HTTP header name, like "authorization" or "x-api-key"');
+    if (NO_HEADER.has(header) || NO_HEADER_PREFIX.test(header))
+      throw invalid('header', `A key cannot be sent as "${header}". Use "authorization", or the header the service names for its key, like "x-api-key".`);
+    if (scheme !== null && (typeof scheme !== 'string' || !SCHEME.test(scheme)))
+      throw invalid('scheme', 'scheme is one word of letters put before the key, like "Bearer", or null to send the key alone');
     if (typeof value !== 'string' || !VALUE.test(value)) throw invalid('value', 'The key is 1 to 4096 plain characters, with no line breaks');
 
     // Only now is the passkey spent: the challenge is single use, so a second save needs a second touch.
     await touched(env, actor, assertion);
 
     const sealed = await seal(env, { owner: actor.owner, name, host }, value);
-    const row = await env.DB.prepare(`INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`)
-      .bind(actor.owner, name, host, header, scheme, sealed.iv, sealed.ciphertext, Date.now()).first<ViewRow>();
+    const row = await env.DB.prepare(
+      `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
+    )
+      .bind(actor.owner, name, host, header, scheme, sealed.iv, sealed.ciphertext, Date.now())
+      .first<ViewRow>();
     return view(row!);
   },
 
@@ -253,16 +339,29 @@ export const secrets: SecretsCore = {
     await platformKey(env);
     if (!isTokenPath(path, host)) return { ok: false, why: 'unreachable', trade: null }; // checked again here: the key goes nowhere else
     const to = { owner, name, host };
-    const row = await env.DB.prepare(`SELECT header, scheme, iv, ciphertext, oauth IS NOT NULL AS connection, token, token_path, token_expires FROM connector_keys WHERE ${WHERE}`)
+    const row = await env.DB.prepare(
+      `SELECT header, scheme, iv, ciphertext, oauth IS NOT NULL AS connection, token, token_path, token_expires FROM connector_keys WHERE ${WHERE}`,
+    )
       .bind(...at(to))
-      .first<{ header: string; scheme: string | null; iv: string; ciphertext: string; connection: number; token: string | null; token_path: string | null; token_expires: number | null }>();
+      .first<{
+        header: string;
+        scheme: string | null;
+        iv: string;
+        ciphertext: string;
+        connection: number;
+        token: string | null;
+        token_path: string | null;
+        token_expires: number | null;
+      }>();
     if (!row || row.connection) return { ok: false, why: 'gone', trade: null };
     const now = Date.now();
     // The token kept for this key and this path, unless it has run out, is about to, or is the one the service just turned down.
     if (row.token !== null && row.token_path === path && row.token_expires !== null && row.token_expires - SKEW_MS > now) {
       const kept = await openText(env, { ...to, field: 'token' }, row.token);
       if (kept !== null && `Bearer ${kept}` !== stale) {
-        await env.DB.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`).bind(now, ...at(to)).run();
+        await env.DB.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`)
+          .bind(now, ...at(to))
+          .run();
         return { ok: true, value: `Bearer ${kept}`, trade: null };
       }
     }
@@ -279,11 +378,15 @@ export const secrets: SecretsCore = {
     if (!traded.ok) {
       const why = traded.refused ? 'refused' : 'unreachable';
       failedTrades.set(failure, { until: Date.now() + FAILED_TRADE_MS, why });
-      await env.DB.prepare(`UPDATE connector_keys SET token = NULL, token_path = NULL, token_expires = NULL WHERE ${WHERE} AND iv = ? AND token IS ?`).bind(...at(to), row.iv, row.token).run();
+      await env.DB.prepare(`UPDATE connector_keys SET token = NULL, token_path = NULL, token_expires = NULL WHERE ${WHERE} AND iv = ? AND token IS ?`)
+        .bind(...at(to), row.iv, row.token)
+        .run();
       return { ok: false, why, trade };
     }
     const sealed = await sealText(env, { ...to, field: 'token' }, traded.token);
-    await env.DB.prepare(`UPDATE connector_keys SET token = ?, token_path = ?, token_expires = ?, last_used = ? WHERE ${WHERE} AND iv = ?`).bind(sealed, path, traded.expires, Date.now(), ...at(to), row.iv).run();
+    await env.DB.prepare(`UPDATE connector_keys SET token = ?, token_path = ?, token_expires = ?, last_used = ? WHERE ${WHERE} AND iv = ?`)
+      .bind(sealed, path, traded.expires, Date.now(), ...at(to), row.iv)
+      .run();
     return { ok: true, value: `Bearer ${traded.token}`, trade };
   },
 
@@ -294,13 +397,16 @@ export const secrets: SecretsCore = {
     const authorization_url = outsideUrl(input?.authorization_url, env);
     const token_url = outsideUrl(input?.token_url, env);
     const scopes = scopeList(input?.scopes);
-    const address = (what: string) => `Give the ${what} as the service's developer page shows it: a full "https://" address, with no port, and not a private or Handroll address`;
+    const address = (what: string) =>
+      `Give the ${what} as the service's developer page shows it: a full "https://" address, with no port, and not a private or Handroll address`;
     if (typeof name !== 'string' || !NAME.test(name)) throw invalid('name', `A connection's name is ${NAME_RULE}`);
     if (!isOutsideHost(host, env)) throw invalid('host', HOST_RULE);
     if (!authorization_url) throw invalid('authorization_url', address('authorization URL'));
     if (!token_url) throw invalid('token_url', address('token URL'));
-    if (typeof client_id !== 'string' || !CLIENT_ID.test(client_id)) throw invalid('client_id', 'The client ID is 1 to 500 plain characters, with no line breaks');
-    if (client_secret !== undefined && (typeof client_secret !== 'string' || !CLIENT_SECRET.test(client_secret))) throw invalid('client_secret', 'The client secret is 1 to 4096 plain characters, with no line breaks; leave it out if the service gave none');
+    if (typeof client_id !== 'string' || !CLIENT_ID.test(client_id))
+      throw invalid('client_id', 'The client ID is 1 to 500 plain characters, with no line breaks');
+    if (client_secret !== undefined && (typeof client_secret !== 'string' || !CLIENT_SECRET.test(client_secret)))
+      throw invalid('client_secret', 'The client secret is 1 to 4096 plain characters, with no line breaks; leave it out if the service gave none');
     if (scopes === null) throw invalid('scopes', 'Scopes are words separated by spaces, as the service names them, at most 1000 characters in all');
     if (!isClientAuth(client_auth)) throw invalid('client_auth', 'client_auth is "client_secret_post" or "client_secret_basic"');
 
@@ -312,7 +418,9 @@ export const secrets: SecretsCore = {
 
   async reconnect(env, actor, name, assertion, session) {
     ownerSession(actor, session, 'reconnect a service');
-    const row = await env.DB.prepare('SELECT host, oauth, client_secret FROM connector_keys WHERE owner = ? AND name = ? AND oauth IS NOT NULL').bind(actor.owner, String(name)).first<{ host: string; oauth: string; client_secret: string | null }>();
+    const row = await env.DB.prepare('SELECT host, oauth, client_secret FROM connector_keys WHERE owner = ? AND name = ? AND oauth IS NOT NULL')
+      .bind(actor.owner, String(name))
+      .first<{ host: string; oauth: string; client_secret: string | null }>();
     if (!row) throw new CoreError(404, 'not_found', 'No such connection');
     await platformKey(env);
     await touched(env, actor, assertion);
@@ -322,7 +430,9 @@ export const secrets: SecretsCore = {
   async finishConnection(env, actor, session, answer) {
     ownerSession(actor, session, 'connect a service');
     // Taken only by the owner and session it was made for, and gone whatever follows.
-    const flow = await env.DB.prepare('DELETE FROM oauth_flows WHERE state = ? AND owner = ? AND session = ? RETURNING name, host, oauth, client_secret, verifier, expires')
+    const flow = await env.DB.prepare(
+      'DELETE FROM oauth_flows WHERE state = ? AND owner = ? AND session = ? RETURNING name, host, oauth, client_secret, verifier, expires',
+    )
       .bind(await sha256Hex(typeof answer?.state === 'string' ? answer.state : ''), actor.owner, session)
       .first<{ name: string; host: string; oauth: string; client_secret: string | null; verifier: string; expires: number }>();
     if (!flow || flow.expires < Date.now()) throw new CoreError(400, 'bad_request', 'That took too long, or was started somewhere else. Start again.');
@@ -333,7 +443,12 @@ export const secrets: SecretsCore = {
     const failed = new CoreError(502, 'upstream', 'The service did not finish the connection');
     const clientSecret = flow.client_secret === null ? null : await openText(env, { ...to, field: 'client_secret' }, flow.client_secret);
     if (flow.client_secret !== null && clientSecret === null) throw failed;
-    const exchanged = await requestTokens(env, settings, clientSecret, { grant_type: 'authorization_code', code, redirect_uri: redirectUrl(env), code_verifier: flow.verifier });
+    const exchanged = await requestTokens(env, settings, clientSecret, {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUrl(env),
+      code_verifier: flow.verifier,
+    });
     if (!exchanged.ok) throw failed;
     return view((await store(env, to, flow.oauth, flow.client_secret, exchanged.tokens))!);
   },
@@ -347,5 +462,7 @@ async function store(env: Env, to: At, oauth: string, clientSecret: string | nul
   return env.DB.prepare(
     `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created, oauth, client_secret, refresh_token, expires, refreshed)
      VALUES (?, ?, ?, 'authorization', 'Bearer', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
-  ).bind(...at(to), access.iv, access.ciphertext, now, oauth, clientSecret, refresh, tokens.expires, now).first<ViewRow>();
+  )
+    .bind(...at(to), access.iv, access.ciphertext, now, oauth, clientSecret, refresh, tokens.expires, now)
+    .first<ViewRow>();
 }

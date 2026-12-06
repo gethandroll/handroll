@@ -210,6 +210,11 @@ Bookmarks with add, edit, delete with undo, and search. It needs one kind; this 
 ```css app.css
 /* The editor as a bottom sheet. ui-dialog-content is a top-layer popover: reset the popover's inset, margin and width to place it. */
 ui-dialog-content { inset: auto 0 0 0; margin: 0 auto; width: 100%; max-width: 32rem; border-radius: var(--radius) var(--radius) 0 0; }
+/* It slides up from the bottom edge rather than scaling, and only fades when the user asks for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  ui-dialog-content { transition-property: opacity, translate; }
+  ui-dialog-content:is([data-starting-style], [data-ending-style]) { scale: none; translate: 0 100%; }
+}
 /* A part that wraps a native element puts its data-slot on that element: this is the toast's <button>. */
 [data-slot='toast-action'] { font-weight: 600; }
 ```
@@ -822,7 +827,8 @@ export async function scheduled(ctx) {
 
 ## Styling
 
-- Design freely. `/_handroll/base.css` is an optional starting point: the system font, light and dark through `prefers-color-scheme`, form, button and list defaults (text fields, selects and textareas are full width; radio buttons and checkboxes keep their native size), safe-area padding, and defaults for the components below. All of it sits in `@layer handroll`, so any rule of yours wins.
+- Design freely, and read the guide's part `design` before you write the first page: layout, type, colour, motion, words and touch on a phone, and the checks before publishing.
+- `/_handroll/base.css` is an optional starting point: the system font, light and dark through `prefers-color-scheme`, form, button and list defaults (text fields, selects and textareas are full width; radio buttons and checkboxes keep their native size), safe-area padding, a press on every button, and defaults for the components below, including a fade as they open and close. All of it sits in `@layer handroll`, so any rule of yours wins.
 - With `base.css` loaded, the `hidden` attribute always hides, even on an element your CSS gives a `display`. Without it, add `[hidden] { display: none !important; }` yourself, or a `display` rule will show your hidden banners and buttons.
 - `var(--accent)` is the app's accent colour on every page, and `var(--on-accent)` is black or white, whichever reads on it. The platform sets both in a layer below your CSS, so a `--accent` of your own on `:root` wins, inside an `@layer` or not.
 - Components are plain DOM with `data-slot="<component>-<part>"` and state attributes (`data-open`, `data-highlighted`, `data-selected`, `data-empty`). Style those. If your stylesheet uses its own `@layer`s, begin it with `@layer ui-sdk;`.
@@ -836,6 +842,105 @@ export async function scheduled(ctx) {
 `/_handroll/ui.js` is UI SDK's Web Components (`@ui-sdk/web` 0.1.0-beta.17), served from your origin. Importing it once registers: **dialog** (`ui-dialog`), **menu** (`ui-menu`), **combobox** (`ui-combobox`), **tabs** (`ui-tabs`), **field** (`ui-field`), **input** (`ui-input`) and **toast** (`ui-toast-region`, plus `import { toast } from '/_handroll/ui.js'`). The example shows the dialog (`await dialog.api.open()` returns the submit button's `value` as `returnValue`) and the toast with an action. Parts get ids derived from the component's own (`editor-title` for `<ui-dialog id="editor">`), so do not give other elements those ids.
 
 Read a component's Composition and Usage sections at https://ui-sdk.dev/docs/web-components, not whole pages (they are long), and never load its CDN files: the policy blocks them. Native elements are fine for anything simple (`<dialog>`, `popover`, radio buttons). Use the library for menus and comboboxes, where keyboard support is easy to get wrong.
+
+## Designing the screens
+
+The app is opened on a phone, often one-handed and in passing, many times a day. This part is the detail that makes it feel made with care rather than generated: layout, type, colour, surfaces, motion, words and touch, then the checks before you publish. Read it before you write the first page, and again before you call a redesign done.
+
+The numbers are starting points unless a line calls them exact. A look the user chose wins over any of them; the same detail done two ways in one app does not. Much of this part is adapted from Jakub Krehel's interface skills (https://github.com/jakubkrehel/skills, MIT licence), fitted to plain files, `base.css` and the UI SDK components.
+
+### Layout
+
+- **Group with space, not lines.** The gap between groups is at least twice the gap inside one: `8px` inside a group means `16px` or more between groups. Reach for a background shape next, and a dividing line last.
+- **One primary action per view.** It alone is filled with `var(--accent)`; its peers stay neutral. Past three secondary actions, put the rest in a `ui-menu`.
+- **Within reach of a thumb.** Put the actions used most at the bottom of the screen: a bottom bar, or a bottom sheet like the example's editor. The top corners are the hardest place on a phone to reach.
+- **Controls look like controls.** Give every control a background, a border or a fixed place such as a bottom bar. A control styled like the text beside it is not seen.
+- **Backgrounds reach the edges; controls stay inside the safe area.** `base.css` pads the body with `env(safe-area-inset-*)`, which works only because the page's viewport meta has `viewport-fit=cover`. A bar you fix to the bottom adds `env(safe-area-inset-bottom)` to its own padding.
+- **Let boxes grow.** A box that holds text takes `min-height`, never a fixed `height`. A flex child with a long title takes `min-width: 0` and a grid track `minmax(0, 1fr)`, or one long word widens the whole page past the phone. Full-height panes use `100dvh`, not `100vh`.
+- **A sticky header takes `scroll-padding-top`** of its own height, so a focused field never lands beneath it.
+- **Show that there is more.** A row that scrolls sideways lets the next card peek `16px` to `32px` past the edge. Text that is cut short has a way to the whole of it, such as the row opening a detail view.
+
+### Type
+
+- **Few sizes and weights.** The system font in `base.css` is a good default. A web font you upload must include every weight you use, or the browser fakes the missing ones; two families at most.
+- **No light weights for small text.** Below `18px`, weight `400` or heavier. Weights `100` to `300` only from `28px` up.
+- **Unitless line height.** Headings `1.2` to `1.3`, body `1.45` to `1.6`. Anything that wraps to three or more lines needs at least `1.4`.
+- **Sizes in `rem`, inputs at `16px` or larger.** iOS zooms the whole page when it focuses a field whose text is smaller than `16px`, and does not zoom back. `base.css` sets `16px`; do not make fields smaller.
+- **Numbers that change or line up take `font-variant-numeric: tabular-nums`:** counts, totals, prices, timers and columns, so the digits do not jump as they change.
+- **Wrap on purpose.** `base.css` balances `h1` to `h3`, sets `text-wrap: pretty` on paragraphs and lets a long word break rather than widen the page. Balance your own short headings and descriptions too, and give `overflow-wrap: anywhere` to a flex or grid child that holds record data, where breaking alone does not let it shrink.
+- **Cut short cleanly.** One line: `overflow: hidden; text-overflow: ellipsis; white-space: nowrap`. Several lines: `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden`.
+- **Tracking by size.** Headings of `24px` and up take `-0.01em` to `-0.02em`, small uppercase labels `0.05em`, body text none.
+- **Real punctuation** in the text you write: `…` not `...`, curly quotes, and an en dash in ranges (`8–10`).
+- **Leave text selectable.** `user-select: none` belongs only on a surface the user drags.
+
+### Colour
+
+- **Name colours by their job.** `base.css` already has `--bg`, `--fg`, `--muted`, `--line`, `--surface` and `--accent`. Add a token for a new job (`--danger`) rather than borrowing one whose value happens to fit: `--line` used for text fades with every border.
+- **One colour, one meaning,** throughout the app. The danger red is for destroying things only, and a status colour stays well away from the accent's hue.
+- **Never colour alone.** A status also has an icon or a word.
+- **Both schemes, every colour.** Each colour you add gets a dark value under `@media (prefers-color-scheme: dark)`, as `base.css` does. Dark is not light reversed: lower the accent's saturation in the dark and check it again.
+- **Measure the pair as it renders:** the text on the background it actually sits on, in both schemes. Text needs `4.5:1`, large text (`24px`, or `18.67px` bold) and the edges of controls `3:1`. Text on a see-through fill is measured on the result.
+- **New colours in `oklch()`.** Its lightness is the number contrast follows, so a lighter or darker step of the same hue is one number away.
+- **Fill marks the primary.** A filled button reads as the main action across the room; accent-coloured text on a plain button reads as a link.
+
+### Surfaces and icons
+
+- **Nested corners.** Where one rounded shape sits inside another with an even inset, the outer radius is the inner radius plus the inset: a `10px` button in a card with `8px` of padding wants an `18px` card. Past about `24px` of inset, treat them as separate.
+- **Shadows for depth, borders for structure.** A card lifted off the page takes a soft, layered `box-shadow`; dividers, selected states and the edges of fields keep borders. Under a shadow keep `border: 1px solid transparent`, so high-contrast modes, which drop shadows, still draw an edge.
+- **Hover only where there is a pointer.** Wrap `:hover` styles in `@media (hover: hover)`; on a phone `:hover` sticks after a tap and looks selected. A control that draws its own pressed state sets `-webkit-tap-highlight-color: transparent`, as `base.css` does for buttons.
+- **Contain scrolling.** Anything that scrolls inside a sheet, dialog or menu takes `overscroll-behavior: contain`, so its end never scrolls the page behind. `base.css` sets it on dialog, menu and combobox content; add it to a scrolling panel of your own.
+- **Icons are one SVG in `currentColor`,** recoloured for each state by `color` and `opacity`. Outline by default, filled for the selected tab. Match the stroke to the text beside it: about `1.5px` next to regular text, `2px` to `2.5px` next to bold. One icon set per screen, uploaded with the app's files.
+- **Photos get an edge.** Give a content image an inset outline: `outline: 1px solid oklch(0 0 0 / 0.1); outline-offset: -1px`, with `oklch(1 0 0 / 0.1)` in the dark. Not on logos or drawings with a transparent background.
+- **Centre by eye.** A play triangle moves toward its point; a button with an icon and a label takes `2px` less padding on the icon's side.
+
+### Motion
+
+- **Move less.** The first question is whether to animate at all. What is used dozens of times a day changes at once, or fades in `150ms` or less: typing, list rows, the content of a tab, a menu opened often. Keep expressive motion for rare moments: the first open, a goal reached, an empty screen.
+- **Motion is never the only cue.** Every animated change also leaves a colour, an icon or a word.
+- **Transitions, not keyframes, for state.** A CSS transition reverses when the user changes their mind halfway; a `@keyframes` animation cannot. Keep keyframes for sequences that run once.
+- **Duration follows size:** about `150ms` for a toast or tooltip, `250ms` for a menu, `350ms` to `450ms` for a sheet or dialog. An exit is shorter than its enter: a menu that opens in `250ms` closes in `150ms`.
+- **Easing:** `ease-out` for enters, exits and changes of state, `linear` for spinners, and `cubic-bezier(0.2, 0, 0, 1)` for things with weight, such as a sheet sliding up. Nothing bounces.
+- **Small scale, from where it came.** A menu enters from a scale of `0.96`, a sheet or dialog from `0.98`. A menu grows from its trigger: `transform-origin: var(--transform-origin)`, which `ui-menu` and `ui-combobox` content set. A centred dialog grows from its centre.
+- **Short distances:** `4px` for swapping a line of text, `8px` to `32px` for a popup; a sheet slides in from its own edge. An exit fades and moves `12px` at most, never the whole height.
+- **Press:** `base.css` gives every `<button>` a press, `button:not(:disabled):active { scale: 0.96; }` with a `150ms` `ease-out` transition on `scale`. Give the same to anything else that is tapped, such as a card that opens. Exact: `0.96`, and never on a disabled control.
+- **The components' own hooks.** Dialog, menu and toast parts carry `data-starting-style` on their first frame and `data-ending-style` while they leave, and stay in the page until the exit finishes. `base.css` fades them through those, and scales a dialog from `0.98`, a menu from `0.96` and lifts a toast `8px` unless the user asked for reduced motion. Style the same attributes to change it, as a bottom sheet should, sliding `translate: 0 100%` from its edge; do not add classes from script.
+- **Name what moves.** `transition-property: transform, opacity`, never `all`. Animate `transform` (or `scale` and `translate`), `opacity`, `filter` and `clip-path`, which skip layout, not `width`, `height` or `top`.
+- **Respect reduced motion.** Put every slide, scale and blur inside `@media (prefers-reduced-motion: no-preference)`. Under `reduce`, fade instead. The press scale may stay: it is feedback, not travel.
+- **A theme switch of the app's own** turns transitions off for one frame, or every colour transition fires at once and the switch smears.
+- **Watch it slowly before you call it done.** Multiply the duration by ten for one look in the preview, fix what shows, and put it back.
+
+### Words
+
+- **Buttons start with a verb** that names the action: "Save", "Add expense", "Delete trip". Never "OK", "Yes" or "Let's go!". An icon-only button's `aria-label` names the action too ("Delete trip", not "Bin").
+- **One word for each thing.** Use the user's own words for what the app keeps, and the same word everywhere: if the menu says "Archive", the toast says "Archived", not "Moved to storage".
+- **"Tap", not "click".**
+- **Errors say how to fix it,** next to what failed: "Enter an amount, like 12.50", not "Invalid input". No "Oops", no blame, no exclamation marks. A failed save says "Not saved. Check your connection and try again."
+- **Undo beats asking.** Every write in Handroll can be undone, so act at once and offer Undo in a toast, as the example's delete does. Ask first only for what cannot be undone or touches many records at once: the title names the action and the thing ("Delete 47 entries?"), and the buttons are a verb and its object ("Delete entries", "Cancel"), never "Are you sure?" with "Yes" and "No".
+- **An empty screen points forward.** It says what belongs there and offers the one action that fills it: "No trips yet" over an "Add a trip" button. An empty search names the search and a way out: "Nothing matches 'oat'. Clear search".
+- **A toggle says what happens when it is on:** "Remind me each evening", not "Don't remind me".
+- **Cut the filler.** "Saved", not "Your changes were saved successfully!". No "Please" in routine instructions.
+- **Whole sentences, formatted by `Intl`.** Never build a sentence from pieces with an "s" bolted on: use `Intl.PluralRules`, and `Intl.DateTimeFormat`, `Intl.NumberFormat` and `Intl.RelativeTimeFormat` with the browser's own locale for dates, money and "2 days ago".
+- **A placeholder is an example,** in the format the field accepts (`12.50`, `oat milk`), never the label or an instruction.
+
+### Touch, fields and assistive technology
+
+- **Native elements first:** `<button>` for actions, `<a href>` to go somewhere, `<label>` for every field; never a `<div>` with a click handler. `tabindex` is only ever `0` or `-1`.
+- **The right keyboard.** Give each field its `type` (`email`, `url`, `tel`, `search`), an `inputmode` (`decimal` for amounts, rather than `type="number"`), an `enterkeyhint`, and an `autocomplete` token for fields about the user. Never block pasting.
+- **Validate on submit,** not by disabling the button until the form is right. Mark a failing field `aria-invalid="true"`, point its `aria-describedby` at the error text beside it, and move focus to the first one.
+- **Announce what changes off-field.** The toast announces itself. A status line of your own is an element with `role="status"` that is already in the page, empty, before you put text in it. An error toast takes `duration: Infinity`, so it stays until it is read and dismissed.
+- **Targets of `44px`.** `base.css` gives buttons that height. A smaller visible control gets a bigger tap area from a `::before` that reaches past it; tap areas never overlap, and decorative layers take `pointer-events: none`. Leave about `12px` between bordered controls and `24px` between borderless icons.
+- **Every drag has a tap.** Reordering or swiping a row also works from a menu or buttons.
+- **Never stop zoom.** No `maximum-scale=1` or `user-scalable=no` in the viewport meta.
+- **Visible focus.** `base.css` draws a ring on `:focus-visible`; never `outline: none` without a ring of your own.
+
+### Before you publish
+
+In the preview, on top of the checks in "The preview cycle":
+
+1. **Every state, with data that looks like the user's.** Empty, one record, a typical number, enough to scroll, a write waiting to sync, a write that failed, and the moment before records arrive. "Oat milk, 2 left" finds problems that "Test item" hides.
+2. **The worst content the app can hold.** A 60-character word with no spaces, a long address, emoji, a missing optional field, a very large and a very small number, hundreds of records. Feed it to a temporary page in the draft (`check.html`) that imports your own render code with made-up records, rather than writing junk into the user's real ones. Render functions that take a record, like the example's `row`, make this easy. Delete the page (`null` in `write_app_files`) before `publish_app`.
+3. **At 320 pixels wide and at 200% text size,** nothing clips, overlaps or scrolls sideways. Then both colour schemes.
+4. **The floor every screen clears:** each control has a name and a visible focus; text passes its contrast in both schemes; nothing means something by colour alone, or changes only by motion; motion respects reduced motion; a destructive action has Undo or a question first; every error says how to recover; cut-off text can be read whole; anything off-screen has a cue.
 
 ## Expo apps
 
@@ -873,7 +978,7 @@ Choose Expo when the user's app already is an Expo project, or when the same cod
 
 1. `write_app_files` with your files writes a draft. Nothing changes on the phone.
 2. `preview_app` returns the draft's URL on `{{PREVIEW_HOST}}` with a token that opens it once. Open it in your own browser, which then keeps the preview for an hour; reloading is fine, but another browser needs a new `preview_app` link. It shows real records; its writes are real, attributed to you and undoable. It has no service worker and no offline queue, so offline behaviour (opening with no signal, queued writes, `update-ready`) can only be checked after `publish_app`, on the live app.
-3. Look at it: check the console for errors (a CSP violation is an error), try the main flows, try a narrow phone-sized window and the dark scheme.
+3. Look at it: check the console for errors (a CSP violation is an error), try the main flows, try a narrow phone-sized window and the dark scheme. Before you publish, run the checks at the end of the part `design`.
 4. Revise with `write_app_files` and reload the preview. For a small fix, send `edits` (replace one exact passage of a file) rather than the whole file; `get_app_file` returns a file's current text.
 5. `publish_app` makes it live. By default it waits for the user first (see below), and the version goes live when they approve exactly the files they were shown (an upload after asking means asking again). Open phones get `update-ready`. `publish_app` with an earlier `version` rolls back.
 

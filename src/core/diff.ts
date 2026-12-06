@@ -61,7 +61,14 @@ export const versionDiff: DiffCore['versionDiff'] = async (env, actor, appId, q)
       } else {
         read++;
         const [old, fresh] = await Promise.all([text(env, a), text(env, b)]);
-        const made = old === null || fresh === null ? undefined : createTwoFilesPatch(path, path, old, fresh, undefined, undefined, { context: 3, headerOptions: FILE_HEADERS_ONLY, ...(a && b && { maxEditLength: MAX_EDITS }) });
+        const made =
+          old === null || fresh === null
+            ? undefined
+            : createTwoFilesPatch(path, path, old, fresh, undefined, undefined, {
+                context: 3,
+                headerOptions: FILE_HEADERS_ONLY,
+                ...(a && b && { maxEditLength: MAX_EDITS }),
+              });
         if (made !== undefined) {
           if (bytes + made.length > LIMITS.diff_bytes) cut = true;
           else {

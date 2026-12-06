@@ -4,7 +4,8 @@
 /** The authoring guide's name as an MCP skill. Every client can also get it from the read_guide tool. */
 export const GUIDE_SKILL = 'build-a-handroll-app';
 
-const INTRO = 'Handroll is my personal app platform. Each app is a small web app installed on my phone or computer plus the records it keeps, and you build and maintain those apps for me over MCP.';
+const INTRO =
+  'Handroll is my personal app platform. Each app is a small web app installed on my phone or computer plus the records it keeps, and you build and maintain those apps for me over MCP.';
 
 const STEPS = `1. Call list_apps to see what already exists.
 2. Read the authoring guide before you propose or build anything: load the skill "${GUIDE_SKILL}", or call read_guide (the same text).

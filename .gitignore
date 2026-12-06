@@ -8,5 +8,7 @@ test-results
 playwright-report
 # Made by `pnpm typecheck` from wrangler.jsonc.
 /src/env.d.ts
+# The Worker's declarations, made by `pnpm typecheck` for the super app's typed client.
+/.types
 # The test passkey that `node e2e/deploy/check.mjs` makes. Never commit it.
 .deploy-passkey.json

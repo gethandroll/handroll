@@ -64,7 +64,11 @@ export function Heading({ title, children, class: cls }: { title: string; childr
     const at = document.activeElement;
     if (!location.hash && (!at || at === document.body || at.id === 'main')) h.current?.focus({ preventScroll: true });
   });
-  return <h1 ref={h} tabIndex={-1} class={cls}>{children ?? title}</h1>;
+  return (
+    <h1 ref={h} tabIndex={-1} class={cls}>
+      {children ?? title}
+    </h1>
+  );
 }
 
 /**
@@ -73,7 +77,18 @@ export function Heading({ title, children, class: cls }: { title: string; childr
  */
 export const openedFrom = (): string => (history.state as { from?: string } | null)?.from ?? '';
 
-export function Link({ to, children, ...rest }: { to: string; children: ComponentChildren; id?: string; class?: string; 'aria-current'?: 'page' | undefined; 'aria-label'?: string }) {
+export function Link({
+  to,
+  children,
+  ...rest
+}: {
+  to: string;
+  children: ComponentChildren;
+  id?: string;
+  class?: string;
+  'aria-current'?: 'page' | undefined;
+  'aria-label'?: string;
+}) {
   return (
     <a
       href={to}
@@ -126,7 +141,8 @@ export function useAgents(signedIn: boolean) {
       (list) => {
         if (empty.current && list.length) {
           setJoined(`${list[0].name} is connected.`);
-          if (document.getElementById('connect')?.contains(document.activeElement)) requestAnimationFrame(() => document.querySelector<HTMLElement>('.ask textarea')?.focus());
+          if (document.getElementById('connect')?.contains(document.activeElement))
+            requestAnimationFrame(() => document.querySelector<HTMLElement>('.ask textarea')?.focus());
         }
         empty.current = !list.length;
         setAgents(list);
@@ -158,11 +174,16 @@ export function AgentsUnknown({ check }: { check: () => Promise<boolean> }) {
   const [checking, setChecking] = useState(false);
   const again = () => {
     setChecking(true);
-    void check().then((ok) => (ok ? requestAnimationFrame(() => (document.querySelector<HTMLElement>('.ask textarea') ?? document.getElementById('main'))?.focus()) : setChecking(false)));
+    void check().then((ok) =>
+      ok ? requestAnimationFrame(() => (document.querySelector<HTMLElement>('.ask textarea') ?? document.getElementById('main'))?.focus()) : setChecking(false),
+    );
   };
   return (
     <p class="muted" role="status">
-      Could not check which agents are connected. <button class="link" onClick={again}>{checking ? 'Checking…' : 'Try again'}</button>
+      Could not check which agents are connected.{' '}
+      <button class="link" onClick={again}>
+        {checking ? 'Checking…' : 'Try again'}
+      </button>
     </p>
   );
 }
@@ -196,8 +217,17 @@ export function useAction() {
   return { busy, error, run };
 }
 
-export const Problem = ({ children }: { children?: ComponentChildren }) => (children ? <p class="problem" role="alert">{children}</p> : null);
-export const Loading = () => <p class="muted" role="status">Loading…</p>;
+export const Problem = ({ children }: { children?: ComponentChildren }) =>
+  children ? (
+    <p class="problem" role="alert">
+      {children}
+    </p>
+  ) : null;
+export const Loading = () => (
+  <p class="muted" role="status">
+    Loading…
+  </p>
+);
 
 export function Failed({ error }: { error: ApiError }) {
   return <Problem>{error.status === 404 ? 'We could not find that.' : error.message}</Problem>;
@@ -214,7 +244,14 @@ export const NotFound = ({ to = '/', name = 'Apps' }: { to?: string; name?: stri
 
 /** A screen that could not load what it is about: the not-found screen when that is not there, else what went wrong. */
 export const Unavailable = ({ error }: { error: ApiError }) =>
-  error.status === 404 ? <NotFound /> : <><Back to="/" name="Apps" /><Failed error={error} /></>;
+  error.status === 404 ? (
+    <NotFound />
+  ) : (
+    <>
+      <Back to="/" name="Apps" />
+      <Failed error={error} />
+    </>
+  );
 
 // ---- pieces -----------------------------------------------------------------
 
@@ -222,7 +259,9 @@ export const Unavailable = ({ error }: { error: ApiError }) =>
 export function Back({ to, name }: { to: string; name: string }) {
   return (
     <p class="back-row">
-      <Link to={to} class="back"><span aria-hidden="true">←</span> Back to {name}</Link>
+      <Link to={to} class="back">
+        <span aria-hidden="true">←</span> Back to {name}
+      </Link>
     </p>
   );
 }
@@ -235,7 +274,10 @@ export const copyText = async (text: string) => navigator.clipboard.writeText(te
  * between its parts, not inside a word. A part too long for the line on its own still wraps where it must (style.css).
  */
 const wrappable = (address: string) =>
-  address.replace(/\/+|\./g, (m) => (m === '.' ? '\n.' : `${m}\n`)).split('\n').flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
+  address
+    .replace(/\/+|\./g, (m) => (m === '.' ? '\n.' : `${m}\n`))
+    .split('\n')
+    .flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
 
 /** An address to give elsewhere, with Copy. */
 export function CopyBox({ value, label, buttonLabel = 'Copy' }: { value: string; label: string; buttonLabel?: string }) {
@@ -249,14 +291,30 @@ export function CopyBox({ value, label, buttonLabel = 'Copy' }: { value: string;
     <>
       <div class="copyline" role="group" aria-label={label}>
         <code>{wrappable(value)}</code>
-        <button type="button" class="plain" onClick={copy}>{buttonLabel}</button>
+        <button type="button" class="plain" onClick={copy}>
+          {buttonLabel}
+        </button>
       </div>
-      <p class="muted" role={note ? 'status' : undefined} aria-live="polite">{note}</p>
+      <p class="muted" role={note ? 'status' : undefined} aria-live="polite">
+        {note}
+      </p>
     </>
   );
 }
 
-export function Confirm({ title, yes, onYes, onNo, children }: { title: string; yes: string; onYes: () => void; onNo: () => void; children: ComponentChildren }) {
+export function Confirm({
+  title,
+  yes,
+  onYes,
+  onNo,
+  children,
+}: {
+  title: string;
+  yes: string;
+  onYes: () => void;
+  onNo: () => void;
+  children: ComponentChildren;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   // Closed as it goes, so focus goes back to the button that opened it. A layout effect's cleanup runs while the
@@ -273,8 +331,12 @@ export function Confirm({ title, yes, onYes, onNo, children }: { title: string; 
       <h2 id="confirm-title">{title}</h2>
       <p>{children}</p>
       <div class="row">
-        <button type="button" class="danger" onClick={onYes}>{yes}</button>
-        <button type="button" class="plain" ref={cancel} autoFocus onClick={onNo}>Cancel</button>
+        <button type="button" class="danger" onClick={onYes}>
+          {yes}
+        </button>
+        <button type="button" class="plain" ref={cancel} autoFocus onClick={onNo}>
+          Cancel
+        </button>
       </div>
     </dialog>
   );
@@ -288,23 +350,54 @@ export function Confirm({ title, yes, onYes, onNo, children }: { title: string; 
 export function ConnectCard({ me, primary = false }: { me: Me; primary?: boolean }) {
   const prompt = me.starter;
   const [note, setNote] = useState('');
-  const copy = () => copyText(prompt).then(() => setNote('Copied. Paste it to your agent.'), () => setNote('Could not copy. Select the text and copy it.'));
+  const copy = () =>
+    copyText(prompt).then(
+      () => setNote('Copied. Paste it to your agent.'),
+      () => setNote('Could not copy. Select the text and copy it.'),
+    );
   return (
     <section class="card" id="connect" aria-labelledby="connect-title">
-      <h2 id="connect-title" tabIndex={-1}>Connect an agent</h2>
+      <h2 id="connect-title" tabIndex={-1}>
+        Connect an agent
+      </h2>
       <p>Link your AI agent once so it can build and update apps for you.</p>
       {/* Claude takes a link that fills in its own "add a connector" box; no other agent does, so those get the address to paste. */}
-      <p><a class={primary ? 'button action' : 'button plain'} href={claudeConnectUrl(me.mcp_url)} target="_blank" rel="noopener">Add Handroll to Claude</a></p>
-      <p>Claude opens with Handroll’s address filled in. Add it there and approve with your passkey. Then, in a chat, turn Handroll on from the <strong>+</strong> menu.</p>
+      <p>
+        <a class={primary ? 'button action' : 'button plain'} href={claudeConnectUrl(me.mcp_url)} target="_blank" rel="noopener">
+          Add Handroll to Claude
+        </a>
+      </p>
+      <p>
+        Claude opens with Handroll’s address filled in. Add it there and approve with your passkey. Then, in a chat, turn Handroll on from the{' '}
+        <strong>+</strong> menu.
+      </p>
       <details>
         <summary>Using ChatGPT, Gemini, or another agent?</summary>
         <p class="muted">Copy your Handroll address, then paste it where your agent adds a connection.</p>
         <CopyBox value={me.mcp_url} label="Handroll connection address" buttonLabel="Copy address" />
         <ul class="plainlist">
-          <li><strong>ChatGPT:</strong> <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener">chatgpt.com/plugins</a> → + → Add custom MCP server. Name it Handroll and paste the address. For authentication, pick the one choice that does not say “no authentication”, accept the warning, then Create as a plugin. Install it, approve with your passkey, then type @ in a chat and pick Handroll.</li>
-          <li><strong>Gemini</strong> (personal accounts): <a href="https://gemini.google.com" target="_blank" rel="noopener">gemini.google.com</a> → Settings → Connected Apps → Add a custom app. Paste the address, choose Next, approve with your passkey, then type @ in a chat and pick Handroll.</li>
-          <li><strong>Claude, by hand:</strong> Customize → Connectors → + Add → Add custom connector. Name it Handroll, paste the address, choose Continue, then Add, and approve with your passkey.</li>
-          <li><strong>Another agent:</strong> add the address where it connects to apps or tools (connectors or MCP servers) and approve with your passkey.</li>
+          <li>
+            <strong>ChatGPT:</strong>{' '}
+            <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener">
+              chatgpt.com/plugins
+            </a>{' '}
+            → + → Add custom MCP server. Name it Handroll and paste the address. For authentication, pick the one choice that does not say “no authentication”,
+            accept the warning, then Create as a plugin. Install it, approve with your passkey, then type @ in a chat and pick Handroll.
+          </li>
+          <li>
+            <strong>Gemini</strong> (personal accounts):{' '}
+            <a href="https://gemini.google.com" target="_blank" rel="noopener">
+              gemini.google.com
+            </a>{' '}
+            → Settings → Connected Apps → Add a custom app. Paste the address, choose Next, approve with your passkey, then type @ in a chat and pick Handroll.
+          </li>
+          <li>
+            <strong>Claude, by hand:</strong> Customize → Connectors → + Add → Add custom connector. Name it Handroll, paste the address, choose Continue, then
+            Add, and approve with your passkey.
+          </li>
+          <li>
+            <strong>Another agent:</strong> add the address where it connects to apps or tools (connectors or MCP servers) and approve with your passkey.
+          </li>
         </ul>
       </details>
       <details>
@@ -312,9 +405,13 @@ export function ConnectCard({ me, primary = false }: { me: Me; primary?: boolean
         <p class="muted">Once Handroll is connected, paste this into a new chat to get started.</p>
         <textarea readOnly rows={5} value={prompt} aria-label="Message to paste to your agent" />
         <div class="row">
-          <button type="button" class="plain" onClick={copy}>Copy</button>
+          <button type="button" class="plain" onClick={copy}>
+            Copy
+          </button>
         </div>
-        <p class="muted" role={note ? 'status' : undefined} aria-live="polite">{note}</p>
+        <p class="muted" role={note ? 'status' : undefined} aria-live="polite">
+          {note}
+        </p>
       </details>
     </section>
   );

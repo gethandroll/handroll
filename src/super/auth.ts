@@ -4,6 +4,7 @@ import type { Context } from 'hono';
 import { CoreError } from '../contract';
 import { overLimit, tooMany } from '../core/ratelimit';
 import { ENROLL_PURPOSE, SESSION_COOKIE, SESSION_TTL_MS, auth, createSession, endSession, enrollOptions, enrollVerify, requestOrigin } from '../core/auth';
+import { review } from '../core/review';
 import { joinVerify, recoverVerify, users } from '../core/users';
 
 type C = Context<{ Bindings: Env }>;
@@ -36,8 +37,14 @@ async function body(c: C): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
-async function signIn(c: C, owner: string, passkeyId: string) {
-  setCookie(c, SESSION_COOKIE, await createSession(c.env, owner, passkeyId), { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: SESSION_TTL_MS / 1000 });
+async function signIn(c: C, owner: string, passkeyId?: string) {
+  setCookie(c, SESSION_COOKIE, await createSession(c.env, owner, passkeyId), {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: SESSION_TTL_MS / 1000,
+  });
 }
 
 /**
@@ -102,6 +109,17 @@ authRoutes.post('/login/verify', async (c) => {
   const { owner, passkeyId } = await auth.verifyAssertion(c.env, String(challenge_id), 'login', response, requestOrigin(c.req.raw));
   await signIn(c, owner, passkeyId);
   return c.json({ ok: true });
+});
+
+// The reviewer's sign-in: a username and a code, where a deployment has set them. Limited like an invite, since a code
+// can be guessed at.
+authRoutes.post('/review', async (c) => {
+  if (!review.enabled(c.env)) throw new CoreError(404, 'not_found', 'No such page');
+  if (await joinLimited(c)) return tooMany();
+  const { username, code } = await body(c);
+  const { owner } = await review.signIn(c.env, { username, code });
+  await signIn(c, owner);
+  return c.body(null, 204);
 });
 
 authRoutes.post('/logout', async (c) => {

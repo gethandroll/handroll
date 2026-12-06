@@ -3,7 +3,13 @@ import { App } from './app';
 import { UpdateNotice } from './update';
 import './style.css';
 
-render(<><App /><UpdateNotice /></>, document.getElementById('app')!);
+render(
+  <>
+    <App />
+    <UpdateNotice />
+  </>,
+  document.getElementById('app')!,
+);
 
 // The service worker (web/public/sw.js): notifications, and the offline page and saved app list. Without one, or if
 // it fails to register, the app works the same, online only.

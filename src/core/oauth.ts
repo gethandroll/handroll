@@ -62,7 +62,11 @@ export function scopeList(value: unknown): string | null {
 
 export const isClientAuth = (value: unknown): value is ClientAuth => CLIENT_AUTH.includes(value as ClientAuth);
 
-const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 /** 256 random bits, as text that needs no escaping in a URL. */
 export const randomText = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
 /** The S256 challenge of a PKCE verifier. */
@@ -71,7 +75,15 @@ export const challengeOf = async (verifier: string) => b64url(new Uint8Array(awa
 /** Where to send the owner's browser. The address's own query is kept (some services want `access_type=offline` there); ours win. */
 export function authorizationUrl(settings: OAuthSettings, redirect: string, state: string, challenge: string) {
   const url = new URL(settings.authorization_url);
-  const set = { response_type: 'code', client_id: settings.client_id, redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: 'S256', ...(settings.scopes && { scope: settings.scopes }) };
+  const set = {
+    response_type: 'code',
+    client_id: settings.client_id,
+    redirect_uri: redirect,
+    state,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    ...(settings.scopes && { scope: settings.scopes }),
+  };
   for (const [name, value] of Object.entries(set)) url.searchParams.set(name, value);
   return url.href;
 }
@@ -108,7 +120,12 @@ function parseTokens(text: string | null, now: number): Tokens | null {
   if (typeof access_token !== 'string' || !ACCESS_TOKEN.test(access_token)) return null;
   if (typeof token_type !== 'string' || token_type.toLowerCase() !== 'bearer') return null;
   if (refresh_token !== undefined && refresh_token !== null && (typeof refresh_token !== 'string' || !REFRESH_TOKEN.test(refresh_token))) return null;
-  if (expires_in !== undefined && expires_in !== null && (typeof expires_in !== 'number' || !Number.isFinite(expires_in) || expires_in <= 0 || expires_in > MAX_LIFETIME_S)) return null;
+  if (
+    expires_in !== undefined &&
+    expires_in !== null &&
+    (typeof expires_in !== 'number' || !Number.isFinite(expires_in) || expires_in <= 0 || expires_in > MAX_LIFETIME_S)
+  )
+    return null;
   return { access_token, refresh_token: refresh_token ?? null, expires: typeof expires_in === 'number' ? now + Math.floor(expires_in * 1000) : null };
 }
 
@@ -202,7 +219,12 @@ export async function tradeKey(env: OwnHosts, url: string, header: string, key: 
   if (outsideUrl(url, env) !== url) return { ok: false, refused: false, status: null };
   try {
     const now = Date.now();
-    const response = await fetch(url, { method: 'POST', headers: { [header]: key, accept: 'application/json, text/plain' }, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { [header]: key, accept: 'application/json, text/plain' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
     const { status } = response;
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});

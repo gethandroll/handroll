@@ -1,0 +1,32 @@
+import { CoreError, type ReviewCore } from '../contract';
+
+// The review account's sign-in: a username and a code, for the one account a deployment names. An app store's reviewer
+// can hold no passkey, and an invite works once. Off unless the deployment sets both REVIEW_OWNER and REVIEW_CODE.
+
+/** Every refusal is this one answer, so nothing tells a wrong code from a wrong username or an account that is gone. */
+export const noReviewer = () => new CoreError(404, 'not_found', 'That username and code do not match.');
+
+/** Case, spaces and dashes do not matter when a code is typed. Hashed, so the comparison sees equal lengths. */
+const codeDigest = async (code: string) =>
+  new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code.toLowerCase().replace(/[\s-]/g, ''))));
+
+// The cast: tsconfig has no "lib", so `crypto` resolves to the DOM type, which lacks the Workers-only timingSafeEqual.
+const subtle = crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
+
+export const review: ReviewCore = {
+  enabled: (env) => !!env.REVIEW_OWNER && !!env.REVIEW_CODE,
+
+  // The account is the one REVIEW_OWNER names by id, under the username it has now. So once it is removed, or its
+  // released name is taken by a new account, the code opens nothing. It is never the admin, and not while suspended.
+  async signIn(env, { username, code }) {
+    const { REVIEW_OWNER, REVIEW_CODE } = env;
+    if (!REVIEW_OWNER || !REVIEW_CODE || typeof code !== 'string' || !code || typeof username !== 'string' || !username) throw noReviewer();
+    const [typed, set] = await Promise.all([codeDigest(code), codeDigest(REVIEW_CODE)]);
+    if (!subtle.timingSafeEqual(typed, set)) throw noReviewer();
+    const row = await env.DB.prepare('SELECT 1 FROM users WHERE id = ? AND username = ? AND admin = 0 AND suspended IS NULL AND removed IS NULL')
+      .bind(REVIEW_OWNER, username)
+      .first();
+    if (!row) throw noReviewer();
+    return { owner: REVIEW_OWNER };
+  },
+};

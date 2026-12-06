@@ -1,9 +1,10 @@
-import { GrantType, OAuthProvider, getOAuthApi, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
+import { GrantType, OAuthError, OAuthProvider, getOAuthApi, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
 import { localhostAllowedOrigins } from '@modelcontextprotocol/server';
 import { createMcpHandler } from 'agents/mcp/server';
 import { env as workerEnv } from 'cloudflare:workers';
+import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
-import { agentOverLimit, overLimit, tooManyHeaders } from '../core/ratelimit';
+import { overLimit, ownerOverMcpLimit, tooManyHeaders } from '../core/ratelimit';
 import { consentRoutes } from './consent';
 import { agentActive, registerGrant, type AgentProps } from './grants';
 import { createServer } from './server';
@@ -44,11 +45,18 @@ const options: OAuthProviderOptions<Env> = {
       // KV may serve a revoked token for a while; the agents row is the immediate cut-off.
       if (!(await agentActive(env, props))) {
         const description = 'This agent was disconnected from Handroll. Connect again to continue.';
-        return Response.json({ error: 'invalid_token', error_description: description }, { status: 401, headers: { 'WWW-Authenticate': challenge('invalid_token', description) } });
+        return Response.json(
+          { error: 'invalid_token', error_description: description },
+          { status: 401, headers: { 'WWW-Authenticate': challenge('invalid_token', description) } },
+        );
       }
-      // The protocol asks a server to limit how fast its tools can be called. Per agent: one that loops cannot crowd out another.
-      if (await agentOverLimit(env, request, props!.agentId!)) {
-        return Response.json({ error: 'rate_limited', error_description: 'Too many requests from this agent. Try again in a minute.' }, { status: 429, headers: tooManyHeaders });
+      // The protocol asks a server to limit how fast its tools can be called. Per owner: their agents share one
+      // allowance, so one owner's loop cannot crowd out another and a second agent does not double it.
+      if (await ownerOverMcpLimit(env, request, props!.owner)) {
+        return Response.json(
+          { error: 'rate_limited', error_description: "Too many requests from this account's agents. Try again in a minute." },
+          { status: 429, headers: tooManyHeaders },
+        );
       }
       return mcp(request, env, ctx);
     },
@@ -67,7 +75,15 @@ const options: OAuthProviderOptions<Env> = {
   resourceMetadata: { resource: MCP_URL, resource_name: 'Handroll', bearer_methods_supported: ['header'] },
   // The library names the grant only here, so this is where the agents row is created and its id joins the props.
   async tokenExchangeCallback({ grantType, props, clientId, grantId, env }) {
-    if (grantType === GrantType.AUTHORIZATION_CODE) return { newProps: await registerGrant(env, props, clientId, grantId) };
+    if (grantType !== GrantType.AUTHORIZATION_CODE) return;
+    try {
+      return { newProps: await registerGrant(env, props, clientId, grantId) };
+    } catch (error) {
+      // An owner with as many agents as an account may have. The library answers an OAuthError as the token endpoint's
+      // own error, which is what the agent's client shows; anything else thrown here is a bare 500.
+      if (error instanceof CoreError && error.code === 'quota') throw new OAuthError('access_denied', { description: error.message });
+      throw error;
+    }
   },
 };
 
@@ -81,7 +97,10 @@ const provider = new OAuthProvider<Env>(options);
 export const mcpRoutes = {
   async fetch(request: Request, env: Env, ctx: unknown) {
     if (request.method === 'POST' && new URL(request.url).pathname === '/oauth/register' && (await overLimit(env, request, 'signup'))) {
-      return Response.json({ error: 'rate_limited', error_description: 'Too many client registrations from this address. Try again in a minute.' }, { status: 429, headers: tooManyHeaders });
+      return Response.json(
+        { error: 'rate_limited', error_description: 'Too many client registrations from this address. Try again in a minute.' },
+        { status: 429, headers: tooManyHeaders },
+      );
     }
     return provider.fetch(request, env, ctx as ExecutionContext);
   },

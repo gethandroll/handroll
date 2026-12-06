@@ -2,12 +2,12 @@
 import { useState } from 'preact/hooks';
 import type { InviteView, PersonView } from '../../src/contract';
 import { inviteState } from './admin-words';
-import { call } from './api';
+import { api, send } from './api';
 import { Back, Confirm, CopyBox, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
 import { fileSize, when } from './words';
 
 function Invites({ made: count }: { made: number }) {
-  const { data, error, reload } = useLoad(() => call<{ invites: InviteView[] }>('/s/admin/invites'), [count]);
+  const { data, error, reload } = useLoad(() => send(api.admin.invites.$get()), [count]);
   const act = useAction();
   const [link, setLink] = useState('');
   const [revoking, setRevoking] = useState<InviteView | null>(null);
@@ -17,20 +17,27 @@ function Invites({ made: count }: { made: number }) {
     const note = (new FormData(form).get('note') as string).trim();
     setLink('');
     void act.run(async () => {
-      const made = await call<{ url: string }>('/s/admin/invites', 'POST', { kind: 'join', note });
+      const made = await send(api.admin.invites.$post({ json: { kind: 'join', note } }));
       setLink(new URL(made.url, location.origin).href);
       form.reset();
       reload();
     });
   };
-  const revoke = (id: string) => act.run(async () => { await call(`/s/admin/invites/${id}`, 'DELETE'); setLink(''); reload(); });
+  const revoke = (id: string) =>
+    act.run(async () => {
+      await send(api.admin.invites[':id'].$delete({ param: { id } }));
+      setLink('');
+      reload();
+    });
   return (
     <>
       <form onSubmit={make}>
         <label for="invite-note">Who it is for</label>
         <input id="invite-note" name="note" type="text" required maxLength={80} autocomplete="off" />
         <div class="row">
-          <button type="submit" class="action" disabled={act.busy}>Make an invite</button>
+          <button type="submit" class="action" disabled={act.busy}>
+            Make an invite
+          </button>
         </div>
       </form>
       {link && (
@@ -40,7 +47,13 @@ function Invites({ made: count }: { made: number }) {
         </div>
       )}
       <Problem>{act.error}</Problem>
-      {error ? <Failed error={error} /> : !data ? <Loading /> : !data.invites.length ? <p class="muted">No invites yet.</p> : (
+      {error ? (
+        <Failed error={error} />
+      ) : !data ? (
+        <Loading />
+      ) : !data.invites.length ? (
+        <p class="muted">No invites yet.</p>
+      ) : (
         <ul class="cards">
           {data.invites.map((i) => {
             const state = inviteState(i);
@@ -50,16 +63,31 @@ function Invites({ made: count }: { made: number }) {
                 <div>
                   <strong>{name}</strong>
                   <div>{state}</div>
-                  <div class="muted">{i.kind === 'recover' ? 'Recovery · ' : ''}Made {when(i.created)}{state === 'Open' ? ` · expires ${when(i.expires)}` : ''}</div>
+                  <div class="muted">
+                    {i.kind === 'recover' ? 'Recovery · ' : ''}Made {when(i.created)}
+                    {state === 'Open' ? ` · expires ${when(i.expires)}` : ''}
+                  </div>
                 </div>
-                {state === 'Open' && <button class="danger" disabled={act.busy} aria-label={`Revoke the invite for ${name}`} onClick={() => setRevoking(i)}>Revoke</button>}
+                {state === 'Open' && (
+                  <button class="danger" disabled={act.busy} aria-label={`Revoke the invite for ${name}`} onClick={() => setRevoking(i)}>
+                    Revoke
+                  </button>
+                )}
               </li>
             );
           })}
         </ul>
       )}
       {revoking && (
-        <Confirm title="Revoke this invite?" yes="Revoke" onYes={() => { setRevoking(null); void revoke(revoking.id); }} onNo={() => setRevoking(null)}>
+        <Confirm
+          title="Revoke this invite?"
+          yes="Revoke"
+          onYes={() => {
+            setRevoking(null);
+            void revoke(revoking.id);
+          }}
+          onNo={() => setRevoking(null)}
+        >
           The link stops working at once.
         </Confirm>
       )}
@@ -68,19 +96,23 @@ function Invites({ made: count }: { made: number }) {
 }
 
 function People({ onInvite }: { onInvite: () => void }) {
-  const { data, error, reload } = useLoad(() => call<{ users: PersonView[] }>('/s/admin/users'));
+  const { data, error, reload } = useLoad(() => send(api.admin.users.$get()));
   const act = useAction();
   const [recovery, setRecovery] = useState<{ username: string; url: string } | null>(null);
   const recover = (p: PersonView) => {
     setRecovery(null);
     void act.run(async () => {
-      const made = await call<{ url: string }>('/s/admin/invites', 'POST', { kind: 'recover', note: `Recovery for ${p.username}`, owner: p.id });
+      const made = await send(api.admin.invites.$post({ json: { kind: 'recover', note: `Recovery for ${p.username}`, owner: p.id } }));
       setRecovery({ username: p.username, url: new URL(made.url, location.origin).href });
       onInvite();
     });
   };
   const [suspending, setSuspending] = useState<PersonView | null>(null);
-  const suspend = (p: PersonView, on: boolean) => act.run(async () => { await call(`/s/admin/users/${p.id}/suspend`, 'POST', { on }); reload(); });
+  const suspend = (p: PersonView, on: boolean) =>
+    act.run(async () => {
+      await send(api.admin.users[':id'].suspend.$post({ param: { id: p.id }, json: { on } }));
+      reload();
+    });
   if (error) return <Failed error={error} />;
   if (!data) return <Loading />;
   return (
@@ -93,15 +125,31 @@ function People({ onInvite }: { onInvite: () => void }) {
               <div>
                 <strong>{name}</strong>
                 {p.removed ? <span class="tag">Removed</span> : p.suspended && <span class="tag">Suspended</span>}
-                <div class="muted">Joined {when(p.created)}{p.invited_by_username ? ` · invited by ${p.invited_by_username}` : ''}</div>
-                <div class="muted">{p.apps} {p.apps === 1 ? 'app' : 'apps'} · {fileSize(p.storage_bytes)} stored</div>
+                <div class="muted">
+                  Joined {when(p.created)}
+                  {p.invited_by_username ? ` · invited by ${p.invited_by_username}` : ''}
+                </div>
+                <div class="muted">
+                  {p.apps} {p.apps === 1 ? 'app' : 'apps'} · {fileSize(p.storage_bytes)} stored
+                </div>
               </div>
               {!p.removed && (
                 <div class="row">
-                  {p.username && <button class="plain" disabled={act.busy} onClick={() => recover(p)}>Recovery link for {p.username}</button>}
-                  {!p.admin && (p.suspended
-                    ? <button class="plain" disabled={act.busy} aria-label={`Unsuspend ${name}`} onClick={() => void suspend(p, false)}>Unsuspend</button>
-                    : <button class="danger" disabled={act.busy} aria-label={`Suspend ${name}`} onClick={() => setSuspending(p)}>Suspend</button>)}
+                  {p.username && (
+                    <button class="plain" disabled={act.busy} onClick={() => recover(p)}>
+                      Recovery link for {p.username}
+                    </button>
+                  )}
+                  {!p.admin &&
+                    (p.suspended ? (
+                      <button class="plain" disabled={act.busy} aria-label={`Unsuspend ${name}`} onClick={() => void suspend(p, false)}>
+                        Unsuspend
+                      </button>
+                    ) : (
+                      <button class="danger" disabled={act.busy} aria-label={`Suspend ${name}`} onClick={() => setSuspending(p)}>
+                        Suspend
+                      </button>
+                    ))}
                 </div>
               )}
             </li>
@@ -116,7 +164,15 @@ function People({ onInvite }: { onInvite: () => void }) {
       )}
       <Problem>{act.error}</Problem>
       {suspending && (
-        <Confirm title={`Suspend ${suspending.username}?`} yes="Suspend" onYes={() => { setSuspending(null); void suspend(suspending, true); }} onNo={() => setSuspending(null)}>
+        <Confirm
+          title={`Suspend ${suspending.username}?`}
+          yes="Suspend"
+          onYes={() => {
+            setSuspending(null);
+            void suspend(suspending, true);
+          }}
+          onNo={() => setSuspending(null)}
+        >
           They are signed out, and their apps and agents stop until you unsuspend them.
         </Confirm>
       )}

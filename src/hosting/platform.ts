@@ -56,6 +56,8 @@ export function webManifest(app: { name: string; accent: string; grants: { share
     launch_handler: { client_mode: ['navigate-existing', 'auto'] },
     // The app names itself, so /install can ask navigator.getInstalledRelatedApps() whether it is installed.
     related_applications: [{ platform: 'webapp', url: `${origin}/manifest.webmanifest` }],
-    ...(app.grants.share_target && { share_target: { action: '/share', method: 'GET', enctype: 'application/x-www-form-urlencoded', params: { title: 'title', text: 'text', url: 'url' } } }),
+    ...(app.grants.share_target && {
+      share_target: { action: '/share', method: 'GET', enctype: 'application/x-www-form-urlencoded', params: { title: 'title', text: 'text', url: 'url' } },
+    }),
   };
 }

@@ -39,7 +39,9 @@ consentRoutes.onError((error) => {
   );
 });
 
-consentRoutes.get('/oauth/webauthn.js', (c) => c.body(webauthnBrowser, 200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' }));
+consentRoutes.get('/oauth/webauthn.js', (c) =>
+  c.body(webauthnBrowser, 200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' }),
+);
 
 /** Ties the form to this session and this request: only a page we rendered for this session can know it. */
 const csrfToken = (c: C, handle: string) => sha256Hex(`${getCookie(c, SESSION_COOKIE)}:${handle}`);
@@ -266,9 +268,11 @@ function page(details: ConsentDescription, headers: Headers, form: { handle: str
   const body = form
     ? html`<h1>Connect ${who} to Handroll?</h1>
         <p class="note">${from} It will send you back to <strong id="redirect">${details.redirectHost}</strong>.</p>
-        ${details.redirectIsLoopback
-          ? html`<p class="note" id="local"><strong>That is an app on this computer.</strong> Any program on it could be the one asking, whatever name it gives. Go on only if you just started connecting an agent here.</p>`
-          : ''}
+        ${
+          details.redirectIsLoopback
+            ? html`<p class="note" id="local"><strong>That is an app on this computer.</strong> Any program on it could be the one asking, whatever name it gives. Go on only if you just started connecting an agent here.</p>`
+            : ''
+        }
         <div class="facts">
           <p><strong>It can</strong> read and change everything you keep in Handroll, and build apps.</p>
           <p><strong>It asks you first before:</strong></p>
@@ -338,7 +342,8 @@ consentRoutes.post('/oauth/consent/options', async (c) => {
 const consentPurpose = (handle: string) => `consent:${handle}`;
 
 consentRoutes.post('/oauth/authorize', async (c) => {
-  if (c.req.header('origin') !== requestOrigin(c.req.raw)) return problem(403, 'Handroll refused an answer sent from another site. Start again from the agent.');
+  if (c.req.header('origin') !== requestOrigin(c.req.raw))
+    return problem(403, 'Handroll refused an answer sent from another site. Start again from the agent.');
   const session = await auth.session(c.env, c.req.raw);
   if (!session) return problem(401, 'You were signed out before you answered. Start again from the agent.');
   const form = await c.req.formData();
@@ -355,7 +360,9 @@ consentRoutes.post('/oauth/authorize', async (c) => {
   try {
     assertion = JSON.parse(String(form.get('assertion') ?? 'null'));
   } catch {}
-  const proof = await auth.verifyAssertion(c.env, String(form.get('challenge_id') ?? ''), consentPurpose(handle), assertion, requestOrigin(c.req.raw)).catch(() => null);
+  const proof = await auth
+    .verifyAssertion(c.env, String(form.get('challenge_id') ?? ''), consentPurpose(handle), assertion, requestOrigin(c.req.raw))
+    .catch(() => null);
   if (!proof) return problem(401, 'Allow needs a fresh touch of your passkey. Go back and try again.');
   if (proof.owner !== session.owner) return problem(403, 'That passkey is not yours. Start again from the agent.');
   const approved = await api.approveConsent(c.req.raw, handle, { scope: ['mcp'] });
@@ -387,7 +394,10 @@ function leave(headers: Headers, to: string) {
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', 'no-store');
   headers.set('Referrer-Policy', 'no-referrer');
-  headers.set('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`);
+  headers.set(
+    'Content-Security-Policy',
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+  );
   const main = html`<h1>Returning to your agent</h1>
     <p><a id="continue" href="${to}">Continue to your agent</a></p>
     <script nonce="${nonce}">

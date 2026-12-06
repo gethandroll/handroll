@@ -21,4 +21,11 @@ export const SHELVES = [
 export type Shelf = (typeof SHELVES)[number]['id'];
 
 /** `ask` is a first message for your agent, which you can change before asking. */
-export interface Idea { slug: string; name: string; shelf: Shelf; about: string; gets: string[]; ask: string }
+export interface Idea {
+  slug: string;
+  name: string;
+  shelf: Shelf;
+  about: string;
+  gets: string[];
+  ask: string;
+}

@@ -3,6 +3,7 @@ import { parseHost } from './host';
 import { superRoutes } from './super/routes';
 import { hostingRoutes } from './hosting/routes';
 import { mcpRoutes } from './mcp/routes';
+import { auth } from './core/auth';
 import { repos } from './core/git';
 import { scripts } from './core/scripts';
 import { SMOKE_PATH, smoke } from './scripts';
@@ -43,11 +44,7 @@ const app = new Hono<{ Bindings: Env }>();
 app.all('*', (c) => {
   const host = parseHost(new URL(c.req.url).host, c.env);
   if (host.kind === 'super' && c.req.path === SMOKE_PATH) return smoke(c.req.raw, c.env); // only local, or where app hosts carry a suffix (ENV_SUFFIX)
-  const router =
-    host.kind === 'app' ? hostingRoutes
-    : host.kind === 'unknown' ? null
-    : MCP_PATH.test(c.req.path) ? mcpRoutes
-    : superRoutes;
+  const router = host.kind === 'app' ? hostingRoutes : host.kind === 'unknown' ? null : MCP_PATH.test(c.req.path) ? mcpRoutes : superRoutes;
   return router ? router.fetch(c.req.raw, c.env, c.executionCtx) : c.notFound();
 });
 
@@ -56,6 +53,8 @@ export default {
   // The script tick, every 5 minutes: due schedules, and any app whose record events were left undelivered.
   // The handler's own promise, not a `waitUntil`: a tick can outlast one run's wall-clock limit many times over, and the
   // runtime waits for this promise for a cron invocation's full 15 minutes.
-  // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off).
-  scheduled: async (controller, env) => void (await Promise.all([scripts.tick(env, controller.scheduledTime), repos.repair(env)])),
+  // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off),
+  // and deletes app tokens that ended long enough ago.
+  scheduled: async (controller, env) =>
+    void (await Promise.all([scripts.tick(env, controller.scheduledTime), repos.repair(env), auth.purgeTokens(env, controller.scheduledTime)])),
 } satisfies ExportedHandler<Env>;

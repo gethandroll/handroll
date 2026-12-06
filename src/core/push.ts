@@ -1,17 +1,28 @@
 // Web Push (RFC 8030) with VAPID (RFC 8292) and aes128gcm payload encryption (RFC 8291), on WebCrypto alone.
 // One mechanism, two uses: the super app's subscriptions (app_id NULL) hear that an approval waits; an app's
 // subscriptions hear what an agent sends from it. All SQL for it is here.
-import { CoreError, type Actor, type NotificationInput, type PushCore, type PushDevice, type PushResult, type PushSubscriptionInput } from '../contract';
+import * as Effect from 'effect/Effect';
+import {
+  CoreError,
+  LIMITS,
+  type Actor,
+  type NotificationInput,
+  type PushCore,
+  type PushDevice,
+  type PushResult,
+  type PushSubscriptionInput,
+} from '../contract';
 import { approvalHeadline } from '../headline';
 import { sha256Hex } from './auth';
 import { mustBeRunning, storedGrants } from './scripts';
 import { vapidSubject } from '../host';
+import { call, run } from './effect';
 
 const MAX_DEVICES = 10; // per app: a runaway page cannot grow the fan-out
 const MAX_TTL = 86_400; // seconds: the longest a push service holds a message for a device that is off, and the default
 const URGENCIES = ['very-low', 'low', 'normal', 'high'];
 const DEFAULT_URGENCY = 'high';
-const SEND_TIMEOUT_MS = 10_000;
+const SEND_TIMEOUT_MS = 10_000; // one device; its fetch is aborted then
 const LIMIT = 20; // notifications per app in any WINDOW_MS
 const WINDOW_MS = 86_400_000;
 const MAX_TITLE = 80;
@@ -40,7 +51,11 @@ type Bytes = Uint8Array<ArrayBuffer>;
 
 const invalid = (field: string, message: string) => new CoreError(422, 'invalid', message, { field });
 const text = (s: string) => new TextEncoder().encode(s);
-const b64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64url = (b: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(b)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 const unb64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const join = (...parts: Bytes[]) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -52,9 +67,17 @@ const join = (...parts: Bytes[]) => {
 
 /** The session manages the super app (`appId` null); an installed app manages itself. Another owner's app does not exist. */
 async function scoped(env: Env, actor: Actor, appId: string | null) {
-  if (appId !== null && !(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first())) throw new CoreError(404, 'not_found', 'No such app');
+  if (appId !== null && !(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
+    throw new CoreError(404, 'not_found', 'No such app');
   const ok = actor.type === 'session' ? appId === null : actor.type === 'app' && actor.appId === appId;
-  if (!ok) throw new CoreError(403, 'forbidden', actor.type === 'session' ? 'The owner manages notifications for the super app only' : 'Only the owner, or the installed app itself, can manage its notifications');
+  if (!ok)
+    throw new CoreError(
+      403,
+      'forbidden',
+      actor.type === 'session'
+        ? 'The owner manages notifications for the super app only'
+        : 'Only the owner, or the installed app itself, can manage its notifications',
+    );
 }
 
 // ---- encryption: RFC 8291 -----------------------------------------------------
@@ -81,7 +104,13 @@ async function encrypt(payload: Bytes, p256dh: Bytes, auth: Bytes) {
 /** Signs `Authorization` headers, one token per push service. */
 async function vapid(env: Env) {
   const pub = unb64url(env.VAPID_PUBLIC_KEY);
-  const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', d: env.VAPID_PRIVATE_KEY, x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33, 65)) }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    { kty: 'EC', crv: 'P-256', d: env.VAPID_PRIVATE_KEY, x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33, 65)) },
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign'],
+  );
   const tokens = new Map<string, string>();
   return async (endpoint: string) => {
     const aud = new URL(endpoint).origin;
@@ -95,7 +124,12 @@ async function vapid(env: Env) {
 
 // ---- the core ------------------------------------------------------------------
 
-const device = async (r: DeviceRow): Promise<PushDevice> => ({ endpoint_hash: await sha256Hex(r.endpoint), created: r.created, last_ok: r.last_ok, failed: r.failed });
+const device = async (r: DeviceRow): Promise<PushDevice> => ({
+  endpoint_hash: await sha256Hex(r.endpoint),
+  created: r.created,
+  last_ok: r.last_ok,
+  failed: r.failed,
+});
 
 /** A path on the service worker's own origin, returned in its plain form. */
 function sameOriginPath(url: unknown) {
@@ -135,22 +169,32 @@ export const push: PushCore = {
     try {
       url = new URL(String(endpoint));
     } catch {}
-    if (typeof endpoint !== 'string' || endpoint.length > 2048 || url?.protocol !== 'https:') throw invalid('endpoint', 'endpoint is the https URL of the browser\'s push service');
-    if (url.port || url.username || url.password || !isPushHost(url.hostname)) throw invalid('endpoint', 'endpoint is not the address of a browser push service (Google, Mozilla, Apple or Microsoft)');
+    if (typeof endpoint !== 'string' || endpoint.length > 2048 || url?.protocol !== 'https:')
+      throw invalid('endpoint', "endpoint is the https URL of the browser's push service");
+    if (url.port || url.username || url.password || !isPushHost(url.hostname))
+      throw invalid('endpoint', 'endpoint is not the address of a browser push service (Google, Mozilla, Apple or Microsoft)');
     if (decode('keys.p256dh', keys?.p256dh, 65)[0] !== 4) throw invalid('keys.p256dh', 'keys.p256dh is an uncompressed P-256 key');
     decode('keys.auth', keys?.auth, 16);
-    const holder = await env.DB.prepare('SELECT owner, app_id FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).first<{ owner: string; app_id: string | null }>();
+    const holder = await env.DB.prepare('SELECT owner, app_id FROM push_subscriptions WHERE endpoint = ?')
+      .bind(endpoint)
+      .first<{ owner: string; app_id: string | null }>();
     // A browser makes a new endpoint for each origin, so one held by another app or owner was not this device's to give.
-    if (holder && (holder.owner !== actor.owner || holder.app_id !== appId)) throw new CoreError(409, 'conflict', 'That push subscription belongs to another app. Subscribe again from this app.');
+    if (holder && (holder.owner !== actor.owner || holder.app_id !== appId))
+      throw new CoreError(409, 'conflict', 'That push subscription belongs to another app. Subscribe again from this app.');
     const known = !!holder;
-    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner = ? AND app_id IS ?').bind(actor.owner, appId).first<number>('n');
-    if (!known && count! >= MAX_DEVICES) throw new CoreError(409, 'conflict', `At most ${MAX_DEVICES} devices can get notifications. Turn them off on one you no longer use first.`);
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner = ? AND app_id IS ?')
+      .bind(actor.owner, appId)
+      .first<number>('n');
+    if (!known && count! >= MAX_DEVICES)
+      throw new CoreError(409, 'conflict', `At most ${MAX_DEVICES} devices can get notifications. Turn them off on one you no longer use first.`);
     const row = await env.DB.prepare(
       `INSERT INTO push_subscriptions (id, owner, app_id, endpoint, p256dh, auth, created) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, failed = NULL, failure = NULL
        WHERE push_subscriptions.owner = excluded.owner AND push_subscriptions.app_id IS excluded.app_id
        RETURNING endpoint, created, last_ok, failed`,
-    ).bind(crypto.randomUUID(), actor.owner, appId, endpoint, keys!.p256dh, keys!.auth, Date.now()).first<DeviceRow>();
+    )
+      .bind(crypto.randomUUID(), actor.owner, appId, endpoint, keys!.p256dh, keys!.auth, Date.now())
+      .first<DeviceRow>();
     // Taken by another app between the check and the write: the WHERE kept the row as it was.
     if (!row) throw new CoreError(409, 'conflict', 'That push subscription belongs to another app. Subscribe again from this app.');
     return device(row);
@@ -163,70 +207,128 @@ export const push: PushCore = {
 
   async list(env, actor, appId) {
     await scoped(env, actor, appId);
-    const { results } = await env.DB.prepare('SELECT endpoint, created, last_ok, failed FROM push_subscriptions WHERE owner = ? AND app_id IS ? ORDER BY created').bind(actor.owner, appId).all<DeviceRow>();
+    const { results } = await env.DB.prepare(
+      'SELECT endpoint, created, last_ok, failed FROM push_subscriptions WHERE owner = ? AND app_id IS ? ORDER BY created',
+    )
+      .bind(actor.owner, appId)
+      .all<DeviceRow>();
     return Promise.all(results.map(device));
   },
 
   async send(env, owner, appId, payload, { ttl = MAX_TTL, urgency = DEFAULT_URGENCY } = {}) {
-    const { results } = await env.DB.prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE owner = ? AND app_id IS ?').bind(owner, appId).all<Row>();
+    const { results } = await env.DB.prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE owner = ? AND app_id IS ?')
+      .bind(owner, appId)
+      .all<Row>();
     const result: PushResult = { devices: results.length, sent: 0, failed: 0, removed: 0 };
     if (!results.length) return result;
     const body = text(JSON.stringify(payload));
     const authorize = await vapid(env);
     const now = Date.now();
-    const statements = await Promise.all(
-      results.map(async (sub) => {
-        let failure: string;
-        try {
-          const res = await fetch(sub.endpoint, {
-            method: 'POST',
-            headers: { authorization: await authorize(sub.endpoint), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: String(ttl), urgency },
-            body: await encrypt(body, unb64url(sub.p256dh), unb64url(sub.auth)),
-            signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-          });
-          await res.body?.cancel();
-          if (res.ok) {
-            result.sent++;
-            return env.DB.prepare('UPDATE push_subscriptions SET last_ok = ?, failed = NULL, failure = NULL WHERE id = ?').bind(now, sub.id);
-          }
-          if (res.status === 404 || res.status === 410) {
-            result.removed++;
-            return env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id);
-          }
-          failure = `The push service answered ${res.status}`;
-        } catch (error) {
-          failure = error instanceof Error ? error.message.slice(0, 200) : 'The push service could not be reached';
-        }
-        result.failed++;
-        return env.DB.prepare('UPDATE push_subscriptions SET failed = ?, failure = ? WHERE id = ?').bind(now, failure, sub.id);
-      }),
+    // Every device at once (at most MAX_DEVICES), each cut off at SEND_TIMEOUT_MS. A device's failure is its own
+    // outcome, never an error, so one device that is down never stops the others.
+    const outcomes = await run(
+      Effect.forEach(
+        results,
+        (sub) =>
+          call(async (signal) => {
+            const res = await fetch(sub.endpoint, {
+              method: 'POST',
+              headers: {
+                authorization: await authorize(sub.endpoint),
+                'content-encoding': 'aes128gcm',
+                'content-type': 'application/octet-stream',
+                ttl: String(ttl),
+                urgency,
+              },
+              body: await encrypt(body, unb64url(sub.p256dh), unb64url(sub.auth)),
+              signal,
+            });
+            await res.body?.cancel();
+            return res.ok ? ('sent' as const) : res.status === 404 || res.status === 410 ? ('removed' as const) : `The push service answered ${res.status}`;
+          }).pipe(
+            // The words fetch gives when its signal times out, as AbortSignal.timeout made it say.
+            Effect.timeoutOrElse({ duration: SEND_TIMEOUT_MS, orElse: () => Effect.succeed('The operation was aborted due to timeout') }),
+            Effect.catch(({ cause }) => Effect.succeed(cause instanceof Error ? cause.message.slice(0, 200) : 'The push service could not be reached')),
+            Effect.map((outcome) => ({ sub, outcome })),
+          ),
+        { concurrency: 'unbounded' },
+      ),
     );
+    const statements = outcomes.map(({ sub, outcome }) => {
+      if (outcome === 'sent') {
+        result.sent++;
+        return env.DB.prepare('UPDATE push_subscriptions SET last_ok = ?, failed = NULL, failure = NULL WHERE id = ?').bind(now, sub.id);
+      }
+      if (outcome === 'removed') {
+        result.removed++;
+        return env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id);
+      }
+      result.failed++;
+      return env.DB.prepare('UPDATE push_subscriptions SET failed = ?, failure = ? WHERE id = ?').bind(now, outcome, sub.id);
+    });
     await env.DB.batch(statements);
     return result;
   },
 
   async notify(env, actor, appId, input) {
-    if (actor.type !== 'agent' && actor.type !== 'script') throw new CoreError(403, 'forbidden', 'Only a connected agent or the app\'s script sends notifications from an app');
+    if (actor.type !== 'agent' && actor.type !== 'script')
+      throw new CoreError(403, 'forbidden', "Only a connected agent or the app's script sends notifications from an app");
     // A script speaks for its own app only, and only if the owner granted it: the stored grants decide, not the caller.
-    if (actor.type === 'script' && (actor.appId !== appId || !(await storedGrants(env, appId)).notify)) throw new CoreError(403, 'forbidden', 'this script may not send notifications');
+    if (actor.type === 'script' && (actor.appId !== appId || !(await storedGrants(env, appId)).notify))
+      throw new CoreError(403, 'forbidden', 'this script may not send notifications');
     const { title, body, url, ttl, urgency } = checkNotification(input);
-    if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first())) throw new CoreError(404, 'not_found', 'No such app');
+    if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
+      throw new CoreError(404, 'not_found', 'No such app');
     if (actor.type === 'script') await mustBeRunning(env, actor);
 
     // Nobody subscribed: nothing to send, so nothing is counted either.
-    if (!(await env.DB.prepare('SELECT 1 FROM push_subscriptions WHERE owner = ? AND app_id = ?').bind(actor.owner, appId).first())) return { devices: 0, sent: 0, failed: 0, removed: 0 };
+    if (!(await env.DB.prepare('SELECT 1 FROM push_subscriptions WHERE owner = ? AND app_id = ?').bind(actor.owner, appId).first()))
+      return { devices: 0, sent: 0, failed: 0, removed: 0 };
 
-    // The limit is checked and the event written in one statement, so two calls at once cannot both take the last place.
-    const since = Date.now() - WINDOW_MS;
-    const counted = await env.DB.prepare(
-      `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
-       SELECT ?1, ?2, ?3, ?4, ?5, 'app.notify', ?6, ?7, ?10
-       WHERE (SELECT COUNT(*) FROM events WHERE app_id = ?2 AND action = 'app.notify' AND created > ?8) < ?9`,
-    ).bind(actor.owner, appId, actor.type, actor.id, actor.name, JSON.stringify({ title }), Date.now(), since, LIMIT, actor.type === 'script' ? actor.run : null).run();
-    if (!counted.meta.changes) {
-      const oldest = (await env.DB.prepare("SELECT MIN(created) AS at FROM events WHERE app_id = ? AND action = 'app.notify' AND created > ?").bind(appId, since).first<number>('at'))!;
+    // Each limit is checked and counted in one statement, and both in one batch: two calls at once cannot both take
+    // the last place, and a notification one limit refuses takes nothing from the other. The app's limit is the
+    // `app.notify` events of the last 24 hours; the owner's is the `usage` row keyed `owner:<owner id>` for the UTC day.
+    const now = Date.now();
+    const since = now - WINDOW_MS;
+    const took = (whose: 'app' | 'owner') => env.DB.prepare(`SELECT CASE changes() WHEN 1 THEN 1 ELSE json_extract('{}', 'spent:${whose}') END`);
+    const refused = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, 'app.notify', ?6, ?7, ?10
+         WHERE (SELECT COUNT(*) FROM events WHERE app_id = ?2 AND action = 'app.notify' AND created > ?8) < ?9`,
+      ).bind(actor.owner, appId, actor.type, actor.id, actor.name, JSON.stringify({ title }), now, since, LIMIT, actor.type === 'script' ? actor.run : null),
+      took('app'),
+      env.DB.prepare(
+        "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'notify', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?",
+      ).bind(`owner:${actor.owner}`, new Date(now).toISOString().slice(0, 10), LIMITS.user_notifications_per_day),
+      took('owner'),
+    ]).then(
+      () => null,
+      (error: unknown) => {
+        const whose = /spent:(app|owner)/.exec(String(error))?.[1];
+        if (!whose) throw error;
+        return whose;
+      },
+    );
+    if (refused === 'owner') {
+      const day = 86_400_000;
+      throw new CoreError(
+        409,
+        'quota',
+        `This account's apps have sent the ${LIMITS.user_notifications_per_day} notifications one account may send in a day. The count starts again at 00:00 UTC. Do not retry sooner.`,
+        { limit: LIMITS.user_notifications_per_day, used: LIMITS.user_notifications_per_day, resets: Math.floor(now / day) * day + day },
+      );
+    }
+    if (refused === 'app') {
+      const oldest = (await env.DB.prepare("SELECT MIN(created) AS at FROM events WHERE app_id = ? AND action = 'app.notify' AND created > ?")
+        .bind(appId, since)
+        .first<number>('at'))!;
       const again = oldest + WINDOW_MS;
-      throw new CoreError(409, 'conflict', `This app has used its ${LIMIT} notifications for the last 24 hours. It can send again from ${new Date(again).toISOString()} (in about ${Math.max(1, Math.ceil((again - Date.now()) / 60_000))} minutes). Do not retry sooner.`);
+      throw new CoreError(
+        409,
+        'conflict',
+        `This app has used its ${LIMIT} notifications for the last 24 hours. It can send again from ${new Date(again).toISOString()} (in about ${Math.max(1, Math.ceil((again - Date.now()) / 60_000))} minutes). Do not retry sooner.`,
+      );
     }
     return push.send(env, actor.owner, appId, { title, body, url }, { ttl, urgency });
   },

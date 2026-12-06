@@ -154,7 +154,9 @@ grantRoutes.post('/grant/options', async (c) => {
 
 grantRoutes.post('/grant/verify', async (c) => {
   sameOrigin(c.req.raw);
-  const body = await c.req.json<{ challenge_id?: unknown; response?: unknown; app?: unknown; state?: unknown; path?: unknown }>().catch(() => ({}) as Record<string, undefined>);
+  const body = await c.req
+    .json<{ challenge_id?: unknown; response?: unknown; app?: unknown; state?: unknown; path?: unknown }>()
+    .catch(() => ({}) as Record<string, undefined>);
   const app = await grantApp(c.env, body.app);
   if (!app) throw new CoreError(404, 'not_found', 'No app here');
   const state = String(body.state);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { EventView } from '../../src/contract';
-import { ApiError, call, get } from './api';
+import { ApiError, api, send, get } from './api';
 import { Back, Confirm, Failed, Heading, Link, Loading, Problem, go, openedFrom, useAction, useLoad } from './ui';
 import { cap, clock, day, lines, recordTitle, scriptOf, sentence, singular, type Line } from './words';
 
@@ -33,7 +33,7 @@ function undoState({ event, parts }: Line) {
 /** Undo every change of one run. A refusal is said in plain words: which item got in the way, and that nothing was undone. */
 export async function undoRun(appId: string, runId: string) {
   try {
-    await call(`/s/apps/${appId}/runs/${runId}/undo`, 'POST');
+    await send(api.apps[':id'].runs[':run'].undo.$post({ param: { id: appId, run: runId } }));
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status !== 409 && e.status !== 404)) throw e;
     const detail = e.body?.error as { record_id?: string; current?: { kind: string; data: Record<string, unknown> } | null } | undefined;
@@ -42,7 +42,11 @@ export async function undoRun(appId: string, runId: string) {
       const item = detail.current ? `${cap(singular(detail.current.kind))} “${recordTitle(detail.current.data)}”` : 'An item';
       throw new Error(`${item} was changed after this run, so the run cannot be undone. Nothing was undone.`);
     }
-    throw new Error(/already undone/.test(e.message) ? 'This run was already undone.' : 'Something changed while this run was being undone, so nothing was undone. Try again.');
+    throw new Error(
+      /already undone/.test(e.message)
+        ? 'This run was already undone.'
+        : 'Something changed while this run was being undone, so nothing was undone. Try again.',
+    );
   }
 }
 
@@ -61,17 +65,31 @@ function Run({ line, appName, busy, onUndo }: { line: Line; appName: string; bus
         <>
           {failed && <h3>What it did first</h3>}
           <ul class="plainlist">
-            {parts!.map((p) => <li key={p.id}>{sentence(p, appName, 'It')}{p.undone_by ? ' (undone)' : ''}</li>)}
+            {parts!.map((p) => (
+              <li key={p.id}>
+                {sentence(p, appName, 'It')}
+                {p.undone_by ? ' (undone)' : ''}
+              </li>
+            ))}
           </ul>
         </>
       )}
-      {open && (run.error ? <Failed error={run.error} /> : !run.data ? <Loading /> : (
-        <>
-          <h3>Notes the script wrote</h3>
-          {run.data.logs.length ? <pre tabIndex={0}>{run.data.logs.join('\n')}</pre> : <p class="muted">It wrote no notes.</p>}
-        </>
-      ))}
-      {undoState(line).can && <button class="plain" disabled={busy} onClick={onUndo}>Undo this run</button>}
+      {open &&
+        (run.error ? (
+          <Failed error={run.error} />
+        ) : !run.data ? (
+          <Loading />
+        ) : (
+          <>
+            <h3>Notes the script wrote</h3>
+            {run.data.logs.length ? <pre tabIndex={0}>{run.data.logs.join('\n')}</pre> : <p class="muted">It wrote no notes.</p>}
+          </>
+        ))}
+      {undoState(line).can && (
+        <button class="plain" disabled={busy} onClick={onUndo}>
+          Undo this run
+        </button>
+      )}
     </details>
   );
 }
@@ -91,7 +109,10 @@ export function Activity({ app }: { app: string | null }) {
   // A fresh first page whenever the filter changes or something was undone.
   useEffect(() => {
     if (app && !apps.data) return;
-    get.events(filter?.id).then((r) => { setEvents(r.events); setCursor(r.cursor); }, setError);
+    get.events(filter?.id).then((r) => {
+      setEvents(r.events);
+      setCursor(r.cursor);
+    }, setError);
   }, [filter?.id, !!apps.data, n]);
 
   if (apps.error) return <Failed error={apps.error} />;
@@ -105,12 +126,16 @@ export function Activity({ app }: { app: string | null }) {
   const nameOf = (e: EventView) => (e.app_id && names.get(e.app_id)) || (e.before as { name?: string } | null)?.name || 'an app';
   const more = () => {
     setStatusNote('');
-    return act.run(async () => { const r = await get.events(filter?.id, cursor); setEvents([...events, ...r.events]); setCursor(r.cursor); });
+    return act.run(async () => {
+      const r = await get.events(filter?.id, cursor);
+      setEvents([...events, ...r.events]);
+      setCursor(r.cursor);
+    });
   };
-  const undo = (e: EventView) => {
+  const undo = (e: EventView, app: string) => {
     setStatusNote('');
     return act.run(async () => {
-      await call(`/s/apps/${e.app_id}/undo`, 'POST', { event_id: e.id });
+      await send(api.apps[':id'].undo.$post({ param: { id: app }, json: { event_id: e.id } }));
       setStatusNote('Undone.');
       setN((x) => x + 1);
     });
@@ -147,16 +172,28 @@ export function Activity({ app }: { app: string | null }) {
         }}
       >
         <option value="">All apps</option>
-        {apps.data.map((a) => <option key={a.id} value={a.slug}>{a.name}</option>)}
+        {apps.data.map((a) => (
+          <option key={a.id} value={a.slug}>
+            {a.name}
+          </option>
+        ))}
       </select>
       <div class="chips" role="group" aria-label="Filter by type">
         {FILTERS.map((f) => (
-          <button key={f.id} type="button" aria-pressed={typeFilter === f.id} onClick={() => setTypeFilter(f.id)}>{f.label}</button>
+          <button key={f.id} type="button" aria-pressed={typeFilter === f.id} onClick={() => setTypeFilter(f.id)}>
+            {f.label}
+          </button>
         ))}
       </div>
-      {filter && <p><Link to={`/apps/${filter.slug}/trash`}>Deleted items in {filter.name}</Link></p>}
+      {filter && (
+        <p>
+          <Link to={`/apps/${filter.slug}/trash`}>Deleted items in {filter.name}</Link>
+        </p>
+      )}
       {/* Always in the page, so a screen reader hears the words when they arrive. */}
-      <div class={statusNote ? 'notice' : undefined} role="status">{statusNote && <p>{statusNote}</p>}</div>
+      <div class={statusNote ? 'notice' : undefined} role="status">
+        {statusNote && <p>{statusNote}</p>}
+      </div>
       <Problem>{act.error}</Problem>
       {events.length === 0 ? (
         <p>Nothing has happened yet. When you or your agent change something, it shows up here.</p>
@@ -190,7 +227,9 @@ export function Activity({ app }: { app: string | null }) {
                     <div class="muted">{[app, clock(e.created), e.undone_by && 'undone', e.undoes && 'an undo'].filter(Boolean).join(' · ')}</div>
                   </div>
                   {UNDOABLE.has(e.action) && !e.undone_by && !e.undoes && e.app_id && (
-                    <button class="plain" disabled={act.busy} aria-label={`Undo: ${sentence(e, name)}`} onClick={() => undo(e)}>Undo</button>
+                    <button class="plain" disabled={act.busy} aria-label={`Undo: ${sentence(e, name)}`} onClick={() => undo(e, e.app_id!)}>
+                      Undo
+                    </button>
                   )}
                 </li>
               );
@@ -198,9 +237,22 @@ export function Activity({ app }: { app: string | null }) {
           </ul>
         </section>
       ))}
-      {cursor !== null && <button class="plain" disabled={act.busy} onClick={more}>Show more</button>}
+      {cursor !== null && (
+        <button class="plain" disabled={act.busy} onClick={more}>
+          Show more
+        </button>
+      )}
       {undoing && (
-        <Confirm title="Undo this run?" yes="Undo this run" onYes={() => { const e = undoing; setUndoing(null); void undoAll(e); }} onNo={() => setUndoing(null)}>
+        <Confirm
+          title="Undo this run?"
+          yes="Undo this run"
+          onYes={() => {
+            const e = undoing;
+            setUndoing(null);
+            void undoAll(e);
+          }}
+          onNo={() => setUndoing(null)}
+        >
           Everything {scriptOf(nameOf(undoing))} changed in this run goes back to how it was. Notifications it sent stay sent.
         </Confirm>
       )}

@@ -9,7 +9,10 @@ import { runtime } from './runtime';
 
 export const SMOKE_PATH = '/_scripts/smoke';
 
-interface Case { source: string; /** Needs enforced limits: refused locally, where it would freeze the runtime. */ limit?: true }
+interface Case {
+  source: string;
+  /** Needs enforced limits: refused locally, where it would freeze the runtime. */ limit?: true;
+}
 
 const CONCURRENT = 5;
 
@@ -90,17 +93,20 @@ export async function smoke(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'POST') return json(405, { error: { code: 'method_not_allowed', message: 'Use POST' } });
   const given = /^Bearer (.+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
   // Compared as hashes, so the comparison's timing says nothing about the secret.
-  if (!given || !env.SETUP_SECRET || (await sha256Hex(given)) !== (await sha256Hex(env.SETUP_SECRET))) return json(401, { error: { code: 'unauthenticated', message: 'The setup secret is required' } });
+  if (!given || !env.SETUP_SECRET || (await sha256Hex(given)) !== (await sha256Hex(env.SETUP_SECRET)))
+    return json(401, { error: { code: 'unauthenticated', message: 'The setup secret is required' } });
 
   const name = ((await req.json().catch(() => null)) as { case?: unknown } | null)?.case;
   // More scripts at once than one request may have in flight, each waiting half a second: the last is refused.
   if (name === 'concurrent') {
-    if (!deployed) return json(409, { error: { code: 'conflict', message: 'Limits are enforced only on Cloudflare; this case runs only on a deployed Worker' } });
+    if (!deployed)
+      return json(409, { error: { code: 'conflict', message: 'Limits are enforced only on Cloudflare; this case runs only on a deployed Worker' } });
     const source = (i: number) => `// ${i}\nexport async function scheduled() { await new Promise((r) => setTimeout(r, 500)); return ${i}; }`;
     return json(200, { runs: await Promise.all(Array.from({ length: CONCURRENT }, (_, i) => runtime.run(env, job(`concurrent-${i}`, source(i))))) });
   }
   const found = typeof name === 'string' && Object.hasOwn(CASES, name) ? CASES[name] : null;
   if (!found) return json(404, { error: { code: 'not_found', message: `No such case. There are: ${[...Object.keys(CASES), 'concurrent'].join(', ')}` } });
-  if (found.limit && !deployed) return json(409, { error: { code: 'conflict', message: 'Limits are enforced only on Cloudflare; this case runs only on a deployed Worker' } });
+  if (found.limit && !deployed)
+    return json(409, { error: { code: 'conflict', message: 'Limits are enforced only on Cloudflare; this case runs only on a deployed Worker' } });
   return json(200, await runtime.run(env, job(name as string, found.source)));
 }

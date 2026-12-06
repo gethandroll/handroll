@@ -20,6 +20,9 @@ interface Env {
   TWA_PACKAGE: string;
   TWA_SHA256_FINGERPRINTS: string;
   TWA_PREFER_PLAY: string;
+  POLICIES: string;
+  REVIEW_OWNER: string;
+  REVIEW_CODE?: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY: string;
   SECRETS_KEY: string;
@@ -38,6 +41,9 @@ declare namespace Cloudflare {
     TWA_PACKAGE: string;
     TWA_SHA256_FINGERPRINTS: string;
     TWA_PREFER_PLAY: string;
+    POLICIES: string;
+    REVIEW_OWNER: string;
+    REVIEW_CODE?: string;
     VAPID_PUBLIC_KEY: string;
     VAPID_PRIVATE_KEY: string;
     SECRETS_KEY: string;

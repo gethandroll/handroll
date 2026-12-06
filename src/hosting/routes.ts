@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { CoreError, GRANT_COOKIE, GRANT_STATE_TTL_MS, type Actor } from '../contract';
+import { CoreError, GRANT_COOKIE, GRANT_STATE_TTL_MS, retryAfter, type Actor } from '../contract';
 import { parseHost } from '../host';
 import { appBySlug, apps } from '../core/apps';
 import { blobs } from '../core/blobs';
@@ -24,7 +24,7 @@ const NO_GRANT = 'Open the app and confirm with your passkey first';
 export const hostingRoutes = new Hono<HostingEnv>();
 
 hostingRoutes.onError((error, c) => {
-  if (error instanceof CoreError) return c.json(error.toJSON(), error.status);
+  if (error instanceof CoreError) return c.json(error.toJSON(), error.status, retryAfter(error));
   throw error;
 });
 
@@ -91,7 +91,13 @@ function fileCsp(contentType: string) {
   return "default-src 'none'";
 }
 
-const fileHeaders = (f: { content_type: string; blob: string }, cache = 'no-cache') => ({ 'content-type': f.content_type, etag: `"${f.blob}"`, 'cache-control': cache, 'content-security-policy': fileCsp(f.content_type), ...SECURITY });
+const fileHeaders = (f: { content_type: string; blob: string }, cache = 'no-cache') => ({
+  'content-type': f.content_type,
+  etag: `"${f.blob}"`,
+  'cache-control': cache,
+  'content-security-policy': fileCsp(f.content_type),
+  ...SECURITY,
+});
 
 // An Expo export names every file under _expo/static/ by a hash of its content, so the browser keeps it for a year
 // without asking again. Private: an app's files are its owner's alone, and no shared cache may keep them.
@@ -141,7 +147,8 @@ hostingRoutes.use('*', async (c, next) => {
   c.set('app', app);
   c.set('preview', host.preview);
   // Every state change must come from the app's own origin.
-  if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== requestOrigin(c.req.raw)) throw new CoreError(403, 'forbidden', 'Cross-site request refused');
+  if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== requestOrigin(c.req.raw))
+    throw new CoreError(403, 'forbidden', 'Cross-site request refused');
   await next();
 });
 
@@ -154,12 +161,28 @@ hostingRoutes.use('*', async (c, next) => {
   const clean = () => c.redirect(url.pathname + url.search, 302);
   const fresh = await exchangePreviewToken(c.env, t, c.get('app').id);
   if (fresh) {
-    setCookie(c, APP_COOKIE, fresh.token, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: Math.min(PREVIEW_TTL_S, Math.ceil(fresh.ttlMs / 1000)) });
+    setCookie(c, APP_COOKIE, fresh.token, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: Math.min(PREVIEW_TTL_S, Math.ceil(fresh.ttlMs / 1000)),
+    });
     return clean();
   }
   // The same link again in the browser that opened it (a reload, a second tab) still has that browser's cookie.
   if ((await actorOf(c))?.type === 'preview') return clean();
-  return page(c, (n) => messagePage(n, c.get('app'), 'Preview link used or expired', 'A preview link opens once, in one browser, for an hour. Ask your agent for a new preview link.'), 403);
+  return page(
+    c,
+    (n) =>
+      messagePage(
+        n,
+        c.get('app'),
+        'Preview link used or expired',
+        'A preview link opens once, in one browser, for an hour. Ask your agent for a new preview link.',
+      ),
+    403,
+  );
 });
 
 hostingRoutes.route('/api', apiRoutes);
@@ -171,7 +194,10 @@ const GRANT_COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'Lax', pa
 /** Step 1: a page opened with no cookie. The state stays in this browser; only its hash travels to the super host. */
 async function startGrant(c: C) {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const state = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const state = btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
   const url = new URL(c.req.url);
   const to = await grantCodes.start(c.env, c.get('app').id, await sha256Hex(state), `/${url.pathname.replace(/^\/+/, '')}${url.search}`);
   setCookie(c, GRANT_COOKIE, state, { ...GRANT_COOKIE_OPTIONS, maxAge: GRANT_STATE_TTL_MS / 1000 });
@@ -206,12 +232,21 @@ hostingRoutes.get('/_handroll/*', async (c) => {
 });
 
 hostingRoutes.get('/manifest.webmanifest', (c) =>
-  c.body(JSON.stringify(webManifest(c.get('app'), requestOrigin(c.req.raw))), 200, { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-cache', ...SECURITY }),
+  c.body(JSON.stringify(webManifest(c.get('app'), requestOrigin(c.req.raw))), 200, {
+    'content-type': 'application/manifest+json; charset=utf-8',
+    'cache-control': 'no-cache',
+    ...SECURITY,
+  }),
 );
 
 // An icon is the agent's SVG: served as its own document with nothing allowed, never inlined into a page.
 hostingRoutes.get('/icon.svg', (c) =>
-  c.body(c.get('app').icon, 200, { 'content-type': 'image/svg+xml; charset=utf-8', 'content-security-policy': "default-src 'none'", 'cache-control': 'no-cache', ...SECURITY }),
+  c.body(c.get('app').icon, 200, {
+    'content-type': 'image/svg+xml; charset=utf-8',
+    'content-security-policy': "default-src 'none'",
+    'cache-control': 'no-cache',
+    ...SECURITY,
+  }),
 );
 
 // The icon as PNG, for what takes no SVG. The ETag is the hash of what it is drawn from, so a 304 and a cached copy
@@ -246,7 +281,10 @@ for (const [path, [variant, size]] of Object.entries(ICONS))
     await edgeCache.put(drawing, new Response('', { headers: { 'cache-control': 'public, max-age=86400' } }));
     const png = await renderIcon(icon, accent, variant, size);
     c.executionCtx.waitUntil(
-      Promise.all([edgeCache.put(key, new Response(png, { headers: { 'cache-control': 'public, max-age=31536000, immutable' } })), edgeCache.delete(drawing)]).catch(() => {}),
+      Promise.all([
+        edgeCache.put(key, new Response(png, { headers: { 'cache-control': 'public, max-age=31536000, immutable' } })),
+        edgeCache.delete(drawing),
+      ]).catch(() => {}),
     );
     return c.body(png, 200, fileHeaders(f));
   });
@@ -261,7 +299,12 @@ hostingRoutes.get('/sw.js', async (c) => {
   if (c.get('preview') || c.get('app').live_version === null) return c.text('No service worker here', 404, SECURITY);
   if (!(await actorOf(c))) return c.text(NO_GRANT, 401, SECURITY);
   const type = 'text/javascript; charset=utf-8';
-  return c.body(await serviceWorker(c.env, c.get('app').id), 200, { 'content-type': type, 'cache-control': 'no-cache', 'content-security-policy': fileCsp(type), ...SECURITY });
+  return c.body(await serviceWorker(c.env, c.get('app').id), 200, {
+    'content-type': type,
+    'cache-control': 'no-cache',
+    'content-security-policy': fileCsp(type),
+    ...SECURITY,
+  });
 });
 
 // ---- the app's own files ----
@@ -271,7 +314,8 @@ hostingRoutes.get('/script.js', (c) => c.text('Not found', 404, SECURITY));
 
 // The router matches on a path decoded with decodeURI, which leaves the escapes of reserved characters alone ("%40",
 // "%2B", "%2F"). A file is looked up by the fully decoded path, so these names are refused on that path as well.
-const NEVER_A_FILE = /^(api|auth|_handroll)(\/|$)|^(script\.js|sw\.js|manifest\.webmanifest|icon\.svg|icon-(maskable-)?(192|512)\.png|apple-touch-icon\.png|badge-96\.png)$/;
+const NEVER_A_FILE =
+  /^(api|auth|_handroll)(\/|$)|^(script\.js|sw\.js|manifest\.webmanifest|icon\.svg|icon-(maskable-)?(192|512)\.png|apple-touch-icon\.png|badge-96\.png)$/;
 
 /**
  * The file path a URL pathname names, fully percent-decoded, or null when no app file can have that name: a malformed
@@ -298,12 +342,18 @@ hostingRoutes.get('*', async (c) => {
   if (path === '' || path.endsWith('/')) path += 'index.html';
   if (path === 'share') path = 'index.html'; // the share target opens the app's start page; the data client hands over the share
 
-  if (!preview && app.live_version === null) return page(c, (n) => messagePage(n, app, `${app.name} is not published yet`, 'Its agent is still building it. Check back once it has published a version.'), 404);
+  if (!preview && app.live_version === null)
+    return page(
+      c,
+      (n) => messagePage(n, app, `${app.name} is not published yet`, 'Its agent is still building it. Check back once it has published a version.'),
+      404,
+    );
   // A path with no extension may be a route of the app's own (an Expo Router deep link): a page if no file has its name.
   const route = decoded !== null && !path.split('/').pop()!.includes('.');
   const isPage = path === 'install' || path.endsWith('.html') || route;
   const actor = await actorOf(c); // every file of an app is its owner's alone
-  if (preview && !actor) return page(c, (n) => messagePage(n, app, 'Preview link needed', 'Open this preview from the link your agent gave you. It lasts an hour.'), 403);
+  if (preview && !actor)
+    return page(c, (n) => messagePage(n, app, 'Preview link needed', 'Open this preview from the link your agent gave you. It lasts an hour.'), 403);
   if (isPage && !actor) return startGrant(c);
   if (!actor) return c.text(NO_GRANT, 401, SECURITY);
   if (path === 'install') return page(c, (n) => installPage(n, app));
@@ -330,7 +380,14 @@ hostingRoutes.get('*', async (c) => {
   // The accent sits in a layer of its own, above the base stylesheet's default and below every rule of the app's,
   // layered or not: an app that sets its own --accent inside an @layer still wins.
   const head = `<script>${shim}</script><meta property="csp-nonce">${preview ? '' : '<link rel="manifest" href="/manifest.webmanifest">'}<style nonce="${nonce}">@layer ui-sdk,handroll,handroll-accent;@layer handroll-accent{:root{${accentVars(app.accent)}}}</style><script type="module" src="/_handroll/client.js"></script>`;
-  const res = new Response(source, { headers: { 'content-type': f.content_type, 'content-security-policy': appCsp(nonce, [await scriptHash(shim), ...(await inlineScriptHashes(source))]), 'cache-control': 'no-cache', ...SECURITY } });
+  const res = new Response(source, {
+    headers: {
+      'content-type': f.content_type,
+      'content-security-policy': appCsp(nonce, [await scriptHash(shim), ...(await inlineScriptHashes(source))]),
+      'cache-control': 'no-cache',
+      ...SECURITY,
+    },
+  });
   // The theme colour and the icons are defaults: each is added at the end of <head> only if the app's head has none.
   const defaults = {
     'meta[name="theme-color"]': `<meta name="theme-color" content="${app.accent}">`,
@@ -341,7 +398,16 @@ hostingRoutes.get('*', async (c) => {
   let rewriter = new HTMLRewriter().on('head', {
     element: (e) => {
       e.prepend(head, { html: true });
-      e.onEndTag((end) => void end.before(Object.entries(defaults).filter(([s]) => !present.has(s)).map(([, tag]) => tag).join(''), { html: true }));
+      e.onEndTag(
+        (end) =>
+          void end.before(
+            Object.entries(defaults)
+              .filter(([s]) => !present.has(s))
+              .map(([, tag]) => tag)
+              .join(''),
+            { html: true },
+          ),
+      );
     },
   });
   for (const selector of Object.keys(defaults)) rewriter = rewriter.on(`head ${selector}`, { element: () => void present.add(selector) });

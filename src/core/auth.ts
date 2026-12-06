@@ -8,15 +8,18 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { parse } from 'hono/utils/cookie';
-import { CoreError, type AuthCore, type FreshAssertion, type Gates, type Owner } from '../contract';
+import { CoreError, INSTALLED_TTL_MS, type Actor, type AuthCore, type DeviceView, type FreshAssertion, type Gates, type Owner } from '../contract';
 import { rpId } from '../host';
-import { guard } from './apps';
+import { guard, quotaRefused } from './apps';
 import { push } from './push';
+import { quota } from './quota';
 import { checkUsername } from './users';
 
 export const SESSION_COOKIE = '__Host-session';
 export const APP_COOKIE = '__Host-app';
 export const SESSION_TTL_MS = 30 * 86_400_000;
+const DAY_MS = 86_400_000;
+const PURGE_AFTER_MS = 7 * DAY_MS; // how long a dead app token's row is kept
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const NAME_MAX = 60; // a passkey's name
 
@@ -60,7 +63,13 @@ export async function createSession(env: Env, owner: Owner, passkeyId?: string) 
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires < ?').bind(now),
-    env.DB.prepare('INSERT INTO sessions (token_hash, owner, passkey_id, created, expires) VALUES (?, ?, ?, ?, ?)').bind(await sha256Hex(token), owner, passkeyId ?? null, now, now + SESSION_TTL_MS),
+    env.DB.prepare('INSERT INTO sessions (token_hash, owner, passkey_id, created, expires) VALUES (?, ?, ?, ?, ?)').bind(
+      await sha256Hex(token),
+      owner,
+      passkeyId ?? null,
+      now,
+      now + SESSION_TTL_MS,
+    ),
   ]);
   return token;
 }
@@ -69,13 +78,18 @@ export async function createSession(env: Env, owner: Owner, passkeyId?: string) 
 export async function sessionPasskey(env: Env, req: Request) {
   const token = cookie(req, SESSION_COOKIE);
   if (!token) return null;
-  const row = await env.DB.prepare('SELECT passkey_id FROM sessions WHERE token_hash = ? AND expires > ?').bind(await sha256Hex(token), Date.now()).first<{ passkey_id: string | null }>();
+  const row = await env.DB.prepare('SELECT passkey_id FROM sessions WHERE token_hash = ? AND expires > ?')
+    .bind(await sha256Hex(token), Date.now())
+    .first<{ passkey_id: string | null }>();
   return row?.passkey_id ?? null;
 }
 
 export async function endSession(env: Env, req: Request) {
   const token = cookie(req, SESSION_COOKIE);
-  if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(token)).run();
+  if (token)
+    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?')
+      .bind(await sha256Hex(token))
+      .run();
 }
 
 /** The `purpose` of the assertion a signed-in owner makes before adding a passkey. */
@@ -112,7 +126,15 @@ export async function verifiedPasskey(env: Env, req: Request, challenge: string,
   // Unnamed, it is named by the day it was added (UTC), which says more than a bare "Passkey". It can be renamed later.
   const day = new Date(now).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const label = typeof name === 'string' && name.trim() ? name.trim().slice(0, NAME_MAX) : `Passkey added ${day}`;
-  const insert = env.DB.prepare('INSERT INTO passkeys (id, owner, public_key, counter, transports, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, owner, publicKey, counter, JSON.stringify(transports ?? []), label, now);
+  const insert = env.DB.prepare('INSERT INTO passkeys (id, owner, public_key, counter, transports, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(
+    id,
+    owner,
+    publicKey,
+    counter,
+    JSON.stringify(transports ?? []),
+    label,
+    now,
+  );
   return { id, insert };
 }
 
@@ -135,12 +157,26 @@ async function setupOpen(env: Env, setupSecret: unknown) {
   // The cast: tsconfig has no "lib", so `crypto` resolves to the DOM type, which lacks the Workers-only timingSafeEqual.
   const subtle = crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
   if (!subtle.timingSafeEqual(await sha256(setupSecret), await sha256(env.SETUP_SECRET))) throw closed();
-  const admin = await env.DB.prepare('SELECT id, username FROM users WHERE admin = 1 ORDER BY created LIMIT 1').first<{ id: string; username: string | null }>();
-  if (admin ? await env.DB.prepare('SELECT 1 FROM passkeys WHERE owner = ?').bind(admin.id).first() : await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first()) throw closed();
+  const admin = await env.DB.prepare('SELECT id, username FROM users WHERE admin = 1 ORDER BY created LIMIT 1').first<{
+    id: string;
+    username: string | null;
+  }>();
+  if (
+    admin ? await env.DB.prepare('SELECT 1 FROM passkeys WHERE owner = ?').bind(admin.id).first() : await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first()
+  )
+    throw closed();
   return admin;
 }
 
-type EnrollBody = { setup_secret?: unknown; username?: unknown; assert_challenge_id?: unknown; assertion?: unknown; challenge_id?: unknown; response?: unknown; name?: unknown };
+type EnrollBody = {
+  setup_secret?: unknown;
+  username?: unknown;
+  assert_challenge_id?: unknown;
+  assertion?: unknown;
+  challenge_id?: unknown;
+  response?: unknown;
+  name?: unknown;
+};
 
 /**
  * Who may enrol a passkey. Signed in: the owner, after a fresh touch of a passkey they already have. Otherwise the
@@ -150,7 +186,8 @@ type EnrollBody = { setup_secret?: unknown; username?: unknown; assert_challenge
 export async function enrollOptions(env: Env, req: Request, body: EnrollBody) {
   const session = await auth.session(env, req);
   if (session) {
-    if (body.assert_challenge_id === undefined || body.assertion === undefined) throw new CoreError(403, 'forbidden', 'Confirm with a passkey you already have first.');
+    if (body.assert_challenge_id === undefined || body.assertion === undefined)
+      throw new CoreError(403, 'forbidden', 'Confirm with a passkey you already have first.');
     const proof = await auth.verifyAssertion(env, String(body.assert_challenge_id), ENROLL_PURPOSE, body.assertion, requestOrigin(req));
     if (proof.owner !== session.owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
     return registrationOptions(env, session.owner, session.username || 'Handroll', `enroll:${session.owner}`);
@@ -170,7 +207,8 @@ export async function enrollVerify(env: Env, req: Request, body: EnrollBody) {
   if (!session) await setupOpen(env, body.setup_secret);
   const challenge = await takeChallenge(env, body.challenge_id);
   const setup = /^setup:([^:]+):(.*)$/.exec(challenge.purpose);
-  if (session ? challenge.purpose !== `enroll:${session.owner}` : !setup) throw new CoreError(403, 'forbidden', session ? 'Confirm with a passkey you already have first.' : 'Enrollment is closed');
+  if (session ? challenge.purpose !== `enroll:${session.owner}` : !setup)
+    throw new CoreError(403, 'forbidden', session ? 'Confirm with a passkey you already have first.' : 'Enrollment is closed');
   const owner = session?.owner ?? setup![1]!;
   const username = setup?.[2] ?? '';
   const passkey = await verifiedPasskey(env, req, challenge.challenge, body.response, owner, body.name);
@@ -221,7 +259,12 @@ export async function dropPasskey(env: Env, owner: Owner, id: string) {
   const gone = 'NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?)';
   const [removed] = await env.DB.batch([
     env.DB.prepare('DELETE FROM passkeys WHERE id = ? AND owner = ? AND (SELECT COUNT(*) FROM passkeys WHERE owner = ?) > 1').bind(id, owner, owner),
-    env.DB.prepare(`UPDATE app_tokens SET revoked = ? WHERE owner = ? AND type = 'installed' AND actor_id = ? AND revoked IS NULL AND ${gone}`).bind(Date.now(), owner, id, id),
+    env.DB.prepare(`UPDATE app_tokens SET revoked = ? WHERE owner = ? AND type = 'installed' AND actor_id = ? AND revoked IS NULL AND ${gone}`).bind(
+      Date.now(),
+      owner,
+      id,
+      id,
+    ),
     env.DB.prepare(`DELETE FROM sessions WHERE owner = ? AND passkey_id = ? AND ${gone}`).bind(owner, id, id),
   ]);
   if (removed!.meta.changes) return;
@@ -237,16 +280,51 @@ export const sessionHash = async (req: Request) => {
   return token ? sha256Hex(token) : null;
 };
 
-/** A raw app token (cookie value, or `?t=` on a preview host) → its actor, if it is live and for this app. */
+/**
+ * A raw app token (cookie value, or `?t=` on a preview host) → its actor, if it is live and for this app. Using an
+ * installed app's token starts its life again. That is written, with `last_used`, at most once a day per token, so most
+ * requests cost no write. A use in the day after a written one therefore leaves no trace, so the end written is one day
+ * longer than the token's life: it covers the latest such use. A used token is refused between 90 and 91 days after its
+ * last use, never sooner.
+ */
 export async function appTokenActor(env: Env, token: string, appId: string) {
+  const hash = await sha256Hex(token);
+  const now = Date.now();
   const row = await env.DB.prepare(
-    `SELECT t.owner, t.type, t.actor_id, t.actor_name FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
+    `SELECT t.owner, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
      WHERE t.token_hash = ? AND t.app_id = ? AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
   )
-    .bind(await sha256Hex(token), appId, Date.now())
-    .first<{ owner: string; type: 'installed' | 'preview'; actor_id: string; actor_name: string }>();
+    .bind(hash, appId, now)
+    .first<{ owner: string; type: 'installed' | 'preview'; actor_id: string; actor_name: string; last_used: number | null }>();
   if (!row) return null;
+  if (row.type === 'installed' && (row.last_used === null || row.last_used <= now - DAY_MS))
+    // The age is checked again in the statement, so requests arriving together write once between them.
+    await env.DB.prepare('UPDATE app_tokens SET last_used = ?1, expires = ?2 WHERE token_hash = ?3 AND (last_used IS NULL OR last_used <= ?4)')
+      .bind(now, now + INSTALLED_TTL_MS + DAY_MS, hash, now - DAY_MS)
+      .run();
   return { type: row.type === 'installed' ? ('app' as const) : ('preview' as const), owner: row.owner, id: row.actor_id, name: row.actor_name, appId };
+}
+
+/**
+ * The installed tokens that still work on one of the session owner's apps, newest use first, each with the id the owner
+ * names it by. 404 for an app that is not theirs. The id is a hash of the stored token hash: it tells the rows apart
+ * without handing out their key, and it is only ever matched within the owner's own app. A device is named as its owner
+ * named the passkey that signed it in, and by the token's actor where no passkey did.
+ */
+async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>, appId: string) {
+  if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, session.owner).first()))
+    throw new CoreError(404, 'not_found', 'No such app');
+  const { results } = await env.DB.prepare(
+    `SELECT t.token_hash, COALESCE(p.name, t.actor_name) AS name, t.created, t.last_used FROM app_tokens t
+     LEFT JOIN passkeys p ON p.id = t.actor_id AND p.owner = t.owner
+     WHERE t.app_id = ? AND t.owner = ? AND t.type = 'installed' AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)
+     ORDER BY COALESCE(t.last_used, t.created) DESC, t.created DESC`,
+  )
+    .bind(appId, session.owner, Date.now())
+    .all<{ token_hash: string; name: string; created: number; last_used: number | null }>();
+  return Promise.all(
+    results.map(async ({ token_hash, ...device }) => ({ hash: token_hash, view: { id: await sha256Hex(token_hash), ...device } satisfies DeviceView })),
+  );
 }
 
 /**
@@ -274,7 +352,11 @@ export const auth: AuthCore = {
   async session(env, req) {
     const token = cookie(req, SESSION_COOKIE);
     if (!token) return null;
-    const row = await env.DB.prepare('SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL').bind(await sha256Hex(token), Date.now()).first<{ owner: string; username: string | null }>();
+    const row = await env.DB.prepare(
+      'SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL',
+    )
+      .bind(await sha256Hex(token), Date.now())
+      .first<{ owner: string; username: string | null }>();
     // One owner, one person: events read "You", and the id is the owner so it survives signing in again. A suspended
     // owner has no session until the admin lifts it.
     return row ? { type: 'session', owner: row.owner, id: row.owner, name: 'You', username: row.username ?? '' } : null;
@@ -288,8 +370,10 @@ export const auth: AuthCore = {
   async issueAppToken(env, t) {
     const token = randomToken();
     const now = Date.now();
+    // Only an absent ttl takes the default: 90 days for an installed app, no end for a preview. 0 is already expired.
+    const ttlMs = t.ttlMs ?? (t.type === 'installed' ? INSTALLED_TTL_MS : undefined);
     await env.DB.prepare('INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(await sha256Hex(token), t.owner, t.appId, t.type, t.actorId, t.actorName, now, t.ttlMs === undefined ? null : now + Math.max(0, t.ttlMs || 0)) // only an absent ttl never expires
+      .bind(await sha256Hex(token), t.owner, t.appId, t.type, t.actorId, t.actorName, now, ttlMs === undefined ? null : now + Math.max(0, ttlMs || 0))
       .run();
     return token;
   },
@@ -298,7 +382,9 @@ export const auth: AuthCore = {
     // Sign-in knows no owner yet, so it names no passkey and the browser offers every one it holds for the RP.
     // That can include passkeys this Handroll cannot verify: one removed in Settings, or another environment's.
     // Where the owner is known, the browser is told their passkeys and offers only those.
-    const known = owner ? (await env.DB.prepare('SELECT id, transports FROM passkeys WHERE owner = ?').bind(owner).all<{ id: string; transports: string | null }>()).results : [];
+    const known = owner
+      ? (await env.DB.prepare('SELECT id, transports FROM passkeys WHERE owner = ?').bind(owner).all<{ id: string; transports: string | null }>()).results
+      : [];
     const options = await generateAuthenticationOptions({
       rpID: rpId(env),
       userVerification: 'required',
@@ -331,13 +417,57 @@ export const auth: AuthCore = {
       requireUserVerification: true,
     }).catch(() => null);
     if (!result?.verified) throw refused;
-    await env.DB.prepare('UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?').bind(result.authenticationInfo.newCounter, Date.now(), passkey.id).run();
+    await env.DB.prepare('UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?')
+      .bind(result.authenticationInfo.newCounter, Date.now(), passkey.id)
+      .run();
     return { owner: passkey.owner, passkeyId: passkey.id, passkeyName: passkey.name };
   },
 
   async registerAgent(env, a) {
     const id = crypto.randomUUID();
-    await env.DB.prepare('INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, a.owner, a.name, a.clientId, a.grantId, a.redirectUri ?? null, a.opens ?? null, Date.now()).run();
+    const redirectUri = a.redirectUri ?? null;
+    // One batch, in this order, so an owner at the most agents they may have can authorize again a client they already
+    // have, and is never one over.
+    await env.DB.batch([
+      // Authorizing again replaced the earlier grant, so its row is dead too. The library replaces the grants of the same
+      // owner and client, and for a client whose id every installation shares only those made from the same redirect
+      // URI: this owner's other installations of it stay connected, and so do their rows.
+      env.DB.prepare(
+        'UPDATE agents SET revoked = ?1 WHERE owner = ?2 AND client_id = ?3 AND id != ?4 AND revoked IS NULL AND (?5 = 0 OR redirect_uri = ?6)',
+      ).bind(Date.now(), a.owner, a.clientId, id, +!!a.shared, redirectUri),
+      env.DB.prepare('INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
+        id,
+        a.owner,
+        a.name,
+        a.clientId,
+        a.grantId,
+        redirectUri,
+        a.opens ?? null,
+        Date.now(),
+      ),
+      // After the insert, as every quota guard counts what its batch has written.
+      ...(await quota.agentGuard(env, a.owner)),
+    ]).catch((error: unknown) => {
+      throw quotaRefused(error) ?? error;
+    });
     return { id };
+  },
+
+  async purgeTokens(env, now) {
+    // A preview token goes as soon as its hour is up: each preview makes new ones, and none can be used again.
+    const done = await env.DB.prepare("DELETE FROM app_tokens WHERE expires < ?1 OR revoked < ?1 OR (type = 'preview' AND expires <= ?2)")
+      .bind(now - PURGE_AFTER_MS, now)
+      .run();
+    return done.meta.changes;
+  },
+
+  async devices(env, session, appId) {
+    return (await appDevices(env, session, appId)).map((d) => d.view);
+  },
+
+  async endDevice(env, session, appId, deviceId) {
+    const device = (await appDevices(env, session, appId)).find((d) => d.view.id === deviceId);
+    if (!device) throw new CoreError(404, 'not_found', 'No such device. It may have been signed out already.');
+    await env.DB.prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND revoked IS NULL').bind(Date.now(), device.hash).run();
   },
 };

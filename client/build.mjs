@@ -14,7 +14,10 @@ await Promise.all([
     ...common,
     format: 'esm',
     banner: { js: META },
-    stdin: { contents: COMPONENTS.map((c) => `import "@ui-sdk/web/${c}";`).join('\n') + '\nexport { toast, createToaster } from "@ui-sdk/web/toast";', resolveDir: '.' },
+    stdin: {
+      contents: COMPONENTS.map((c) => `import "@ui-sdk/web/${c}";`).join('\n') + '\nexport { toast, createToaster } from "@ui-sdk/web/toast";',
+      resolveDir: '.',
+    },
     outfile: 'client/dist/ui.js',
   }),
   // The Worker prepends `const MANIFEST = [...]` per app, so the bundle must not be a module.

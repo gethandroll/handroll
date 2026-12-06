@@ -16,16 +16,32 @@ const env = workerEnv as Env;
 
 /** The parts of the guide that are read on demand, and the heading each one is in client/guide.md. */
 const PARTS = {
-  scripts: { heading: '## Scripts', about: 'an app\'s server-side `script.js`, which runs on a schedule or when records change: the file, `ctx`, grants, limits, testing, and a worked example. Read it before writing a script.' },
+  design: {
+    heading: '## Designing the screens',
+    about:
+      "how the screens look, read and move on a phone: layout, type, colour, surfaces and icons, motion, words, touch and fields, and the checks before publishing. Read it before writing an app's pages.",
+  },
+  scripts: {
+    heading: '## Scripts',
+    about:
+      "an app's server-side `script.js`, which runs on a schedule or when records change: the file, `ctx`, grants, limits, testing, and a worked example. Read it before writing a script.",
+  },
   ai: { heading: '### AI', about: 'a script asking an AI model with `ctx.ai.run`. Read it before a script uses AI.' },
-  connectors: { heading: '### Connectors: reaching another service', about: 'a script reaching another service with `fetch`, and the keys and connections the user saves for it. Read it before writing a fetch.' },
-  git: { heading: '## Working with git', about: 'working on an app with git (clone, push, `git_sync`) instead of sending files. Read it before the first clone.' },
+  connectors: {
+    heading: '### Connectors: reaching another service',
+    about: 'a script reaching another service with `fetch`, and the keys and connections the user saves for it. Read it before writing a fetch.',
+  },
+  git: {
+    heading: '## Working with git',
+    about: 'working on an app with git (clone, push, `git_sync`) instead of sending files. Read it before the first clone.',
+  },
 } as const;
 
 export type GuideSection = keyof typeof PARTS;
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];
 
-const ABOUT = 'Build, change and publish an app on Handroll, the user\'s personal app platform: how to decide an app with the user, the work an agent keeps doing with its records, the files an app is made of, the data client, the component library, the preview cycle, server-side scripts and good practice. Use it before proposing, writing or changing any Handroll app.';
+const ABOUT =
+  "Build, change and publish an app on Handroll, the user's personal app platform: how to decide an app with the user, the work an agent keeps doing with its records, the files an app is made of, the data client, the component library, designing the screens, the preview cycle, server-side scripts and good practice. Use it before proposing, writing or changing any Handroll app.";
 
 /** The heading a line is, outside code fences: its level, or 0. */
 const level = (line: string) => /^(#{1,6}) /.exec(line)?.[1].length ?? 0;
@@ -68,18 +84,27 @@ export function splitGuide(markdown: string, pointer: (section: GuideSection) =>
   const parts = {} as Record<GuideSection, string>;
   // The subsections come out of "Scripts" before "Scripts" itself is cut.
   let at = 0;
-  for (const section of ['ai', 'connectors', 'scripts', 'git'] as const) {
+  for (const section of ['ai', 'connectors', 'scripts', 'design', 'git'] as const) {
     const found = cut(lines, PARTS[section].heading);
     parts[section] = standalone(found.part);
     lines = found.rest;
     if (section === 'scripts') at = found.at;
   }
-  const more = ['## More, when the app needs it', '', 'These parts of the guide are kept apart, so that you read one only when the work calls for it.', '', ...GUIDE_SECTIONS.map((section) => `- **${section}** (${pointer(section)}): ${PARTS[section].about}`), ''];
+  const more = [
+    '## More, when the app needs it',
+    '',
+    'These parts of the guide are kept apart, so that you read one only when the work calls for it.',
+    '',
+    ...GUIDE_SECTIONS.map((section) => `- **${section}** (${pointer(section)}): ${PARTS[section].about}`),
+    '',
+  ];
   return { core: [...lines.slice(0, at), ...more, ...lines.slice(at)].join('\n').trim(), parts };
 }
 
 // The guide names this Handroll's own app hosts, whatever domain it runs on.
-const guide = guideSource.replaceAll('{{APP_HOST}}', appHost(env, '<slug>', '<username>')).replaceAll('{{PREVIEW_HOST}}', appHost(env, '<slug>', '<username>', true));
+const guide = guideSource
+  .replaceAll('{{APP_HOST}}', appHost(env, '<slug>', '<username>'))
+  .replaceAll('{{PREVIEW_HOST}}', appHost(env, '<slug>', '<username>', true));
 
 const asTool = splitGuide(guide, (section) => `call \`read_guide\` with section "${section}"`);
 const asSkill = splitGuide(guide, (section) => `read \`references/${section}.md\``);
@@ -100,4 +125,7 @@ let catalog: Promise<SkillsExtension> | undefined;
  * a deploy, so a client may keep them for an hour and share them.
  */
 export const skills = () =>
-  (catalog ??= SkillsExtension.load(memorySkillFiles(Object.fromEntries(Object.entries(skillFiles()).map(([path, text]) => [`${GUIDE_SKILL}/${path}`, text]))), { cacheHint: { ttlMs: 3_600_000, cacheScope: 'public' }, strict: true }));
+  (catalog ??= SkillsExtension.load(
+    memorySkillFiles(Object.fromEntries(Object.entries(skillFiles()).map(([path, text]) => [`${GUIDE_SKILL}/${path}`, text]))),
+    { cacheHint: { ttlMs: 3_600_000, cacheScope: 'public' }, strict: true },
+  ));

@@ -1,5 +1,15 @@
 // Plain-language wording. The default screens never say schema, kind, scope, token, grant or OAuth.
-import { LIMITS, type EgressLogView, type EventView, type FileChange, type FileEntry, type HostGrant, type KindDef, type RecordGrants, type VersionDiff } from '../../src/contract';
+import {
+  LIMITS,
+  type EgressLogView,
+  type EventView,
+  type FileChange,
+  type FileEntry,
+  type HostGrant,
+  type KindDef,
+  type RecordGrants,
+  type VersionDiff,
+} from '../../src/contract';
 
 const FIELD: Record<string, string> = { url: 'link', id: 'ID' };
 const text = (s: string) => s.replace(/_/g, ' ');
@@ -7,7 +17,8 @@ const text = (s: string) => s.replace(/_/g, ' ');
 export const fields = (kind: KindDef) => Object.keys((kind.schema.properties as object | undefined) ?? {}).map((k) => FIELD[k] ?? text(k));
 
 /** Whether a kind has a field that looks like the address of a picture, which the app would load from another site. */
-export const loadsPictures = (kinds: KindDef[]) => kinds.some((k) => Object.keys((k.schema.properties as object | undefined) ?? {}).some((f) => /image|photo|picture|thumbnail/i.test(f)));
+export const loadsPictures = (kinds: KindDef[]) =>
+  kinds.some((k) => Object.keys((k.schema.properties as object | undefined) ?? {}).some((f) => /image|photo|picture|thumbnail/i.test(f)));
 export const PICTURES = 'This app may load pictures from other websites, which lets those sites see your IP address.';
 
 export function plural(kind: string) {
@@ -23,7 +34,10 @@ export function list(items: string[]) {
 
 /** "You can read and change bookmarks and read recipes", or "You have no access". */
 export function youCan(scope: RecordGrants, future = false) {
-  const names = (level: string) => Object.keys(scope).filter((k) => scope[k] === level).map(plural);
+  const names = (level: string) =>
+    Object.keys(scope)
+      .filter((k) => scope[k] === level)
+      .map(plural);
   const write = names('write');
   const read = names('read');
   const can = [write.length && `read and change ${list(write)}`, read.length && `read ${list(read)}`].filter(Boolean).join(' and ');
@@ -55,7 +69,8 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 export const firstLine = (error: string | null | undefined) => (error ?? '').split('\n')[0].trim() || 'no reason given';
 
 /** "3 changes, 1 notification", or nothing when it did neither. */
-export const tally = (changes = 0, notifications = 0) => [changes && count(changes, 'change'), notifications && count(notifications, 'notification')].filter(Boolean).join(', ');
+export const tally = (changes = 0, notifications = 0) =>
+  [changes && count(changes, 'change'), notifications && count(notifications, 'notification')].filter(Boolean).join(', ');
 
 type Ran = { ok?: boolean; error?: string | null; changes?: number; notifications?: number };
 /** "Recipes’ script ran at 7:00 AM: 3 changes, 1 notification", or that it failed and why. */
@@ -67,7 +82,10 @@ function ran(e: EventView, appName: string) {
 }
 
 /** One entry of the feed: an event, and for a script's run everything else that run did, newest first. */
-export interface Line { event: EventView; parts: EventView[] | null }
+export interface Line {
+  event: EventView;
+  parts: EventView[] | null;
+}
 
 /** Events as the feed lists them: one line per run of a script, with its changes and notifications under it. */
 export function lines(events: EventView[]): Line[] {
@@ -102,23 +120,42 @@ export function sentence(e: EventView, appName: string, by?: string) {
   const rec = (e.after ?? e.before) as { data?: Record<string, unknown> } | null;
   const item = `${thing} “${recordTitle(rec?.data)}”`;
   switch (e.action) {
-    case 'record.create': return `${w} added ${item}`;
-    case 'record.update': return `${w} changed ${item}`;
-    case 'record.delete': return `${w} deleted ${item}`;
-    case 'record.restore': return `${w} brought back ${item}`;
-    case 'record.purge': return `${w} deleted ${item} for good`;
-    case 'app.create': return `${w} created the app ${appName}`;
-    case 'app.update': return `${w} ${upload(e.after as Upload | null)} ${appName}`;
-    case 'app.publish': return `${w} made ${appName} live${(e.after as { live_version?: number } | null)?.live_version ? ` (version ${(e.after as { live_version: number }).live_version})` : ''}`;
-    case 'app.remove': return `${w} removed the app ${appName}`;
-    case 'identity.change': return `${w} changed the name or look of ${appName}`;
-    case 'kind.change': return `${w} changed what ${appName} keeps`;
-    case 'app.notify': return `${w} sent a notification from ${appName}${(e.after as { title?: string } | null)?.title ? `: “${(e.after as { title: string }).title}”` : ''}`;
-    case 'grants.change': return `${w} changed what you can do in ${appName}`;
-    case 'script.change': return `${w} changed what ${appName} may do on its own`;
-    case 'script.run': return ran(e, appName);
-    case 'script.pause': return (e.after as { reason?: string } | null)?.reason === 'failures' ? `${scriptOf(appName)} was paused after failing ${LIMITS.failures_to_pause} times in a row` : `${w} paused ${scriptOf(appName)}`;
-    case 'script.resume': return `${w} started ${scriptOf(appName)} again`;
+    case 'record.create':
+      return `${w} added ${item}`;
+    case 'record.update':
+      return `${w} changed ${item}`;
+    case 'record.delete':
+      return `${w} deleted ${item}`;
+    case 'record.restore':
+      return `${w} brought back ${item}`;
+    case 'record.purge':
+      return `${w} deleted ${item} for good`;
+    case 'app.create':
+      return `${w} created the app ${appName}`;
+    case 'app.update':
+      return `${w} ${upload(e.after as Upload | null)} ${appName}`;
+    case 'app.publish':
+      return `${w} made ${appName} live${(e.after as { live_version?: number } | null)?.live_version ? ` (version ${(e.after as { live_version: number }).live_version})` : ''}`;
+    case 'app.remove':
+      return `${w} removed the app ${appName}`;
+    case 'identity.change':
+      return `${w} changed the name or look of ${appName}`;
+    case 'kind.change':
+      return `${w} changed what ${appName} keeps`;
+    case 'app.notify':
+      return `${w} sent a notification from ${appName}${(e.after as { title?: string } | null)?.title ? `: “${(e.after as { title: string }).title}”` : ''}`;
+    case 'grants.change':
+      return `${w} changed what you can do in ${appName}`;
+    case 'script.change':
+      return `${w} changed what ${appName} may do on its own`;
+    case 'script.run':
+      return ran(e, appName);
+    case 'script.pause':
+      return (e.after as { reason?: string } | null)?.reason === 'failures'
+        ? `${scriptOf(appName)} was paused after failing ${LIMITS.failures_to_pause} times in a row`
+        : `${w} paused ${scriptOf(appName)}`;
+    case 'script.resume':
+      return `${w} started ${scriptOf(appName)} again`;
   }
 }
 
@@ -147,7 +184,12 @@ export const lapsedConnections = (hosts: HostGrant[] = [], keys: { name: string;
 export const connectionNames = (keys: { name: string; connection?: unknown }[] = []) => keys.filter((k) => k.connection).map((k) => k.name);
 
 /** An address as people paste it, made into the bare name a key is saved for: "https://API.example.com/v1" is "api.example.com". */
-export const bareAddress = (typed: string) => typed.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '');
+export const bareAddress = (typed: string) =>
+  typed
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, '')
+    .replace(/[/?#].*$/, '');
 
 export const FEEDBACK_TYPE: Record<string, string> = { blocker: 'Blocked', pitfall: 'Pitfall', dead_end: 'Dead end', idea: 'Idea' };
 
@@ -155,13 +197,20 @@ export const FEEDBACK_TYPE: Record<string, string> = { blocker: 'Blocked', pitfa
 // The screens say "what changed" and "a copy"; a version's reference is only ever shown under details.
 
 /** "340 bytes", "12 kB", "1.1 MB". */
-export const fileSize = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : bytes >= 1000 ? `${Math.round(bytes / 1000)} kB` : `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`);
+export const fileSize = (bytes: number) =>
+  bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : bytes >= 1000 ? `${Math.round(bytes / 1000)} kB` : `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
 
 /** "3 files change, 1 is added and 2 are removed." The first part names files; the rest lean on it. */
 export function changeSummary(diff: Pick<VersionDiff, 'from' | 'files'>) {
   const n = (change: FileChange['change']) => diff.files.filter((f) => f.change === change).length;
   if (!diff.from) return `This is the first version to go live. It has ${count(n('added'), 'file')}.`;
-  const parts = ([['changed', 'changes', 'change'], ['added', 'is added', 'are added'], ['removed', 'is removed', 'are removed']] as const).flatMap(([change, one, many]) => (n(change) ? [{ n: n(change), verb: n(change) === 1 ? one : many }] : []));
+  const parts = (
+    [
+      ['changed', 'changes', 'change'],
+      ['added', 'is added', 'are added'],
+      ['removed', 'is removed', 'are removed'],
+    ] as const
+  ).flatMap(([change, one, many]) => (n(change) ? [{ n: n(change), verb: n(change) === 1 ? one : many }] : []));
   if (!parts.length) return 'None of its files change.';
   return `${list(parts.map((p, i) => (i === 0 ? `${count(p.n, 'file')} ${p.verb}` : `${p.n} ${p.verb}`)))}.`;
 }
@@ -171,7 +220,12 @@ export const SCRIPT_FILE = 'script.js';
 export function scriptChange(files: Pick<FileChange, 'path' | 'change'>[], appName: string) {
   const change = files.find((f) => f.path === SCRIPT_FILE)?.change;
   if (!change) return null;
-  const what = change === 'added' ? `This adds code that ${appName} runs on its own` : change === 'removed' ? `This removes the code that ${appName} runs on its own` : `This changes the code that ${appName} runs on its own`;
+  const what =
+    change === 'added'
+      ? `This adds code that ${appName} runs on its own`
+      : change === 'removed'
+        ? `This removes the code that ${appName} runs on its own`
+        : `This changes the code that ${appName} runs on its own`;
   return change === 'removed' ? `${what}.` : `${what}. It can still do only what you have allowed.`;
 }
 
@@ -182,7 +236,10 @@ export function fileChange(f: Pick<FileChange, 'change' | 'before' | 'after'>) {
   return `Changed, ${fileSize(f.after.size)}${f.before.size === f.after.size ? '' : ` (it was ${fileSize(f.before.size)})`}`;
 }
 
-export interface PatchLine { type: 'add' | 'del' | 'same' | 'at'; text: string }
+export interface PatchLine {
+  type: 'add' | 'del' | 'same' | 'at';
+  text: string;
+}
 /**
  * A unified patch as lines to show: added, removed and unchanged ones, and "Around line 12" where a new stretch
  * begins. The file header and the "no newline" marker are left out. Always shown as text, never as markup.
@@ -210,4 +267,9 @@ export const sameFiles = (pinned: Record<string, string>, files: Pick<FileEntry,
 export const shortRef = (commit: string) => commit.slice(0, 7);
 
 /** An address for a copy, from its name: "Recipes copy" is "recipescopy". Lowercase letters and digits, starting with a letter, at most 31. */
-export const slugFrom = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^[0-9]+/, '').slice(0, 31);
+export const slugFrom = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/^[0-9]+/, '')
+    .slice(0, 31);

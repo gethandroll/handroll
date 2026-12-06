@@ -20,10 +20,12 @@ async function approvalOf(taskId: string, ctx: ServerContext, env: Env) {
   // A client that never said it follows tasks was never given one.
   if (!followsTasks(ctx)) throw new MissingRequiredClientCapabilityError({ requiredCapabilities: { extensions: { [TASKS]: {} } } });
   const mirrored = ctx.http?.req?.headers.get('mcp-name');
-  if (mirrored != null && mirrored !== taskId) throw new ProtocolError(HEADER_MISMATCH, `Header mismatch: Mcp-Name header value '${mirrored}' does not match body value '${taskId}'`);
+  if (mirrored != null && mirrored !== taskId)
+    throw new ProtocolError(HEADER_MISMATCH, `Header mismatch: Mcp-Name header value '${mirrored}' does not match body value '${taskId}'`);
   const id = approvalIdOf(taskId);
   const actor = agent();
-  const approval = id && (await approvals.get(env, actor, id).catch((error) => (error instanceof CoreError && error.code === 'not_found' ? null : Promise.reject(error))));
+  const approval =
+    id && (await approvals.get(env, actor, id).catch((error) => (error instanceof CoreError && error.code === 'not_found' ? null : Promise.reject(error))));
   if (!approval) throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Failed to retrieve task: Task not found');
   return { approval, actor };
 }

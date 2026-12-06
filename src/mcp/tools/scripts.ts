@@ -16,25 +16,41 @@ tool({
   input: z.strictObject({ app: slug, script_grants: scriptGrants.describe('Everything the script may do, as the full set.'), reason }),
   output: gatedOutput,
   annotations: CHANGES,
-  run: async ({ app, script_grants, reason }, call) => gated(call, async () => apps.changeScriptGrants(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, script_grants as ScriptGrants, reason)),
+  run: async ({ app, script_grants, reason }, call) =>
+    gated(call, async () => apps.changeScriptGrants(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, script_grants as ScriptGrants, reason)),
 });
 
 const data = z.record(z.string(), z.unknown());
 const scriptEvent = z.strictObject({
   action: z.enum(['record.create', 'record.update', 'record.delete', 'record.restore']).describe('What happened to the record.'),
-  kind: z.string().describe('The record\'s kind.'),
-  after: data.describe('The record after the change, whole: {id, kind, data, version, created, updated, deleted}, as list_app_records returns it. After a delete, "deleted" is a time, not null.'),
+  kind: z.string().describe("The record's kind."),
+  after: data.describe(
+    'The record after the change, whole: {id, kind, data, version, created, updated, deleted}, as list_app_records returns it. After a delete, "deleted" is a time, not null.',
+  ),
   before: data.nullable().optional().describe('The record before the change, in the same shape; null for a create. Default null.'),
-  record_id: z.string().optional().describe('The record\'s id. Default: after.id.'),
-  id: z.number().int().optional().describe('The event\'s id. Default: its place in this list, from 1.'),
+  record_id: z.string().optional().describe("The record's id. Default: after.id."),
+  id: z.number().int().optional().describe("The event's id. Default: its place in this list, from 1."),
   created: z.number().optional().describe('When it happened, in unix milliseconds. Default: now.'),
 });
 
 const run = {
   app: slug,
-  handler: z.enum(['scheduled', 'onRecord']).describe('Which exported function to call: "scheduled" as scheduled(ctx), or "onRecord" as onRecord(events, ctx).'),
-  events: z.array(scriptEvent).max(100).optional().describe('For "onRecord": the record events to hand it, as if those changes had just happened. Nothing is changed by listing them. Default: an empty list. The simplest realistic event is {"action": "record.create", "kind": "<kind>", "after": <a record copied from list_app_records>}.'),
-  draft: z.boolean().optional().describe('true (the default): run the draft\'s script.js, or the live one when there is no draft. false: run the live version\'s script.js, the one the triggers run.'),
+  handler: z
+    .enum(['scheduled', 'onRecord'])
+    .describe('Which exported function to call: "scheduled" as scheduled(ctx), or "onRecord" as onRecord(events, ctx).'),
+  events: z
+    .array(scriptEvent)
+    .max(100)
+    .optional()
+    .describe(
+      'For "onRecord": the record events to hand it, as if those changes had just happened. Nothing is changed by listing them. Default: an empty list. The simplest realistic event is {"action": "record.create", "kind": "<kind>", "after": <a record copied from list_app_records>}.',
+    ),
+  draft: z
+    .boolean()
+    .optional()
+    .describe(
+      "true (the default): run the draft's script.js, or the live one when there is no draft. false: run the live version's script.js, the one the triggers run.",
+    ),
 };
 
 const outcome = z.looseObject({
@@ -44,9 +60,11 @@ const outcome = z.looseObject({
   logs: z.array(z.string()).describe('Console output and ctx.log, in full.'),
   writes: z.array(z.unknown()).describe('After a dry run: the writes a real run would have made. Empty after a real run, whose changes are in the records.'),
   notifications: z.array(z.looseObject({ title: z.string(), body: z.string() })).describe('After a dry run: the notifications a real run would have sent.'),
-  usage: z.looseObject({ calls: z.number().int(), writes: z.number().int(), notifications: z.number().int() }).describe(`Capability calls (at most ${LIMITS.script_subrequests} a run), records written and notifications sent.`),
+  usage: z
+    .looseObject({ calls: z.number().int(), writes: z.number().int(), notifications: z.number().int() })
+    .describe(`Capability calls (at most ${LIMITS.script_subrequests} a run), records written and notifications sent.`),
   ms: z.number().describe(`Wall time. A run is cut off after about ${LIMITS.script_wall_ms / 1000} seconds.`),
-  run_id: z.string().describe('What undo takes to reverse a real run\'s writes.'),
+  run_id: z.string().describe("What undo takes to reverse a real run's writes."),
   message: z.string().describe('What happened and what to do next.'),
 });
 
@@ -55,8 +73,26 @@ type RunArgs = { app: string; handler: 'scheduled' | 'onRecord'; events?: z.infe
 /** Runs the handler once and says in a sentence what came of it. */
 async function runOnce({ env, actor }: Call, { app, handler, events, draft }: RunArgs, dryRun: boolean, trial?: ScriptGrants) {
   const now = Date.now();
-  const filled = events?.map((e, i): ScriptEvent => ({ id: e.id ?? i + 1, action: e.action, record_id: e.record_id ?? String(e.after.id ?? ''), kind: e.kind, before: e.before ?? null, after: e.after, created: e.created ?? now }));
-  const { ok: passed, result, error, logs, writes, notifications, usage, ms, run_id } = await scripts.run(env, actor, (await appOf(env, actor, app)).id, { handler, events: filled, draft, dryRun, ...(trial && { grants: trial }) });
+  const filled = events?.map((e, i): ScriptEvent => ({
+    id: e.id ?? i + 1,
+    action: e.action,
+    record_id: e.record_id ?? String(e.after.id ?? ''),
+    kind: e.kind,
+    before: e.before ?? null,
+    after: e.after,
+    created: e.created ?? now,
+  }));
+  const {
+    ok: passed,
+    result,
+    error,
+    logs,
+    writes,
+    notifications,
+    usage,
+    ms,
+    run_id,
+  } = await scripts.run(env, actor, (await appOf(env, actor, app)).id, { handler, events: filled, draft, dryRun, ...(trial && { grants: trial }) });
   const outside = /forbidden|may not/.test(error ?? '')
     ? trial
       ? ' A "may not" error means the call is outside the script_grants you passed.'
@@ -81,7 +117,9 @@ tool({
     ...run,
     script_grants: scriptGrants
       .optional()
-      .describe('A proposed grant set to run with in place of the approved one, in the shape change_script_grants takes (the full set; kinds must exist). A proposed set never gets a connector key, nor trades one for a token: a request to a host that names a "secret" is refused, so test the real request in a dry run after the user has approved.'),
+      .describe(
+        'A proposed grant set to run with in place of the approved one, in the shape change_script_grants takes (the full set; kinds must exist). A proposed set never gets a connector key, nor trades one for a token: a request to a host that names a "secret" is refused, so test the real request in a dry run after the user has approved.',
+      ),
   }),
   output: outcome,
   // Nothing of the user's is changed; the script may still read from the services it is granted.

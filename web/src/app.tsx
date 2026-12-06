@@ -11,7 +11,8 @@ import { Builders, Services, Settings } from './settings';
 import { SignIn } from './signin';
 import { Back, go, Heading, Link, Loading, NotFound, openedFrom, Problem, useLoad, usePath } from './ui';
 
-type Session = { state: 'loading' } | { state: 'out'; firstRun: boolean } | { state: 'in'; me: Me };
+/** Signed out, the session still says what this Handroll offers: its two texts (`policies`) and the reviewer's sign-in (`review`). */
+type Session = { state: 'loading' } | { state: 'out'; firstRun: boolean; policies: boolean; review: boolean } | { state: 'in'; me: Me };
 
 // Three tabs. Activity lives in each app's page and in Settings, the technical parts behind "For builders".
 const TABS = [
@@ -73,9 +74,9 @@ export function App() {
         // The service worker keeps the Apps screen as last seen (web/public/sw.js). However the session ended, the
         // next person to sign in on this device must not be shown it.
         if (!me.signed_in) void self.caches?.delete('apps').catch(() => {});
-        setSession(me.signed_in ? { state: 'in', me } : { state: 'out', firstRun: me.first_run });
+        setSession(me.signed_in ? { state: 'in', me } : { state: 'out', firstRun: me.first_run, policies: me.policies, review: me.review });
       },
-      () => setSession({ state: 'out', firstRun: false }),
+      () => setSession({ state: 'out', firstRun: false, policies: false, review: false }),
     );
   useEffect(() => {
     void load();
@@ -102,54 +103,93 @@ export function App() {
   const explore = parts[0] === 'explore';
 
   // Each screen names the browser's tab through its heading (Heading in ui.tsx); while loading, the tab says Handroll.
-  if (session.state === 'loading') return <main id="main" tabIndex={-1}><Loading /></main>;
+  if (session.state === 'loading')
+    return (
+      <main id="main" tabIndex={-1}>
+        <Loading />
+      </main>
+    );
   const arrive = () => void load(true);
   if (session.state === 'in' && !session.me.username) return <PickUsername onDone={arrive} />;
   // Joining and recovering stand alone, signed in or out: they stay up until the recovery code has been read.
-  if (parts[0] === 'join' && n === 2) return <Join invite={parts[1]} onDone={arrive} />;
+  if (parts[0] === 'join' && n === 2)
+    return <Join invite={parts[1]} policies={session.state === 'in' ? session.me.policies : session.policies} onDone={arrive} />;
   if (parts[0] === 'recover' && n === 1) return <Recover invite={params.get('invite')} onDone={arrive} />;
   // Explore also works signed out, so the Android app has something to try before signing in.
-  if (session.state === 'out' && !explore) return <SignIn firstRun={session.firstRun} onDone={() => void load()} />;
+  if (session.state === 'out' && !explore) return <SignIn firstRun={session.firstRun} review={session.review} onDone={() => void load()} />;
   const me = session.state === 'in' && session.me;
 
   // History opened from an app's page stays under Apps; opened from Settings or by its address, it is under Settings.
   // Choosing another app in its Show list keeps the tab it had (go() keeps where the screen was opened from).
-  const current = explore ? '/explore' : parts[0] === 'admin' || parts[0] === 'settings' && !(parts[1] === 'history' && openedFrom().startsWith('/apps/')) ? '/settings' : '/';
+  const current = explore
+    ? '/explore'
+    : parts[0] === 'admin' || (parts[0] === 'settings' && !(parts[1] === 'history' && openedFrom().startsWith('/apps/')))
+      ? '/settings'
+      : '/';
   // A screen opens at its whole address only; any other address is not found. An app's page and its deleted items
   // start afresh for each app, so going from one app to another (Make a copy) never shows, names or focuses the app
   // left behind while the next one loads.
-  const screen =
-    explore ? (n === 1 ? <Explore me={me || null} /> : n === 2 ? <IdeaPage slug={parts[1]} me={me || null} /> : <NotFound to="/explore" name="Explore" />)
-    : !me ? null
-    : parts[0] === 'admin' && n === 1 && me.admin ? <AdminScreen />
-    : onApproval ? <Approval id={parts[1]} me={me} pending={pending} onPending={setPending} />
-    : parts[0] === 'apps' && n === 3 && parts[2] === 'trash' ? <Trash key={parts[1]} slug={parts[1]} />
-    : parts[0] === 'apps' && n === 2 ? <AppPage key={parts[1]} slug={parts[1]} />
-    : parts[0] === 'settings' && n === 2 && parts[1] === 'history' ? <Activity app={params.get('app')} />
-    : parts[0] === 'settings' && n === 2 && parts[1] === 'builders' ? <Builders me={me} />
-    : onServices ? <Services />
-    : parts[0] === 'settings' && n === 1 ? <Settings me={me} onSignOut={() => void load()} />
-    : n === 0 ? <Apps me={me} pending={pending} ask={shared} />
-    : <NotFound />;
+  const screen = explore ? (
+    n === 1 ? (
+      <Explore me={me || null} />
+    ) : n === 2 ? (
+      <IdeaPage slug={parts[1]} me={me || null} />
+    ) : (
+      <NotFound to="/explore" name="Explore" />
+    )
+  ) : !me ? null : parts[0] === 'admin' && n === 1 && me.admin ? (
+    <AdminScreen />
+  ) : onApproval ? (
+    <Approval id={parts[1]} me={me} pending={pending} onPending={setPending} />
+  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'trash' ? (
+    <Trash key={parts[1]} slug={parts[1]} />
+  ) : parts[0] === 'apps' && n === 2 ? (
+    <AppPage key={parts[1]} slug={parts[1]} />
+  ) : parts[0] === 'settings' && n === 2 && parts[1] === 'history' ? (
+    <Activity app={params.get('app')} />
+  ) : parts[0] === 'settings' && n === 2 && parts[1] === 'builders' ? (
+    <Builders me={me} />
+  ) : onServices ? (
+    <Services />
+  ) : parts[0] === 'settings' && n === 1 ? (
+    <Settings me={me} onSignOut={() => void load()} />
+  ) : n === 0 ? (
+    <Apps me={me} pending={pending} ask={shared} />
+  ) : (
+    <NotFound />
+  );
 
   return (
     <>
-      <a href="#main" class="skip">Skip to main content</a>
+      <a href="#main" class="skip">
+        Skip to main content
+      </a>
       <header class="bar">
-        <Link to="/" class="brand" aria-label="Handroll, your apps"><Mark />Handroll</Link>
+        <Link to="/" class="brand" aria-label="Handroll, your apps">
+          <Mark />
+          Handroll
+        </Link>
       </header>
       {me && !onApproval && (
         <nav aria-label="Main">
           {TABS.map((t) => (
             <Link key={t.to} to={t.to} aria-current={current === t.to ? 'page' : undefined}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} /></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={t.icon} />
+              </svg>
               <span class="label">{t.label}</span>
-              {t.to === '/' && pending.length > 0 && <span class="badge" role="img" aria-label={`${pending.length} waiting for you`}>{pending.length}</span>}
+              {t.to === '/' && pending.length > 0 && (
+                <span class="badge" role="img" aria-label={`${pending.length} waiting for you`}>
+                  {pending.length}
+                </span>
+              )}
             </Link>
           ))}
         </nav>
       )}
-      <main id="main" tabIndex={-1} class={onApproval ? 'solo' : undefined}>{screen}</main>
+      <main id="main" tabIndex={-1} class={onApproval ? 'solo' : undefined}>
+        {screen}
+      </main>
     </>
   );
 }
