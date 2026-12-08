@@ -5,6 +5,7 @@ import { Join, PickUsername, Recover } from './account';
 import { Activity } from './activity';
 import { AppPage, Apps, Trash } from './apps';
 import { Approval } from './approval';
+import { AcceptCopy } from './copy';
 import { Explore, IdeaPage } from './explore';
 import { Mark } from './mark';
 import { Builders, Services, Settings } from './settings';
@@ -21,16 +22,20 @@ const TABS = [
   { to: '/settings', label: 'Settings', icon: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4' },
 ];
 
-// The Android app opens `/signin?source=twa`. That is remembered for this visit, for the parts of the page that
-// differ inside it, and taken out of the address.
+// The Android app opens `/signin?source=twa` and the iOS app `/signin?source=ios`. That is remembered for this visit,
+// for the parts of the page that differ inside each, and taken out of the address.
 const start = new URL(location.href);
-if (start.searchParams.get('source') === 'twa') {
+const source = start.searchParams.get('source');
+if (source === 'twa' || source === 'ios') {
   try {
-    sessionStorage.setItem('handroll:twa', '1');
+    sessionStorage.setItem(`handroll:${source}`, '1');
   } catch {}
   start.searchParams.delete('source');
   history.replaceState(null, '', start.pathname + start.search + start.hash);
 }
+
+// The owner last seen signed in on this browser: see `load`.
+const OWNER = 'handroll:owner';
 
 // The admin's screen is for one person, so everyone else never downloads it.
 function AdminScreen() {
@@ -49,13 +54,30 @@ export function App() {
   const [session, setSession] = useState<Session>({ state: 'loading' });
   const path = usePath();
   const [pending, setPending] = useState<ApprovalView[]>([]);
+  // How many apps need their owner. An app counts once, however many reasons it has.
+  const [needing, setNeeding] = useState(0);
   // What another app shared to Handroll (manifest share_target), for the ask box on Apps.
   const [shared, setShared] = useState('');
 
   // `arrive`: someone has just made or recovered an account, or picked a username, and goes on to Apps.
   const load = (arrive = false) =>
     get.me().then(
-      (me) => {
+      async (me) => {
+        // The service worker keeps the Apps screen as last seen (web/public/sw.js). A second account can sign in with
+        // no signed-out load between, so the saved screen goes whenever the owner is not the one last seen here, before
+        // any list is read.
+        if (me.signed_in) {
+          let last: string | null = null;
+          try {
+            last = localStorage.getItem(OWNER);
+          } catch {}
+          if (last !== me.id) {
+            await self.caches?.delete('apps').catch(() => {});
+            try {
+              localStorage.setItem(OWNER, me.id);
+            } catch {}
+          }
+        }
         // Signing in opens the screen as go() opens any, with focus on its heading. The first load leaves focus where
         // the browser puts it (this is the first render's `load`, so its session is still loading).
         const signingIn = me.signed_in && (arrive || session.state === 'out');
@@ -84,13 +106,29 @@ export function App() {
     addEventListener(SIGNED_OUT, signedOut);
     return () => removeEventListener(SIGNED_OUT, signedOut);
   }, []);
+  const countApps = () =>
+    void get.apps().then(
+      (apps) => setNeeding(apps.filter((a) => a.attention.length).length),
+      () => {},
+    );
+  // Counts again what waits for the owner. The screens call it after a change that can settle something.
+  const recount = () => {
+    void get.pending().then(setPending, () => {});
+    countApps();
+  };
+  // A decision can settle what an app needs as well as the approval, so the apps are counted again with it.
+  const decided = (list: ApprovalView[]) => {
+    setPending(list);
+    countApps();
+  };
   useEffect(() => {
-    if (session.state === 'in') get.pending().then(setPending, () => {});
+    if (session.state === 'in') recount();
     if (path !== '/') setShared('');
   }, [session.state, path]);
 
-  // The home screen icon shows how many approvals are waiting, where the browser supports it.
-  const waiting = session.state === 'in' ? pending.length : 0;
+  // What waits for the owner: approvals, and apps that need attention. The home screen icon shows the count too, where
+  // the browser supports it.
+  const waiting = session.state === 'in' ? pending.length + needing : 0;
   useEffect(() => void (waiting ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {}), [waiting]);
 
   const [pathname, search] = path.split('?');
@@ -140,17 +178,19 @@ export function App() {
   ) : !me ? null : parts[0] === 'admin' && n === 1 && me.admin ? (
     <AdminScreen />
   ) : onApproval ? (
-    <Approval id={parts[1]} me={me} pending={pending} onPending={setPending} />
+    <Approval id={parts[1]} me={me} pending={pending} onPending={decided} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'trash' ? (
     <Trash key={parts[1]} slug={parts[1]} />
   ) : parts[0] === 'apps' && n === 2 ? (
-    <AppPage key={parts[1]} slug={parts[1]} />
+    <AppPage key={parts[1]} slug={parts[1]} onChange={recount} />
+  ) : parts[0] === 'copy' && n === 2 ? (
+    <AcceptCopy key={parts[1]} code={parts[1]} />
   ) : parts[0] === 'settings' && n === 2 && parts[1] === 'history' ? (
     <Activity app={params.get('app')} />
   ) : parts[0] === 'settings' && n === 2 && parts[1] === 'builders' ? (
     <Builders me={me} />
   ) : onServices ? (
-    <Services />
+    <Services onChange={recount} />
   ) : parts[0] === 'settings' && n === 1 ? (
     <Settings me={me} onSignOut={() => void load()} />
   ) : n === 0 ? (
@@ -178,9 +218,9 @@ export function App() {
                 <path d={t.icon} />
               </svg>
               <span class="label">{t.label}</span>
-              {t.to === '/' && pending.length > 0 && (
-                <span class="badge" role="img" aria-label={`${pending.length} waiting for you`}>
-                  {pending.length}
+              {t.to === '/' && waiting > 0 && (
+                <span class="badge" role="img" aria-label={`${waiting} waiting for you`}>
+                  {waiting}
                 </span>
               )}
             </Link>

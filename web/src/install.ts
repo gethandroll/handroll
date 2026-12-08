@@ -7,11 +7,12 @@ type Offer = Event & { prompt(): Promise<unknown> };
 let offer: Offer | null = null;
 let changed = () => {};
 
-// Already an app: opened from the home screen, or inside the Android app. Its first page carries ?source=twa, which
-// app.tsx remembers for the visit after this module has run, so both are read. Storage can be blocked: then it throws.
-const inAndroidApp = () => {
+// Already an app: opened from the home screen, or inside the Android app (`twa`) or the iOS app (`ios`). The first page
+// carries ?source=<name>, which app.tsx remembers for the visit after this module has run, so both are read. Storage
+// can be blocked: then it throws.
+const inside = (name: 'twa' | 'ios') => {
   try {
-    return location.search.includes('source=twa') || Boolean(sessionStorage.getItem('handroll:twa'));
+    return location.search.includes(`source=${name}`) || Boolean(sessionStorage.getItem(`handroll:${name}`));
   } catch {
     return false;
   }
@@ -33,7 +34,7 @@ export function androidApp() {
   }
 }
 
-let installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://') || inAndroidApp();
+let installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://') || inside('twa') || inside('ios');
 // The manifest names the Android app, so Chrome can say whether it is on this phone already.
 (navigator as any).getInstalledRelatedApps?.().then(
   (apps: unknown[]) => apps.length && ((installed = true), changed()),

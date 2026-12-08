@@ -1,9 +1,13 @@
+import type { FunctionComponent } from 'preact';
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ClientAuth, Gates, PushSubscriptionInput } from '../../src/contract';
 import { GATE_LABELS } from '../../src/headline';
 import { api, call, get, send, type Me, type Passkey, type SavedKey } from './api';
 import { useInstall } from './install';
+import { inApp } from './native';
+import { ExportAndFeedback } from './settings-data';
+import { RemoveAccount } from './settings-remove';
 import { addPasskey } from './signin';
 import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, go, useAction, useLoad } from './ui';
 import { EMPTY, hint, nextStep, settle, type Facts, type Form, type Moment, type Need, type Note } from './keys-step';
@@ -363,12 +367,12 @@ async function touch(what: string): Promise<Proof> {
 
 const noun = (k: SavedKey) => (k.connection ? 'connection' : 'key');
 
-// A waiting approval that needs a key or a connection links here with `returnTo`, its own address. The trip out to a
-// service and back is a new page load, so the visit rides along in this tab's session storage: the way back, the
-// connection the trip is for, and the names that approval may need that are connections though the list may not show them.
+// A waiting approval or an app that needs a key or a connection links here with `returnTo`, its own address. The trip
+// out to a service and back is a new page load, so the visit rides along in this tab's session storage: the way back,
+// the connection the trip is for, and the names the visit may need that are connections though the list may not show them.
 const TRIP_KEY = 'handroll:trip';
 type Trip = { returnTo: string; name: string; connections: string[] };
-const SAFE_RETURN_TO = /^\/approvals\/[a-zA-Z0-9_-]+$/;
+const SAFE_RETURN_TO = /^\/(approvals\/[a-zA-Z0-9_-]+|apps\/[a-z][a-z0-9]{1,30})$/;
 const safeReturnTo = (value: unknown) => (typeof value === 'string' && SAFE_RETURN_TO.test(value) ? value : null);
 
 /**
@@ -394,9 +398,11 @@ function arrival() {
   const back = connected !== null || connection !== null;
   const trip = back ? swapTrip(null) : {};
   const addKey = params.get('addKey')?.trim();
-  const moment = back ? { back: { connected, connection } } : { addKey: addKey ? { name: addKey, host: params.get('host')?.trim() ?? '' } : null };
+  const named = !back && addKey ? { name: addKey, host: params.get('host')?.trim() ?? '' } : null;
+  const moment = back ? { back: { connected, connection } } : { addKey: named };
   return {
     moment,
+    named,
     returnTo: safeReturnTo(params.get('returnTo')) ?? safeReturnTo(trip.returnTo),
     cameFor: params.get('reconnect')?.trim() || trip.name || '',
     connections: Array.isArray(trip.connections) ? trip.connections : [],
@@ -404,36 +410,39 @@ function arrival() {
 }
 
 /**
+ * What the visit is for, read from the server: an app that has a script, or an approval that still waits on a change
+ * to a script. Either gives what the script reaches, or would, and the app's name; anything else is no visit.
+ */
+async function visitTo(returnTo: string) {
+  const [, kind, ref] = returnTo.split('/');
+  if (kind === 'apps') {
+    const app = await get.app(ref);
+    return app.script && { hosts: app.script.grants.hosts ?? [], appName: app.name, approval: false };
+  }
+  const a = await get.approval(ref);
+  if (a.status !== 'pending' || a.payload.type !== 'change_script_grants' || !a.app_id) return null;
+  return { hosts: a.payload.grants.hosts ?? [], appName: (await get.app(a.app_id)).name, approval: true };
+}
+
+/**
  * Keys for other services: what an app's script uses to reach a service for you. A key is typed in here and never
  * shown again, to anyone; saving one takes the passkey, so being signed in is not enough to plant or swap one.
  * A connection is the same thing for a service you sign in to: Handroll keeps that sign-in fresh.
  *
- * Arriving from an approval, the way back is offered only while it waits. What is left to do for it, and so the hint,
- * the one vermilion control, what the forms are filled in with and where focus goes, all come from keys-step.ts.
+ * Arriving from an app or an approval, the way back is offered, for an approval only while it waits. What is left to do
+ * there, and so the hint, the one vermilion control, what the forms are filled in with and where focus goes, all come
+ * from keys-step.ts.
  */
-function Keys() {
+function Keys({ onChange }: { onChange?: () => void }) {
   const [initial] = useState(arrival);
   // What the next list to come in follows. It comes in with that list, so what a save or a removal says shows with the
   // list that shows it.
   const moment = useRef<Moment>(initial.moment);
-  // The keys, and the approval the visit came from, with its app's name, while it still waits on a change to that
-  // app's script. Each reload asks again, so an approval decided meanwhile is no longer offered; one that cannot be
-  // read is not offered at all.
+  // The keys, and what the visit is for. Each reload asks again, so an approval decided meanwhile is no longer
+  // offered; what cannot be read is not offered at all.
   const page = useLoad(async () => {
     const after = moment.current;
-    const [list, waiting] = await Promise.all([
-      get.services(),
-      initial.returnTo
-        ? get
-            .approval(initial.returnTo.slice('/approvals/'.length))
-            .then(async (a) =>
-              a.status === 'pending' && a.payload.type === 'change_script_grants' && a.app_id
-                ? { hosts: a.payload.grants.hosts ?? [], appName: (await get.app(a.app_id)).name }
-                : null,
-            )
-            .catch(() => null)
-        : null,
-    ]);
+    const [list, waiting] = await Promise.all([get.services(), initial.returnTo ? visitTo(initial.returnTo).catch(() => null) : null]);
     return { ...list, waiting, moment: after };
   });
   const act = useAction();
@@ -452,7 +461,8 @@ function Keys() {
   const loaded = page.data;
   const waiting = loaded?.waiting;
   const data = loaded?.keys ?? [];
-  const facts: Facts = { waiting: waiting?.hosts ?? null, keys: data, cameFor: initial.cameFor, connections, key: keyForm, link: linkForm };
+  const { named, cameFor } = initial;
+  const facts: Facts = { waiting: waiting?.hosts ?? null, named, keys: data, cameFor, connections, key: keyForm, link: linkForm };
   const next = nextStep(facts);
   const done = !!waiting && !next;
 
@@ -467,6 +477,8 @@ function Keys() {
   useEffect(() => {
     if (!loaded) return;
     const s = settle(facts, loaded.moment);
+    // A trip that connected a service can settle what an app needed, as a save or a removal can.
+    if ('back' in loaded.moment && s.note && !s.note.error) onChange?.();
     setNote(s.note);
     setKeyForm((f) => ({ ...f, ...s.key }));
     setLinkForm((f) => ({ ...f, ...s.link }));
@@ -491,7 +503,7 @@ function Keys() {
   const reload = page.reload;
   const replaces = data.some((k) => k.name === keyForm.name.trim());
   const banner = note && !note.error ? note : null;
-  // The one vermilion action is the step. With none, and no approval waiting, each form's own submit is.
+  // The one vermilion action is the step. With none, and no visit to go back to, each form's own submit is.
   const vermilion = (by: Need['by'], name?: string) => (next ? next.by === by && (!name || next.name === name) : !waiting && !name);
   // The name and address in each form, and whether it is open, are kept here, so the page can fill a form in for the
   // step; the rest of each form is the browser's, read when it is sent.
@@ -533,6 +545,7 @@ function Keys() {
           },
         }),
       );
+      onChange?.();
       form.reset();
       setKeyForm((f) => ({ ...f, name: '', host: '' }));
       moment.current = { saved: saved.name };
@@ -557,6 +570,7 @@ function Keys() {
   const remove = (key: SavedKey) =>
     run('list', async () => {
       await send(api.secrets[':name'].$delete({ param: { name: encodeURIComponent(key.name) } }));
+      onChange?.();
       // Nothing in the list will say it was a connection.
       if (key.connection) setConnections((c) => [...c, key.name]);
       moment.current = { removed: key.name, connection: !!key.connection };
@@ -571,13 +585,17 @@ function Keys() {
       <Problem>{note?.error && note.text}</Problem>
       {waiting && (
         <div class={done ? undefined : 'notice'}>
-          {next && <p>{hint(next)} below, then come back to approve.</p>}
+          {next && (
+            <p>
+              {hint(next)} below, then {waiting.approval ? 'come back to approve' : `go back to ${waiting.appName}`}.
+            </p>
+          )}
           <p>
             <Link
               to={initial.returnTo!}
               id={done ? 'step' : undefined}
               class={done ? 'button action' : undefined}
-            >{`Return to approve ${waiting.appName}`}</Link>
+            >{`${waiting.approval ? 'Return to approve' : 'Back to'} ${waiting.appName}`}</Link>
           </p>
         </div>
       )}
@@ -882,7 +900,7 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         <h2 id="s-notify" tabIndex={-1}>
           Notifications
         </h2>
-        <Notifications />
+        {inApp() ? <p>Notifications are not in the iPhone and iPad app yet.</p> : <Notifications />}
       </section>
       <section aria-labelledby="s-keys">
         <h2 id="s-keys">Passkeys</h2>
@@ -902,6 +920,7 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           {me.admin && <Row to="/admin" label="Admin" hint="Invites and people" />}
         </ul>
       </section>
+      <ExportAndFeedback />
       <section aria-label="Signing out">
         <SignOutEverywhere />
         <Problem>{act.error}</Problem>
@@ -919,6 +938,7 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           Sign out
         </button>
       </section>
+      <RemoveAccount />
       {me.policies && (
         <p class="muted">
           <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
@@ -928,17 +948,18 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   );
 }
 
-export function Services() {
+/** `onChange` is called after a change here that can settle something an app needed its owner for. */
+export const Services: FunctionComponent<{ onChange?: () => void }> = ({ onChange }) => {
   return (
     <>
       <Back to="/settings" name="Settings" />
       <Heading title="Keys & connected services" />
       <section aria-label="Keys for other services">
-        <Keys />
+        <Keys onChange={onChange} />
       </section>
     </>
   );
-}
+};
 
 export function Builders({ me }: { me: Me }) {
   return (

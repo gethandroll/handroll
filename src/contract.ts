@@ -64,13 +64,26 @@ export interface AppSummary {
   draft_version: number | null;
 }
 
+/**
+ * One thing about an app that only its owner can settle. Every reason is about a script that would run, so none holds
+ * for an app whose live version holds no script.js. `secret` and `host` are a host grant's: the key or connection it
+ * names, and the host it is sent to.
+ */
+export type AttentionReason =
+  | { reason: 'script_stopped' } // paused after failing
+  | { reason: 'script_needs_key'; secret: string; host: string } // no key of that name is saved for that host
+  | { reason: 'connection_lapsed'; secret: string; host: string } // the service has stopped accepting the connection
+  | { reason: 'script_not_set_up' }; // a live script.js that was never given what it may do
+
 /** One app as `apps.list` returns it. */
 export interface AppListItem extends AppSummary {
-  /** `ScriptState.paused_reason`: why the app's script is paused, or null when it is not (or the actor is an installed app). */
-  script_paused: 'owner' | 'failures' | null;
+  /** Why the app needs its owner, in the order of `AttentionReason`; empty when nothing does, and for an installed app or a preview. */
+  attention: AttentionReason[];
 }
 
 export interface AppDetail extends AppSummary {
+  /** As on `AppListItem`. */
+  attention: AttentionReason[];
   icon: string;
   kinds: (KindDef & { record_count: number })[];
   grants: AppGrants;
@@ -111,6 +124,7 @@ export const LIMITS = {
   script_wall_ms: 25_000, // the parent abandons a run that has not settled; under the 30 s a `waitUntil` has after a record write
   script_concurrency: 4, // Dynamic Workers in flight per request
   record_runs_per_day: 200, // record-triggered runs per app; scheduled runs do not count
+  schedule_gap_minutes: 60, // the least time between two runs of one cron schedule; a schedule with two times closer is refused (src/core/cron.ts)
   notifications_per_day: 20, // per app, shared by agents and scripts (`app.notify` events)
   ai_per_day: 50, // AI requests per app per UTC day (`usage` counter `ai`); dry runs and trials count too
   ai_input_bytes: 32_000, // one AI request's input, as UTF-8 JSON
@@ -268,6 +282,12 @@ export interface ReposCore {
   /** Delete the app's repo, which ends its tokens, and its `app_repos` row. A no-op without a repo. */
   remove(env: Env, appId: string): Promise<void>;
   /**
+   * Delete the repo named for the app and its `app_repos` row, whether or not the row was there and whatever `ARTIFACTS`
+   * says, for removing an account. No such repo, or no `REPOS` binding, counts as done; any other failure is 502
+   * `upstream`, and the row is kept.
+   */
+  purge(env: Env, appId: string): Promise<void>;
+  /**
    * The cron tick's repair step: for at most `LIMITS.repair_apps` apps whose booked retry is due at `now`, the
    * longest-waiting first, `mirror` the newest version again, waiting for each. A try that fails books the next one
    * later: `LIMITS.repair_first_ms`, doubled with each failure in a row, at most `LIMITS.repair_max_ms`. Never rejects.
@@ -282,8 +302,8 @@ export interface ReposCore {
  * Adding anything needs approval; a change that only removes applies at once.
  */
 export interface ScriptGrants {
-  /** `daily` is an hour 0 to 23 in the IANA time zone `tz`. */
-  schedule?: 'hourly' | { daily: number; tz: string };
+  /** When `scheduled` runs: five cron fields, and the IANA time zone whose clock they are on. Hourly or slower (`LIMITS.schedule_gap_minutes`). */
+  schedule?: { cron: string; tz: string };
   /** Kinds whose changes call `onRecord`. Each must also be readable. */
   on_record?: string[];
   /** The kinds it may read, or with `write` also create, change and delete records of. */
@@ -558,6 +578,8 @@ export interface ScriptState {
   /** The live version whose script.js runs on triggers; null when no live version holds one. */
   version: number | null;
   grants: ScriptGrants;
+  /** The schedule in the words the owner reads ("every day at 7:00"), made in the Worker; absent without a schedule. */
+  schedule_words?: string;
   /** When the schedule and record triggers were paused (by the owner, or after 5 failures in a row), else null. */
   paused: number | null;
   /** Who paused them: the owner, or the platform after too many failures in a row. Null when not paused. */
@@ -585,6 +607,20 @@ export interface ScriptJob {
  */
 export interface ScriptRuntime {
   run(env: Env, job: ScriptJob): Promise<ScriptOutcome>;
+}
+
+// ---- src/core/attention.ts -------------------------------------------------
+
+/** Nothing is stored: each answer is read from what the scripts, keys and files tables hold, in a fixed number of statements however many apps are asked about. */
+export interface AttentionCore {
+  /**
+   * The reasons each of these apps of `owner` needs its owner, in the order of `AttentionReason`; a key or connection
+   * named by two hosts gives one entry per host. An app with none is absent from the map. It decides nothing about who
+   * may call: its callers have loaded the apps for their actor.
+   */
+  forApps(env: Env, owner: string, appIds: string[]): Promise<Map<string, AttentionReason[]>>;
+  /** Which of these apps have a script whose triggers must not run: `script_needs_key` or `connection_lapsed` holds. */
+  blocked(env: Env, appIds: string[]): Promise<Set<string>>;
 }
 
 // ---- src/core/scripts.ts ---------------------------------------------------
@@ -706,6 +742,16 @@ export interface CreateAppInput {
   grants: Omit<AppGrants, 'share_target'> & { share_target?: boolean };
 }
 
+/**
+ * A whole app made at once by `apps.install`: published, with the files of version 1 from one of two places.
+ * `from` copies the rows of a version that exists, whoever owns it, sharing its blobs; the caller has decided the
+ * session may have them. `write` stores the bytes first, under every rule of `writeFiles`.
+ */
+export interface InstallInput extends CreateAppInput {
+  /** A fresh UUID of the caller's making, so a statement it passes in `also` can name the app. A new one when left out. */
+  id?: string;
+  files: { from: { app_id: string; version: number } } | { write: Record<string, string | Uint8Array> };
+}
 export type ApprovalPayload =
   // `from`: the app starts as a copy of that app's live version, as `apps.duplicate` asked. `app` already holds the kinds and scope copied from it.
   | { type: 'create_app'; app: CreateAppInput; from?: { app_id: string; name: string; version: number } }
@@ -727,6 +773,8 @@ export interface ApprovalView {
   agent_id: string;
   agent_name: string;
   payload: ApprovalPayload;
+  /** `change_script_grants`, whatever its status: the schedule its grants ask for, in the words the owner reads; absent without one. */
+  schedule_words?: string;
   reason: string;
   status: 'pending' | 'approved' | 'denied';
   result: unknown;
@@ -860,6 +908,14 @@ export interface AppsCore {
    * a rule is a 422 `invalid` naming the path, and no version is written. Session or agent.
    */
   syncPush(env: Env, actor: Actor, appId: string, note?: string): Promise<{ status: 'synced' | 'unchanged'; commit: string | null; app: AppDetail }>;
+  /**
+   * Session only, never gated. Makes the app, its kinds, and version 1 with its files, live and published, in one
+   * batch with the app and file quotas: all of it or nothing. The statements in `also` run in the same batch after the
+   * app's own rows and before the quota guards, so they may name the new app. A slug the owner has is 409 `conflict`;
+   * a removed owner is 401 `unauthenticated`. No approval is asked for and the app gets no script grants. Its
+   * `app.create` event names no source app, so its repo starts with its own first version, not another app's history.
+   */
+  install(env: Env, session: Extract<Actor, { type: 'session' }>, input: InstallInput, also?: D1PreparedStatement[]): Promise<AppDetail>;
 }
 
 // ---- src/core/approvals.ts -----------------------------------------------
@@ -1021,7 +1077,7 @@ export interface ReviewCore {
 // ---- accounts ------------------------------------------------------------------------------------------------
 
 /** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
-export const TERMS_VERSION = '2027-01-05';
+export const TERMS_VERSION = '2026-12-07';
 
 /** How long an invite lasts unless the admin sets another expiry. */
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
@@ -1203,9 +1259,39 @@ export interface TesterFeedback {
   status: 'new' | 'triaged';
 }
 
+/** A note an agent sent with `send_feedback`, as the owner's own list shows it. */
+export interface AgentFeedback {
+  id: string;
+  type: string;
+  message: string;
+  status: 'new' | 'triaged';
+  created: number;
+  agent_name: string;
+  app_id: string | null;
+  app_name: string | null;
+}
+
 /**
- * `GET /s/export`: everything a person keeps, as one JSON file. It never holds a key, a token, a secret or a
- * passkey's public key. File bytes are base64, for the live and draft versions only.
+ * Feedback from everyone, for the admin, newest first. A person's note has a `device` and no agent; an agent's has an
+ * `agent_name` and a `type`, and no device.
+ */
+export interface AdminFeedback {
+  source: 'person' | 'agent';
+  id: string;
+  username: string;
+  app_id: string | null;
+  text: string;
+  device: string | null;
+  agent_name: string | null;
+  type: string | null;
+  created: number;
+  status: 'new' | 'triaged';
+}
+
+/**
+ * `GET /s/export`: everything a person keeps, as one JSON file. It never holds a key's value, a token, a secret or a
+ * passkey's public key. File bytes are base64, for every version the app keeps (live, draft and earlier ones), each
+ * file with its version.
  */
 export interface AccountExport {
   exported: number;
@@ -1215,11 +1301,66 @@ export interface AccountExport {
     files: { version: number; path: string; content_type: string; base64: string }[];
     records: RecordView[];
     events: EventView[];
+    /** Every run of its script still kept, not only the last ones `ScriptState.last_runs` lists. */
+    runs: ScriptRunView[];
+    /** Every row of its outbound request log, not only the ones its page lists. */
+    egress: EgressLogView[];
   }[];
   approvals: ApprovalView[];
-  requests: { id: string; text: string; created: number }[];
+  requests: { id: string; text: string; app_id: string | null; created: number }[];
   agents: { name: string; created: number; revoked: number | null }[];
   passkeys: { name: string; created: number; last_used: number | null }[];
-  connector_keys: { name: string; host: string }[];
+  /** As Settings lists them: what the owner entered, without the value. */
+  connector_keys: ConnectorKeyView[];
+  /** The approval rules the owner saved in Settings. */
+  gates: Gates;
   feedback: TesterFeedback[];
+  /** Every note the owner's agents sent. */
+  agent_feedback: AgentFeedback[];
+}
+
+/** src/core/copies.ts exports `copyLinks`: a single-use link that gives another person a copy of one version of an app, files only. */
+export interface CopiesCore {
+  /** A link to the app's live version. Only the app's owner. */
+  offer(env: Env, session: AdminSession, appId: string): Promise<{ code: string; url: string; link: CopyLink }>;
+  /** The app's open links. Only its owner: 404 to anyone else. */
+  list(env: Env, session: AdminSession, appId: string): Promise<CopyLink[]>;
+  cancel(env: Env, session: AdminSession, appId: string, linkId: string): Promise<void>;
+  /** What the link offers. An unknown, used, cancelled or expired code is one 404 `not_found` with one message. */
+  peek(env: Env, code: string): Promise<CopyOffer>;
+  /** Makes the app in the session's account with `apps.install`, the link's spend in the same batch. */
+  accept(env: Env, session: AdminSession, code: string): Promise<AppDetail>;
+  /** The giver's app's icon SVG for a code `peek` accepts, with the same 404 otherwise. */
+  icon(env: Env, code: string): Promise<string>;
+}
+
+/** src/core/export.ts exports `accountExport`. */
+export interface ExportCore {
+  /** The session owner's `AccountExport` as JSON, made as it is read: one file's bytes at a time from R2. */
+  stream(env: Env, session: AdminSession): ReadableStream<Uint8Array>;
+  /** The download's file name. */
+  filename(session: AdminSession, now: number): string;
+}
+
+/** src/core/feedback.ts exports `feedback`: what people type in the super app's feedback box. */
+export interface FeedbackCore {
+  /** 404 `not_found`, storing nothing, when `app_id` is not an app of the sender's. */
+  send(env: Env, session: AdminSession, input: { text: unknown; app_id?: unknown; device: unknown }): Promise<void>;
+  /** Every person's and agent's feedback, newest first. Admin only. */
+  all(env: Env, admin: AdminSession): Promise<AdminFeedback[]>;
+}
+
+/** The `purpose` of the assertion that removing an account needs. */
+export const REMOVE_PURPOSE = 'account-remove';
+
+/** src/core/removal.ts exports `removal`: an owner removes their own account. */
+export interface RemovalCore {
+  /** An assertion challenge for the owner's passkeys, with the purpose `REMOVE_PURPOSE`. */
+  options(env: Env, session: AdminSession): Promise<{ challenge_id: string; options: PublicKeyCredentialRequestOptionsJSON }>;
+  /**
+   * Spends that challenge, which must be signed by one of the owner's passkeys, and needs the owner's username typed.
+   * Deletes every repo named for the owner's apps and every row the owner has, `usage` rows keyed `owner:<id>`
+   * included, and keeps the `users` row with `removed` set, so the username stays taken until the admin releases it.
+   */
+  remove(env: Env, session: AdminSession, input: { assert_challenge_id: unknown; assertion: unknown; username: unknown; origin: string }): Promise<void>;
 }

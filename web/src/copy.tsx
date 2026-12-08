@@ -1,0 +1,43 @@
+import type { CopyOffer } from '../../src/contract';
+import { call } from './api';
+import { AppIcon, Back, Heading, Loading, NotFound, Problem, Unavailable, go, useAction, useLoad } from './ui';
+import { list } from './words';
+
+/** `/copy/<code>`: what a copy link offers, and adding it to the signed-in account. */
+export function AcceptCopy({ code }: { code: string }) {
+  const { data: offer, error } = useLoad(() => call<CopyOffer>(`/s/copies/${code}`), [code]);
+  const act = useAction();
+  const add = () =>
+    void act.run(async () => {
+      const r = await call<{ slug: string }>(`/s/copies/${code}/accept`, 'POST');
+      go(`/apps/${r.slug}`);
+    });
+  if (error) return error.status === 404 ? <NotFound /> : <Unavailable error={error} />;
+  if (!offer)
+    return (
+      <>
+        <Heading title="Copy" />
+        <Loading />
+      </>
+    );
+  return (
+    <>
+      <Back to="/" name="Apps" />
+      <Heading title={offer.name} />
+      <p>
+        <AppIcon accent={offer.accent} src={offer.icon_url} />
+      </p>
+      <p>
+        {offer.from_username} is giving you a copy of {offer.name}. It starts with the same pages and code, and with none of their saved things
+        {offer.kinds.length > 0 && <>; it keeps {list(offer.kinds)}</>}.
+      </p>
+      <p class="muted">The link works once and expires {new Date(offer.expires).toLocaleDateString()}.</p>
+      <p>
+        <button type="button" disabled={act.busy} onClick={add}>
+          Add to my Handroll
+        </button>
+      </p>
+      <Problem>{act.error}</Problem>
+    </>
+  );
+}

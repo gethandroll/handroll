@@ -1,0 +1,31 @@
+{
+  "about": "Keep the recipes you cook: ingredients one per line, numbered steps, the time it takes and a note. Search by name or ingredient, star the favorites, and open a recipe to cook from it. Works offline.",
+  "slug": "recipes",
+  "name": "Recipes",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><linearGradient id=\"p\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#5a6270\"/><stop offset=\"1\" stop-color=\"#2f3540\"/></linearGradient></defs><ellipse cx=\"256\" cy=\"468\" rx=\"170\" ry=\"18\" fill=\"#3a1208\" opacity=\".25\"/><path d=\"M96 214h320v118a104 104 0 0 1-104 104H200A104 104 0 0 1 96 332z\" fill=\"url(#p)\"/><rect x=\"76\" y=\"190\" width=\"360\" height=\"36\" rx=\"18\" fill=\"#8a93a3\"/><path d=\"M40 252h56v28H40a14 14 0 0 1 0-28zM416 252h56a14 14 0 0 1 0 28h-56z\" fill=\"#2f3540\"/><path d=\"M196 150c-22-26 22-40 0-70M256 150c-22-26 22-40 0-70M316 150c-22-26 22-40 0-70\" fill=\"none\" stroke=\"#fff\" stroke-width=\"16\" stroke-linecap=\"round\" opacity=\".85\"/><circle cx=\"168\" cy=\"290\" r=\"14\" fill=\"#fff\" opacity=\".18\"/></svg>",
+  "accent": "#b4532a",
+  "kinds": [
+    {
+      "name": "recipe",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "ingredients": { "type": "array", "items": { "type": "string" } },
+          "steps": { "type": "array", "items": { "type": "string" } },
+          "minutes": { "type": "integer", "minimum": 0, "description": "Total time to cook, in minutes" },
+          "note": { "type": "string" },
+          "favorite": { "type": "boolean" }
+        },
+        "required": ["title"],
+        "additionalProperties": false
+      },
+      "search_fields": ["title", "ingredients", "note"]
+    }
+  ],
+  "grants": {
+    "records": {
+      "recipe": "write"
+    }
+  }
+}

@@ -12,8 +12,9 @@ import { SMOKE_PATH, smoke } from './scripts';
 export { Capabilities, Egress } from './scripts';
 
 // Routes by Host before anything else, so app hosts never see the super app's files.
-// Every well-known file is the OAuth provider's except assetlinks.json, which belongs to the super app's Android build.
-const MCP_PATH = /^\/(mcp|oauth\/|\.well-known\/(?!assetlinks\.json$))/;
+// Every well-known file is the OAuth provider's except assetlinks.json, which belongs to the super app's Android build,
+// and apple-app-site-association, which belongs to its iOS build.
+const MCP_PATH = /^\/(mcp|oauth\/|\.well-known\/(?!(?:assetlinks\.json|apple-app-site-association)$))/;
 
 // One year, every subdomain (each app is a name under BASE_HOST, the apps' domain), and no `preload`: preload is all but permanent and
 // binds every name under the zone, so it waits until the whole zone is known to be HTTPS-only for good.

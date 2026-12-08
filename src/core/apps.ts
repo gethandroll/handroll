@@ -4,9 +4,9 @@ import {
   type Actor,
   type AppDetail,
   type AppIdentity,
-  type AppListItem,
   type AppSummary,
   type AppsCore,
+  type AttentionReason,
   type ApprovalPayload,
   type ApprovalView,
   type CreateAppInput,
@@ -19,6 +19,7 @@ import {
   HOST_METHODS,
   type HostGrant,
   type HostMethod,
+  type InstallInput,
   type KindDef,
   LIMITS,
   type Owner,
@@ -31,7 +32,10 @@ import { DEFAULT_GATES, originOf, sha256Hex } from './auth';
 import { riskyPattern } from './redos';
 import { blobs } from './blobs';
 import { artifactsOn, gitOff, repos } from './git';
-import { nextRun, scriptState } from './scripts';
+import { checkCron } from './cron';
+import { currentGrants, nextDue, scheduleWords, scriptState } from './scripts';
+import { asCoreError } from './errors';
+import { attention } from './attention';
 import { quota } from './quota';
 import { users } from './users';
 
@@ -53,7 +57,11 @@ type AppRow = {
   draft_version: number | null;
 };
 type KindRow = { name: string; schema: string; search_fields: string };
-export type ApprovalRow = Omit<ApprovalView, 'payload' | 'result' | 'url' | 'app_url'> & { owner: Owner; payload: string; result: string | null };
+export type ApprovalRow = Omit<ApprovalView, 'payload' | 'schedule_words' | 'result' | 'url' | 'app_url'> & {
+  owner: Owner;
+  payload: string;
+  result: string | null;
+};
 
 const MAX_ICON = 20_000;
 const KIND = /^[a-z][a-z0-9_]{0,30}$/;
@@ -163,8 +171,8 @@ export async function commit(env: Env, statements: D1PreparedStatement[]) {
   try {
     await env.DB.batch(statements);
   } catch (error) {
-    const over = quotaRefused(error);
-    if (over) throw over;
+    const refused = quotaRefused(error) ?? asCoreError(error);
+    if (refused) throw refused;
     // Someone else took the slug between the check and the write.
     if (String(error).includes('apps.slug')) throw taken('');
     if (String(error).includes('malformed JSON'))
@@ -241,7 +249,10 @@ export const gatesOf = async (env: Env, owner: Owner): Promise<Gates> => ({
 
 /** `username` is the approval's owner's: a new app's address carries it. */
 export const approvalView = (env: Env, row: ApprovalRow, username: string): ApprovalView => {
-  const payload = JSON.parse(row.payload) as ApprovalPayload;
+  const stored = JSON.parse(row.payload) as ApprovalPayload;
+  // A client reads a script's grants in the form written now; the stored payload is not rewritten.
+  const payload = stored.type === 'change_script_grants' ? { ...stored, grants: currentGrants(stored.grants) } : stored;
+  const schedule_words = payload.type === 'change_script_grants' ? scheduleWords(payload.grants.schedule) : undefined;
   return {
     id: row.id,
     type: row.type,
@@ -249,6 +260,7 @@ export const approvalView = (env: Env, row: ApprovalRow, username: string): Appr
     agent_id: row.agent_id,
     agent_name: row.agent_name,
     payload,
+    ...(schedule_words !== undefined && { schedule_words }),
     reason: row.reason,
     status: row.status,
     result: row.result === null ? null : JSON.parse(row.result),
@@ -653,6 +665,24 @@ function checkHosts(value: unknown, env: Env, keys: SavedKey[]): HostGrant[] {
   return hosts.sort((a, b) => (a.host < b.host ? -1 : 1));
 }
 
+/** A schedule an agent may ask for: a cron and a zone and nothing else, which `checkCron` accepts. */
+function checkSchedule(schedule: unknown, field: string): ScriptGrants['schedule'] {
+  if (schedule === undefined) return undefined;
+  if (
+    !isObject(schedule) ||
+    Object.keys(schedule).some((k) => k !== 'cron' && k !== 'tz') ||
+    typeof schedule.cron !== 'string' ||
+    typeof schedule.tz !== 'string'
+  )
+    throw invalid(
+      field,
+      'schedule is {"cron": five fields, "tz": an IANA time zone}, both required, like {"cron": "30 7 * * 1-5", "tz": "Europe/London"} for 7:30 on weekdays',
+    );
+  const why = checkCron(schedule.cron, schedule.tz);
+  if (why) throw invalid(field, why);
+  return { cron: schedule.cron, tz: schedule.tz };
+}
+
 /** A valid grant set in one form: lists sorted without repeats, a host's methods spelled out, and nothing that grants nothing. */
 function checkGrants(input: unknown, kinds: string[], env: Env, keys: SavedKey[]): ScriptGrants {
   if (!isObject(input)) throw new CoreError(400, 'bad_request', 'Missing the script grants');
@@ -672,29 +702,13 @@ function checkGrants(input: unknown, kinds: string[], env: Env, keys: SavedKey[]
   const blind = on_record.find((kind) => !records[kind]);
   if (blind) throw invalid(field('on_record'), `on_record names "${blind}", which the script could not read. Give it "read" or "write" in records as well.`);
 
-  const { schedule, notify, ai } = input;
-  if (schedule !== undefined && schedule !== 'hourly') {
-    const bad = invalid(field('schedule'), 'schedule is "hourly" or {"daily": an hour from 0 to 23, "tz": an IANA time zone like "Europe/London"}');
-    if (
-      !isObject(schedule) ||
-      Object.keys(schedule).some((k) => k !== 'daily' && k !== 'tz') ||
-      !Number.isInteger(schedule.daily) ||
-      (schedule.daily as number) < 0 ||
-      (schedule.daily as number) > 23 ||
-      typeof schedule.tz !== 'string'
-    )
-      throw bad;
-    try {
-      new Intl.DateTimeFormat('en', { timeZone: schedule.tz });
-    } catch {
-      throw bad;
-    }
-  }
+  const { notify, ai } = input;
+  const schedule = checkSchedule(input.schedule, field('schedule'));
   if (notify !== undefined && typeof notify !== 'boolean') throw invalid(field('notify'), 'notify must be true or false');
   if (ai !== undefined && typeof ai !== 'boolean') throw invalid(field('ai'), 'ai must be true or false');
   const hosts = input.hosts === undefined ? [] : checkHosts(input.hosts, env, keys);
   return {
-    ...(schedule === 'hourly' ? { schedule } : schedule && { schedule: { daily: schedule.daily as number, tz: schedule.tz as string } }),
+    ...(schedule && { schedule }),
     ...(on_record.length && { on_record }),
     ...(Object.keys(records).length && { records }),
     ...(notify && { notify }),
@@ -749,7 +763,7 @@ async function planScript(env: Env, actor: Author, appId: string, input: ScriptG
   const app = await loadApp(env, actor, appId);
   const grants = await checkScriptGrants(env, app.id, input);
   const raw = await env.DB.prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(app.id).first<string>('grants');
-  const before: ScriptGrants = raw === null ? {} : JSON.parse(raw);
+  const before = currentGrants(raw === null ? {} : JSON.parse(raw)); // a schedule stored in an old form is compared as what it means
   const sameSchedule = stable(grants.schedule) === stable(before.schedule);
   const listens = !before.on_record?.length && !!grants.on_record?.length;
   return {
@@ -766,7 +780,7 @@ async function planScript(env: Env, actor: Author, appId: string, input: ScriptG
          ON CONFLICT (app_id) DO UPDATE SET grants = excluded.grants,
            cursor = CASE WHEN ?5 THEN excluded.cursor ELSE cursor END,
            next_run = CASE WHEN ?6 THEN next_run ELSE excluded.next_run END WHERE scripts.owner = excluded.owner`,
-      ).bind(app.id, app.owner, JSON.stringify(grants), nextRun(grants.schedule, Date.now()), +listens, +sameSchedule),
+      ).bind(app.id, app.owner, JSON.stringify(grants), nextDue(grants.schedule, Date.now()), +listens, +sameSchedule),
     ],
   };
 }
@@ -1246,22 +1260,128 @@ async function syncDraft(
   return { status: 'synced', commit: head, app: await apps.get(env, actor, app.id) };
 }
 
+/** The files of version 1 of an install, as statements for its batch. Checked, and any bytes stored in R2, first. */
+async function installFiles(env: Env, appId: string, files: InstallInput['files']): Promise<D1PreparedStatement[]> {
+  if (!isObject(files)) throw invalid('files', 'files is {"from": {"app_id", "version"}} or {"write": {"<path>": "<text or bytes>"}}');
+  if ('from' in files) {
+    const { app_id, version } = isObject(files.from) ? files.from : ({} as Record<string, unknown>);
+    if (
+      !(await env.DB.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?')
+        .bind(app_id ?? null, version ?? null)
+        .first())
+    )
+      throw new CoreError(404, 'not_found', 'The version to copy is not there any more');
+    // The blobs are shared: nothing is copied in R2. Their git ids belong to the source's repo, so they are not taken.
+    return [
+      env.DB.prepare(
+        'INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?',
+      ).bind(appId, app_id, version),
+    ];
+  }
+  if (!isObject(files.write)) throw invalid('files', 'files.write maps each path to its text or bytes');
+  const written = Object.entries(files.write).map(([path, content]) => {
+    checkPath(path);
+    if (typeof content !== 'string' && !(content instanceof Uint8Array)) throw invalid(`files.${path}`, 'File content must be text or bytes');
+    const data = typeof content === 'string' ? utf8(content) : content;
+    checkSize(path, data.byteLength);
+    return { path, data };
+  });
+  checkCount(written.length);
+  checkTotal(written.reduce((sum, f) => sum + f.data.byteLength, 0));
+  // Every blob is in R2 before the batch that names it; if the batch fails, an orphan blob is harmless.
+  const stored = await Promise.all(written.map(async (f) => ({ path: f.path, ...(await blobs.put(env, f.data)), content_type: contentTypeOf(f.path) })));
+  // A statement carries 500 files, so a large version stays a small batch.
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < stored.length; i += 500) {
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO app_files (app_id, version, path, blob, size, content_type)
+         SELECT ?1, 1, value ->> 'path', value ->> 'blob', value ->> 'size', value ->> 'content_type' FROM json_each(?2)`,
+      ).bind(appId, JSON.stringify(stored.slice(i, i + 500))),
+    );
+  }
+  return statements;
+}
+
+async function install(env: Env, session: Extract<Actor, { type: 'session' }>, input: InstallInput, also: D1PreparedStatement[] = []): Promise<AppDetail> {
+  if (session?.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can add an app this way');
+  if (!isObject(input)) throw new CoreError(400, 'bad_request', 'Missing the app definition');
+  const { slug, name, icon, accent } = input;
+  if (!isSlug(slug)) throw invalid('slug', 'A slug is 2 to 31 lowercase letters and digits, starts with a letter and is not a reserved name');
+  checkName(name);
+  checkAccent(accent);
+  checkIcon(icon);
+  const kinds = checkKinds(input.kinds);
+  const grants = checkAppGrants(
+    input.grants,
+    kinds.map((k) => k.name),
+  );
+  if (input.id !== undefined && typeof input.id !== 'string') throw invalid('id', 'id is a UUID');
+  if (await ownedAppBySlug(env, session.owner, slug)) throw taken(slug);
+  const id = input.id ?? crypto.randomUUID();
+  const files = await installFiles(env, id, input.files);
+
+  const now = Date.now();
+  const statements = [
+    env.DB.prepare('INSERT INTO apps (id, owner, slug, name, icon, accent, grants, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
+      id,
+      session.owner,
+      slug,
+      name.trim(),
+      icon,
+      accent.toLowerCase(),
+      JSON.stringify(grants),
+      now,
+    ),
+    ...kinds.map((k) =>
+      env.DB.prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(
+        id,
+        k.name,
+        session.owner,
+        JSON.stringify(k.schema),
+        JSON.stringify(k.search_fields),
+        now,
+        now,
+      ),
+    ),
+    env.DB.prepare('INSERT INTO app_versions (app_id, version, created, created_by, published) VALUES (?, 1, ?, ?, ?)').bind(id, now, session.name, now),
+    ...files,
+    env.DB.prepare('UPDATE apps SET live_version = 1 WHERE id = ? AND owner = ?').bind(id, session.owner),
+    // No `from`, however the files came: `mirrorVersion` forks the repo of an app this event names, and a fork would
+    // hand over the source's whole history, drafts included.
+    event(env, session, id, 'app.create', { after: { slug, name: name.trim(), accent, kinds, grants, live_version: 1 } }),
+    ...also,
+    ...(await quota.appGuard(env, session.owner)),
+    ...(await quota.bytesGuard(env, session.owner, id, 1)),
+  ];
+  await commit(env, statements);
+  // The repo's first commit is this version, as for any version written. It never rejects.
+  if (artifactsOn(env)) await mirrorVersion(env, id, { version: 1, note: null, commit: null });
+  return apps.get(env, session, id);
+}
+
+/** Why each app needs its owner. An installed app and a preview are told none: neither can settle one. */
+const reasons = async (env: Env, actor: Actor, appIds: string[]) =>
+  actor.type === 'app' || actor.type === 'preview' ? new Map<string, AttentionReason[]>() : attention.forApps(env, actor.owner, appIds);
+
 // ---- the core ----------------------------------------------------------------
 
 export const apps: AppsCore = {
   async list(env, actor) {
-    // Why a paused script is paused comes from its newest `script.pause` event, as `scriptState` reads it.
-    const rows = await env.DB.prepare(
-      `SELECT a.*, CASE WHEN s.paused IS NULL THEN NULL ELSE (SELECT e.after ->> 'reason' FROM events e WHERE e.app_id = a.id AND e.action = 'script.pause' ORDER BY e.id DESC LIMIT 1) END AS script_paused
-       FROM apps a LEFT JOIN scripts s ON s.app_id = a.id
-       WHERE a.owner = ?1 AND a.deleted IS NULL AND (?2 IS NULL OR a.id = ?2) ORDER BY a.name`,
-    )
+    const rows = await env.DB.prepare('SELECT * FROM apps WHERE owner = ?1 AND deleted IS NULL AND (?2 IS NULL OR id = ?2) ORDER BY name')
       .bind(actor.owner, 'appId' in actor ? actor.appId : null)
-      .all<AppRow & { script_paused: AppListItem['script_paused'] }>();
-    // An installed app is told nothing of its script, as in `get`.
+      .all<AppRow>();
     const username = await users.usernameOf(env, actor.owner);
+    const needs = await reasons(
+      env,
+      actor,
+      rows.results.map((row) => row.id),
+    );
     return Promise.all(
-      rows.results.map(async (row) => ({ ...(await summary(env, row, username)), script_paused: actor.type === 'app' ? null : row.script_paused })),
+      rows.results.map(async (row) => ({
+        ...(await summary(env, row, username)),
+        attention: needs.get(row.id) ?? [],
+      })),
     );
   },
 
@@ -1284,6 +1404,7 @@ export const apps: AppsCore = {
     const visible = (kind: string) => actor.type !== 'app' || kind in grants.records;
     return {
       ...(await summary(env, app, username)),
+      attention: (await reasons(env, actor, [app.id])).get(app.id) ?? [],
       icon: app.icon,
       kinds: (await loadKinds(env, app.id)).filter((k) => visible(k.name)).map((k) => ({ ...k, record_count: count.get(k.name) ?? 0 })),
       grants,
@@ -1357,6 +1478,8 @@ export const apps: AppsCore = {
     };
     return gated(env, actor, { type: 'create_app', app, from: { app_id: source.id, name: source.name, version: source.live_version } }, null, reason);
   },
+
+  install,
 
   async gitAccess(env, actor, appId, scope) {
     if (!artifactsOn(env)) throw gitOff();

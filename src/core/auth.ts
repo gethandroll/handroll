@@ -11,6 +11,7 @@ import { parse } from 'hono/utils/cookie';
 import { CoreError, INSTALLED_TTL_MS, type Actor, type AuthCore, type DeviceView, type FreshAssertion, type Gates, type Owner } from '../contract';
 import { rpId } from '../host';
 import { guard, quotaRefused } from './apps';
+import { asCoreError } from './errors';
 import { push } from './push';
 import { quota } from './quota';
 import { checkUsername } from './users';
@@ -57,7 +58,10 @@ export async function takeChallenge(env: Env, id: unknown) {
   return row;
 }
 
-/** The token a signed-in owner carries in `__Host-session`. `passkeyId` is the passkey that signed in: removing it ends the session. */
+/**
+ * The token a signed-in owner carries in `__Host-session`. `passkeyId` is the passkey that signed in: removing it ends the
+ * session. A removed owner gets none, even when their passkey was verified before the removal: 401.
+ */
 export async function createSession(env: Env, owner: Owner, passkeyId?: string) {
   const token = randomToken();
   const now = Date.now();
@@ -70,7 +74,9 @@ export async function createSession(env: Env, owner: Owner, passkeyId?: string) 
       now,
       now + SESSION_TTL_MS,
     ),
-  ]);
+  ]).catch((error: unknown) => {
+    throw asCoreError(error) ?? error;
+  });
   return token;
 }
 
@@ -353,12 +359,13 @@ export const auth: AuthCore = {
     const token = cookie(req, SESSION_COOKIE);
     if (!token) return null;
     const row = await env.DB.prepare(
-      'SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL',
+      'SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL AND u.removed IS NULL',
     )
       .bind(await sha256Hex(token), Date.now())
       .first<{ owner: string; username: string | null }>();
     // One owner, one person: events read "You", and the id is the owner so it survives signing in again. A suspended
-    // owner has no session until the admin lifts it.
+    // owner has no session until the admin lifts it, and a removed one has none at all, even from a token read before
+    // the removal deleted it.
     return row ? { type: 'session', owner: row.owner, id: row.owner, name: 'You', username: row.username ?? '' } : null;
   },
 
@@ -448,7 +455,7 @@ export const auth: AuthCore = {
       // After the insert, as every quota guard counts what its batch has written.
       ...(await quota.agentGuard(env, a.owner)),
     ]).catch((error: unknown) => {
-      throw quotaRefused(error) ?? error;
+      throw quotaRefused(error) ?? asCoreError(error) ?? error;
     });
     return { id };
   },

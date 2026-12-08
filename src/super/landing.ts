@@ -9,10 +9,15 @@ import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 // The email inputs carry the same rule as a `pattern`, so a browser stops an address this would refuse before sending it.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** The asset request to answer `/` with when there is no session, or null when the super app should answer. */
+/**
+ * The asset request to answer `/` with when there is no session, or null when the super app should answer. The iOS
+ * app, which names itself `HandrollApp` in its user agent, gets a redirect to sign-in instead: the landing page names
+ * a price, and nothing in that app may.
+ */
 export function landingRequest(req: Request, signedIn: boolean) {
   const url = new URL(req.url);
   if (url.pathname !== '/' || signedIn) return null;
+  if (req.headers.get('user-agent')?.includes('HandrollApp')) return Response.redirect(new URL('/signin', url), 302);
   url.pathname = '/landing'; // the assets binding serves landing.html here (auto trailing slash drops `.html`)
   return new Request(url, req);
 }

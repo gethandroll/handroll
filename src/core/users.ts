@@ -7,6 +7,8 @@ import { guard } from './apps';
 // that reads across owners; each names its columns, and none returns a record's data, a file or a key.
 
 const NOTE_MAX = 200;
+/** How long a removed account's username stays taken before the admin can release it. */
+const USERNAME_HOLD_MS = 90 * 24 * 60 * 60 * 1000;
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
 /** `bytes` in base32 (RFC 4648, lowercase, no padding). */
@@ -260,10 +262,14 @@ export const users: UsersCore = {
 
     async releaseUsername(env, admin, owner) {
       await asAdmin(env, admin);
-      const done = await env.DB.prepare('UPDATE users SET username = NULL WHERE id = ? AND removed IS NOT NULL').bind(owner).run();
+      const done = await env.DB.prepare('UPDATE users SET username = NULL WHERE id = ? AND removed <= ?')
+        .bind(owner, Date.now() - USERNAME_HOLD_MS)
+        .run();
       if (done.meta.changes) return;
-      if (!(await env.DB.prepare('SELECT 1 FROM users WHERE id = ?').bind(owner).first())) throw new CoreError(404, 'not_found', 'No such person');
-      throw new CoreError(409, 'conflict', 'Only a removed account can give up its username.');
+      const person = await env.DB.prepare('SELECT removed FROM users WHERE id = ?').bind(owner).first<{ removed: number | null }>();
+      if (!person) throw new CoreError(404, 'not_found', 'No such person');
+      if (person.removed === null) throw new CoreError(409, 'conflict', 'Only a removed account can give up its username.');
+      throw new CoreError(409, 'conflict', 'This username can be released 90 days after its account was removed.');
     },
   },
 

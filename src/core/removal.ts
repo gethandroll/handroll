@@ -1,0 +1,155 @@
+import { verifyAuthenticationResponse, type AuthenticationResponseJSON, type WebAuthnCredential } from '@simplewebauthn/server';
+import { CoreError, REMOVE_PURPOSE, type Actor, type RemovalCore } from '../contract';
+import { rpId } from '../host';
+import { guard } from './apps';
+import { auth } from './auth';
+import { repos } from './git';
+
+// An owner removes their own account. It takes three steps, so that no repository of the owner's outlives the account
+// and a failure leaves the account as it was:
+//   1. Every repository named for one of the owner's apps is deleted, the trash included, whether or not an `app_repos`
+//      row tracks it. A failure stops here with 502: the repositories already deleted stay deleted, and nothing else
+//      has changed, so trying again completes.
+//   2. One batch spends the passkey challenge, marks the `users` row removed and deletes every other row the owner has.
+//      From then on nothing already under way can act for the owner: sessions of a removed owner are refused, an
+//      install refuses a removed owner in its own batch, and any other write finds its app or token gone.
+//   3. The repositories are deleted again, for one a commit made between the first two steps. A commit that makes one
+//      after the second step finds its app gone and deletes it itself.
+// The `users` row stays so the username stays taken until the admin releases it.
+
+type Session = Extract<Actor, { type: 'session' }>;
+
+/** The owner's apps, by any of their ids in the batch: the subquery each app-keyed table is deleted by. */
+const OWNER_APPS = 'SELECT id FROM apps WHERE owner = ?1';
+
+/** Tables keyed only by an app, emptied of the owner's apps' rows before the apps go. `usage` also counts per owner under `owner:<id>`. */
+const APP_KEYED = ['records_fts', 'app_files', 'runs_in_flight', 'usage'] as const;
+
+/**
+ * Every table with an owner column but `users`, in an order the foreign keys allow: rows that point at an app or a
+ * version before the app and its versions. `app_versions` is keyed by app and goes after `app_files`, which points at it.
+ */
+const OWNED = [
+  'sessions',
+  'passkeys',
+  'settings',
+  'agents',
+  'idempotency',
+  'events',
+  'approvals',
+  'app_tokens',
+  'feedback',
+  'push_subscriptions',
+  'requests',
+  'scripts',
+  'script_runs',
+  'connector_keys',
+  'egress_log',
+  'oauth_flows',
+  'app_repos',
+  'invites',
+  'grant_codes',
+  'copies',
+  'tester_feedback',
+  'records',
+  'kinds',
+] as const;
+
+const expired = () => new CoreError(400, 'bad_request', 'The passkey challenge expired or was already used. Start again.');
+
+/**
+ * Checks everything before anything changes: the challenge is unspent and for removal, the username is the account's,
+ * the account is not an admin's, and the assertion is by one of the owner's own passkeys and verifies. Nothing is
+ * written here, not even the passkey's counter: the passkeys go with the account, and a refusal leaves them as they were.
+ */
+async function check(env: Env, session: Session, input: Parameters<RemovalCore['remove']>[2]) {
+  const challengeId = String(input.assert_challenge_id ?? '');
+  const challenge = await env.DB.prepare('SELECT challenge, purpose, expires FROM challenges WHERE id = ?')
+    .bind(challengeId)
+    .first<{ challenge: string; purpose: string; expires: number }>();
+  if (!challenge || challenge.expires < Date.now()) throw expired();
+
+  const user = await env.DB.prepare('SELECT username, admin FROM users WHERE id = ? AND removed IS NULL')
+    .bind(session.owner)
+    .first<{ username: string | null; admin: number }>();
+  if (!user) throw new CoreError(401, 'unauthenticated', 'Sign in first');
+  const typed = typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
+  if (!user.username || typed !== user.username) throw new CoreError(422, 'invalid', 'Type your username exactly as it is shown.', { field: 'username' });
+  // The admin is who releases names and lifts suspensions: with no admin, nobody could.
+  if (user.admin === 1) throw new CoreError(409, 'conflict', 'You cannot remove your own account while you are the admin.');
+
+  const refused = new CoreError(401, 'unauthenticated', 'The passkey could not be verified');
+  const assertion = input.assertion as AuthenticationResponseJSON;
+  if (challenge.purpose !== REMOVE_PURPOSE || typeof assertion?.id !== 'string') throw refused;
+  const passkey = await env.DB.prepare('SELECT id, owner, public_key, counter, transports FROM passkeys WHERE id = ?')
+    .bind(assertion.id)
+    .first<{ id: string; owner: string; public_key: ArrayBuffer | number[]; counter: number; transports: string | null }>();
+  if (!passkey) throw new CoreError(401, 'unauthenticated', 'This Handroll does not know that passkey. Try again and choose a different one.');
+  if (passkey.owner !== session.owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
+  const result = await verifyAuthenticationResponse({
+    response: assertion,
+    expectedChallenge: challenge.challenge,
+    expectedOrigin: input.origin,
+    expectedRPID: rpId(env),
+    credential: {
+      id: passkey.id,
+      publicKey: new Uint8Array(passkey.public_key),
+      counter: passkey.counter,
+      transports: JSON.parse(passkey.transports ?? '[]') as WebAuthnCredential['transports'],
+    },
+    requireUserVerification: true,
+  }).catch(() => null);
+  if (!result?.verified) throw refused;
+  return challengeId;
+}
+
+export const removal: RemovalCore = {
+  async options(env, session) {
+    const { challengeId, options } = await auth.assertionOptions(env, REMOVE_PURPOSE, session.owner);
+    return { challenge_id: challengeId, options };
+  },
+
+  async remove(env, session, input) {
+    const challengeId = await check(env, session, input);
+    const owner = session.owner;
+
+    const before = await env.DB.prepare('SELECT id FROM apps WHERE owner = ?').bind(owner).all<{ id: string }>();
+    const appIds = new Set(before.results.map((a) => a.id));
+    // One at a time, so a failure stops with the ones before it deleted.
+    for (const id of appIds) await repos.purge(env, id);
+
+    const now = Date.now();
+    const statements = [
+      // The challenge is still unspent and the account still removable: two removals with one touch make one.
+      guard(
+        env,
+        'EXISTS (SELECT 1 FROM challenges WHERE id = ?1 AND expires >= ?2) AND EXISTS (SELECT 1 FROM users WHERE id = ?3 AND removed IS NULL AND admin = 0)',
+        challengeId,
+        now,
+        owner,
+      ),
+      env.DB.prepare('DELETE FROM challenges WHERE id = ?').bind(challengeId),
+      env.DB.prepare('UPDATE users SET removed = ?, recovery_hash = NULL WHERE id = ?').bind(now, owner),
+      // A link another owner gave stays spent, pointing at no app; a join invite the owner used stays used, by nobody.
+      env.DB.prepare(`UPDATE copies SET used_by_app = NULL WHERE used_by_app IN (${OWNER_APPS})`).bind(owner),
+      env.DB.prepare('UPDATE invites SET used_by = NULL WHERE used_by = ?').bind(owner),
+      ...APP_KEYED.map((t) =>
+        env.DB.prepare(`DELETE FROM ${t} WHERE app_id IN (${OWNER_APPS})${t === 'usage' ? " OR app_id = 'owner:' || ?1" : ''}`).bind(owner),
+      ),
+      ...OWNED.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE owner = ?`).bind(owner)),
+      env.DB.prepare(`DELETE FROM app_versions WHERE app_id IN (${OWNER_APPS})`).bind(owner),
+      env.DB.prepare('DELETE FROM apps WHERE owner = ? RETURNING id').bind(owner),
+    ];
+    const done = await env.DB.batch(statements).catch((error: unknown) => {
+      if (String(error).includes('malformed JSON')) throw new CoreError(409, 'conflict', 'This account changed while it was being removed. Start again.');
+      throw error;
+    });
+    // An app installed after the first step has its id here.
+    for (const row of done.at(-1)!.results as { id: string }[]) appIds.add(row.id);
+
+    // The account is removed whatever happens here: what is left to delete is only a repository a commit made since
+    // the first step, so a failure is logged and the next app is tried.
+    for (const id of appIds)
+      await repos.purge(env, id).catch((error: unknown) => console.error('removal: a repository could not be deleted after the account was removed', error));
+  },
+};

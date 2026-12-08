@@ -227,8 +227,8 @@ function Facts({
     // The request carries everything the script would be allowed, not only what it adds. When it adds to grants
     // already given, what is new comes first and what was already allowed follows, each said once.
     const before = app?.script && a.status === 'pending' && Object.keys(app.script.grants).length ? app.script.grants : null;
-    const more = before ? grantChanges(before, p.grants, name, connections) : [];
-    const kept = before && more.length ? grantsKept(before, p.grants, name, connections) : [];
+    const more = before ? grantChanges(before, p.grants, name, connections, a.schedule_words) : [];
+    const kept = before && more.length ? grantsKept(before, p.grants, name, connections, a.schedule_words) : [];
     return (
       <>
         {more.length > 0 ? (
@@ -254,7 +254,7 @@ function Facts({
           <>
             <h2>What {name} will be allowed to do</h2>
             <ul class="plainlist">
-              {grantSentences(p.grants, name, connections).map((s) => (
+              {grantSentences(p.grants, name, connections, a.schedule_words).map((s) => (
                 <li key={s}>{s}</li>
               ))}
             </ul>

@@ -2,6 +2,42 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Needs attention, cron schedules, and fuller terms and privacy pages
+
+An app that needs its owner now says so in one place. Its tile reads "Needs attention" in place of "Needs a fix", and its page opens with a block that lists each reason with what settles it: its script stopped after failing, a key its script names is not saved, a connection has lapsed, or its script was never given what it may do. The badge on the Apps tab and on the home screen icon counts the approvals that wait plus the apps that need attention. A link from the app's page to Settings fills in the key's form and leads back to the app. `list_apps` and `get_app` give each app an `attention` list, and `script_paused` is gone from the list of apps.
+
+While a key a script names is not saved, or its connection has lapsed, the script's schedule and record changes do not run it. Nothing counts as a failure, and nothing is caught up once the key is saved. `run_script` and `dry_run_script` still run.
+
+A script's schedule is now a cron expression and a time zone: `{"cron": "30 7 * * 1-5", "tz": "Europe/London"}` is 7:30 on weekdays. Five fields and an IANA zone, both required, and hourly or slower: a schedule with two runs less than 60 minutes apart is refused (`LIMITS.schedule_gap_minutes`). An agent that sends `"hourly"` or `{"daily": 7}` is now refused with `invalid`. A schedule stored in an old form still runs, and an approval asked for in an old form can still be approved; a later release rewrites what is stored. The approval page reads "Recipes may run code every day at 7:00", and no longer names the time zone.
+
+`/terms` and `/privacy` are much longer, and dated: the terms add a minimum age of 18, pre-orders and refunds, copyright complaints, a liability cap and governing law, and the privacy note adds what it had left out, cookies and browser storage among it. The join screen's tick now reads "I am 18 or older", and `TERMS_VERSION` is `2026-12-07`. Both pages still describe the hosted Handroll and name its company: write your own before you turn `POLICIES` on. Deleting an account now also revokes the OAuth grants of its agents.
+
+An app's page has "Report", which sends feedback that names the app.
+
+For an iOS app, which is not built yet: a signed-out request for `/` whose user agent carries `HandrollApp` is sent to `/signin`, a page opened with `?source=ios` counts as installed, the saved Apps list is dropped when another person signs in on the same browser, and inside that app the Apps screen tells it the list of apps. `/s/me` now carries the owner's `id`, and deletes a session cookie the server no longer knows, in every browser.
+
+If you deployed before this: there is nothing to set, and no migration. Tell any agent that sets a script's schedule to send the new form.
+
+## Examples, copies, export, feedback and account removal
+
+A new account's first screen now offers a gallery of example apps, and adding one installs it in the account, published, with no approval to wait for. An agent can read the same examples with `get_example`.
+
+An app's page has "Give a copy": it makes a link that adds a copy of the app to another person's account, with the app's files as they were when the link was made, and none of its records or script grants. A link works once, and can be cancelled.
+
+Settings has Export, which downloads the whole account as one JSON file: every app with the files of every version it keeps, every record (trashed ones too), event, approval, request, script run and outbound request, and the connector keys and connections by name, without their values. Settings also has "Send feedback", and an admin sees everyone's feedback under Admin.
+
+Settings has "Delete my account". It asks for the passkey again and the typed username, then ends every sign-in and agent, deletes every app, record and repository of the account, and keeps the username taken. Commits pushed to an app's repository and never synced are deleted with it. The admin can release a removed account's username 90 days after the account was removed; until then the Removed accounts screen shows the day it becomes possible. The migration `0006_removed.sql` makes the database refuse any write for a removed account.
+
+The per-account rate limits are approximate, as Cloudflare's rate limiting is: a brake on a flood. The exact caps on an account are its limits.
+
+If you deployed before this: there is nothing to set. The migration runs with the deploy.
+
+## Apple's association file, for an iOS app
+
+Handroll can now serve `/.well-known/apple-app-site-association`, the file an iOS app needs before it may use Handroll's passkeys and open Handroll's links. Set `IOS_APP_IDS` to the app's ID, as `<team ID>.<bundle ID>`, with commas between several. The file keeps the sign-in, grant, OAuth and agent paths in the browser.
+
+If you deployed before this: there is nothing to do. With `IOS_APP_IDS` missing or empty the path is a 404, as it was.
+
 ## Limits for each account, device sign-out, privacy and terms pages
 
 Each account now has limits of its own, across all its apps: 20 apps, 250 MB of app files, 20,000 records, 50 MB of record data and 5 connected agents. An app or a record in the trash does not count. A change that would pass a limit is refused with `quota`. Each account also has a daily cap of 100 AI requests and 50 notifications, beside the caps each app already had. Record writes are limited to 120 a minute for each account, and an account's agents now share one allowance of MCP requests. A refusal says how long to wait (`rate_limited`, with `retry_after`). The numbers are `LIMITS` in `src/contract.ts`.

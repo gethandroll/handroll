@@ -21,6 +21,7 @@ import { checkNotification, push } from '../core/push';
 import { loadApp, records } from '../core/records';
 import { validateRecord } from '../core/validate';
 import { askAi } from './ai';
+import { asCoreError } from '../core/errors';
 
 /**
  * Fixed by the parent when it loads a script; the script never sees or changes them. Nothing per run goes here:
@@ -71,7 +72,8 @@ async function reply<S extends z.ZodType, T>(
     if (!parsed.success) throw new CoreError(400, 'bad_request', z.prettifyError(parsed.error));
     return await fn({ ...props.actor, run }, parsed.data, props);
   } catch (e) {
-    if (e instanceof CoreError) return e.toJSON();
+    const known = asCoreError(e);
+    if (known) return known.toJSON();
     console.error('script capability failed', e);
     return { error: { code: 'internal', message: 'Something went wrong on our side. Try again.' } };
   }

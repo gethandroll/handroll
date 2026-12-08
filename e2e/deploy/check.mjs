@@ -302,7 +302,7 @@ try {
   if (cron) {
     await gated('change_script_grants', {
       app: slug,
-      script_grants: { schedule: 'hourly' },
+      script_grants: { schedule: { cron: '0 * * * *', tz: 'UTC' } },
       reason: 'Deploy check: run once at the top of the hour, to see the cron trigger work.',
     });
     const pub = await gated('publish_app', { app: slug, reason: 'Deploy check: the scheduled script has to be live to run.' });

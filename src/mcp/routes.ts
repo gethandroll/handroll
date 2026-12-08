@@ -82,6 +82,8 @@ const options: OAuthProviderOptions<Env> = {
       // An owner with as many agents as an account may have. The library answers an OAuthError as the token endpoint's
       // own error, which is what the agent's client shows; anything else thrown here is a bare 500.
       if (error instanceof CoreError && error.code === 'quota') throw new OAuthError('access_denied', { description: error.message });
+      // An owner whose account was removed after they consented gets no agent.
+      if (error instanceof CoreError && error.status === 401) throw new OAuthError('invalid_grant', { description: error.message, statusCode: 401 });
       throw error;
     }
   },

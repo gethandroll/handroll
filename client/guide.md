@@ -2,7 +2,7 @@
 
 A Handroll app is a few HTML, CSS and JavaScript files you upload with `write_app_files`. It runs on its own origin, `{{APP_HOST}}`, installs to the phone's home screen and works offline. The platform owns everything around your files: sign-in, the records API, the offline write queue, updates, the manifest, the install page and the share target. You write the app; the design is yours.
 
-The example further down is a complete, working app. Start from it, once you and the user know what you are building.
+The example further down is a complete, working app. Start from it, once you and the user know what you are building. Call `get_example` to list the finished examples, and to get one whole: its `create_app` arguments and every file.
 
 ## Deciding the app with the user
 
@@ -441,7 +441,7 @@ A script may do only what the user has granted it. You ask with `change_script_g
 
 ```json
 {
-  "schedule": {"daily": 7, "tz": "Europe/London"},
+  "schedule": {"cron": "0 7 * * *", "tz": "Europe/London"},
   "on_record": ["recipe"],
   "records": {"recipe": "read", "summary": "write"},
   "notify": true
@@ -450,7 +450,7 @@ A script may do only what the user has granted it. You ask with `change_script_g
 
 | Grant | Means |
 |---|---|
-| `schedule` | when `scheduled(ctx)` runs: `"hourly"` (the top of every hour), or `{"daily": <hour 0 to 23>, "tz": "<IANA time zone>"}` (once a day at that hour on the user's clock; ask them for the zone). Whole hours only: no minutes, no days of the week. For anything finer, run hourly and decide in the script |
+| `schedule` | when `scheduled(ctx)` runs: `{"cron": "<five fields>", "tz": "<IANA time zone>"}`, both required. The fields are minute, hour, day of month, month and day of week, on the clock of `tz`, the user's own (ask them for the zone). Hourly or slower: a schedule with two runs less than 60 minutes apart, like `*/5 * * * *` or `0,30 * * * *`, is refused with `invalid` on `script_grants.schedule`, and so is anything but a cron and a `tz`. Three examples: `{"cron": "0 * * * *", "tz": "UTC"}` every hour on the hour; `{"cron": "0 7 * * *", "tz": "Europe/London"}` every day at 7:00; `{"cron": "30 7 * * 1-5", "tz": "Europe/London"}` at 7:30 on weekdays |
 | `on_record` | kinds whose changes call `onRecord`; each must also be in `records` |
 | `records` | what it may do with each kind, by kind name: `"read"`, or `"write"` to also create, change and delete its records. A kind left out is out of reach |
 | `notify` | it may call `ctx.notify` |
@@ -460,12 +460,12 @@ A script may do only what the user has granted it. You ask with `change_script_g
 - **Always send the full set.** What you leave out is removed.
 - **Adding anything needs the user's approval, once.** Adding means a kind newly read, written or listened to, `notify` or `ai` turned on, a schedule that is new or different, a host that is new, a method new to a host, or a key on a host that had none (or a different key). Always give `reason` then: one or two plain sentences (1,000 characters at most), shown to the user on the approval page as your words.
 - **What the user reads.** The approval page lists the whole new set in plain sentences. For the set above, in an app called Recipes, exactly these:
-  - "Recipes may run code each day at 7 AM (Europe/London time)"
+  - "Recipes may run code every day at 7:00"
   - "…and when recipes change"
   - "It can read recipes; it can add, change and delete summaries"
   - "It can send you notifications (at most 20 a day)"
 
-  With `"hourly"` the first is "Recipes may run code every hour". With `on_record` and no schedule it is "Recipes may run code when recipes change"; with neither, "Recipes may run code only when you or an agent starts it". A script granted no kinds reads "It cannot read or change what Recipes keeps". The sentences for `ai` and `hosts` come last, as the table above words them. Tell the user the same thing in the same words before you send them the link.
+  With `{"cron": "0 * * * *", "tz": "UTC"}` the first is "Recipes may run code every hour, on the hour". With `on_record` and no schedule it is "Recipes may run code when recipes change"; with neither, "Recipes may run code only when you or an agent starts it". A script granted no kinds reads "It cannot read or change what Recipes keeps". The sentences for `ai` and `hosts` come last, as the table above words them. Tell the user the same thing in the same words before you send them the link.
 - **Waiting for the approval.** Adding a grant is one of the changes that wait for the user (see "Changes that wait for the user" in the core guide): the result is `"pending"` with `approval.url` for them, and `get_approval {approval_id}` tells you what they decided. A denied request changes nothing: the grants are as they were before, and the `script.js` you uploaded stays in the draft.
 - **Removing applies at once**, with no approval. `{}` removes everything.
 - **Ask for the least that does the job.** The user reads the list; a script that asks to write every kind looks like one to refuse.
@@ -474,11 +474,11 @@ A script may do only what the user has granted it. You ask with `change_script_g
 
 **Only the published `script.js` runs on triggers.** A draft's script runs only when you run it yourself, with `dry_run_script` or `run_script`. Grants without a published script do nothing, and nothing is caught up later: record changes made before the grants were approved and the script published are never handed to `onRecord`, and a scheduled hour that passed is not run late. So after the first publish, build what the script keeps with one real `run_script`.
 
-**The schedule.** `"hourly"` runs at the top of the hour; `daily` runs once per local day. A run can start a few minutes late (the platform looks every five minutes); `ctx.trigger.at` is when it was due.
+**The schedule.** A cron expression and a time zone, like `{"cron": "30 7 * * 1-5", "tz": "Europe/London"}`: 7:30 on weekdays, on the clock in London. Hourly or slower: no two runs of one schedule are less than 60 minutes apart, so `*/5 * * * *` is refused. A run can start up to 5 minutes late (the platform looks every five minutes); `ctx.trigger.at` is when it was due.
 
-- **The first run** is the next time the hour comes round after the user approves: approved at 6:58 with `daily: 7`, it runs at 7:00 today; approved at 7:02, tomorrow. The same holds after the user resumes a paused script.
-- **Daylight saving.** `daily` follows the clock on the user's wall all year: 7 stays 7. On the day the clocks skip the hour, it runs at the moment they jump; on the day the hour comes twice, it runs once.
-- **Missed hours are not made up.** If several were missed, the script runs once.
+- **The first run** is the next time the schedule comes round after the user approves: approved at 7:25 on a Tuesday with `30 7 * * 1-5`, it runs at 7:30 that day; approved at 7:35, the next day. The same holds after the user resumes a paused script.
+- **Daylight saving.** The times follow the clock on the user's wall all year: 7:30 stays 7:30. On the day the clocks skip a time, it runs at the moment they jump; on the day a time comes twice, it runs once.
+- **Missed runs are not made up.** If several were missed, the script runs once.
 - The time zone is checked when you send the grants; a name that is not an IANA zone is refused there.
 
 **Record changes.** After any record of an `on_record` kind is created, edited, deleted, restored or undone, by the phone, by you or by the user, `onRecord(events, ctx)` is called shortly afterwards. An undo is a change like any other, made by whoever undid it: undoing a write to a kind in `on_record` calls `onRecord`, also when the write undone was the script's own. The write itself has already succeeded and does not wait for the script.
@@ -490,6 +490,8 @@ A script may do only what the user has granted it. You ask with `change_script_g
 - **A script's own writes never trigger it**, so writing a kind you also listen to cannot loop.
 - A run that fails is not retried with the same events; the next change brings a new run.
 - **So a derived record can be out of date** after a failed run, or once the day's 200 runs are used up (see Limits). The cure is a schedule: have `scheduled` work the record out again too, as the worked example does, and an hourly or daily run puts right whatever was missed.
+
+**When a key is missing.** While a key that a host in the script's grants names is not saved in Handroll for that host, or its connection has lapsed, the triggers do not run: a scheduled hour passes with no run, and record changes are skipped. Nothing is caught up once the user saves the key, and nothing counts as a failure. So a script that must not miss a change catches up on its schedule, as above. `run_script` and `dry_run_script` still run, and a `fetch` that needs the key is refused with a 403.
 
 ### Limits
 
@@ -506,6 +508,15 @@ A script may do only what the user has granted it. You ask with `change_script_g
 | Failures | after 5 failed runs in a row the triggers are **paused** and the user is told. Scheduled and record runs share the one count, and any of them succeeding sets it back to zero; the runs you start yourself neither count nor reset it. A run fails when the handler throws, an uncaught refusal included, or a limit cuts it off. Only the user resumes the triggers, on the app's page; `get_app` shows `script.paused` and `script.paused_reason` (`"failures"` or `"owner"`). Fix the script, publish, and ask them to resume |
 
 A run that goes over the call or time limit is cut off: `ok` is false, `error` names the limit, and its logs are lost. A handler that throws keeps the log lines written before the throw.
+
+**When the app needs the user.** `list_apps` and `get_app` give each app an `attention` list, empty when all is well. Each entry has a `reason`; a key's also has `secret` and `host`:
+
+| `reason` | What to do |
+|---|---|
+| `script_stopped` | Failed runs paused the triggers. Read the errors in `script.last_runs`, fix the script, publish, and ask the user to resume it on the app's page |
+| `script_needs_key` | The key `secret` is not saved for `host`, so the triggers are held. Only the user can save it, under Settings, "Keys & connected services": tell them which key and which host |
+| `connection_lapsed` | The service stopped accepting the connection `secret` for `host`, so the triggers are held. Only the user can reconnect it, in the same place: tell them which one and its host |
+| `script_not_set_up` | The published script has no grants yet, as in a copied app. Ask for them with `change_script_grants` |
 
 ### AI
 
@@ -700,7 +711,7 @@ Its grants, exactly what it uses and no more (with the user's own time zone):
 
 ```json script_grants
 {
-  "schedule": {"daily": 7, "tz": "Europe/London"},
+  "schedule": {"cron": "0 7 * * *", "tz": "Europe/London"},
   "on_record": ["recipe"],
   "records": {"recipe": "read", "summary": "write"},
   "notify": true
@@ -745,7 +756,7 @@ A **connector** is a script's way to one outside service: a weather API, the use
 
 ```json token_grant
 {
-  "schedule": {"daily": 6, "tz": "Europe/London"},
+  "schedule": {"cron": "0 6 * * *", "tz": "Europe/London"},
   "records": {"day": "write"},
   "hosts": [
     {"host": "personal.connectapi.garmin.com", "secret": "Garmin", "token_path": "/personalapitoken-service/personal-api/personal-api-key/token"}
@@ -763,7 +774,7 @@ A **connector** is a script's way to one outside service: a weather API, the use
 
 ```json connector_grants
 {
-  "schedule": "hourly",
+  "schedule": {"cron": "0 * * * *", "tz": "UTC"},
   "records": {"reading": "write"},
   "hosts": [
     {"host": "api.example.com", "methods": ["GET", "POST"], "secret": "Example"},

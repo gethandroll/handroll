@@ -76,7 +76,7 @@ export function Join({ invite, policies, onDone }: { invite: string; policies: b
           <label class="check">
             <input type="checkbox" required />
             <span>
-              I accept the{' '}
+              I am 18 or older, accept the{' '}
               <a href="/terms" target="_blank">
                 terms
               </a>{' '}

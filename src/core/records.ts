@@ -21,6 +21,7 @@ import {
   type ScriptGrants,
 } from '../contract';
 import { quotaRefused } from './apps';
+import { asCoreError } from './errors';
 import { quota } from './quota';
 import { countWrite } from './ratelimit';
 import { mustBeRunning, scripts, storedGrants } from './scripts';
@@ -199,9 +200,8 @@ async function quotaGuards(env: Env, actor: Actor, changes: [RecordView | null |
   return added > 0 || grown > 0 ? quota.recordsGuard(env, actor.owner, added) : [];
 }
 
-/** An undo's batch failed: a quota refusal as it is, anything else as the record or event having moved. */
-const undoFailed = (error: unknown, conflict: string) =>
-  error instanceof CoreError && error.code === 'quota' ? error : new CoreError(409, 'conflict', conflict);
+/** An undo's batch failed: a refusal `commit` names (a quota, a removed owner) as it is, anything else as the record or event having moved. */
+const undoFailed = (error: unknown, conflict: string) => (error instanceof CoreError ? error : new CoreError(409, 'conflict', conflict));
 
 /** An idempotency key belongs to one caller and one operation: a replay never crosses actors, and a put key never answers a remove. */
 const idemKey = (actor: Actor, op: 'put' | 'remove', key: string) => `${op}:${actor.type}:${actor.id}:${key}`;
@@ -225,7 +225,7 @@ async function takenIds(env: Env, ids: string[]) {
 /** Runs the batch; returns the ids from every `RETURNING id` statement, in order. */
 async function commit(env: Env, stmts: D1PreparedStatement[]): Promise<number[]> {
   const results = await env.DB.batch<{ id: number }>(stmts).catch((error: unknown) => {
-    throw quotaRefused(error) ?? error;
+    throw quotaRefused(error) ?? asCoreError(error) ?? error;
   });
   return results.flatMap((r) => (r.results[0]?.id === undefined ? [] : [r.results[0].id]));
 }
@@ -373,6 +373,8 @@ export const records: RecordsCore = {
       kick(env, actor, appId);
       return { records: out, event_ids };
     } catch (err) {
+      // A removed owner's rows are gone: re-reading them would explain nothing.
+      if (err instanceof CoreError && err.status === 401) throw err;
       if (key) {
         const prior = await stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key);
         if (prior) return prior;
@@ -418,6 +420,7 @@ export const records: RecordsCore = {
       kick(env, actor, appId);
       return { record: next, event_id };
     } catch (err) {
+      if (err instanceof CoreError && err.status === 401) throw err;
       if (key) {
         const prior = await stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key);
         if (prior) return prior;

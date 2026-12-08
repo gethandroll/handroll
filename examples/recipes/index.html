@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Recipes</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="titlebar">
+      <h1>Recipes</h1>
+      <span id="count" class="count"></span>
+    </div>
+    <p id="status" class="status" hidden></p>
+    <p id="update" class="update" hidden><button id="reload" type="button">New version ready. Tap to reload</button></p>
+  </header>
+  <div class="bar">
+    <label for="search" class="visually-hidden">Search recipes</label>
+    <input id="search" type="search" placeholder="Search names and ingredients" autocomplete="off" enterkeyhint="search">
+    <div class="seg" role="radiogroup" aria-label="Show">
+      <input type="radio" name="show" id="show-all" value="all" checked><label for="show-all">All</label>
+      <input type="radio" name="show" id="show-favorites" value="favorites"><label for="show-favorites">Favorites</label>
+    </div>
+  </div>
+
+  <main>
+    <ul id="list" class="list" aria-live="polite"></ul>
+    <p id="empty" class="empty" hidden></p>
+  </main>
+
+  <button id="add" class="fab" type="button" aria-label="Add a recipe">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+
+  <ui-dialog id="editor">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content hidden>
+      <ui-dialog-title>Edit recipe</ui-dialog-title>
+      <form id="edit-form" method="dialog">
+        <label for="f-title">Name</label>
+        <input id="f-title" name="title" required autocomplete="off" placeholder="Lemon pasta">
+        <label for="f-minutes">Minutes</label>
+        <input id="f-minutes" name="minutes" type="number" inputmode="numeric" min="0" step="1" placeholder="30">
+        <label for="f-ingredients">Ingredients, one per line</label>
+        <textarea id="f-ingredients" name="ingredients" rows="5" autocapitalize="off" placeholder="200 g spaghetti&#10;1 lemon"></textarea>
+        <label for="f-steps">Steps, one per line</label>
+        <textarea id="f-steps" name="steps" rows="5" placeholder="Boil the pasta.&#10;Stir in the zest."></textarea>
+        <label for="f-note">Note</label>
+        <textarea id="f-note" name="note" rows="2"></textarea>
+        <div class="actions">
+          <button id="f-delete" class="danger" type="submit" value="delete" formnovalidate>Delete</button>
+          <span class="spacer"></span>
+          <ui-dialog-close><button type="button">Cancel</button></ui-dialog-close>
+          <button class="primary" type="submit" value="save">Save</button>
+        </div>
+      </form>
+    </ui-dialog-content>
+  </ui-dialog>
+
+  <ui-toast-region>
+    <template>
+      <ui-toast>
+        <ui-toast-title></ui-toast-title>
+        <ui-toast-action><button type="button"></button></ui-toast-action>
+      </ui-toast>
+    </template>
+  </ui-toast-region>
+</body>
+</html>

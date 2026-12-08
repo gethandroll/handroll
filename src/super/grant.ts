@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { html, raw } from 'hono/html';
 import { CoreError } from '../contract';
+import { asCoreError } from '../core/errors';
 import { auth, requestOrigin, sessionPasskey } from '../core/auth';
 import { checkGrant, grantApp, grantCodes } from '../core/grantcodes';
 import { overLimit, tooMany } from '../core/ratelimit';
@@ -12,7 +13,8 @@ import { overLimit, tooMany } from '../core/ratelimit';
 export const grantRoutes = new Hono<{ Bindings: Env }>();
 
 grantRoutes.onError((error, c) => {
-  if (error instanceof CoreError) return c.json(error.toJSON(), error.status);
+  const known = asCoreError(error);
+  if (known) return c.json(known.toJSON(), known.status);
   throw error;
 });
 

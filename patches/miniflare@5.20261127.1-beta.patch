@@ -1,0 +1,27 @@
+diff --git a/dist/src/workers/artifacts/wrapped-binding.worker.js b/dist/src/workers/artifacts/wrapped-binding.worker.js
+index 4a8c4706ca364587b3b61ec27541e9358d057030..a32b6243fdd58afc050068ec321c0665eb6b2359 100644
+--- a/dist/src/workers/artifacts/wrapped-binding.worker.js
++++ b/dist/src/workers/artifacts/wrapped-binding.worker.js
+@@ -7,6 +7,9 @@ var ArtifactsError = class extends Error {
+   }
+ };
+ function unwrap(result) {
++  // Each result comes back from the namespace entrypoint, which returns its Durable Object's RPC result as it is,
++  // disposer included, so the caller must dispose it. Nothing in it is a stub except the handle `get` keeps.
++  result[Symbol.dispose]?.();
+   if (result.ok)
+     return result.value;
+   throw new ArtifactsError(result.error);
+@@ -39,8 +42,10 @@ function wrapped_binding_worker_default(env) {
+   return {
+     create: async (...args) => unwrap(await namespace.create(...args)),
+     get: async (name) => {
+-      let result = await namespace.get(name), handle = unwrap(result);
+-      return wrapRepo(handle, () => result[Symbol.dispose]?.());
++      let result = await namespace.get(name);
++      if (!result.ok)
++        return unwrap(result);
++      return wrapRepo(result.value, () => result[Symbol.dispose]?.());
+     },
+     import: async (...args) => unwrap(await namespace.import(...args)),
+     list: async (...args) => unwrap(await namespace.list(...args)),

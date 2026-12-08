@@ -1,26 +1,18 @@
-/// <reference types="vite/client" />
-// Ready-made apps an agent can start from: examples/<name>/app.json (create_app's arguments plus "about")
-// and the app's files beside it. Bundled at build time; served as MCP resources handroll://examples/<name>.
-import type { CreateAppInput } from '../contract';
+// The examples as an agent reads them: one JSON document each, the same for the resource `handroll://examples/<name>`
+// and for the `get_example` tool.
+import { CoreError } from '../contract';
+import { examples, type Example } from '../examples';
 
-export interface Example {
-  name: string;
-  about: string;
-  app: CreateAppInput;
-  files: Record<string, string>;
-}
-
-const sources = import.meta.glob('../../examples/*/**/*', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-
-export const examples: Record<string, Example> = {};
-for (const [source, text] of Object.entries(sources)) {
-  const [name, ...rest] = source.replace('../../examples/', '').split('/');
-  const path = rest.join('/');
-  const example = (examples[name] ??= { name, about: '', app: {} as CreateAppInput, files: {} });
-  if (path === 'app.json') {
-    const { about, ...app } = JSON.parse(text) as CreateAppInput & { about: string };
-    Object.assign(example, { about, app });
-  } else example.files[path] = text;
-}
+export { examples };
 
 export const EXAMPLE_URI = 'handroll://examples/{name}';
+
+/** create_app's arguments ("app") and write_app_files' files ("files"), with a line on what the app is. */
+export const exampleDocument = ({ about, app, files }: Example) => ({ about, app, files });
+
+/** The example called `name`, or a 404 that lists the ones there are. */
+export function exampleNamed(name: string): Example {
+  const example = Object.hasOwn(examples, name) ? examples[name] : undefined;
+  if (!example) throw new CoreError(404, 'not_found', `No example "${name}". The examples are: ${Object.keys(examples).join(', ')}.`);
+  return example;
+}

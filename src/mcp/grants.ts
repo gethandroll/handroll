@@ -25,6 +25,17 @@ export async function revokeAgent(env: Env, owner: string, agentId: string): Pro
   if (row) await oauthApi(env).revokeGrant(row.grant_id, owner);
 }
 
+/** Revoke every OAuth grant the owner holds in KV, after the account and its `agents` rows are gone. */
+export async function revokeAllGrants(env: Env, owner: string): Promise<void> {
+  const api = oauthApi(env);
+  let cursor: string | undefined;
+  do {
+    const page = await api.listUserGrants(owner, cursor ? { cursor } : undefined);
+    for (const grant of page.items) await api.revokeGrant(grant.id, owner);
+    cursor = page.cursor;
+  } while (cursor);
+}
+
 /**
  * A client that names itself with a metadata document: its client_id is the https URL of that document, the same for
  * every installation of the client. A registered client's id is a random string of the library's own making.

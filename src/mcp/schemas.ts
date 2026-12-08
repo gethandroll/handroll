@@ -49,20 +49,14 @@ export const appAccent = z.string().describe("The app's accent colour as #rrggbb
 
 const kindNames = (what: string) => z.array(z.string()).optional().describe(what);
 
-// Shape only: core checks the meaning (that the kinds exist, the hour, the time zone) and says what is wrong. Loose, so
-// a key that is not a grant reaches core and is refused by name.
+// Shape only: core checks the meaning (that the kinds exist, the cron expression, the time zone) and says what is wrong.
+// Loose, so a key that is not a grant reaches core and is refused by name, and so is a schedule of any other shape.
 export const scriptGrants = z.looseObject({
   schedule: z
-    .union([
-      z.literal('hourly'),
-      z.object({
-        daily: z.number().int().describe('The hour of the day, 0 to 23, on the clock of "tz": 7 is 7 AM.'),
-        tz: z.string().describe('The user\'s IANA time zone, for example "Europe/London". Ask them; do not guess.'),
-      }),
-    ])
+    .unknown()
     .optional()
     .describe(
-      'When scheduled(ctx) runs: "hourly" (at the top of each hour) or {"daily": 7, "tz": "Europe/London"} (once a day at that hour). Leave it out for no schedule.',
+      'When scheduled(ctx) runs: {"cron": "30 7 * * 1-5", "tz": "Europe/London"} is 7:30 on weekdays. cron is five fields (minute hour day-of-month month day-of-week); tz is the user\'s IANA time zone, which you ask for; both are required. At most one run an hour. Leave it out for no schedule.',
     ),
   on_record: kindNames(
     'Kinds whose record changes call onRecord(events, ctx). Each must also be in "records". Leave out a kind the script itself writes unless other writers change it too.',
@@ -220,6 +214,7 @@ const scriptWithRuns = z
 
 export const appDetail = z.looseObject({
   ...appSummary.shape,
+  attention: z.array(z.looseObject({ reason: z.string() })).describe('Why it needs its user, if it does: see the guide.'),
   icon: z.string().describe('SVG source.'),
   kinds: z.array(
     z.looseObject({
@@ -303,7 +298,8 @@ export const appView = (app: AppDetail) => ({
   pending_approvals: app.pending_approvals.map(approvalBrief),
 });
 
-const scriptBrief = (s: ScriptState | null) => s && { version: s.version, grants: s.grants, paused: s.paused, paused_reason: s.paused_reason };
+const scriptBrief = (s: ScriptState | null) =>
+  s && { version: s.version, grants: s.grants, schedule_words: s.schedule_words, paused: s.paused, paused_reason: s.paused_reason };
 
 export const appBriefView = (app: AppDetail) => ({
   id: app.id,

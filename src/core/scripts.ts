@@ -12,6 +12,10 @@
 //   moves to the present so a backlog cannot build.
 // - Paused triggers leave the cursor alone. Resuming delivers what happened meanwhile.
 // - A trigger whose handler the script does not export is no run at all: no row, no event, no failure.
+// - A script that is held, because a host in its grants names a key the owner has not saved there or a connection
+//   that has lapsed, is not run by its triggers: a due time is claimed and passes, pending changes are skipped like
+//   those over the allowance, and nothing is written or counted toward the pause. Saving the key is the whole fix.
+//   A paused script is left to its pause; it is asked about once resumed. A run the agent starts is never held.
 import { waitUntil } from 'cloudflare:workers';
 import {
   CoreError,
@@ -29,10 +33,11 @@ import {
 } from '../contract';
 import { runtime } from '../scripts';
 import { apps, checkScriptGrants } from './apps';
+import { attention } from './attention';
 import { blobs } from './blobs';
+import { cronWords, nextTime } from './cron';
 import { push } from './push';
 
-const HOUR = 3_600_000;
 const LEASE_MS = 60_000; // well past LIMITS.script_wall_ms: a live delivery never loses its lease
 const BATCH_EVENTS = 100; // events handed to one onRecord call
 const BATCH_CHARS = 1_000_000; // and of their stored JSON, so one call's arguments stay small
@@ -75,41 +80,34 @@ const runView = (r: RunRow): ScriptRunView => ({
 
 // ---- the schedule ------------------------------------------------------------
 
-/** What a clock on the wall in `tz` shows at `t`, read as if it were UTC. */
-function wall(clock: Intl.DateTimeFormat, t: number) {
-  const p = Object.fromEntries(clock.formatToParts(new Date(t)).map((x) => [x.type, Number(x.value)]));
-  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+/** What a schedule in `scripts.grants` or an approval's payload may be: the forms written before a schedule was a cron expression, and the one written now. */
+type StoredSchedule = 'hourly' | { daily: number; tz: string } | { cron: string; tz: string };
+export type StoredGrants = Omit<ScriptGrants, 'schedule'> & { schedule?: StoredSchedule };
+
+/** A stored schedule as the cron and zone it means: the one place that reads the stored forms. */
+export function scheduleOf(schedule: StoredSchedule): { cron: string; tz: string } {
+  if (schedule === 'hourly') return { cron: '0 * * * *', tz: 'UTC' };
+  if ('cron' in schedule) return { cron: schedule.cron, tz: schedule.tz };
+  return { cron: `0 ${schedule.daily} * * *`, tz: schedule.tz };
 }
 
-/**
- * When a schedule is next due strictly after `after`, in unix milliseconds; null without a schedule.
- * `hourly` is the top of the hour. `daily` is that hour on the wall clock of `tz`, once per local day: on the day
- * the clocks skip it, the moment they jump; on the day it comes twice, one of the two. Throws a RangeError for a
- * time zone or an hour that does not exist.
- */
-export function nextRun(schedule: ScriptGrants['schedule'], after: number): number | null {
+/** Stored grants in the form written now. */
+export function currentGrants({ schedule, ...rest }: StoredGrants): ScriptGrants {
+  return schedule === undefined ? rest : { ...rest, schedule: scheduleOf(schedule) };
+}
+
+/** When a stored schedule is next due strictly after `after`, in unix milliseconds; null without one. Throws a `RangeError` for one that cannot be read. */
+export function nextDue(schedule: StoredSchedule | undefined, after: number): number | null {
   if (!schedule) return null;
-  if (schedule === 'hourly') return (Math.floor(after / HOUR) + 1) * HOUR;
-  const clock = new Intl.DateTimeFormat('en-US', {
-    timeZone: schedule.tz,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-  });
-  const today = new Date(wall(clock, after));
-  for (let day = 0; day < 4; day++) {
-    const want = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + day, schedule.daily);
-    // The zone's offset depends on the instant, which is what we are solving for: guess with the offset at `want`, then correct once.
-    const first = want - (wall(clock, want) - want);
-    const second = want - (wall(clock, first) - first);
-    const at = wall(clock, second) === want ? second : Math.max(first, second); // no such hour today: the end of the gap
-    if (at > after) return at;
-  }
-  throw new RangeError(`no hour ${schedule.daily} in ${schedule.tz}`);
+  const { cron, tz } = scheduleOf(schedule);
+  return nextTime(cron, tz, after);
+}
+
+/** What the owner reads for a stored schedule, from `cronWords`; undefined without one. */
+export function scheduleWords(schedule: StoredSchedule | undefined, now = Date.now()): string | undefined {
+  if (!schedule) return undefined;
+  const { cron, tz } = scheduleOf(schedule);
+  return cronWords(cron, tz, now);
 }
 
 // ---- reading -----------------------------------------------------------------
@@ -159,9 +157,12 @@ export async function scriptState(env: Env, app: { id: string; live_version: num
   const stored = row.results[0] as { grants: string; paused: number | null } | undefined;
   const versions = (files.results as { version: number }[]).map((f) => f.version);
   if (!stored && !versions.length) return null;
+  const grants = currentGrants(stored ? JSON.parse(stored.grants) : {});
+  const schedule_words = scheduleWords(grants.schedule);
   return {
     version: app.live_version !== null && versions.includes(app.live_version) ? app.live_version : null,
-    grants: stored ? JSON.parse(stored.grants) : {},
+    grants,
+    ...(schedule_words !== undefined && { schedule_words }),
     paused: stored?.paused ?? null,
     paused_reason: stored?.paused ? (JSON.parse((pause.results[0] as { after: string }).after) as { reason: 'owner' | 'failures' }).reason : null, // a pause and its event are written together
     last_runs: (runs.results as RunRow[]).map(runView),
@@ -345,8 +346,10 @@ async function round(env: Env, appId: string): Promise<boolean> {
   let cursor = batch.length < rows.length ? batch[batch.length - 1].id : present;
   if (batch.length) {
     const script = await live(env, appId);
-    if (script && (await spend(env, appId))) await execute(env, script.app, script.version, script.source, grants, { type: 'records', events: batch }, false);
-    else cursor = present; // nothing to run it, or today's runs are used up: skip what is pending
+    // Held is asked before the allowance is spent: a change that is not run must not use up a run of the day.
+    const runs = script && !(await attention.blocked(env, [appId])).has(appId) && (await spend(env, appId));
+    if (runs) await execute(env, script.app, script.version, script.source, grants, { type: 'records', events: batch }, false);
+    else cursor = present; // nothing to run it, held for a key, or today's runs are used up: skip what is pending
   }
   // Only the holder of this lease moves the cursor: a delivery that outlived its lease leaves it to whoever took over.
   await db.prepare('UPDATE scripts SET cursor = ?, delivering_until = NULL WHERE app_id = ? AND delivering_until = ?').bind(cursor, appId, lease).run();
@@ -423,20 +426,25 @@ export const scripts: ScriptsCore = {
         .bind(now, SWEEP)
         .all<{ app_id: string; grants: string; next_run: number }>()
     ).results;
+    // One question for every due script, whoever owns it: a held one is claimed below and then not run.
+    const ids = due.map((r) => r.app_id);
+    const held = ids.length ? await attention.blocked(env, ids) : new Set<string>();
     const ran = await pool(due, async (row) => {
-      const grants = JSON.parse(row.grants) as ScriptGrants;
+      const grants = JSON.parse(row.grants) as StoredGrants;
       let next: number | null = null;
       try {
-        next = nextRun(grants.schedule, now); // after now, so runs missed while the cron was away fold into this one
+        next = nextDue(grants.schedule, now); // after now, so runs missed while the cron was away fold into this one
       } catch {} // a schedule that cannot be read stops being due
       // The claim: of two ticks that both saw this row due, one changes it and the other changes nothing.
       const claimed = await db
         .prepare('UPDATE scripts SET next_run = ? WHERE app_id = ? AND next_run = ? AND paused IS NULL')
         .bind(next, row.app_id, row.next_run)
         .run();
-      if (!claimed.meta.changes || next === null) return false;
+      if (!claimed.meta.changes || next === null || held.has(row.app_id)) return false;
       const script = await live(env, row.app_id);
-      return !!script && !!(await execute(env, script.app, script.version, script.source, grants, { type: 'scheduled', at: row.next_run }, false));
+      return (
+        !!script && !!(await execute(env, script.app, script.version, script.source, currentGrants(grants), { type: 'scheduled', at: row.next_run }, false))
+      );
     });
 
     const lagging = (
@@ -481,7 +489,7 @@ export const scripts: ScriptsCore = {
         then('script.pause', { reason: 'owner' }),
       ]);
     } else {
-      const next = nextRun((JSON.parse(grants) as ScriptGrants).schedule, now);
+      const next = nextDue((JSON.parse(grants) as StoredGrants).schedule, now);
       await db.batch([
         db.prepare('UPDATE scripts SET paused = NULL, failures = 0, next_run = ? WHERE app_id = ? AND paused IS NOT NULL').bind(next, app.id),
         then('script.resume', null),

@@ -4,6 +4,7 @@ import { CoreError, GRANT_COOKIE, GRANT_STATE_TTL_MS, retryAfter, type Actor } f
 import { parseHost } from '../host';
 import { appBySlug, apps } from '../core/apps';
 import { blobs } from '../core/blobs';
+import { asCoreError } from '../core/errors';
 import { APP_COOKIE, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
 import { grantCodes } from '../core/grantcodes';
 import { actorOf, apiRoutes } from './api';
@@ -24,7 +25,8 @@ const NO_GRANT = 'Open the app and confirm with your passkey first';
 export const hostingRoutes = new Hono<HostingEnv>();
 
 hostingRoutes.onError((error, c) => {
-  if (error instanceof CoreError) return c.json(error.toJSON(), error.status, retryAfter(error));
+  const known = asCoreError(error);
+  if (known) return c.json(known.toJSON(), known.status, retryAfter(known));
   throw error;
 });
 

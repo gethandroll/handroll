@@ -1,6 +1,7 @@
 // Plain-language wording. The default screens never say schema, kind, scope, token, grant or OAuth.
 import {
   LIMITS,
+  type AttentionReason,
   type EgressLogView,
   type EventView,
   type FileChange,
@@ -59,6 +60,54 @@ export const clock = (ms: number) => whole(new Date(ms).toLocaleTimeString(undef
 
 /** "Recipes’ script", "Journal’s script": how the screens name the code an app runs on its own. */
 export const scriptOf = (appName: string) => `${appName}${appName.endsWith('s') ? '’' : '’s'} script`;
+
+/** Each reason an app needs its owner, in a few words: for the accessible name of its tile. */
+export const ATTENTION_SHORT: Record<AttentionReason['reason'], string> = {
+  script_stopped: 'its script stopped',
+  script_needs_key: 'a key is missing',
+  connection_lapsed: 'a connection needs reconnecting',
+  script_not_set_up: 'its script is not set up',
+};
+
+/**
+ * One reason as the app's page tells it: the sentence (`lead`, then `rest`) and what settles it. `link` goes to
+ * Settings, with the way back. `ask` is a button that puts `text` in the ask box; with no agent connected the page says
+ * to connect one so the script gets `done`. `stopped` is when a stopped script was paused and its last error.
+ */
+export function attentionWords(
+  r: AttentionReason,
+  app: { name: string; slug: string },
+  stopped?: { paused: number; error: string },
+): { lead: string; rest: string; link?: { text: string; to: string }; ask?: { label: string; text: string; done: string } } {
+  const script = scriptOf(app.name);
+  const settings = (query: string) => `/settings/services?${query}&returnTo=${encodeURIComponent(`/apps/${app.slug}`)}`;
+  switch (r.reason) {
+    case 'script_stopped':
+      return {
+        lead: `${script} stopped.`,
+        rest: `It kept failing, so it was paused on ${when(stopped!.paused)}. It will not run again until you resume it.`,
+        ask: { label: 'Ask to fix this', text: `Fix ${script} — the last run failed with: ${stopped!.error}`, done: 'fixed' },
+      };
+    case 'script_needs_key':
+      return {
+        lead: `${script} needs the ${r.secret} key for ${r.host}.`,
+        rest: 'It will not run until you add it.',
+        link: { text: 'Add it in Settings', to: settings(`addKey=${encodeURIComponent(r.secret)}&host=${encodeURIComponent(r.host)}`) },
+      };
+    case 'connection_lapsed':
+      return {
+        lead: `${r.secret} needs reconnecting.`,
+        rest: `${r.host} has stopped accepting it, so ${script} will not run until you reconnect it.`,
+        link: { text: 'Reconnect it in Settings', to: settings(`reconnect=${encodeURIComponent(r.secret)}`) },
+      };
+    case 'script_not_set_up':
+      return {
+        lead: `${script} is not set up.`,
+        rest: 'It has not been given what it may do, so nothing runs yet.',
+        ask: { label: 'Ask to finish setting it up', text: `Finish setting up ${script}: ask for what it may do.`, done: 'set up' },
+      };
+  }
+}
 
 // What a script did reads as the app's script, never as an agent or the person.
 const who = (e: EventView, appName: string) =>

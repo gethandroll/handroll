@@ -146,7 +146,21 @@ const walk = (repo: Pick<ArtifactsRepo, 'readTree'>, root: string, seen?: (entry
     return files.sort((a, b) => (a.path < b.path ? -1 : 1));
   });
 
-/** The app's repo, or null when it has none. With `make`, a missing repo is made; `made` says it was, so it has no commit yet. */
+/** Deletes the repo by name. One that does not exist counts as deleted. */
+async function destroy(env: Env, appId: string) {
+  try {
+    await env.REPOS.delete(repoName(appId));
+  } catch (error) {
+    if (codeOf(error) !== 'NOT_FOUND') throw error;
+  }
+}
+
+/**
+ * The app's repo, or null when it has none. With `make`, a missing repo is made; `made` says it was, so it has no commit yet.
+ * A repo made for an app whose row is gone, because its account was removed while this call was under way, is deleted
+ * again at once and the call fails: removing an account deletes repos before and after its rows, and this covers a
+ * repo made after both.
+ */
 async function open(env: Env, appId: string, make: boolean): Promise<{ repo: ArtifactsRepo; made: boolean } | null> {
   const name = repoName(appId);
   try {
@@ -156,6 +170,10 @@ async function open(env: Env, appId: string, make: boolean): Promise<{ repo: Art
     if (!make) return null;
   }
   await env.REPOS.create(name, { setDefaultBranch: BRANCH });
+  if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ?').bind(appId).first())) {
+    await destroy(env, appId);
+    throw new CoreError(404, 'not_found', 'The app was removed, so its repo was not kept');
+  }
   return { repo: await env.REPOS.get(name), made: true };
 }
 
@@ -454,6 +472,17 @@ export const repos: ReposCore = {
         .run()
         .catch(() => {});
     }
+  },
+
+  async purge(env, appId) {
+    if (env.REPOS) {
+      try {
+        await destroy(env, appId);
+      } catch (error) {
+        throw new CoreError(502, 'upstream', `The app's git repo could not be deleted. Try again in a moment. (${why(error)})`);
+      }
+    }
+    await env.DB.prepare('DELETE FROM app_repos WHERE app_id = ?').bind(appId).run();
   },
 
   async repair(env, now = Date.now()) {

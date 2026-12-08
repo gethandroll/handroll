@@ -48,8 +48,8 @@ function plural(kind: string) {
 const listOf = (kinds: string[], type: 'conjunction' | 'disjunction') => new Intl.ListFormat('en-GB', { type }).format(kinds.map(plural));
 
 // The parts every sentence about grants is made of, so a whole set and a change to one are worded alike.
-const clock = (schedule: NonNullable<ScriptGrants['schedule']>) =>
-  schedule === 'hourly' ? 'every hour' : `each day at ${schedule.daily % 12 || 12} ${schedule.daily < 12 ? 'AM' : 'PM'} (${schedule.tz} time)`;
+// A schedule is worded by the Worker (`schedule_words`) and passed in; a caller that has none says "on a schedule".
+const onSchedule = (words: string | undefined) => words ?? 'on a schedule';
 const onChange = (kinds: string[]) => `when ${listOf(kinds, 'disjunction')} change`;
 const runs = (appName: string, when: string) => `${appName} may run code ${when}`;
 const reading = (kinds: string[]) => `read ${listOf(kinds, 'conjunction')}`;
@@ -82,9 +82,10 @@ const contacts = (connections: readonly string[]) => (host: HostGrant) => `It ca
  * What a script's grants let it do, as the sentences the owner reads: when it runs, what it can read and change,
  * whether it can notify or use AI, and each host it can contact. Every surface that shows grants (the consent screen,
  * the app page) words them with this. `connections` names the owner's keys that are connections to a service
- * (`ConnectorKeyView.connection`), so a host that uses one says so; any other name reads as a key.
+ * (`ConnectorKeyView.connection`), so a host that uses one says so; any other name reads as a key. `words` is the
+ * schedule of `grants` as the Worker words it (`ScriptState.schedule_words`).
  */
-export function grantSentences(grants: ScriptGrants, appName: string, connections: readonly string[] = []): string[] {
+export function grantSentences(grants: ScriptGrants, appName: string, connections: readonly string[] = [], words?: string): string[] {
   const { schedule } = grants;
   const on = [...new Set(grants.on_record ?? [])];
   const [readOnly, write] = [kindsGranted(grants.records, 'read'), kindsGranted(grants.records, 'write')];
@@ -95,7 +96,7 @@ export function grantSentences(grants: ScriptGrants, appName: string, connection
   const changes = on.length ? onChange(on) : '';
   const can = [readOnly.length && reading(readOnly), write.length && writing(write)].filter(Boolean);
   return [
-    runs(appName, schedule ? clock(schedule) : changes || 'only when you or an agent starts it'),
+    runs(appName, schedule ? onSchedule(words) : changes || 'only when you or an agent starts it'),
     ...(schedule && changes ? [`…and ${changes}`] : []),
     can.length ? `It can ${can.join('; it can ')}` : `It cannot read or change what ${appName} keeps`,
     ...(grants.notify ? [NOTIFIES] : []),
@@ -118,14 +119,15 @@ const gainsHost = (before: ScriptGrants) => (host: HostGrant) => {
  * What `after` adds to `before`, one sentence for each thing added, in the words of `grantSentences`: a schedule
  * that is new or different, kinds whose changes newly start the script, kinds newly read or changed, notifications,
  * AI, and each host that is new or gains a method or a key (worded in full, as it will be). Empty when the change only removes.
+ * `words` is the schedule of `after`, as the Worker words it.
  */
-export function grantChanges(before: ScriptGrants, after: ScriptGrants, appName: string, connections: readonly string[] = []): string[] {
+export function grantChanges(before: ScriptGrants, after: ScriptGrants, appName: string, connections: readonly string[] = [], words?: string): string[] {
   const fresh = (to: string[] = [], from: string[] = []) => [...new Set(to)].filter((kind) => !from.includes(kind));
   const on = fresh(after.on_record, before.on_record);
   const write = fresh(kindsGranted(after.records, 'write'), kindsGranted(before.records, 'write'));
   const read = fresh(kindsGranted(after.records, 'read'), Object.keys(before.records ?? {}));
   return [
-    ...(after.schedule && JSON.stringify(after.schedule) !== JSON.stringify(before.schedule) ? [runs(appName, clock(after.schedule))] : []),
+    ...(after.schedule && JSON.stringify(after.schedule) !== JSON.stringify(before.schedule) ? [runs(appName, onSchedule(words))] : []),
     ...(on.length ? [runs(appName, onChange(on))] : []),
     ...(read.length ? [`It can ${reading(read)}`] : []),
     ...(write.length ? [`It can ${writing(write)}`] : []),
@@ -139,9 +141,9 @@ export function grantChanges(before: ScriptGrants, after: ScriptGrants, appName:
  * What `after` keeps of `before`, in the words of `grantSentences`: the other half of `grantChanges`, so the two
  * lists together say everything `after` allows, and nothing twice. It has no line for what is absent ("only when you
  * or an agent starts it", "cannot read or change"), because beside a list of what is new such a line would be false.
- * Empty when nothing is kept.
+ * Empty when nothing is kept. `words` is the schedule of `after`, as the Worker words it.
  */
-export function grantsKept(before: ScriptGrants, after: ScriptGrants, appName: string, connections: readonly string[] = []): string[] {
+export function grantsKept(before: ScriptGrants, after: ScriptGrants, appName: string, connections: readonly string[] = [], words?: string): string[] {
   const both = (a: string[] = [], b: string[] = []) => [...new Set(a)].filter((kind) => b.includes(kind));
   const schedule = after.schedule && JSON.stringify(after.schedule) === JSON.stringify(before.schedule) ? after.schedule : undefined;
   const on = both(after.on_record, before.on_record);
@@ -149,7 +151,7 @@ export function grantsKept(before: ScriptGrants, after: ScriptGrants, appName: s
   const write = both(kindsGranted(after.records, 'write'), kindsGranted(before.records, 'write'));
   const can = [read.length && reading(read), write.length && writing(write)].filter(Boolean);
   return [
-    ...(schedule ? [runs(appName, clock(schedule))] : []),
+    ...(schedule ? [runs(appName, onSchedule(words))] : []),
     ...(on.length ? [schedule ? `…and ${onChange(on)}` : runs(appName, onChange(on))] : []),
     ...(can.length ? [`It can ${can.join('; it can ')}`] : []),
     ...(after.notify && before.notify ? [NOTIFIES] : []),

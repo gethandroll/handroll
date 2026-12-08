@@ -2,7 +2,7 @@ import type { HostGrant } from '../../src/contract';
 import { bareAddress, lapsedConnections, missingKeys } from './words';
 
 // What Keys & connected services (`Keys` in settings.tsx) does next, apart from the page so it can be tested: what the
-// approval the visit is for still needs, the one next step, and what each list that comes in does about it.
+// approval or the app the visit is for still needs, the one next step, and what each list that comes in does about it.
 
 /** One of the page's two forms, for a key and for connecting a service: the name and address in it, and whether it is open. */
 export type Form = { name: string; host: string; open: boolean };
@@ -14,8 +14,13 @@ export type Note = { text: string; error?: boolean };
 export type Need = { name: string; host: string; by: 'reconnect' | 'save' | 'connect' };
 
 export type Facts = {
-  /** What the approval the visit is for would let its app's script reach, while it waits; null when none waits. */
+  /**
+   * What the script of the app the visit is for may reach, or would reach under the approval it is for while that
+   * waits; null when the visit is for neither.
+   */
   waiting: HostGrant[] | null;
+  /** The key the link said to add. It only orders what is needed: one that is not needed is never filled in. */
+  named: { name: string; host: string } | null;
   keys: { name: string; host: string; connection?: { connected: boolean } }[];
   /** The connection the visit came for: the one a link said to reconnect, or the one the trip to the service was for. */
   cameFor: string;
@@ -46,9 +51,9 @@ const holds = (form: Form, n: Need) => form.name.trim() === n.name && bareAddres
 
 /**
  * What is still needed, in the order the page takes it: the connection the visit came for; then what is to set up, a
- * key or a connection to connect again (a service you sign in to has no key to paste), the one its form holds first;
- * then the connections to reconnect; otherwise in the approval's order. With no approval waiting, only the connection a
- * notification named, while it needs reconnecting.
+ * key or a connection to connect again (a service you sign in to has no key to paste), the one its form holds first and
+ * then the key the link named; then the connections to reconnect; otherwise in the order of the grants. With no
+ * approval or app to go by, only the connection a notification named, while it needs reconnecting.
  */
 function needs(f: Facts): Need[] {
   const grants = f.waiting ?? f.keys.filter((k) => k.name === f.cameFor).map((k) => ({ host: k.host, secret: k.name }));
@@ -58,14 +63,15 @@ function needs(f: Facts): Need[] {
     host: h.host,
     by: lapsed.includes(h) ? 'reconnect' : f.connections.includes(h.secret!) ? 'connect' : 'save',
   }));
-  const rank = (n: Need) => (n.name === f.cameFor ? 0 : n.by === 'reconnect' ? 3 : holds(f[formOf(n)], n) ? 1 : 2);
+  const named = (n: Need) => n.name === f.named?.name && n.host === f.named.host;
+  const rank = (n: Need) => (n.name === f.cameFor ? 0 : n.by === 'reconnect' ? 4 : holds(f[formOf(n)], n) ? 1 : named(n) ? 2 : 3);
   return all.sort((a, b) => rank(a) - rank(b));
 }
 
-/** The one next step. While an approval waits and this is undefined, going back to approve it is all that is left. */
+/** The one next step. When the visit is for an approval or an app and this is undefined, going back is all that is left. */
 export const nextStep = (f: Facts): Need | undefined => needs(f)[0];
 
-/** What the hint says to do: the page goes on "below, then come back to approve." */
+/** What the hint says to do: the page goes on with "below" and where to go back to. */
 export const hint = (n: Need) => (n.by === 'reconnect' ? `Reconnect ${n.name}` : n.by === 'connect' ? `Connect ${n.name} again` : `Add the ${n.name} key`);
 
 /** The way back from a service names a connection only when that connection is really there and working. */
@@ -106,7 +112,7 @@ export function settle(f: Facts, m: Moment): Settled {
   const field =
     form && (f[form].open || 'name' in set[form]) && holds({ ...f[form], ...set[form] }, next!) ? (form === 'key' ? 'key-value' : 'link-authorize') : null;
   if (form && field) set[form].open = true;
-  // A save empties the form for keys; it closes once the approval waits on no more keys.
+  // A save empties the form for keys; it closes once the visit needs no more keys.
   if ('saved' in m && f.waiting && !all.some((n) => n.by === 'save')) set.key.open = false;
   const note =
     'saved' in m

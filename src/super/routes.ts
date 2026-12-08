@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { SESSION_COOKIE } from '../core/auth';
 import { api } from './api';
+import { associationRoutes } from './association';
 import { authRoutes } from './auth';
 import { grantRoutes } from './grant';
 import { landingRequest, landingRoutes } from './landing';
@@ -16,6 +17,7 @@ superRoutes.route('/auth', authRoutes);
 superRoutes.route('/s', api);
 superRoutes.route('/', grantRoutes);
 superRoutes.route('/', landingRoutes);
+superRoutes.route('/', associationRoutes);
 // An unknown API path is a 404, never the app's page.
 const noPage = (c: Context) => c.json({ error: { code: 'not_found', message: 'No such page' } }, 404);
 // Every /auth route is a POST, so any other method there is a 405, never the app's page.
@@ -71,6 +73,7 @@ const LANDING_PERMISSIONS = 'camera=(), microphone=(), geolocation=(), payment=(
 superRoutes.all('*', async (c) => {
   // Whether the cookie is still a live session doesn't matter here: a stale one gets the super app's sign-in screen.
   const landing = landingRequest(c.req.raw, Boolean(getCookie(c, SESSION_COOKIE)));
+  if (landing instanceof Response) return landing;
   const res = await c.env.ASSETS.fetch(landing ?? c.req.raw);
   const out = new Response(res.body, res);
   out.headers.set('X-Content-Type-Options', 'nosniff'); // every file, not only pages: a stylesheet or image is never sniffed into a script

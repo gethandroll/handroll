@@ -1,14 +1,18 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { LIMITS, type AppDetail, type ApprovalView, type GitAccess, type ScriptRunView } from '../../src/contract';
+import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason, type GitAccess, type ScriptRunView } from '../../src/contract';
 import { approvalHeadline } from '../../src/headline';
 import { grantSentences } from '../../src/headline';
 import { gitCommands } from '../../src/mcp/instructions';
 import { UNDOABLE } from './activity';
+import { GiveCopy } from './app-copy';
+import { AppReport } from './app-report';
 import { Devices } from './app-devices';
+import { Gallery } from './gallery';
 import { api, send, get, type Agent, type Me } from './api';
 import { Ask, CHANGE, NEW_APP } from './ask';
 import { androidApp } from './install';
+import { appsChanged } from './native';
 import {
   AgentsUnknown,
   AppIcon,
@@ -28,11 +32,14 @@ import {
   useLoad,
 } from './ui';
 import {
+  ATTENTION_SHORT,
+  attentionWords,
   cap,
   connectionNames,
   fields,
   firstLine,
   lines,
+  list,
   youCan,
   plural,
   recordTitle,
@@ -155,6 +162,7 @@ function FirstRun({
           </p>
         </>
       )}
+      <Gallery />
     </>
   );
 }
@@ -162,6 +170,10 @@ function FirstRun({
 export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; ask: string }) {
   const { data: apps, error } = useLoad(get.apps);
   const { agents, check, joined } = useAgents(true);
+  // The iOS app keeps the list for its offline screen; outside it this does nothing.
+  useEffect(() => {
+    if (apps) appsChanged(apps);
+  }, [apps]);
   if (error) return <Failed error={error} />;
   if (!apps || agents === undefined) return <Loading />;
   const name = (id: string | null) => apps.find((a) => a.id === id)?.name;
@@ -186,11 +198,14 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
                         {a.name}
                       </span>
                     </a>
-                    {/* A script that stopped after failing waits for the owner, so its app says so here. One the owner paused does not. */}
                     <Link
                       to={`/apps/${a.slug}`}
-                      {...(a.script_paused === 'failures'
-                        ? { class: 'tile-manage tile-alert', 'aria-label': `Needs a fix: ${scriptOf(a.name)} stopped after failing`, children: 'Needs a fix' }
+                      {...(a.attention.length
+                        ? {
+                            class: 'tile-manage tile-alert',
+                            'aria-label': `Needs attention: ${list(a.attention.map((r) => ATTENTION_SHORT[r.reason]))}`,
+                            children: 'Needs attention',
+                          }
                         : { class: 'tile-manage', 'aria-label': `Manage ${a.name}`, children: 'Manage' })}
                     />
                   </>
@@ -314,8 +329,8 @@ function Requests({ appId }: { appId: string }) {
 const STARTED = { scheduled: 'on schedule', records: 'after a change', manual: 'started by hand' };
 
 /**
- * What the app's script may do, whether the owner paused it, how its last runs went, and Pause or Resume. A pause after
- * failures is told at the top of the page, with the fix and Resume, so it is not repeated here.
+ * What the app's script may do, whether it is paused, how its last runs went, and Pause or Resume. A script that stopped
+ * after failing is told at the top of the page, with the fix and Resume, so it is not repeated here.
  */
 function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => void; onAskFix?: (message: string) => void }) {
   const act = useAction();
@@ -337,7 +352,8 @@ function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => v
   // A full list may not reach back to where its oldest entry began, so that one says "or more". (The server's count of
   // failures in a row starts again at each resume, so it cannot say how far back a streak goes either.)
   const open = script.last_runs.length < LIMITS.last_runs ? -1 : runs.length - 1;
-  const stopped = script.paused_reason === 'failures';
+  // Told at the top only while its code is live. With no live code, a pause after failures is told here.
+  const stopped = app.attention.some((r) => r.reason === 'script_stopped');
   const toggle = stopped ? null : script.paused !== null ? 'resume' : Object.keys(script.grants).length ? 'pause' : null;
   // When the last run failed: whether paused by the owner or not, the fix is offered here.
   const fix = !stopped && onAskFix && real[0] && !real[0].ok ? real[0] : null;
@@ -357,7 +373,7 @@ function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => v
         What it does on its own
       </h2>
       <ul class="plainlist">
-        {grantSentences(script.grants, app.name, connectionNames(keys.data)).map((s) => (
+        {grantSentences(script.grants, app.name, connectionNames(keys.data), script.schedule_words).map((s) => (
           <li key={s}>{s}</li>
         ))}
       </ul>
@@ -365,10 +381,12 @@ function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => v
       <div role="status">
         {script.paused !== null && !stopped && (
           <p class="notice">
-            <strong>Paused.</strong> You paused it on {when(script.paused)}. It will not run again until you resume it.
+            <strong>Paused.</strong> {script.paused_reason === 'failures' ? 'It kept failing, so it was paused' : 'You paused it'} on {when(script.paused)}. It
+            will not run again until you resume it.
           </p>
         )}
-        {resumed && script.version !== null && <p class="muted">{scriptOf(app.name)} will run again.</p>}
+        {/* A missing key or a lapsed connection still holds it back, and the top of the page says so. */}
+        {resumed && script.version !== null && !app.attention.length && <p class="muted">{scriptOf(app.name)} will run again.</p>}
       </div>
       {script.paused === null && script.version === null && <p class="muted">Its code is not live yet, so nothing runs for now.</p>}
       <h3>Last runs</h3>
@@ -547,7 +565,93 @@ function Copy({ app }: { app: AppDetail }) {
   );
 }
 
-export function AppPage({ slug }: { slug: string }) {
+/** What the app needs its owner for, each with what settles it. One reason reads on its own; more are counted and listed. */
+function Needs({
+  app,
+  noAgent,
+  busy,
+  onAsk,
+  onResume,
+}: {
+  app: AppDetail;
+  noAgent: boolean;
+  busy: boolean;
+  onAsk: (text: string) => void;
+  onResume: () => void;
+}) {
+  const script = app.script;
+  const error = firstLine(script?.last_runs.find((r) => !r.ok && !r.dry_run)?.error);
+  const one = (r: AttentionReason) => {
+    const stopped = r.reason === 'script_stopped';
+    const { lead, rest, link, ask } = attentionWords(r, app, stopped ? { paused: script!.paused!, error } : undefined);
+    return (
+      <>
+        <p>
+          <strong>{lead}</strong> {rest}
+        </p>
+        {stopped && (
+          <details>
+            <summary>What went wrong</summary>
+            <code>{error}</code>
+          </details>
+        )}
+        {link && (
+          <p>
+            <Link to={link.to} class="need-link">
+              {link.text}
+            </Link>
+          </p>
+        )}
+        {ask && noAgent && (
+          <p>
+            Connect an agent in <Link to="/settings#connect">Settings</Link> to get it {ask.done}.
+          </p>
+        )}
+        {((ask && !noAgent) || stopped) && (
+          <div class="row">
+            {ask && !noAgent && (
+              <button type="button" onClick={() => onAsk(ask.text)}>
+                {ask.label}
+              </button>
+            )}
+            {/* Without a fix to ask for, Resume is the one thing to do here. */}
+            {stopped && (
+              <button type="button" class={noAgent ? undefined : 'plain'} disabled={busy} onClick={onResume}>
+                Resume {scriptOf(app.name)}
+              </button>
+            )}
+          </div>
+        )}
+      </>
+    );
+  };
+  const reasons = app.attention;
+  return (
+    <div class="problem" role="status" id="needs" tabIndex={-1}>
+      <div>
+        {reasons.length === 1 ? (
+          one(reasons[0])
+        ) : (
+          <>
+            <p>
+              <strong>
+                {app.name} needs you for {reasons.length} things.
+              </strong>
+            </p>
+            <ul class="needs">
+              {reasons.map((r) => (
+                <li key={`${r.reason} ${'secret' in r ? `${r.secret} ${r.host}` : ''}`}>{one(r)}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** `onChange` is called after a change here that can settle something the app needed its owner for. */
+export function AppPage({ slug, onChange }: { slug: string; onChange?: () => void }) {
   const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
   const agents = useLoad(get.agents);
   const [removing, setRemoving] = useState(false);
@@ -563,23 +667,26 @@ export function AppPage({ slug }: { slug: string }) {
   const live = app.live_version !== null;
   // Only a list known to be empty hides the ask box: while the agents load, or if they cannot, it can still copy the prompt.
   const noAgent = agents.data?.length === 0;
-  const stopped = app.script?.paused_reason === 'failures' ? app.script : null;
-  const latestError = firstLine(stopped?.last_runs.find((r) => !r.ok && !r.dry_run)?.error);
+  const changed = () => {
+    reload();
+    onChange?.();
+  };
   const back = (version: number) =>
     act.run(async () => {
       await send(api.apps[':id'].publish.$post({ param: { id: app.id }, json: { version } }));
-      reload();
+      changed();
     });
-  // The callout goes once the script runs again, taking this button with it, so focus moves to the script's section.
+  // Resume goes once pressed, so focus moves on: to what is still needed, or else to the script's section.
   const resumeScript = () =>
     act.run(async () => {
       await send(api.apps[':id'].script.resume.$post({ param: { id: app.id } }));
-      reload();
-      scrollFocus('script');
+      changed();
+      scrollFocus(app.attention.length > 1 ? 'needs' : 'script');
     });
   const remove = () =>
     act.run(async () => {
       await send(api.apps[':id'].$delete({ param: { id: app.id } }));
+      onChange?.();
       go('/', true);
     });
   // Each tap is a new seed, so asking for the same fix again puts it back if it has left the box, below anything typed,
@@ -613,37 +720,7 @@ export function AppPage({ slug }: { slug: string }) {
       ) : (
         <p class="muted">Not live yet. Your agent is still working on it.</p>
       )}
-      {/* A script that stopped after failing needs the owner, so it is told here, with the fix first. A pause the owner chose stays in the script's section. */}
-      {stopped && (
-        <div class="problem" role="status">
-          <div>
-            <p>
-              <strong>{scriptOf(app.name)} stopped.</strong> It kept failing, so it was paused on {when(stopped.paused!)}. It will not run again until you
-              resume it.
-            </p>
-            <details>
-              <summary>What went wrong</summary>
-              <code>{latestError}</code>
-            </details>
-            {noAgent && (
-              <p>
-                Connect an agent in <Link to="/settings#connect">Settings</Link> to get it fixed.
-              </p>
-            )}
-            <div class="row">
-              {!noAgent && (
-                <button type="button" onClick={() => askFix(`Fix ${scriptOf(app.name)} — the last run failed with: ${latestError}`)}>
-                  Ask to fix this
-                </button>
-              )}
-              {/* Without a fix to ask for, Resume is the one thing to do here. */}
-              <button type="button" class={noAgent ? undefined : 'plain'} disabled={act.busy} onClick={resumeScript}>
-                Resume {scriptOf(app.name)}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {!!app.attention.length && <Needs app={app} noAgent={noAgent} busy={act.busy} onAsk={askFix} onResume={resumeScript} />}
 
       {noAgent ? (
         <p class="muted">
@@ -682,7 +759,7 @@ export function AppPage({ slug }: { slug: string }) {
         </p>
       </section>
 
-      {app.script && <Script key={app.id} app={app} onChange={reload} onAskFix={noAgent ? undefined : askFix} />}
+      {app.script && <Script key={app.id} app={app} onChange={changed} onAskFix={noAgent ? undefined : askFix} />}
 
       <Recent app={app} />
 
@@ -726,7 +803,11 @@ export function AppPage({ slug }: { slug: string }) {
 
       {app.git && <Copy key={app.id} app={app} />}
 
+      <GiveCopy key={app.id} app={app} />
+
       <Devices app={app} />
+
+      <AppReport app={app} />
 
       <section>
         <h2>Remove</h2>

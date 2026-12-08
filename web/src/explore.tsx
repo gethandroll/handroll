@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { call, type Me } from './api';
 import { Ask } from './ask';
+import { Gallery } from './gallery';
 import { PITCH, SHELVES, type Idea, type Shelf } from './ideas';
 import { AgentsUnknown, Back, ConnectCard, Failed, Heading, Link, Loading, NotFound, useAgents, useLoad } from './ui';
 
@@ -111,6 +112,7 @@ export function Explore({ me }: { me: Me | null }) {
           </section>
         ))
       )}
+      {me && <Gallery />}
     </>
   );
 }

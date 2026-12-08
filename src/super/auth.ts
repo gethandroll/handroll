@@ -4,6 +4,7 @@ import type { Context } from 'hono';
 import { CoreError } from '../contract';
 import { overLimit, tooMany } from '../core/ratelimit';
 import { ENROLL_PURPOSE, SESSION_COOKIE, SESSION_TTL_MS, auth, createSession, endSession, enrollOptions, enrollVerify, requestOrigin } from '../core/auth';
+import { asCoreError } from '../core/errors';
 import { review } from '../core/review';
 import { joinVerify, recoverVerify, users } from '../core/users';
 
@@ -13,7 +14,8 @@ type C = Context<{ Bindings: Env }>;
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
 authRoutes.onError((error, c) => {
-  if (error instanceof CoreError) return c.json(error.toJSON(), error.status);
+  const known = asCoreError(error);
+  if (known) return c.json(known.toJSON(), known.status);
   throw error;
 });
 

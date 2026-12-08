@@ -20,6 +20,7 @@ interface Env {
   TWA_PACKAGE: string;
   TWA_SHA256_FINGERPRINTS: string;
   TWA_PREFER_PLAY: string;
+  IOS_APP_IDS: string;
   POLICIES: string;
   REVIEW_OWNER: string;
   REVIEW_CODE?: string;
@@ -41,6 +42,7 @@ declare namespace Cloudflare {
     TWA_PACKAGE: string;
     TWA_SHA256_FINGERPRINTS: string;
     TWA_PREFER_PLAY: string;
+    IOS_APP_IDS: string;
     POLICIES: string;
     REVIEW_OWNER: string;
     REVIEW_CODE?: string;

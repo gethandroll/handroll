@@ -9,6 +9,7 @@ import { getMcpAuthContext } from 'agents/mcp/server';
 import type { z } from 'zod';
 import { CoreError, type Actor } from '../contract';
 import { ownedAppBySlug } from '../core/apps';
+import { asCoreError } from '../core/errors';
 import type { AgentProps } from './grants';
 
 // What every tool is made of. A tool is a thin caller of core: it names itself for people (`title`), says what it
@@ -42,9 +43,19 @@ export interface Tool {
 
 export const tools: Tool[] = [];
 
-/** Adds a tool to the server's list. The order of calls is the order of `tools/list`, the same on every request. */
+/**
+ * Adds a tool to the server's list. The order of calls is the order of `tools/list`, the same on every request. What a
+ * run throws reaches the server as the CoreError it stands for, so a write the database refused for a removed owner is
+ * the agent's 401 and not a failed call.
+ */
 export const tool = <S extends z.ZodObject>(t: Omit<Tool, 'input' | 'run'> & { input: S; run: (args: z.infer<S>, call: Call) => Promise<CallToolResult> }) =>
-  void tools.push(t as unknown as Tool);
+  void tools.push({
+    ...t,
+    run: (args: z.infer<S>, call: Call) =>
+      t.run(args, call).catch((error: unknown) => {
+        throw asCoreError(error) ?? error;
+      }),
+  } as unknown as Tool);
 
 // The four kinds of tool, by what they do. `openWorld` is set on the few that reach past Handroll.
 /** Changes nothing: safe to run without asking, side by side, and again. */

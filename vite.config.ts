@@ -28,6 +28,7 @@ const DEFAULT_VARS = {
   TWA_PACKAGE: '',
   TWA_SHA256_FINGERPRINTS: '',
   TWA_PREFER_PLAY: '',
+  IOS_APP_IDS: '',
   POLICIES: '',
   REVIEW_OWNER: '',
 };

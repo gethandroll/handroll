@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { getCookie } from 'hono/cookie';
+import { deleteCookie, getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 import {
   CoreError,
@@ -16,6 +16,7 @@ import { apps, iconVersion } from '../core/apps';
 import { approvals } from '../core/approvals';
 import { PASSKEY_PURPOSE, SESSION_COOKIE, auth, originOf, removePasskey, renamePasskey, requestOrigin, sessionPasskey, sha256Hex } from '../core/auth';
 import { versionDiff } from '../core/diff';
+import { asCoreError } from '../core/errors';
 import { events } from '../core/events';
 import { redirectUrl } from '../core/oauth';
 import { review } from '../core/review';
@@ -28,6 +29,7 @@ import { users } from '../core/users';
 import { revokeAgent } from '../mcp/grants';
 import { starterPrompt } from '../mcp/instructions';
 import * as q from './queries';
+import { account } from './account';
 import { copies } from './copies';
 import { data } from './data';
 import { devices } from './devices';
@@ -88,7 +90,8 @@ const svg = (icon: string, cache: string) =>
 // super app's typed client (web/src/api.ts).
 export const api = new Hono<SessionEnv>()
   .onError((error, c) => {
-    if (error instanceof CoreError) return c.json(error.toJSON(), error.status, retryAfter(error));
+    const known = asCoreError(error);
+    if (known) return c.json(known.toJSON(), known.status, retryAfter(known));
     throw error;
   })
   .use('*', async (c, next) => {
@@ -98,17 +101,23 @@ export const api = new Hono<SessionEnv>()
 
   // The app's first question. Signed out is a plain answer, not a 401: a failed request would be logged as a browser
   // error on the sign-in screen. `first_run` is true only while there is no user at all, so the app offers set-up.
-  // Signed in, it says who this is (`username` is '' until one is picked) and carries what the "Connect an agent" card
+  // Signed in, it says who this is (`id` is the owner's; `username` is '' until one is picked) and carries what the "Connect an agent" card
   // shows: the MCP address and the starter message.
   .get('/me', async (c) => {
     const me = await auth.session(c.env, c.req.raw);
     const first_run = !(await q.hasUser(c.env));
     // `policies`: this Handroll has a privacy note and terms to link to. `review`: it has the reviewer's sign-in.
     const policies = c.env.POLICIES === 'true';
-    if (!me) return c.json({ signed_in: false as const, first_run, policies, review: review.enabled(c.env) });
+    if (!me) {
+      // A cookie the server no longer knows (the session ran out, was ended elsewhere, or its account is gone) is
+      // deleted here, so the iOS app, which reads the session from the cookie, learns of it at its next load.
+      if (getCookie(c, SESSION_COOKIE)) deleteCookie(c, SESSION_COOKIE, { secure: true, path: '/' });
+      return c.json({ signed_in: false as const, first_run, policies, review: review.enabled(c.env) });
+    }
     const admin = await q.isAdmin(c.env, me.owner);
     return c.json({
       signed_in: true as const,
+      id: me.owner,
       name: me.name,
       username: me.username,
       admin,
@@ -153,6 +162,7 @@ export const api = new Hono<SessionEnv>()
   .route('/', examples)
   .route('/', copies)
   .route('/', data)
+  .route('/', account)
   .route('/', devices)
 
   .get('/apps', async (c) => c.json({ apps: await apps.list(c.env, c.var.me) }))

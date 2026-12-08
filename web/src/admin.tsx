@@ -1,6 +1,8 @@
 // The admin's screen: invites, and the people who have accounts. Loaded only for the admin.
 import { useState } from 'preact/hooks';
 import type { InviteView, PersonView } from '../../src/contract';
+import { FeedbackInbox } from './admin-feedback';
+import { RemovedAccounts } from './admin-removed';
 import { inviteState } from './admin-words';
 import { api, send } from './api';
 import { Back, Confirm, CopyBox, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
@@ -195,6 +197,8 @@ export function Admin() {
         <h2 id="s-people">People</h2>
         <People onInvite={() => setMade((n) => n + 1)} />
       </section>
+      <FeedbackInbox />
+      <RemovedAccounts />
     </>
   );
 }
