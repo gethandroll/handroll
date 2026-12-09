@@ -1,11 +1,15 @@
 import { useRef, useState } from 'preact/hooks';
 import type { AppDetail, DeviceView } from '../../src/contract';
 import { call } from './api';
-import { Confirm, Failed, Loading, Problem, useAction, useLoad } from './ui';
+import { AppScreen, Confirm, Failed, Loading, Problem, useAction, useLoad } from './ui';
 import { when } from './words';
 
 /** The devices signed in to one app, each with a way to sign it out. */
-export const Devices = ({ app }: { app: AppDetail }) => <List key={app.id} app={app} />;
+export const Devices = ({ slug }: { slug: string }) => (
+  <AppScreen slug={slug} title="Signed-in devices" tab={(name) => `Devices signed in to ${name}`}>
+    {(app) => <List app={app} />}
+  </AppScreen>
+);
 
 function List({ app }: { app: AppDetail }) {
   const path = `/s/apps/${app.id}/devices`;
@@ -27,8 +31,7 @@ function List({ app }: { app: AppDetail }) {
       .then((ok) => ok && requestAnimationFrame(() => noteRef.current?.focus()));
   };
   return (
-    <section aria-labelledby="devices">
-      <h2 id="devices">Signed-in devices</h2>
+    <>
       {error ? (
         <Failed error={error} />
       ) : !data ? (
@@ -63,6 +66,6 @@ function List({ app }: { app: AppDetail }) {
           Handroll can sign itself back in.
         </Confirm>
       )}
-    </section>
+    </>
   );
 }

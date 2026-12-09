@@ -20,9 +20,11 @@ import { asCoreError } from '../core/errors';
 import { events } from '../core/events';
 import { redirectUrl } from '../core/oauth';
 import { review } from '../core/review';
+import { preferences } from '../core/preferences';
 import { push } from '../core/push';
 import { records } from '../core/records';
 import { requests } from '../core/requests';
+import { routines } from '../core/routines';
 import { scripts } from '../core/scripts';
 import { secrets } from '../core/secrets';
 import { users } from '../core/users';
@@ -217,6 +219,15 @@ export const api = new Hono<SessionEnv>()
     return c.json(await records.undo(c.env, c.var.me, c.req.param('id'), event_id as number));
   })
 
+  // "Stop expecting it". The routine's name is in the body: a name may be any text, and one such as ".." would not
+  // reach the route as part of its path.
+  .post('/apps/:id/routines/remove', sends.json<{ routine: string }>(), async (c) => {
+    const { routine } = c.req.valid('json');
+    if (typeof routine !== 'string') throw new CoreError(422, 'invalid', 'routine must be the name of a routine', { field: 'routine' });
+    await routines.remove(c.env, c.var.me, c.req.param('id'), routine);
+    return c.json({ ok: true });
+  })
+
   .post('/apps/:id/script/pause', async (c) => c.json(await scripts.setPaused(c.env, c.var.me, c.req.param('id'), true)))
   .post('/apps/:id/script/resume', async (c) => c.json(await scripts.setPaused(c.env, c.var.me, c.req.param('id'), false)))
   .get('/apps/:id/runs/:run', async (c) => c.json(await scripts.getRun(c.env, c.var.me, c.req.param('id'), c.req.param('run'))))
@@ -271,8 +282,17 @@ export const api = new Hono<SessionEnv>()
 
   .get('/settings/gates', async (c) => c.json(await approvals.gates(c.env, c.var.me.owner)))
   .put('/settings/gates', sends.json<Gates>(), async (c) => c.json(await approvals.setGates(c.env, c.var.me, c.req.valid('json') as Gates)))
+  // "How I like my apps": the owner's note that their agents read with the list of their apps.
+  .get('/settings/preferences', async (c) => c.json({ preferences: await preferences.get(c.env, c.var.me) }))
+  .put('/settings/preferences', sends.json<{ preferences: string }>(), async (c) =>
+    c.json({ preferences: await preferences.set(c.env, c.var.me, c.req.valid('json').preferences as string) }),
+  )
 
-  .get('/agents', async (c) => c.json({ agents: await q.agents(c.env, c.var.me.owner) }))
+  // Each agent with the routines it holds: the app's id to group them by, and its name to show.
+  .get('/agents', async (c) => {
+    const [list, held] = await Promise.all([q.agents(c.env, c.var.me.owner), routines.heldBy(c.env, c.var.me.owner)]);
+    return c.json({ agents: list.map((a) => ({ ...a, routines: held.get(a.id) ?? [] })) });
+  })
   .delete('/agents/:id', async (c) => {
     await q.agentExists(c.env, c.var.me.owner, c.req.param('id'));
     await revokeAgent(c.env, c.var.me.owner, c.req.param('id'));

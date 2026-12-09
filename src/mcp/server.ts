@@ -15,6 +15,7 @@ import './tools/scripts';
 import './tools/git';
 import './tools/account';
 import './tools/examples';
+import './tools/routines';
 
 // The MCP server: one fresh instance per request, every tool a thin caller of core. It speaks the 2026-07-28 revision
 // of the protocol, which has no session and no handshake: each request says who the client is and what it can do, and

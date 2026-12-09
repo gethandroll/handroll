@@ -1,7 +1,9 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { claudeConnectUrl } from '../../src/agents';
+import type { AppDetail } from '../../src/contract';
 import { ApiError, get, type Agent, type Me } from './api';
+import { loadNewer } from './build';
 
 // ---- routing: the path is the state --------------------------------------
 
@@ -33,10 +35,20 @@ export function usePath() {
  * shows, such as a filter, passes `moveFocus` false, so the page stays where it was and focus stays on the control.
  * The new history entry notes the screen it was opened from (see openedFrom); a replace keeps what the entry already
  * noted, so changing a filter does not change it.
+ *
+ * When the server has a newer build of the page (see build.ts), opening another screen loads the page from the server
+ * at the new address, which brings the new build with no prompt: the screen being left is given up either way. The
+ * history entry is written first and the page reloaded on it, so the entry keeps what it notes, and an address that
+ * differs only by its fragment still loads. A control that stays on its screen (`moveFocus` false) never loads, and
+ * neither does a caller that hands the next screen something held in memory, which passes `inPage`.
  */
-export function go(to: string, replace = false, moveFocus = true) {
+export function go(to: string, replace = false, moveFocus = true, inPage = !moveFocus) {
   if (replace) history.replaceState(history.state, '', to);
   else history.pushState({ from: location.pathname }, '', to);
+  if (!inPage && loadNewer(navigator.onLine)) {
+    scrollTo(0, 0);
+    return location.reload();
+  }
   if (moveFocus) {
     scrollTo(0, 0);
     focusHeading = true;
@@ -263,6 +275,51 @@ export function Back({ to, name }: { to: string; name: string }) {
         <span aria-hidden="true">←</span> Back to {name}
       </Link>
     </p>
+  );
+}
+
+/** A row of a `.rows` list, which opens another screen: its label, a hint under it, and a tag when it needs the owner. */
+export const Row = ({ to, label, hint, badge }: { to: string; label: string; hint?: string; badge?: string }) => (
+  <li>
+    <Link to={to}>
+      <span>
+        {label}
+        {hint && <span class="muted">{hint}</span>}
+        {badge && <span class="row-badge">{badge}</span>}
+      </span>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 6l6 6-6 6" />
+      </svg>
+    </Link>
+  </li>
+);
+
+/**
+ * A screen about one app, opened from a row on the app's page: the way back to the app, the heading, then what
+ * `children` makes of the app. `tab` names the browser's tab, which says which app too ("Versions of Recipes"). It reads
+ * the app itself, so what the screen shows is asked for when the screen is opened, not with the app's page. `reload`
+ * reads the app again.
+ */
+export function AppScreen({
+  slug,
+  title,
+  tab,
+  children,
+}: {
+  slug: string;
+  title: string;
+  tab: (name: string) => string;
+  children: (app: AppDetail, reload: () => void) => ComponentChildren;
+}) {
+  const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
+  if (error) return <Unavailable error={error} />;
+  if (!app) return <Loading />;
+  return (
+    <>
+      <Back to={`/apps/${slug}`} name={app.name} />
+      <Heading title={tab(app.name)}>{title}</Heading>
+      {children(app, reload)}
+    </>
   );
 }
 

@@ -48,6 +48,16 @@ export function askPointer(requestId: string, app?: AskedApp): string {
   return `${askFor(app)}. My words are saved there as request ${requestId}: read them with list_user_requests.`;
 }
 
+/**
+ * What the owner hands an agent about one of an app's routines. "do": do it now. "take": take it over. The claim comes
+ * first: an agent that sets up a schedule and is then refused has left a task Handroll cannot remove.
+ */
+export function routineAsk(kind: 'do' | 'take', app: { name: string; slug: string }, routine: string): string {
+  return kind === 'do'
+    ? `In Handroll, do "${routine}" for my ${app.name} app now: call get_app for "${app.slug}" and follow that routine's instructions.`
+    : `In Handroll, take over "${routine}" for my ${app.name} app: call claim_routine for "${app.slug}" first. Only if it is now yours, call get_app, write the routine's instructions if it has none, and set up your own schedule from its cadence.`;
+}
+
 /** The most a client is sure to show its model of a server's instructions: the lowest cut-off among the clients Handroll is used from. */
 export const INSTRUCTIONS_MAX = 4096;
 
@@ -58,7 +68,7 @@ export const INSTRUCTIONS_MAX = 4096;
 export const SERVER_INSTRUCTIONS = `Handroll is the user's personal app platform. Each app is a small web app installed on their phone or computer, plus the records it keeps. Use these tools to build, change and publish those apps for the user, and to read and write an app's records.
 
 Building an app:
-- list_apps shows what exists; get_app shows one app whole; get_app_file reads one file.
+- list_apps shows what exists, and "preferences": how the user likes their apps, in their words. Follow it unless they ask otherwise. get_app shows one app whole; get_app_file reads one file.
 - Before proposing or building an app, load the skill "${GUIDE_SKILL}" or call read_guide: the same authoring guide.
 - Before create_app, settle the app with the user: what it is for, what it stores, its name and look, and whether you will keep reading or writing its records once it is live. Offer choices where taste matters; when they just want it made, decide yourself and say what you chose. The guide says how.
 - write_app_files writes to a draft and applies at once. preview_app gives a private link to the draft for a browser you control: look at it and fix what you find. publish_app makes the draft live.
@@ -68,6 +78,8 @@ Approval: create_app, publish_app, duplicate_app, change_app_kinds, change_app_i
 Records: list_app_records, search_app_records, get_app_record, put_app_records (create or edit, up to 100 a call, all or nothing), delete_app_record (to the trash) and undo. Every record tool names one app by its slug, and data never crosses apps. A refusal comes back as JSON: "invalid" names the failing field and the kind's schema; "stale" carries the current record.
 
 Scripts: an app may have one server-side script, script.js, that runs on a schedule or after record changes. Upload it with write_app_files, ask for what it may do with change_script_grants, try it with dry_run_script, run it once with run_script, then publish: the triggers run only the published script. A script reaches another service only through a "hosts" grant, with a key or connection the user saves in Handroll's settings; list_connector_keys shows those by name, never a key.
+
+Routines: work you keep doing for an app. Declare them with create_app or change_app_routines (adding one waits for the user), and claim_routine takes on one no agent does yet.
 
 Git: when get_app shows "git" (not null), every version is also a commit. git_token gives the clone and push commands, and git_sync makes a push the draft. duplicate_app starts a new app from a copy of another.
 

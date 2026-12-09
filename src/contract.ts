@@ -65,15 +65,16 @@ export interface AppSummary {
 }
 
 /**
- * One thing about an app that only its owner can settle. Every reason is about a script that would run, so none holds
- * for an app whose live version holds no script.js. `secret` and `host` are a host grant's: the key or connection it
- * names, and the host it is sent to.
+ * One thing about an app that only its owner can settle. None holds for an app that is not live. The script's reasons
+ * are about a script that would run, so none of them holds for an app whose live version holds no script.js. `secret`
+ * and `host` are a host grant's: the key or connection it names, and the host it is sent to.
  */
 export type AttentionReason =
   | { reason: 'script_stopped' } // paused after failing
   | { reason: 'script_needs_key'; secret: string; host: string } // no key of that name is saved for that host
   | { reason: 'connection_lapsed'; secret: string; host: string } // the service has stopped accepting the connection
-  | { reason: 'script_not_set_up' }; // a live script.js that was never given what it may do
+  | { reason: 'script_not_set_up' } // a live script.js that was never given what it may do
+  | { reason: 'routine_unheld'; routine: string }; // a routine no agent holds, by its name: one for each
 
 /** One app as `apps.list` returns it. */
 export interface AppListItem extends AppSummary {
@@ -96,6 +97,8 @@ export interface AppDetail extends AppSummary {
   /** Null when this Handroll does not keep versions in git (`ARTIFACTS` is off), and for an installed-app actor. */
   git: GitState | null;
   pending_approvals: ApprovalView[];
+  /** What agents keep doing for the app, by name. */
+  routines: RoutineView[];
 }
 
 /** One file of one app version. The bytes live in R2 under `blobs/<blob>`, shared by every version and app that holds the same content. */
@@ -149,6 +152,11 @@ export const LIMITS = {
   diff_file_bytes: 200_000, // a text file larger than this on either side is listed in a diff without its lines
   diff_bytes: 500_000, // all the patches of one diff together; files past it are listed without their lines
   diff_files: 200, // files one diff reads from R2 to show their lines; past it a file is listed with its sizes only, and `cut` says so
+  // routines
+  routines_per_app: 5, // routines one app may have
+  routine_instructions_bytes: 8_000, // one routine's instructions, as UTF-8
+  // per owner
+  preferences_chars: 1_500, // "How I like my apps", the owner's note every agent of theirs reads with `list_apps`
 } as const;
 
 // ---- versions in git -----------------------------------------------------------
@@ -691,7 +699,9 @@ export type EventAction =
   | 'script.change' // the grants changed; `before` and `after` are ScriptGrants
   | 'script.run' // one per run that wrote, notified or failed; `after` is `{trigger, ok, error, changes, notifications}`
   | 'script.pause' // `after` is `{reason: 'owner' | 'failures'}`
-  | 'script.resume';
+  | 'script.resume'
+  | 'routine.change' // `after` is `{added, changed, removed}`, each a list of routine names
+  | 'routine.claim'; // an agent took on a routine nobody held; `after` is `{routine}`
 
 export interface EventView {
   id: number;
@@ -720,10 +730,11 @@ export interface Gates {
 
 /**
  * A change of identity has no gate of its own: `create_app`, which approved the name and look in the first place, decides.
- * `change_script_grants` has none either and cannot be switched off: an agent's change that adds anything to a script's
+ * A change of routines has none either, for the same reason: `create_app` approved the routines an app was made with.
+ * `change_script_grants` has none and cannot be switched off: an agent's change that adds anything to a script's
  * grants always waits for the owner. A change of either kind of grants that only removes never waits.
  */
-export type ApprovalType = keyof Gates | 'change_identity' | 'change_script_grants';
+export type ApprovalType = keyof Gates | 'change_identity' | 'change_script_grants' | 'change_routines';
 
 /** What an existing app is called and how it looks. At least one field. */
 export interface AppIdentity {
@@ -740,6 +751,42 @@ export interface CreateAppInput {
   kinds: KindDef[];
   /** `share_target` is false when left out. */
   grants: Omit<AppGrants, 'share_target'> & { share_target?: boolean };
+  /** What the agent will keep doing for the app; none when left out. */
+  routines?: RoutineDef[];
+}
+
+/**
+ * Work an agent keeps doing for an app, declared so the owner can see it and another agent can take it on. The agent
+ * runs it on its own schedule: Handroll stores what it is and which agent holds it.
+ */
+export interface RoutineDef {
+  /** The label the owner reads, unique in the app. */
+  name: string;
+  /** One sentence: what it does. */
+  does: string;
+  /** Five cron fields and the IANA time zone whose clock they are on; null for work done when the owner asks. */
+  cadence: { cron: string; tz: string } | null;
+  /** The app's kinds it reads, and those it writes. */
+  reads: string[];
+  writes: string[];
+  /** What it needs from outside the app, in words, such as "Gmail". */
+  needs: string[];
+  /** What the agent that holds it follows. Empty on a copy given to another person, until an agent writes them. */
+  instructions: string;
+}
+
+export interface RoutineView extends RoutineDef {
+  /** The cadence in the words the owner reads; absent without one. */
+  cadence_words?: string;
+  /** The agent that holds it, or null when nobody does. */
+  agent: { id: string; name: string } | null;
+}
+
+/** What a change of routines does to the app as it is, for the approval page. */
+export interface RoutineChanges {
+  added: RoutineDef[];
+  changed: { name: string; fields: ('does' | 'cadence' | 'reads' | 'writes' | 'needs' | 'instructions')[]; to: RoutineDef }[];
+  removed: string[];
 }
 
 /**
@@ -764,7 +811,9 @@ export type ApprovalPayload =
   // and `commit` its git commit then, or null. Approving refuses a version whose files differ, or whose commit is another one.
   | { type: 'publish'; version: number; files?: Record<string, string>; commit?: string | null }
   // The full new grant set, not a delta.
-  | { type: 'change_script_grants'; grants: ScriptGrants };
+  | { type: 'change_script_grants'; grants: ScriptGrants }
+  // The whole set of routines the app is to have, not a delta.
+  | { type: 'change_routines'; routines: RoutineDef[] };
 
 export interface ApprovalView {
   id: string;
@@ -775,6 +824,10 @@ export interface ApprovalView {
   payload: ApprovalPayload;
   /** `change_script_grants`, whatever its status: the schedule its grants ask for, in the words the owner reads; absent without one. */
   schedule_words?: string;
+  /** A payload that carries routines (`create_app`, `change_routines`): each cadence in the words the owner reads, by routine name. */
+  routine_words?: Record<string, string>;
+  /** `change_routines`: what it adds, changes and removes against the app as it is when the view is made. */
+  routine_changes?: RoutineChanges;
   reason: string;
   status: 'pending' | 'approved' | 'denied';
   result: unknown;
@@ -873,6 +926,11 @@ export interface AppsCore {
   /** Change the name, icon or accent. The slug never changes. Gated by `create_app`. */
   changeIdentity(env: Env, actor: Actor, appId: string, identity: AppIdentity, reason: string): Promise<Gated<AppDetail>>;
   /**
+   * The whole set of routines the app is to have. Gated by `create_app` when it adds a routine or changes what the
+   * owner reads of one; rewording instructions or removing a routine applies at once.
+   */
+  changeRoutines(env: Env, actor: Actor, ref: string, routines: RoutineDef[], reason: string): Promise<Gated<AppDetail>>;
+  /**
    * Write draft files. Starts a draft from the live version if there is none.
    * A string is stored as UTF-8, bytes as they are; null deletes the path. Any file type;
    * `LIMITS.file_bytes` per file, and `LIMITS.version_bytes` and `LIMITS.version_files` per version. Each blob is in R2 before the batch that names it.
@@ -918,6 +976,17 @@ export interface AppsCore {
   install(env: Env, session: Extract<Actor, { type: 'session' }>, input: InstallInput, also?: D1PreparedStatement[]): Promise<AppDetail>;
 }
 
+// ---- src/core/routines.ts ------------------------------------------------
+
+export interface RoutinesCore {
+  /** Makes the calling agent the holder of a routine nobody holds. 409 `conflict` when another agent holds it. */
+  claim(env: Env, actor: Actor, ref: string, routine: string): Promise<AppDetail>;
+  /** The owner stops expecting a routine. Session only. */
+  remove(env: Env, actor: Actor, ref: string, routine: string): Promise<AppDetail>;
+  /** What each agent of this owner holds, by agent id; an agent that holds nothing is absent. */
+  heldBy(env: Env, owner: string): Promise<Map<string, { app_id: string; app: string; routine: string }[]>>;
+}
+
 // ---- src/core/approvals.ts -----------------------------------------------
 
 export interface ApprovalsCore {
@@ -927,6 +996,24 @@ export interface ApprovalsCore {
   decide(env: Env, actor: Actor, id: string, approve: boolean): Promise<ApprovalView>;
   gates(env: Env, owner: Owner): Promise<Gates>;
   setGates(env: Env, actor: Actor, gates: Gates): Promise<Gates>;
+}
+
+// ---- src/core/preferences.ts ---------------------------------------------
+
+/**
+ * "How I like my apps": one note per owner, in their own words, kept in `settings.preferences`. `list_apps` hands it
+ * to an agent beside the apps. It changes nothing the server decides: what waits for approval is `Gates`, whatever the
+ * note says. It is no part of an app, so a duplicate or a copy given to another person carries none of it.
+ */
+export interface PreferencesCore {
+  /** The note, or '' when the owner has written none. Session and agent actors only: 403 for an installed app, a preview or a script. */
+  get(env: Env, actor: Actor): Promise<string>;
+  /**
+   * Session actors only: 403 for anyone else, so no agent writes what every later agent is told. Trimmed; '' clears
+   * it. 422 `invalid` (`field: 'preferences'`) for anything but text, or more than `LIMITS.preferences_chars` characters.
+   * Answers what was stored.
+   */
+  set(env: Env, actor: Actor, text: string): Promise<string>;
 }
 
 // ---- src/core/events.ts --------------------------------------------------
@@ -1314,6 +1401,8 @@ export interface AccountExport {
   connector_keys: ConnectorKeyView[];
   /** The approval rules the owner saved in Settings. */
   gates: Gates;
+  /** "How I like my apps", as the owner wrote it in Settings; '' when they wrote none. */
+  preferences: string;
   feedback: TesterFeedback[];
   /** Every note the owner's agents sent. */
   agent_feedback: AgentFeedback[];

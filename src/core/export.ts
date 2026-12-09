@@ -4,6 +4,7 @@
 import type { AgentFeedback, AppDetail, AppGrants, EgressLogView, EventView, ExportCore, RecordView, ScriptRunView, TesterFeedback } from '../contract';
 import { apps, appOrigin, gatesOf, iconVersion } from './apps';
 import { approvals } from './approvals';
+import { preferences } from './preferences';
 import { scriptState } from './scripts';
 import { secrets } from './secrets';
 import { users } from './users';
@@ -211,6 +212,7 @@ async function removedDetail(env: Env, row: AppRow, username: string): Promise<A
     script: await scriptState(env, row),
     git: null,
     pending_approvals: [],
+    routines: [],
   };
 }
 
@@ -253,6 +255,7 @@ async function* account(env: Env, session: Session, now: number): Text {
     ['passkeys', json(await rows(env, 'SELECT name, created, last_used FROM passkeys WHERE owner = ? ORDER BY created', owner))],
     ['connector_keys', json(await secrets.list(env, session))],
     ['gates', json(await gatesOf(env, owner))],
+    ['preferences', json(await preferences.get(env, session))],
     [
       'feedback',
       json(

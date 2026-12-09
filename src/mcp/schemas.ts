@@ -49,6 +49,34 @@ export const appAccent = z.string().describe("The app's accent colour as #rrggbb
 
 const kindNames = (what: string) => z.array(z.string()).optional().describe(what);
 
+// The fields of the contract's RoutineDef. Shape only: core checks the meaning (the kinds, the cron expression, the time
+// zone, the lengths) and says what is wrong.
+const routineFields = {
+  name: z.string().describe('The label the user reads. Unique in the app.'),
+  does: z.string().describe('One sentence: what it does.'),
+  cadence: z
+    .strictObject({
+      cron: z.string().describe('Five cron fields: minute hour day-of-month month day-of-week.'),
+      tz: z.string().describe("The IANA time zone the cron is on: the user's, which you ask for."),
+    })
+    .nullable()
+    .describe('When you do it. null for work done when the user asks.'),
+  reads: z.array(z.string()).describe("The app's kinds it reads."),
+  writes: z.array(z.string()).describe("The app's kinds it writes."),
+  needs: z.array(z.string()).describe('What it needs from outside the app, such as "Gmail".'),
+  instructions: z.string().describe('What the agent that does it follows.'),
+};
+
+/** The whole set of routines, as create_app and change_app_routines take it. The guide says what a routine is and how to write one. */
+export const routinesInput = z.array(z.strictObject(routineFields)).describe(`At most ${LIMITS.routines_per_app}. See the guide.`);
+
+/** One routine as get_app returns it, and claim_routine: the definition, the cadence in words, and who does it. */
+export const routineView = z.looseObject({
+  ...routineFields,
+  cadence_words: z.string().optional().describe('The cadence in words; absent without one.'),
+  agent: z.looseObject({ id: z.string(), name: z.string() }).nullable().describe('The agent that does it; null when none does.'),
+});
+
 // Shape only: core checks the meaning (that the kinds exist, the cron expression, the time zone) and says what is wrong.
 // Loose, so a key that is not a grant reaches core and is refused by name, and so is a schedule of any other shape.
 export const scriptGrants = z.looseObject({
@@ -148,7 +176,7 @@ const grantsOut = z.record(z.string(), z.unknown()).describe("What the user has 
 
 const approval = z.looseObject({
   id: z.string().describe('The approval_id that get_approval takes.'),
-  type: z.string().describe('What was asked: create_app, change_kinds, change_grants, change_identity, change_script_grants or publish.'),
+  type: z.string().describe('What was asked: create_app, change_kinds, change_grants, change_identity, change_script_grants, change_routines or publish.'),
   status: z.enum(['pending', 'approved', 'denied']),
   url: z.string().describe('The page where the user decides. Only they can, signed in with their passkey.'),
   reason: z.string().describe('Your words, as the user reads them on that page.'),
@@ -229,6 +257,7 @@ export const appDetail = z.looseObject({
   files: z.array(fileEntry).describe('The files of the draft, or of the live version when there is no draft.'),
   script: scriptWithRuns,
   git,
+  routines: z.array(routineView).describe("Agents' ongoing work: see the guide."),
   pending_approvals: z.array(approval).describe('Your requests for this app that still wait for the user.'),
 });
 

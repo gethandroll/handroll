@@ -4,6 +4,7 @@ import { apps } from '../../core/apps';
 import { approvals } from '../../core/approvals';
 import { auth, originOf } from '../../core/auth';
 import { blobs } from '../../core/blobs';
+import { preferences } from '../../core/preferences';
 import { users } from '../../core/users';
 import { appHost } from '../../host';
 import { gated, settled } from '../gated';
@@ -26,6 +27,7 @@ import {
   kindDef,
   reason,
   recordGrants,
+  routinesInput,
   slug,
 } from '../schemas';
 import { GUIDE_SECTIONS, guideSection } from '../skills';
@@ -62,9 +64,21 @@ tool({
   title: 'List apps',
   description: "List the user's Handroll apps: slug, name, URL, and which version is live or in draft.",
   input: z.strictObject({}),
-  output: z.looseObject({ apps: z.array(appSummary).describe('By name.') }),
+  output: z.looseObject({
+    apps: z.array(appSummary).describe('By name.'),
+    preferences: z
+      .string()
+      .describe(
+        "The user's own words about how they like their apps; empty when they wrote none. Follow them unless the request in the conversation says otherwise.",
+      ),
+  }),
   annotations: READS,
-  run: async (_, { env, actor }) => ok({ apps: await apps.list(env, actor) }),
+  // The note travels in this result and nowhere else: the tool list, the instructions and the guide are the same for
+  // every user and may be kept by a shared cache.
+  run: async (_, { env, actor }) => {
+    const [list, note] = await Promise.all([apps.list(env, actor), preferences.get(env, actor)]);
+    return ok({ apps: list, preferences: note });
+  },
 });
 
 tool({
@@ -284,7 +298,7 @@ tool({
 tool({
   name: 'create_app',
   title: 'Create an app',
-  description: `Create a new app: its name, icon, colour, the kinds of record it stores and what the installed app may do with them (grants). No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, icon or colour is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
+  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants) and its routines. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, icon or colour is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
   input: z.strictObject({
     slug: z
       .string()
@@ -294,11 +308,13 @@ tool({
     accent: appAccent,
     kinds: z.array(kindDef).describe('The kinds of record this app stores. At least one.'),
     grants: appGrants,
+    routines: routinesInput.optional(),
     reason,
   }),
   output: gatedOutput,
   annotations: ADDS,
-  run: async ({ reason, ...input }, call) => gated(call, () => apps.create(call.env, call.actor, input, reason)),
+  run: async ({ reason, routines, ...input }, call) =>
+    gated(call, () => apps.create(call.env, call.actor, { ...input, ...(routines && { routines }) }, reason)),
 });
 
 tool({

@@ -2,6 +2,22 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Routines, a note for your agents, and shorter Settings and app pages
+
+An agent can now declare the work it keeps doing for an app, as a routine: a name, one sentence on what it does, a cadence (a cron expression and a time zone, or none for work done when asked), the kinds it reads and writes, what it needs from outside, and the instructions whoever does it follows. Handroll stores a routine and who does it, and never runs one. An agent passes `routines` to `create_app`, changes the whole set with `change_app_routines`, and takes one on with `claim_routine`. An app has at most 5, and one routine's instructions are at most 8,000 bytes. The migration `0007_routines.sql` adds the table.
+
+Adding a routine, or changing what the owner reads of one, waits for the owner's approval, and the approval page says what the agent will keep doing, and for a change what is new, what changes and what goes. Rewording the instructions and removing a routine apply at once. The app's page lists each routine with who does it and "Ask <agent> to do it now". A routine that no agent does makes a live app need attention, with "Give it to an agent" and "Stop expecting it". Revoking an agent in Settings names the routines that go quiet. A copy of an app carries its routines with no agent doing them, and a copy given to another person carries them without their instructions.
+
+Settings has "How I like my apps": one note in your own words, at most 1,500 characters, that every agent you connect reads. `list_apps` now answers `{apps, preferences}`. The note is not readable by an app, its pages or its script, it changes nothing about what waits for approval, and it is in the account's export. The migration `0008_preferences.sql` adds its column.
+
+Settings and an app's page are shorter. In Settings, passkeys with "Sign out everywhere", "Your data" (the export and "Delete my account") and "Send feedback" are now rows that open their own screens. On an app's page, Versions with "Clone with git", Copies, Signed-in devices and "Report a problem" are rows under "More".
+
+Handroll no longer shows "Update ready" after nearly every release. Once the page knows of a newer build, the next screen you open loads it, unless a write is still being sent or you are offline. The button shows only when a newer build has been known for 24 hours.
+
+Fixed: a record just added could go missing from an app's list, until something else changed, when the server refused the write once and the service worker sent it again while the page read the list. `client/client.js` now reads the queue of writes before and after a read of records.
+
+If you deployed before this: there is nothing to set. The two migrations run with the deploy.
+
 ## Needs attention, cron schedules, and fuller terms and privacy pages
 
 An app that needs its owner now says so in one place. Its tile reads "Needs attention" in place of "Needs a fix", and its page opens with a block that lists each reason with what settles it: its script stopped after failing, a key its script names is not saved, a connection has lapsed, or its script was never given what it may do. The badge on the Apps tab and on the home screen icon counts the approvals that wait plus the apps that need attention. A link from the app's page to Settings fills in the key's form and leads back to the app. `list_apps` and `get_app` give each app an `attention` list, and `script_paused` is gone from the list of apps.

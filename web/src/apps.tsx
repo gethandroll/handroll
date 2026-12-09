@@ -1,16 +1,13 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason, type GitAccess, type ScriptRunView } from '../../src/contract';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
+import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason, type RoutineView, type ScriptRunView } from '../../src/contract';
 import { approvalHeadline } from '../../src/headline';
 import { grantSentences } from '../../src/headline';
-import { gitCommands } from '../../src/mcp/instructions';
+import { routineAsk } from '../../src/mcp/instructions';
 import { UNDOABLE } from './activity';
-import { GiveCopy } from './app-copy';
-import { AppReport } from './app-report';
-import { Devices } from './app-devices';
 import { Gallery } from './gallery';
-import { api, send, get, type Agent, type Me } from './api';
-import { Ask, CHANGE, NEW_APP } from './ask';
+import { api, send, get, removeRoutine, type Agent, type Me } from './api';
+import { Ask, CHANGE, NEW_APP, choices, targetOf, useHandOff } from './ask';
 import { androidApp } from './install';
 import { appsChanged } from './native';
 import {
@@ -24,8 +21,8 @@ import {
   Link,
   Loading,
   Problem,
+  Row,
   Unavailable,
-  copyText,
   go,
   useAction,
   useAgents,
@@ -47,8 +44,6 @@ import {
   requestOutcome,
   scriptOf,
   sentence,
-  shortRef,
-  slugFrom,
   tally,
   when,
   singular,
@@ -432,156 +427,153 @@ function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => v
   );
 }
 
-/**
- * For someone who works with git: a command that copies the app's files to their computer. It is asked for on a tap,
- * shown once and kept nowhere. It can only read: changes go in through an agent.
- */
-function Clone({ app }: { app: AppDetail }) {
-  const [access, setAccess] = useState<GitAccess | null>(null);
-  const [copied, setCopied] = useState('');
-  const act = useAction();
-  const ask = () =>
-    act.run(async () => {
-      setCopied('');
-      setAccess(await send(api.apps[':id'].git.$post({ param: { id: app.id }, json: { scope: 'read' } })));
-    });
-  const cmd = access ? gitCommands(access, app.slug).clone : '';
-  const copy = () =>
-    copyText(cmd).then(
-      () => setCopied('Copied.'),
-      () => setCopied('Could not copy. Select the command and copy it.'),
-    );
+/** The connected agents as the app's page loads them: no `data` while they load, and an `error` when they could not be. */
+type Agents = { data?: Agent[]; error?: unknown };
+
+/** One routine, who has it, and a way to ask that agent to do it now. */
+function Routine({ app, routine, agents }: { app: AppDetail; routine: RoutineView; agents: Agents }) {
+  const { note, problem, hand } = useHandOff(app);
+  const name = useId();
+  const holder = routine.agent;
   return (
-    <details>
-      <summary>Clone with git</summary>
-      <p class="muted">
-        Every version is also kept as a commit, so the files of {app.name} can be copied to a computer with git. The command below can only read them, and it
-        works for {LIMITS.git_token_seconds / 3600 === 1 ? 'one hour' : `${LIMITS.git_token_seconds / 60} minutes`}.
-      </p>
-      <Problem>{act.error}</Problem>
-      {access ? (
-        <>
-          <pre class="command" tabIndex={0} aria-label="The command to clone with">
-            {cmd}
-          </pre>
+    <li>
+      <div>
+        <strong id={name}>{routine.name}</strong>
+        <p>{routine.does}</p>
+        <div class="muted">
+          {cap(routine.cadence_words ?? 'when you ask')} · {holder ? `${holder.name} has it` : 'No agent has it'}
+        </div>
+        {holder && (
           <div class="row">
-            <button type="button" class="plain" onClick={copy}>
-              Copy command
+            {/* Where the holder opens is known once the agents are listed; if they cannot be, the words are copied. */}
+            <button
+              type="button"
+              class="plain"
+              disabled={!agents.data && !agents.error}
+              aria-describedby={name}
+              onClick={() => hand(targetOf(agents.data?.find((a) => a.id === holder.id) ?? holder), routineAsk('do', app, routine.name))}
+            >
+              Ask {holder.name} to do it now
             </button>
           </div>
-          <p class="muted" role="status">
-            {copied}
-          </p>
-          <p class="muted">It is shown this once and Handroll does not keep it. Treat it like a password until it stops working at {when(access.expires)}.</p>
-        </>
-      ) : (
-        <button type="button" class="plain" disabled={act.busy} onClick={ask}>
-          Show the command
-        </button>
-      )}
-    </details>
+        )}
+        <Problem>{problem}</Problem>
+        <p class="muted" role="status">
+          {note}
+        </p>
+      </div>
+    </li>
   );
 }
 
-/** A new app that starts from this one's live pages and code, with nothing saved in it. */
-function Copy({ app }: { app: AppDetail }) {
-  const [name, setName] = useState(`${app.name} copy`);
-  const [address, setAddress] = useState<string | null>(null); // null: follow the name
-  const act = useAction();
-  const slug = address ?? slugFrom(name);
-  // An app's address starts with its slug, so what follows it (its owner's name and the domain) is the copy's too.
-  const host = new URL(app.url).host.slice(app.slug.length);
-  const valid = /^[a-z][a-z0-9]{1,30}$/.test(slug);
-  const make = (e: Event) => {
-    e.preventDefault();
-    void act.run(async () => {
-      const made = await send(api.apps[':id'].duplicate.$post({ param: { id: app.id }, json: { slug, name: name.trim() } }));
-      go(`/apps/${made.slug}`);
-    });
-  };
+/** What agents keep doing for the app. One agent that holds it all is named in the heading. */
+function Routines({ app, agents }: { app: AppDetail; agents: Agents }) {
+  const first = app.routines[0].agent;
+  const only = first && app.routines.every((r) => r.agent?.id === first.id) ? first.name : null;
   return (
-    <section aria-labelledby="copy">
-      <details>
-        <summary id="copy">Make a copy</summary>
-        <p>
-          A new app that starts with the same pages and code as {app.name}. What you saved in {app.name} is not copied: the copy starts empty
-          {app.script ? ', and its code does nothing on its own until you allow it' : ''}.
-        </p>
-        {app.live_version === null ? (
-          <p class="muted">You can make a copy once {app.name} is live.</p>
-        ) : (
-          <form onSubmit={make}>
-            <label for="copy-name">What to call the copy</label>
-            <input
-              id="copy-name"
-              name="name"
-              type="text"
-              required
-              maxLength={40}
-              autocomplete="off"
-              value={name}
-              onInput={(e) => setName(e.currentTarget.value)}
-            />
-            <label for="copy-address">Its address</label>
-            <input
-              id="copy-address"
-              name="slug"
-              type="text"
-              required
-              minLength={2}
-              maxLength={31}
-              pattern="[a-z][a-z0-9]*"
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck={false}
-              aria-describedby="copy-address-preview copy-address-note"
-              value={slug}
-              onInput={(e) => setAddress(e.currentTarget.value)}
-            />
-            <p class="domain-preview" id="copy-address-preview">
-              Web address:{' '}
-              {valid ? (
-                <code>
-                  {slug}
-                  {host}
-                </code>
-              ) : (
-                '…'
-              )}
-            </p>
-            <p class="muted" id="copy-address-note">
-              At least 2 lowercase letters or digits, starting with a letter. It becomes part of the copy’s web address and cannot be changed later.
-            </p>
-            <Problem>{act.error}</Problem>
-            <div class="row">
-              <button type="submit" class="plain" disabled={act.busy}>
-                Make a copy
-              </button>
-            </div>
-          </form>
-        )}
-      </details>
+    <section aria-labelledby="routines">
+      <h2 id="routines" tabIndex={-1}>
+        {only ? `What ${only} does for it` : 'What your agents do for it'}
+      </h2>
+      <ul class="cards">
+        {app.routines.map((r) => (
+          <Routine key={r.name} app={app} routine={r} agents={agents} />
+        ))}
+      </ul>
     </section>
+  );
+}
+
+/** A routine nobody holds, at the top of the page: give it to a connected agent, or stop expecting it. */
+function Unheld({
+  app,
+  reason,
+  agents,
+  busy,
+  onStop,
+}: {
+  app: AppDetail;
+  reason: Extract<AttentionReason, { reason: 'routine_unheld' }>;
+  agents: Agents;
+  busy: boolean;
+  onStop: (routine: string) => void;
+}) {
+  const [choosing, setChoosing] = useState(false);
+  const { note, problem, hand } = useHandOff(app);
+  const give = useRef<HTMLButtonElement>(null);
+  const who = useId();
+  const { lead, rest } = attentionWords(reason, app);
+  const noAgent = agents.data?.length === 0;
+  return (
+    <>
+      <p>
+        <strong>{lead}</strong> {rest}
+      </p>
+      <p>{app.routines.find((r) => r.name === reason.routine)?.does}</p>
+      {noAgent && (
+        <p>
+          To give it to an agent, connect one in <Link to="/settings#connect">Settings</Link>.
+        </p>
+      )}
+      <div class="row">
+        {!noAgent && (
+          <button type="button" ref={give} disabled={!agents.data && !agents.error} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+            Give it to an agent
+          </button>
+        )}
+        <button type="button" class="plain" disabled={busy} onClick={() => onStop(reason.routine)}>
+          Stop expecting it
+        </button>
+      </div>
+      {choosing && !noAgent && (
+        <div role="group" aria-labelledby={who}>
+          <p id={who}>Who should take it on?</p>
+          <div class="row">
+            {choices(agents.data).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                class="plain"
+                onClick={() => {
+                  // The list goes, so focus goes back to the button that opened it.
+                  give.current?.focus();
+                  setChoosing(false);
+                  hand(t, routineAsk('take', app, reason.routine));
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+      {note && <p>{note}</p>}
+    </>
   );
 }
 
 /** What the app needs its owner for, each with what settles it. One reason reads on its own; more are counted and listed. */
 function Needs({
   app,
-  noAgent,
+  agents,
   busy,
   onAsk,
   onResume,
+  onStop,
 }: {
   app: AppDetail;
-  noAgent: boolean;
+  agents: Agents;
   busy: boolean;
   onAsk: (text: string) => void;
   onResume: () => void;
+  onStop: (routine: string) => void;
 }) {
+  const noAgent = agents.data?.length === 0;
   const script = app.script;
   const error = firstLine(script?.last_runs.find((r) => !r.ok && !r.dry_run)?.error);
   const one = (r: AttentionReason) => {
+    if (r.reason === 'routine_unheld') return <Unheld app={app} reason={r} agents={agents} busy={busy} onStop={onStop} />;
     const stopped = r.reason === 'script_stopped';
     const { lead, rest, link, ask } = attentionWords(r, app, stopped ? { paused: script!.paused!, error } : undefined);
     return (
@@ -640,7 +632,7 @@ function Needs({
             </p>
             <ul class="needs">
               {reasons.map((r) => (
-                <li key={`${r.reason} ${'secret' in r ? `${r.secret} ${r.host}` : ''}`}>{one(r)}</li>
+                <li key={`${r.reason} ${'secret' in r ? `${r.secret} ${r.host}` : 'routine' in r ? r.routine : ''}`}>{one(r)}</li>
               ))}
             </ul>
           </>
@@ -655,6 +647,8 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
   const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
   const agents = useLoad(get.agents);
   const [removing, setRemoving] = useState(false);
+  // The routine the owner is being asked about before it is dropped.
+  const [stopping, setStopping] = useState<string | null>(null);
   // What a fix button put in the ask box, and for which app. The page of another app never starts with it, and it is
   // dropped once the page moves on, so coming back starts empty too.
   const [seed, setSeed] = useState<{ app: string; text: string } | null>(null);
@@ -671,17 +665,19 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
     reload();
     onChange?.();
   };
-  const back = (version: number) =>
-    act.run(async () => {
-      await send(api.apps[':id'].publish.$post({ param: { id: app.id }, json: { version } }));
-      changed();
-    });
   // Resume goes once pressed, so focus moves on: to what is still needed, or else to the script's section.
   const resumeScript = () =>
     act.run(async () => {
       await send(api.apps[':id'].script.resume.$post({ param: { id: app.id } }));
       changed();
       scrollFocus(app.attention.length > 1 ? 'needs' : 'script');
+    });
+  // The button that was pressed goes, so focus moves on: to what is still needed, the routines left, or what it keeps.
+  const stopExpecting = (routine: string) =>
+    act.run(async () => {
+      await removeRoutine(app.id, routine);
+      changed();
+      scrollFocus(app.attention.length > 1 ? 'needs' : app.routines.length > 1 ? 'routines' : 'keeps');
     });
   const remove = () =>
     act.run(async () => {
@@ -720,7 +716,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
       ) : (
         <p class="muted">Not live yet. Your agent is still working on it.</p>
       )}
-      {!!app.attention.length && <Needs app={app} noAgent={noAgent} busy={act.busy} onAsk={askFix} onResume={resumeScript} />}
+      {!!app.attention.length && <Needs app={app} agents={agents} busy={act.busy} onAsk={askFix} onResume={resumeScript} onStop={setStopping} />}
 
       {noAgent ? (
         <p class="muted">
@@ -740,7 +736,9 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
       )}
 
       <section aria-labelledby="keeps">
-        <h2 id="keeps">What it keeps</h2>
+        <h2 id="keeps" tabIndex={-1}>
+          What it keeps
+        </h2>
         {app.kinds.length === 0 ? (
           <p>Nothing yet.</p>
         ) : (
@@ -761,53 +759,19 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
 
       {app.script && <Script key={app.id} app={app} onChange={changed} onAskFix={noAgent ? undefined : askFix} />}
 
+      {app.routines.length > 0 && <Routines key={app.id} app={app} agents={agents} />}
+
       <Recent app={app} />
 
-      <section aria-labelledby="versions">
-        <details>
-          <summary id="versions">Versions</summary>
-          {app.versions.length === 0 ? (
-            <p>No versions yet.</p>
-          ) : (
-            <ul class="cards">
-              {[...app.versions].reverse().map((v) => (
-                <li key={v.version}>
-                  <div>
-                    <strong>Version {v.version}</strong>
-                    {v.version === app.live_version && <span class="tag">Live</span>}
-                    {v.version === app.draft_version && <span class="tag">Draft</span>}
-                    <div class="muted">
-                      {v.note ? `${v.note} · ` : ''}
-                      {v.created_by}, {when(v.created)}
-                      {app.git && v.commit ? ` · ${shortRef(v.commit)}` : ''}
-                    </div>
-                  </div>
-                  {v.published !== null && v.version !== app.live_version && (
-                    <button class="plain" disabled={act.busy} aria-label={`Go back to this version (version ${v.version})`} onClick={() => back(v.version)}>
-                      Go back to this version
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {app.git?.error && (
-            <p class="muted">
-              The newest version is not in the git copy of {app.name} yet. Handroll will try again by itself, and nothing is lost: the app and its versions work
-              as they are. ({firstLine(app.git.error)})
-            </p>
-          )}
-          {app.git && app.versions.length > 0 && <Clone key={app.id} app={app} />}
-        </details>
+      <section aria-labelledby="more">
+        <h2 id="more">More</h2>
+        <ul class="rows">
+          <Row to={`/apps/${app.slug}/versions`} label="Versions" hint={live ? `Version ${app.live_version} is live` : undefined} />
+          <Row to={`/apps/${app.slug}/copies`} label="Copies" hint={app.git ? 'Make a copy, or give one to someone' : 'Give a copy to someone'} />
+          <Row to={`/apps/${app.slug}/devices`} label="Signed-in devices" />
+          <Row to={`/apps/${app.slug}/report`} label="Report a problem" />
+        </ul>
       </section>
-
-      {app.git && <Copy key={app.id} app={app} />}
-
-      <GiveCopy key={app.id} app={app} />
-
-      <Devices app={app} />
-
-      <AppReport app={app} />
 
       <section>
         <h2>Remove</h2>
@@ -816,6 +780,19 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
           Remove {app.name}
         </button>
       </section>
+      {stopping !== null && (
+        <Confirm
+          title={`Stop expecting ${stopping}?`}
+          yes="Stop expecting it"
+          onYes={() => {
+            setStopping(null);
+            void stopExpecting(stopping);
+          }}
+          onNo={() => setStopping(null)}
+        >
+          It is taken off the list for {app.name}, and Handroll no longer expects any agent to do it.
+        </Confirm>
+      )}
       {removing && (
         <Confirm
           title={`Remove ${app.name}?`}

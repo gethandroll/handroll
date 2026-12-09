@@ -51,6 +51,7 @@ const OWNED = [
   'grant_codes',
   'copies',
   'tester_feedback',
+  'routines',
   'records',
   'kinds',
 ] as const;

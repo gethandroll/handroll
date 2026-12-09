@@ -3,13 +3,11 @@ import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ClientAuth, Gates, PushSubscriptionInput } from '../../src/contract';
 import { GATE_LABELS } from '../../src/headline';
-import { api, call, get, send, type Me, type Passkey, type SavedKey } from './api';
+import { api, call, get, send, type Agent, type Me, type Passkey, type SavedKey } from './api';
 import { useInstall } from './install';
 import { inApp } from './native';
-import { ExportAndFeedback } from './settings-data';
-import { RemoveAccount } from './settings-remove';
 import { addPasskey } from './signin';
-import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, go, useAction, useLoad } from './ui';
+import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, Row, go, useAction, useLoad } from './ui';
 import { EMPTY, hint, nextStep, settle, type Facts, type Form, type Moment, type Need, type Note } from './keys-step';
 import { FEEDBACK_TYPE, bareAddress, list, when } from './words';
 
@@ -133,6 +131,18 @@ function InstallHere() {
   );
 }
 
+/** What stops when an agent is revoked: the routines it holds, grouped by app. Two apps of one name are two groups. */
+function goesQuiet({ name, routines }: Agent) {
+  const apps = new Map<string, Agent['routines']>();
+  for (const r of routines) apps.set(r.app_id, [...(apps.get(r.app_id) ?? []), r]);
+  const groups = [...apps.values()].map((held) => `${list(held.map((r) => r.routine))} in ${held[0]!.app}`);
+  const last = groups.pop()!;
+  const named = groups.length ? `${groups.join(', ')}, and ${last}` : last;
+  const one = routines.length === 1;
+  const until = one ? 'It stops until another agent takes it.' : 'They stop until another agent takes them.';
+  return `${name} does ${routines.length} ${one ? 'thing' : 'things'} for your apps: ${named}. ${until} ${apps.size === 1 ? 'The' : 'Each'} app’s page will offer that.`;
+}
+
 /**
  * The connected agents, and how to connect one. The steps fold away under "Connect another agent" only once the list
  * shows one; while it loads, or when it fails, nobody knows whether any is connected, so they stay open.
@@ -143,7 +153,7 @@ function InstallHere() {
 function Agents({ me }: { me: Me }) {
   const { data, error, reload } = useLoad(get.agents);
   const act = useAction();
-  const [revoking, setRevoking] = useState<{ id: string; name: string } | null>(null);
+  const [revoking, setRevoking] = useState<Agent | null>(null);
   const revoke = (id: string) =>
     act.run(async () => {
       await send(api.agents[':id'].$delete({ param: { id } }));
@@ -194,7 +204,7 @@ function Agents({ me }: { me: Me }) {
           }}
           onNo={() => setRevoking(null)}
         >
-          It loses access at once. To use it again you connect it again.
+          {revoking.routines.length ? goesQuiet(revoking) : 'It loses access at once. To use it again you connect it again.'}
         </Confirm>
       )}
       <Problem>{act.error}</Problem>
@@ -217,7 +227,7 @@ const cancelled =
     throw e instanceof Error && e.name === 'NotAllowedError' ? new Error(`That was cancelled, so ${what}. Try again when you are ready.`) : e;
   };
 
-function Passkeys() {
+function PasskeyList() {
   const { data, error, reload } = useLoad(get.passkeys);
   const act = useAction();
   const [renaming, setRenaming] = useState<Passkey | null>(null);
@@ -831,21 +841,6 @@ function FeedbackList() {
   );
 }
 
-const Row = ({ to, label, hint, badge }: { to: string; label: string; hint?: string; badge?: string }) => (
-  <li>
-    <Link to={to}>
-      <span>
-        {label}
-        {hint && <span class="muted">{hint}</span>}
-        {badge && <span class="row-badge">{badge}</span>}
-      </span>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M9 6l6 6-6 6" />
-      </svg>
-    </Link>
-  </li>
-);
-
 /** Ends every session but this one, for a browser that is lost or was left signed in. */
 function SignOutEverywhere() {
   const act = useAction();
@@ -902,27 +897,25 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         </h2>
         {inApp() ? <p>Notifications are not in the iPhone and iPad app yet.</p> : <Notifications />}
       </section>
-      <section aria-labelledby="s-keys">
-        <h2 id="s-keys">Passkeys</h2>
-        <Passkeys />
-      </section>
       <section aria-labelledby="s-yours">
         <h2 id="s-yours">Your stuff</h2>
         <ul class="rows">
+          <Row to="/settings/passkeys" label="Passkeys and sign-in" hint="Your passkeys, and signing out everywhere" />
           <Row
             to="/settings/services"
             label="Keys & connected services"
             hint="Keys and sign-ins your apps use for other services"
             badge={brokenCount ? `${brokenCount} ${brokenCount === 1 ? 'needs' : 'need'} reconnecting` : undefined}
           />
+          <Row to="/settings/preferences" label="How I like my apps" hint="A note every agent you connect reads" />
           <Row to="/settings/history" label="Everything that changed" hint="Activity log and undo" />
           <Row to="/settings/builders" label="For builders" hint="Approval rules, connection address and notes from your agents" />
           {me.admin && <Row to="/admin" label="Admin" hint="Invites and people" />}
+          <Row to="/settings/data" label="Your data" hint="Export my data, or delete my account" />
+          <Row to="/settings/feedback" label="Send feedback" />
         </ul>
       </section>
-      <ExportAndFeedback />
       <section aria-label="Signing out">
-        <SignOutEverywhere />
         <Problem>{act.error}</Problem>
         <button
           class="danger wide"
@@ -938,7 +931,6 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           Sign out
         </button>
       </section>
-      <RemoveAccount />
       {me.policies && (
         <p class="muted">
           <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
@@ -947,6 +939,22 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
     </>
   );
 }
+
+/** The account's ways in, and the way to end every other session: what someone reaches for after losing a device. */
+export const Passkeys = () => (
+  <>
+    <Back to="/settings" name="Settings" />
+    <Heading title="Passkeys and sign-in" />
+    <section aria-labelledby="s-keys">
+      <h2 id="s-keys">Passkeys</h2>
+      <PasskeyList />
+    </section>
+    <section aria-labelledby="s-everywhere">
+      <h2 id="s-everywhere">Other browsers</h2>
+      <SignOutEverywhere />
+    </section>
+  </>
+);
 
 /** `onChange` is called after a change here that can settle something an app needed its owner for. */
 export const Services: FunctionComponent<{ onChange?: () => void }> = ({ onChange }) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { AppDetail, ApprovalView, KindDef, RecordGrants, VersionDiff } from '../../src/contract';
+import type { AppDetail, ApprovalView, KindDef, RecordGrants, RoutineChanges, RoutineDef, VersionDiff } from '../../src/contract';
 import { approvalHeadline, grantChanges, grantSentences, grantsKept } from '../../src/headline';
 import { ApiError, api, send, get, type Me } from './api';
 import { AppIcon, Back, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
@@ -31,6 +31,78 @@ const keeps = (kinds: KindDef[]) => (
     ))}
   </ul>
 );
+
+/** When a routine is done, in the Worker's words for its cadence; one with none is done when the owner asks. */
+const cadenceOf = (a: ApprovalView, r: RoutineDef) => cap((r.cadence && a.routine_words?.[r.name]) || 'when you ask');
+
+/** Work an agent keeps doing for the app, each with what it does, when, and what it needs from outside the app. */
+function Routines({ a, title, note, routines }: { a: ApprovalView; title: string; note?: string; routines: RoutineDef[] }) {
+  return (
+    <>
+      <h2>{title}</h2>
+      {note && <p>{note}</p>}
+      <ul class="plainlist" aria-label={title} style={{ overflowWrap: 'anywhere' }}>
+        {routines.map((r) => (
+          <li key={r.name}>
+            <strong>{r.name}</strong>
+            <div>{r.does}</div>
+            <div class="muted">{cadenceOf(a, r)}</div>
+            {r.needs.length > 0 && <div class="muted">Needs {list(r.needs)}</div>}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+const kindsSaid = (kinds: string[]) => (kinds.length ? list(kinds.map(plural)) : 'nothing');
+
+/** One changed field of a routine, in its new words. */
+const CHANGED: Record<RoutineChanges['changed'][number]['fields'][number], (a: ApprovalView, to: RoutineDef) => string> = {
+  does: (_, to) => `What it does: ${to.does}`,
+  cadence: (a, to) => `When: ${cadenceOf(a, to)}`,
+  reads: (_, to) => `Reads: ${kindsSaid(to.reads)}`,
+  writes: (_, to) => `Adds or changes: ${kindsSaid(to.writes)}`,
+  needs: (_, to) => `Needs: ${to.needs.length ? list(to.needs) : 'nothing'}`,
+  instructions: () => 'Its instructions are new: see Show details',
+};
+
+/** What a change of routines does to the app as it is now: what is new, what changes and what goes. */
+function RoutineDiff({ a, changes, name }: { a: ApprovalView; changes: RoutineChanges; name: string }) {
+  const { added, changed, removed } = changes;
+  // The app may have been given these very routines since they were asked for.
+  if (!added.length && !changed.length && !removed.length) return <p>Nothing would change: {name} already has these routines.</p>;
+  return (
+    <>
+      {added.length > 0 && <Routines a={a} title="What is new" routines={added} />}
+      {changed.length > 0 && (
+        <>
+          <h2>What changes</h2>
+          <ul class="plainlist" aria-label="What changes" style={{ overflowWrap: 'anywhere' }}>
+            {changed.map((c) => (
+              <li key={c.name}>
+                <strong>{c.name}</strong>
+                {c.fields.map((f) => (
+                  <div key={f}>{CHANGED[f](a, c.to)}</div>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {removed.length > 0 && (
+        <>
+          <h2>What goes</h2>
+          <ul class="plainlist" aria-label="What goes" style={{ overflowWrap: 'anywhere' }}>
+            {removed.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
 
 /** What a change adds to the app as it is now: new kinds, and new fields in old ones. */
 function added(kinds: KindDef[], app: AppDetail) {
@@ -160,6 +232,18 @@ function Facts({
         <p>{youCan(p.app.grants.records, true)}.</p>
         {p.app.grants.share_target && <p>It will show up when you share a page from your phone.</p>}
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
+        {!!p.app.routines?.length &&
+          // A copy brings its source's routines with nobody to do them, whoever asked for the copy.
+          (p.from ? (
+            <Routines
+              a={a}
+              title="Work that needs an agent"
+              note="No agent does this work yet. Once the app is made, you can give it to one on the app’s page."
+              routines={p.app.routines}
+            />
+          ) : (
+            <Routines a={a} title={`What ${a.agent_name} will keep doing`} routines={p.app.routines} />
+          ))}
       </>
     );
   }
@@ -271,6 +355,14 @@ function Facts({
       </>
     );
   }
+  if (p.type === 'change_routines') {
+    // The comparison is made only while the request waits. Once decided, the page lists what was asked for.
+    return a.routine_changes ? (
+      <RoutineDiff a={a} changes={a.routine_changes} name={name} />
+    ) : (
+      <Routines a={a} title={`What ${a.agent_name} asked to keep doing`} routines={p.routines} />
+    );
+  }
   const goingBack = app?.live_version != null && p.version < app.live_version;
   return (
     <>
@@ -291,6 +383,7 @@ function Facts({
 
 function Technical({ a }: { a: ApprovalView }) {
   const p = a.payload;
+  const routines = p.type === 'create_app' ? (p.app.routines ?? []) : p.type === 'change_routines' ? p.routines : [];
   return (
     <>
       {p.type === 'create_app' && <ScopeTable scope={p.app.grants.records} />}
@@ -314,6 +407,18 @@ function Technical({ a }: { a: ApprovalView }) {
           <pre tabIndex={0}>{JSON.stringify(p.grants, null, 2)}</pre>
         </section>
       )}
+      {routines.map((r) => (
+        <section key={r.name}>
+          <h3>Instructions: {r.name}</h3>
+          {r.instructions ? (
+            <pre tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {r.instructions}
+            </pre>
+          ) : (
+            <p class="muted">None.</p>
+          )}
+        </section>
+      ))}
     </>
   );
 }

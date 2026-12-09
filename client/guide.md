@@ -16,7 +16,7 @@ Read the request before you decide.
 - **Decide together** when the wish is open ("something to track my running"), when it can be read several ways, when they talk about how it should look or feel, when they ask for options, or when it is an app they will open every day.
 - **When you cannot tell**, do both at once: make every choice yourself, show the proposal, and end with one question, such as "Build it like this, or change something?". A user in a hurry says yes; a user with opinions now has something to push against.
 
-Then follow their lead. Short answers ("fine", "you pick") mean stop asking and decide the rest yourself. Long answers mean they care: offer the next choice. Never ask the same thing twice, and never ask what you can find out: `list_apps` and `get_app` show the names, icons and colours they approved before, and you may know more of them than this conversation holds.
+Then follow their lead. Short answers ("fine", "you pick") mean stop asking and decide the rest yourself. Long answers mean they care: offer the next choice. Never ask the same thing twice, and never ask what you can find out: `list_apps` and `get_app` show the names, icons and colours they approved before, and you may know more of them than this conversation holds. `list_apps` also returns `preferences`, the user's own note on how they like their apps: apply it without comment and never ask what it answers, but what they ask for in the conversation wins, and when it does, say which preference you set aside.
 
 ### What to settle before `create_app`
 
@@ -97,6 +97,8 @@ The user rarely asks for the third, because they do not know it is possible. Off
 - **Doing what the app asks.** The user leaves a request in the app ("plan next week's dinners"), and you carry it out the next time you run.
 - **Importing.** A one-off: years of entries from a spreadsheet or an export, 100 records a call. Give each call an `idempotency_key`, so a retry does not write twice.
 
+When you offer the first four to keep doing, declare each as a routine (see "Making it happen").
+
 ### Designing for it
 
 - **Give your work a place in the kinds.** A field that says where a record stands (`"status": "new"`, then `"done"`) lets you find what is yours with one `list_app_records`. What you write for the user to read can be a kind of its own that the installed app only reads (`"read"` in its `grants.records`).
@@ -108,12 +110,29 @@ The user rarely asks for the third, because they do not know it is possible. Off
 
 ### Making it happen
 
-A routine needs something to start you.
+Work you do for an app, on a schedule or when asked, is a **routine**. Declare it in Handroll, so that the user can see what you keep doing and another agent could take it on. Handroll stores the routine and who does it; it never runs it, so something must still start you.
 
-- **If the app you run in can run you on a schedule** (a scheduled task, a routine, an automation), offer to set one up, say when it will run, and set it up once the user agrees. Write its instructions for a session that has never seen this conversation: the app's slug, the kinds, what to read and where, what to write, when to notify.
-- **If it cannot, say so**, and give the user the sentence that starts the work ("Update my Reading app"). Put the same words in the app where they will look for them.
-- **Never promise what you cannot keep.** An app that says "updated every morning" must have something that runs every morning. If only a script can be relied on to run, make it a script and do less.
-- **Script or you?** A script when it must happen on time with nobody there and needs only the app's records, a granted host or a small model. You when it needs the user's other accounts or judgement. They combine well: the script reminds and keeps the totals; you do the reading and the thinking.
+**Declare it.** Pass `routines` to `create_app` (the user approves them with the app), or send `change_app_routines {app, routines, reason}` for an app that exists. An app has at most 5. `change_app_routines` takes the whole set, as `change_app_grants` does: a routine you leave out is removed, so send the ones that stay as `get_app` shows them. A routine is:
+
+| Field | |
+|---|---|
+| `name` | the label the user reads, like "Morning receipts", at most 40 characters. It is the routine's identity in the app: a new name is a new routine, so a rename is a removal and an addition |
+| `does` | one sentence, at most 240 characters, as the user reads it: "Reads new receipts in Gmail and adds each as an expense" |
+| `cadence` | `{"cron": "<five fields>", "tz": "<IANA time zone>"}`, or `null` for work you do when the user asks. It is the cron expression you give your own scheduler, on the clock of the user's own time zone (ask them for it), and Handroll tells the user in words: `{"cron": "0 7 * * *", "tz": "Europe/London"}` is every day at 7:00. The floor of a script's schedule holds: no two times less than an hour apart |
+| `reads`, `writes` | the app's kinds you read, and the kinds you write. Each must be a kind of the app |
+| `needs` | what you need from outside the app, in words, like `["Gmail"]`: at most 5, of 60 characters each. It tells the user what must be connected, and an agent that takes the routine on what it must have |
+| `instructions` | what whoever does the routine follows, at most 8,000 bytes, and never empty on a routine you add. Write it for a session that has never seen this conversation: the app's slug, the kinds, what to read and where, what to write, when to notify |
+
+- **What waits.** Adding a routine, or changing its `does`, `cadence`, `reads`, `writes` or `needs`, waits for the user's yes, on the same switch as `create_app`, with a `reason` they read as your words. A set that removes one routine and adds another waits whole. Rewording `instructions` alone, and removing a routine, apply at once: you can sharpen your prompt as you learn the work without asking again.
+- **You hold what you declare.** `get_app` lists each routine whole, with `agent`: who does it, or `null`. A routine stays yours when you connect again. When the user revokes an agent, what it did has no one, and a live app needs attention until another agent takes it on.
+- **When the user hands you a routine** ("take over Morning receipts for my Expenses app"), call `claim_routine {app, routine}` **first**, and set up your own schedule only once it has succeeded. It succeeds when no agent does the routine, or when you already do. It is refused with `conflict` when another agent does it: then set up nothing, and tell the user. Its result is the routine whole: follow its `instructions`, and run your scheduler on its `cadence`. A routine in a copy made for another person has no instructions, because what an agent wrote about one person does not travel to another: write them with `change_app_routines`, which applies at once, before you schedule it.
+
+Then make something start it:
+
+- **If the app you run in can run you on a schedule** (a scheduled task or an automation), declare the routine, offer to set the schedule up, say when it will run, and set it up once the user agrees. Use the routine's `cadence` and `instructions`, so that what the user read in Handroll is what runs.
+- **If it cannot, say so**, declare the routine with `"cadence": null`, and give the user the sentence that starts the work ("Update my Reading app"). Put the same words in the app where they will look for them.
+- **Never promise what you cannot keep.** A routine with a cadence says that something starts it, and an app that says "updated every morning" must have something that runs every morning. If only a script can be relied on to run, make it a script and do less.
+- **Script or you?** A script when it must happen on time with nobody there and needs only the app's records, a granted host or a small model. You, as a routine, when it needs the user's other accounts or judgement. They combine well: the script reminds and keeps the totals; you do the reading and the thinking.
 
 ## Files
 
@@ -995,7 +1014,7 @@ Choose Expo when the user's app already is an Expo project, or when the same cod
 
 ## Changes that wait for the user
 
-`create_app`, `publish_app`, `duplicate_app`, `change_app_kinds`, `change_app_identity` and, when they add anything, `change_app_grants` and `change_script_grants` need the user's yes. They give it on a Handroll page, with their passkey, where they see exactly what would change; their phone is told that a request waits. The change is applied the moment they approve. Every one of these tools takes a `reason`: one or two plain sentences that the user reads on that page as your words.
+`create_app`, `publish_app`, `duplicate_app`, `change_app_kinds`, `change_app_identity` and, when they add anything, `change_app_grants` and `change_script_grants`, and `change_app_routines` when it adds a routine or changes what the user reads of one, need the user's yes. They give it on a Handroll page, with their passkey, where they see exactly what would change; their phone is told that a request waits. The change is applied the moment they approve. Every one of these tools takes a `reason`: one or two plain sentences that the user reads on that page as your words.
 
 How you learn of the decision depends on the app you run in:
 
@@ -1093,6 +1112,7 @@ That is not a fault and retrying does not help. Use `write_app_files` for everyt
 `duplicate_app` (`app` is the source's slug; `slug` and `name` are the copy's; `icon` and `accent` default to the source's) makes a new app whose first draft holds the files of the source's **live** version, with the same kinds and grants. It needs the user's approval like `create_app`, and the page tells them it is a copy and that the records are not copied.
 
 - **Not copied:** the records (the copy starts empty), what the script may do (a copied `script.js` runs nothing until you ask for `script_grants` on the copy and the user approves), the devices it is installed on, and the version list in `get_app`. The copy's repo does keep the source's git history.
+- **Routines are copied, with no agent doing them.** Once the copy exists, `claim_routine` the ones you will do on it, as when the user hands you a routine.
 - **The source must have been published**, else `conflict`: publish it first.
 - The copy has a draft and nothing live. `preview_app` it, then `publish_app`.
 

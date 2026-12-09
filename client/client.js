@@ -54,21 +54,35 @@ function ask(type, fallback) {
 
 const idOf = (path) => decodeURIComponent(path.split('?')[0].split('/')[3] ?? '');
 
-/** Writes still in the queue are not on the server yet: show them in what the app reads. */
-async function overlay(records, { kind, cursor } = {}) {
-  for (const w of await ask('PENDING', [])) {
+/**
+ * A read of records, with the queue laid over it. Writes still in the queue are not on the server yet, so they are
+ * shown in what the app reads, marked `pending`. A write that left the queue while the read was on its way can be
+ * missing from the answer too: the server answered before the write landed. So the queue is read before and after,
+ * and a write that was in it before and is gone after is laid over the answer as well, as delivered.
+ */
+async function read(path, { kind, cursor } = {}) {
+  const before = await ask('PENDING', []);
+  const res = await call('GET', path);
+  const after = await ask('PENDING', []);
+  const queued = new Set(after.map((w) => JSON.stringify(w)));
+  const records = res.records;
+  const lay = (w, pending) => {
+    const mark = pending ? { pending: true } : {};
     if (w.method === 'POST') {
       const { id, kind: k, data } = w.body;
-      if (!cursor && (!kind || kind === k) && !records.some((r) => r.id === id)) records.unshift({ id, kind: k, data, version: 1, created: 0, updated: 0, deleted: null, pending: true });
+      if (!cursor && (!kind || kind === k) && !records.some((r) => r.id === id)) records.unshift({ id, kind: k, data, version: 1, created: 0, updated: 0, deleted: null, ...mark });
     } else if (w.method === 'PUT') {
       const r = records.find((r) => r.id === idOf(w.path));
-      if (r) Object.assign(r, { data: w.body.data, version: w.body.version + 1, pending: true });
+      // A delivered edit the answer already holds is left as the server gave it.
+      if (r && (pending || r.version <= w.body.version)) Object.assign(r, { data: w.body.data, version: w.body.version + 1, ...mark });
     } else if (w.method === 'DELETE') {
       const i = records.findIndex((r) => r.id === idOf(w.path));
       if (i >= 0) records.splice(i, 1);
     }
-  }
-  return records;
+  };
+  for (const w of before) if (!queued.has(JSON.stringify(w))) lay(w, false);
+  for (const w of after) lay(w, true);
+  return res;
 }
 
 const query = (q) => {
@@ -98,14 +112,13 @@ export const handroll = {
 
   records: {
     /** Newest first. `{records, cursor}`; pass `cursor` back for the next page. */
-    async list({ kind, cursor, limit } = {}) {
-      const res = await call('GET', `/api/records${query({ kind, cursor, limit })}`);
-      return { ...res, records: await overlay(res.records, { kind, cursor }) };
+    list({ kind, cursor, limit } = {}) {
+      return read(`/api/records${query({ kind, cursor, limit })}`, { kind, cursor });
     },
     /** Full-text search. `{records}`. */
     async search(text, { kind, limit } = {}) {
-      const res = await call('GET', `/api/records${query({ q: text, kind, limit })}`);
-      return { records: await overlay(res.records, { kind, cursor: 'search' }) };
+      const res = await read(`/api/records${query({ q: text, kind, limit })}`, { kind, cursor: 'search' });
+      return { records: res.records };
     },
     get: (id) => call('GET', `/api/records/${encodeURIComponent(id)}`),
     /** `{record, event_id}`, or `{record, queued: true}` offline (the record carries `pending: true`). */

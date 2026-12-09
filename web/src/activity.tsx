@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { EventView } from '../../src/contract';
 import { ApiError, api, send, get } from './api';
 import { Back, Confirm, Failed, Heading, Link, Loading, Problem, go, openedFrom, useAction, useLoad } from './ui';
-import { cap, clock, day, lines, recordTitle, scriptOf, sentence, singular, type Line } from './words';
+import { cap, clock, day, lines, recordTitle, routineLines, scriptOf, sentence, singular, type Line } from './words';
 
 export const UNDOABLE = new Set(['record.create', 'record.update', 'record.delete', 'record.restore']);
 
@@ -224,6 +224,13 @@ export function Activity({ app }: { app: string | null }) {
                 <li key={e.id}>
                   <div>
                     <span>{sentence(e, name)}</span>
+                    {routineLines(e).length > 0 && (
+                      <ul class="plainlist">
+                        {routineLines(e).map((l) => (
+                          <li key={l}>{l}</li>
+                        ))}
+                      </ul>
+                    )}
                     <div class="muted">{[app, clock(e.created), e.undone_by && 'undone', e.undoes && 'an undo'].filter(Boolean).join(' · ')}</div>
                   </div>
                   {UNDOABLE.has(e.action) && !e.undone_by && !e.undoes && e.app_id && (

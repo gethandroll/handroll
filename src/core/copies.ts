@@ -2,10 +2,12 @@ import { CoreError, type AppDetail, type AppGrants, type CopiesCore, type CopyLi
 import { isSlug, superHost } from '../host';
 import { apps, guard } from './apps';
 import { originOf, sha256Hex } from './auth';
+import { storedRoutines } from './routines';
 
 // Copy links: one person gives another a copy of one version of an app, files only. A link is single use and pinned to
-// the version that was live when it was made. What else the copy has (name, icon, accent, kinds, phone scope) is read
-// from the giver's app when the link is accepted. Records and script grants are never given.
+// the version that was live when it was made. What else the copy has (name, icon, accent, kinds, phone scope, and its
+// routines without their instructions or a holder) is read from the giver's app when the link is accepted. Records
+// and script grants are never given.
 
 const COPY_TTL_MS = 14 * 24 * 60 * 60_000;
 /** Slugs tried in turn when the receiver already has the offered one, or takes it between the check and the write. */
@@ -132,6 +134,8 @@ export const copyLinks: CopiesCore = {
         accent: link.accent,
         kinds,
         grants: JSON.parse(link.grants) as AppGrants,
+        // What an agent keeps doing for the app, and not how: instructions an agent wrote for one person stay theirs.
+        routines: (await storedRoutines(env, link.app_id)).map((r) => ({ ...r, instructions: '' })),
         files: { from: { app_id: link.app_id, version: link.version } },
       };
       // The link is spent in the app's own batch: the app and the spend are both written or neither is, and of two

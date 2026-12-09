@@ -1,6 +1,7 @@
 import { hc } from 'hono/client';
 // Made by `pnpm typecheck` (tsc), from the Worker's routes in src/super/api.ts.
 import type { SuperApi } from '../../.types/src/super/api';
+import { counted } from './build';
 
 export class ApiError extends Error {
   constructor(
@@ -15,8 +16,11 @@ export class ApiError extends Error {
 /** Fired when the server says the session is gone, so the shell can show the sign-in screen. */
 export const SIGNED_OUT = 'handroll:signed-out';
 
+// Every request that changes something is counted while it is on its way, so the page is not loaded afresh under it.
+const write = counted((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+
 /** The super app's API, typed by its routes: a wrong path, method, body or field of the answer does not compile. */
-export const api = hc<SuperApi>('/s');
+export const api = hc<SuperApi>('/s', { fetch: write });
 
 /** The body of a successful answer from `api`. */
 type Answer<R> = R extends { json(): Promise<infer T> } ? T : never;
@@ -41,7 +45,7 @@ export async function send<R extends { ok: boolean; status: number; json(): Prom
 /** A request outside the typed API (sign-in under /auth, and static files), answered as `send` answers. */
 export const call = <T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> =>
   send(
-    fetch(path, {
+    write(path, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -71,11 +75,17 @@ export const get = {
   feedback: () => send(api.feedback.$get()).then((r) => r.feedback),
 };
 
+/** "Stop expecting it": the owner removes one of an app's routines, by its name. */
+export const removeRoutine = (app: string, routine: string) => send(api.apps[':id'].routines.remove.$post({ param: { id: app }, json: { routine } }));
+
 type Loaded<F extends (...args: any[]) => Promise<unknown>> = Awaited<ReturnType<F>>;
 /** `username` is '' for an account that has yet to pick one. `first_run`: there is no user yet. */
 export type Me = Extract<Loaded<typeof get.me>, { signed_in: true }>;
 export type TrashedRecord = Loaded<typeof get.trash>[number];
-/** `opens`: the web app that takes a first message in its address, by where the agent was connected from. */
+/**
+ * `opens`: the web app that takes a first message in its address, by where the agent was connected from. `routines`:
+ * what it holds, each with its app's id to group by and its name to show.
+ */
 export type Agent = Loaded<typeof get.agents>[number];
 /** `current`: this browser signed in with it. */
 export type Passkey = Loaded<typeof get.passkeys>[number];

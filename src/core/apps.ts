@@ -25,6 +25,7 @@ import {
   type Owner,
   type AppGrants,
   type RecordGrants,
+  type RoutineDef,
   type ScriptGrants,
 } from '../contract';
 import { appHost, isOutsideHost, isSlug, isTokenPath, superHost } from '../host';
@@ -37,6 +38,7 @@ import { currentGrants, nextDue, scheduleWords, scriptState } from './scripts';
 import { asCoreError } from './errors';
 import { attention } from './attention';
 import { quota } from './quota';
+import { checkRoutines, diff, insertRoutine, planRoutineChange, removeRoutines, routineViews, routineWords, storedRoutines } from './routines';
 import { users } from './users';
 
 /** Only the owner's session and agents change apps; app and preview tokens never do. */
@@ -120,7 +122,7 @@ function assertAuthor(actor: Actor): asserts actor is Author {
   if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'Only the owner or a connected agent can change an app');
 }
 
-function event(env: Env, actor: Actor, appId: string, action: EventAction, x: { kind?: string; before?: unknown; after?: unknown }) {
+export function event(env: Env, actor: Actor, appId: string, action: EventAction, x: { kind?: string; before?: unknown; after?: unknown }) {
   return env.DB.prepare(
     'INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, kind, before, after, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).bind(actor.owner, appId, actor.type, actor.id, actor.name, action, x.kind ?? null, json(x.before), json(x.after), Date.now());
@@ -200,7 +202,8 @@ const summary = async (env: Env, row: AppRow, username: string): Promise<AppSumm
   draft_version: row.draft_version,
 });
 
-async function loadApp(env: Env, actor: Actor, ref: string) {
+/** The owner's app by id or slug, not in the trash; 404 for anything else, 403 for an app token of another app. */
+export async function loadApp(env: Env, actor: Actor, ref: string) {
   const row = await env.DB.prepare('SELECT * FROM apps WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL')
     .bind(actor.owner, ref, ref)
     .first<AppRow>();
@@ -247,12 +250,20 @@ export const gatesOf = async (env: Env, owner: Owner): Promise<Gates> => ({
   ...JSON.parse((await env.DB.prepare('SELECT gates FROM settings WHERE owner = ?').bind(owner).first<string>('gates')) ?? '{}'),
 });
 
-/** `username` is the approval's owner's: a new app's address carries it. */
-export const approvalView = (env: Env, row: ApprovalRow, username: string): ApprovalView => {
+/**
+ * `username` is the approval's owner's: a new app's address carries it. A change of routines that still waits is
+ * compared with the app's routines as they are now, so the owner reads what approving it would do.
+ */
+export const approvalView = async (env: Env, row: ApprovalRow, username: string): Promise<ApprovalView> => {
   const stored = JSON.parse(row.payload) as ApprovalPayload;
   // A client reads a script's grants in the form written now; the stored payload is not rewritten.
   const payload = stored.type === 'change_script_grants' ? { ...stored, grants: currentGrants(stored.grants) } : stored;
   const schedule_words = payload.type === 'change_script_grants' ? scheduleWords(payload.grants.schedule) : undefined;
+  const carried = payload.type === 'create_app' ? payload.app.routines : payload.type === 'change_routines' ? payload.routines : undefined;
+  const routine_changes =
+    payload.type === 'change_routines' && row.status === 'pending' && row.app_id !== null
+      ? diff(await storedRoutines(env, row.app_id), payload.routines)
+      : undefined;
   return {
     id: row.id,
     type: row.type,
@@ -261,6 +272,8 @@ export const approvalView = (env: Env, row: ApprovalRow, username: string): Appr
     agent_name: row.agent_name,
     payload,
     ...(schedule_words !== undefined && { schedule_words }),
+    ...(carried?.length ? { routine_words: routineWords(carried) } : {}),
+    ...(routine_changes && { routine_changes }),
     reason: row.reason,
     status: row.status,
     result: row.result === null ? null : JSON.parse(row.result),
@@ -440,6 +453,14 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     input.grants,
     kinds.map((k) => k.name),
   );
+  // An agent declaring routines holds them, and writes their instructions. A copy's routines are its source's, so
+  // they have no holder, whoever asked for the copy, and come as they are.
+  const declared = actor.type === 'agent' && !from;
+  const routines = checkRoutines(
+    input.routines,
+    kinds.map((k) => k.name),
+    () => declared,
+  );
   if (await ownedAppBySlug(env, actor.owner, slug)) throw taken(slug);
   // A copy: the source must still be there, with the version that was shown.
   const source = from && (await loadApp(env, actor, from.app_id));
@@ -451,6 +472,10 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   const note = from && `Copy of ${from.name}, version ${from.version}`.slice(0, 200);
   return {
     appId: id,
+    // An approval carries the routines as checked, not as sent: the owner reads what approving it stores.
+    ...(input.routines !== undefined && {
+      grants: { payload: { type: 'create_app', app: { ...input, routines }, ...(from && { from }) }, adds: true },
+    }),
     statements: [
       env.DB.prepare('INSERT INTO apps (id, owner, slug, name, icon, accent, grants, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
         id,
@@ -473,6 +498,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
           now,
         ),
       ),
+      ...routines.map((r) => insertRoutine(env, id, actor.owner, r, declared ? actor.id : null)),
       event(env, actor, id, 'app.create', { after: { slug, name: name.trim(), accent, kinds, grants, ...(from && { from }) } }),
       ...(await quota.appGuard(env, actor.owner)),
       // Version 1 of a copy is a draft with the source version's files. The blobs are shared: nothing is copied in R2.
@@ -582,6 +608,19 @@ async function planGrants(env: Env, actor: Author, appId: string, input: AppGran
       event(env, actor, app.id, 'grants.change', { before, after: grants }),
     ],
   };
+}
+
+/** The whole set of routines the app is to have. It waits only when it adds a routine or changes what the owner reads of one. */
+async function planRoutines(env: Env, actor: Author, appId: string, input: RoutineDef[]): Promise<Plan> {
+  const app = await loadApp(env, actor, appId);
+  const change = await planRoutineChange(
+    env,
+    actor,
+    app,
+    input,
+    (await loadKinds(env, app.id)).map((k) => k.name),
+  );
+  return { appId: app.id, grants: { payload: { type: 'change_routines', routines: change.next }, adds: change.adds }, statements: change.statements };
 }
 
 async function planIdentity(env: Env, actor: Author, appId: string, input: AppIdentity): Promise<Plan> {
@@ -873,6 +912,8 @@ export function plan(env: Env, actor: Author, payload: ApprovalPayload, appId: s
       return planPublish(env, actor, appId!, payload.version, payload.files, payload.commit);
     case 'change_script_grants':
       return planScript(env, actor, appId!, payload.grants);
+    case 'change_routines':
+      return planRoutines(env, actor, appId!, payload.routines);
   }
 }
 
@@ -881,12 +922,10 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
   assertAuthor(actor);
   const change = await plan(env, actor, payload, appId); // so the owner is never asked to approve something that would fail
   // A change of grants that only removes never waits. What a script may do has no gate to switch off: an agent's change that adds anything always waits.
+  // A change of identity or of routines follows `create_app`, which approved the app's name, look and routines in the first place.
   const adds = change.grants?.adds ?? true;
-  if (
-    actor.type === 'agent' &&
-    adds &&
-    (payload.type === 'change_script_grants' || (await gatesOf(env, actor.owner))[payload.type === 'change_identity' ? 'create_app' : payload.type])
-  ) {
+  const gate = payload.type === 'change_identity' || payload.type === 'change_routines' ? 'create_app' : payload.type;
+  if (actor.type === 'agent' && adds && (gate === 'change_script_grants' || (await gatesOf(env, actor.owner))[gate])) {
     if (change.grants) payload = change.grants.payload;
     if (payload.type === 'publish')
       payload = { ...payload, files: await fileBlobs(env, change.appId, payload.version), commit: await commitOf(env, change.appId, payload.version) };
@@ -907,7 +946,7 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
     await env.DB.prepare('INSERT INTO approvals (id, owner, agent_id, agent_name, type, app_id, payload, reason, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(row.id, row.owner, row.agent_id, row.agent_name, row.type, row.app_id, row.payload, row.reason, row.created)
       .run();
-    return { status: 'pending', approval: approvalView(env, row, await users.usernameOf(env, row.owner)) };
+    return { status: 'pending', approval: await approvalView(env, row, await users.usernameOf(env, row.owner)) };
   }
   await commit(env, change.statements);
   await change.after?.();
@@ -1316,6 +1355,12 @@ async function install(env: Env, session: Extract<Actor, { type: 'session' }>, i
     input.grants,
     kinds.map((k) => k.name),
   );
+  // What an agent keeps doing for the app it came from, with no holder: an agent takes each on and writes what it lacks.
+  const routines = checkRoutines(
+    input.routines,
+    kinds.map((k) => k.name),
+    () => false,
+  );
   if (input.id !== undefined && typeof input.id !== 'string') throw invalid('id', 'id is a UUID');
   if (await ownedAppBySlug(env, session.owner, slug)) throw taken(slug);
   const id = input.id ?? crypto.randomUUID();
@@ -1344,6 +1389,7 @@ async function install(env: Env, session: Extract<Actor, { type: 'session' }>, i
         now,
       ),
     ),
+    ...routines.map((r) => insertRoutine(env, id, session.owner, r, null)),
     env.DB.prepare('INSERT INTO app_versions (app_id, version, created, created_by, published) VALUES (?, 1, ?, ?, ?)').bind(id, now, session.name, now),
     ...files,
     env.DB.prepare('UPDATE apps SET live_version = 1 WHERE id = ? AND owner = ?').bind(id, session.owner),
@@ -1413,7 +1459,9 @@ export const apps: AppsCore = {
       // What the script may touch names kinds, so an installed app, which is kept from some, is not told.
       script: actor.type === 'app' ? null : await scriptState(env, app),
       git: actor.type === 'app' || !artifactsOn(env) ? null : await gitState(env, app.id),
-      pending_approvals: (pending.results as ApprovalRow[]).map((row) => approvalView(env, row, username)),
+      pending_approvals: await Promise.all((pending.results as ApprovalRow[]).map((row) => approvalView(env, row, username))),
+      // An agent's instructions are for the owner and their agents, not for the app's own pages.
+      routines: actor.type === 'session' || actor.type === 'agent' ? await routineViews(env, app.id) : [],
     };
   },
 
@@ -1426,6 +1474,8 @@ export const apps: AppsCore = {
 
   changeIdentity: (env, actor, appId, identity, reason) =>
     gated(env, actor, { type: 'change_identity', name: identity?.name, icon: identity?.icon, accent: identity?.accent }, appId, reason),
+
+  changeRoutines: (env, actor, ref, routines, reason) => gated(env, actor, { type: 'change_routines', routines }, ref, reason),
 
   async publish(env, actor, appId, version, reason) {
     assertAuthor(actor);
@@ -1468,6 +1518,7 @@ export const apps: AppsCore = {
     if (source.live_version === null)
       throw new CoreError(409, 'conflict', `"${source.name}" has never been published, so there is no version to copy. Publish it first.`);
     const { slug, name, icon, accent }: DuplicateInput = input;
+    const routines = await storedRoutines(env, source.id);
     const app: CreateAppInput = {
       slug,
       name,
@@ -1475,6 +1526,7 @@ export const apps: AppsCore = {
       accent: accent ?? source.accent,
       kinds: await loadKinds(env, source.id),
       grants: JSON.parse(source.grants),
+      ...(routines.length ? { routines } : {}),
     };
     return gated(env, actor, { type: 'create_app', app, from: { app_id: source.id, name: source.name, version: source.live_version } }, null, reason);
   },
@@ -1508,6 +1560,7 @@ export const apps: AppsCore = {
       event(env, actor, app.id, 'app.remove', { before: { slug: app.slug, name: app.name } }),
       env.DB.prepare('DELETE FROM push_subscriptions WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // a removed app has nobody to notify
       env.DB.prepare('DELETE FROM scripts WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // and no script left to run
+      removeRoutines(env, app.id, actor.owner), // and nothing for an agent to keep doing
       env.DB.prepare("UPDATE approvals SET status = 'denied', result = ?, decided = ? WHERE app_id = ? AND owner = ? AND status = 'pending'").bind(
         JSON.stringify(new CoreError(404, 'not_found', 'The app was removed').toJSON()),
         Date.now(),

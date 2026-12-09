@@ -67,6 +67,7 @@ export const ATTENTION_SHORT: Record<AttentionReason['reason'], string> = {
   script_needs_key: 'a key is missing',
   connection_lapsed: 'a connection needs reconnecting',
   script_not_set_up: 'its script is not set up',
+  routine_unheld: 'a routine has no agent',
 };
 
 /**
@@ -105,6 +106,11 @@ export function attentionWords(
         lead: `${script} is not set up.`,
         rest: 'It has not been given what it may do, so nothing runs yet.',
         ask: { label: 'Ask to finish setting it up', text: `Finish setting up ${script}: ask for what it may do.`, done: 'set up' },
+      };
+    case 'routine_unheld':
+      return {
+        lead: `${r.routine} has no agent.`,
+        rest: 'No agent will do it until you give it to one.',
       };
   }
 }
@@ -205,7 +211,24 @@ export function sentence(e: EventView, appName: string, by?: string) {
         : `${w} paused ${scriptOf(appName)}`;
     case 'script.resume':
       return `${w} started ${scriptOf(appName)} again`;
+    // An agent changes what it keeps doing itself; the owner changes what their agents keep doing.
+    case 'routine.change':
+      return e.actor_type === 'agent' ? `${w} changed what it keeps doing for ${appName}` : `${w} changed what your agents keep doing for ${appName}`;
+    case 'routine.claim':
+      return `${w} took on ${(e.after as { routine?: string } | null)?.routine ?? 'a routine'}`;
   }
+}
+
+/** The lines under a change of routines: what was added, what changed and what was removed, by name. */
+export function routineLines(e: EventView) {
+  if (e.action !== 'routine.change') return [];
+  const { added, changed, removed } = e.after as { added: string[]; changed: string[]; removed: string[] };
+  const parts: [string, string[]][] = [
+    ['Added', added],
+    ['Changed', changed],
+    ['Removed', removed],
+  ];
+  return parts.flatMap(([did, names]) => (names.length ? [`${did} ${list(names)}`] : []));
 }
 
 /** One request an app's script made to another service: what it did, and where. Never the query, which is not kept. */

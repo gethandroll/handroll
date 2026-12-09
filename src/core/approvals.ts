@@ -32,7 +32,7 @@ export const approvals: ApprovalsCore = {
       .bind(owner, agent, status ?? null)
       .all<ApprovalRow>();
     const username = await users.usernameOf(env, owner);
-    return rows.results.map((row) => approvalView(env, row, username));
+    return Promise.all(rows.results.map((row) => approvalView(env, row, username)));
   },
 
   async decide(env, actor, id, approve) {

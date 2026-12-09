@@ -3,12 +3,18 @@ import type { ApprovalView } from '../../src/contract';
 import { SIGNED_OUT, get, type Me } from './api';
 import { Join, PickUsername, Recover } from './account';
 import { Activity } from './activity';
+import { Copies } from './app-copy';
+import { Devices } from './app-devices';
+import { Report } from './app-report';
+import { Versions } from './app-versions';
 import { AppPage, Apps, Trash } from './apps';
 import { Approval } from './approval';
 import { AcceptCopy } from './copy';
 import { Explore, IdeaPage } from './explore';
 import { Mark } from './mark';
-import { Builders, Services, Settings } from './settings';
+import { Builders, Passkeys, Services, Settings } from './settings';
+import { Data, Feedback } from './settings-data';
+import { Preferences } from './settings-preferences';
 import { SignIn } from './signin';
 import { Back, go, Heading, Link, Loading, NotFound, openedFrom, Problem, useLoad, usePath } from './ui';
 
@@ -90,7 +96,7 @@ export function App() {
         } else if (me.signed_in && location.pathname === '/share') {
           const p = new URLSearchParams(location.search);
           setShared([...new Set([p.get('title'), p.get('text'), p.get('url')])].filter(Boolean).join('\n'));
-          go('/', true, signingIn);
+          go('/', true, signingIn, true); // in the page: a load would drop the shared words
         } else if (me.signed_in && location.pathname === '/signin') go('/', true, signingIn);
         else if (signingIn) go(location.pathname + location.search, true);
         // The service worker keeps the Apps screen as last seen (web/public/sw.js). However the session ended, the
@@ -164,7 +170,7 @@ export function App() {
     : parts[0] === 'admin' || (parts[0] === 'settings' && !(parts[1] === 'history' && openedFrom().startsWith('/apps/')))
       ? '/settings'
       : '/';
-  // A screen opens at its whole address only; any other address is not found. An app's page and its deleted items
+  // A screen opens at its whole address only; any other address is not found. An app's page and the screens under it
   // start afresh for each app, so going from one app to another (Make a copy) never shows, names or focuses the app
   // left behind while the next one loads.
   const screen = explore ? (
@@ -181,14 +187,30 @@ export function App() {
     <Approval id={parts[1]} me={me} pending={pending} onPending={decided} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'trash' ? (
     <Trash key={parts[1]} slug={parts[1]} />
+  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'versions' ? (
+    <Versions key={parts[1]} slug={parts[1]} onChange={recount} />
+  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'copies' ? (
+    <Copies key={parts[1]} slug={parts[1]} />
+  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'devices' ? (
+    <Devices key={parts[1]} slug={parts[1]} />
+  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'report' ? (
+    <Report key={parts[1]} slug={parts[1]} />
   ) : parts[0] === 'apps' && n === 2 ? (
     <AppPage key={parts[1]} slug={parts[1]} onChange={recount} />
   ) : parts[0] === 'copy' && n === 2 ? (
     <AcceptCopy key={parts[1]} code={parts[1]} />
+  ) : parts[0] === 'settings' && n === 2 && parts[1] === 'passkeys' ? (
+    <Passkeys />
+  ) : parts[0] === 'settings' && n === 2 && parts[1] === 'data' ? (
+    <Data />
+  ) : parts[0] === 'settings' && n === 2 && parts[1] === 'feedback' ? (
+    <Feedback />
   ) : parts[0] === 'settings' && n === 2 && parts[1] === 'history' ? (
     <Activity app={params.get('app')} />
   ) : parts[0] === 'settings' && n === 2 && parts[1] === 'builders' ? (
     <Builders me={me} />
+  ) : parts[0] === 'settings' && n === 2 && parts[1] === 'preferences' ? (
+    <Preferences />
   ) : onServices ? (
     <Services onChange={recount} />
   ) : parts[0] === 'settings' && n === 1 ? (

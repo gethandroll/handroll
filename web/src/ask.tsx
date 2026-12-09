@@ -28,6 +28,7 @@ export const CHANGE: Phrases = [
 ];
 
 type Target = { id: string; label: string; button: string; open?: (text: string) => string };
+type App = { id: string; name: string; slug: string };
 
 // Web apps that take a first message in their address. An agent gets one when it was connected from that web app
 // (`opens`, recorded at consent from where the browser went back), whatever it is called. Any other agent gets the
@@ -40,19 +41,66 @@ const LINKED: Target[] = [
 const COPY: Target = { id: 'copy', label: 'Copy to paste anywhere', button: 'Copy prompt' };
 const SHARE: Target = { id: 'share', label: 'Share to another app…', button: 'Share prompt' };
 
+/** Where one agent's prompt goes: the web app it opens in, or else a copy to paste into it. */
+export const targetOf = (a: { id: string; name: string; opens?: string | null }): Target =>
+  LINKED.find((t) => t.id === a.opens) ?? { id: `agent:${a.id}`, label: a.name, button: COPY.button };
+
 /**
  * Every connected agent, as Settings lists them: first those that can open with the prompt typed, then the others by
- * name, whose prompt is copied to paste into them, then copy for anywhere else. Agents of one name are listed once,
- * as they would all do the same. The share sheet is offered only when no agent has a link: a link gets the prompt to
- * the agent in one tap, and a sheet in several.
+ * name, whose prompt is copied to paste into them. Agents of one name are listed once, as they would all do the same.
+ */
+function connected(agents: Agent[]): Target[] {
+  const list = LINKED.filter((t) => agents.some((a) => a.opens === t.id));
+  for (const a of agents) {
+    if (!a.opens && !list.some((t) => t.label.toLowerCase() === a.name.toLowerCase())) list.push(targetOf(a));
+  }
+  return list;
+}
+
+/** Who can be handed something outside the ask box: the connected agents, or a copy when they could not be listed. */
+export const choices = (agents: Agent[] | undefined) => (agents ? connected(agents) : [COPY]);
+
+/**
+ * What the ask box offers: the connected agents, then copy for anywhere else. The share sheet is offered only when no
+ * agent has a link: a link gets the prompt to the agent in one tap, and a sheet in several.
  */
 function targets(agents: Agent[]): Target[] {
-  const linked = LINKED.filter((t) => agents.some((a) => a.opens === t.id));
-  const list = [...linked];
-  for (const a of agents) {
-    if (!a.opens && !list.some((t) => t.label.toLowerCase() === a.name.toLowerCase())) list.push({ id: `agent:${a.id}`, label: a.name, button: COPY.button });
+  const list = connected(agents);
+  return [...list, COPY, ...(!list.some((t) => t.open) && typeof navigator.share === 'function' ? [SHARE] : [])];
+}
+
+/**
+ * Saves `words` as a request the agent can read back, then hands `prompt` to `to`. Call it in the tap itself: browsers
+ * only open a tab, copy or share in answer to one.
+ */
+function send(to: Target, words: string, prompt: string, app: App | undefined, say: (note: string) => void, fail: (problem: string) => void) {
+  // The id is made here, so a link too long for the words can name the saved request in the same tap.
+  const id = crypto.randomUUID();
+  request(api.requests.$post({ json: { id, text: words, app_id: app?.id ?? null } })).catch((e: Error) => fail(e.message));
+  if (to.open) {
+    // A page is not told whether the agent's own app took the link, so the note says what was tried, not what happened.
+    window.open(askUrl(to.open, prompt, askPointer(id, app)), '_blank', 'noopener');
+    say(`Opening ${to.label} with your prompt. Send it there; anything to approve shows up here.`);
+  } else if (to.id === 'share') {
+    navigator.share({ text: prompt }).catch(() => {});
+  } else {
+    copyText(prompt).then(
+      () => say(`Copied. Paste it into ${to === COPY ? 'your agent' : to.label}.`),
+      () => say('Could not copy. Select the text and copy it.'),
+    );
   }
-  return [...list, COPY, ...(!linked.length && typeof navigator.share === 'function' ? [SHARE] : [])];
+}
+
+/** Hands a whole prompt, written by the page, to a chosen agent, as the ask box does with the words typed into it. */
+export function useHandOff(app: App) {
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState('');
+  const hand = (to: Target, prompt: string) => {
+    setNote('');
+    setProblem('');
+    send(to, prompt, prompt, app, setNote, setProblem);
+  };
+  return { note, problem, hand };
 }
 
 const PICK = 'handroll:ask-with';
@@ -86,7 +134,7 @@ export function Ask({
   phrases?: Phrases;
   /** A fixed heading instead of the rolling openers. */
   title?: string;
-  app?: { id: string; name: string; slug: string };
+  app?: App;
   /**
    * The connected agents, as the page around the box loaded them: undefined while they load, or when they could not
    * be, and the box then offers copy and share. The box never asks for them again.
@@ -169,8 +217,7 @@ export function Ask({
   const list = targets(agents ?? []);
   const target = list.find((t) => t.id === pick) ?? list[0];
 
-  // Everything here runs in the tap itself: browsers only open a tab, copy or share in answer to one.
-  const send = (t: Target) => {
+  const submit = () => {
     setOpen(false);
     setNote('');
     setProblem('');
@@ -180,22 +227,7 @@ export function Ask({
       box.current?.focus();
       return;
     }
-    const prompt = askPrompt(words, app);
-    // The id is made here, so a link too long for the words can name the saved request in the same tap.
-    const id = crypto.randomUUID();
-    request(api.requests.$post({ json: { id, text: words, app_id: app?.id ?? null } })).catch((e: Error) => setProblem(e.message));
-    if (t.open) {
-      // A page is not told whether the agent's own app took the link, so the note says what was tried, not what happened.
-      window.open(askUrl(t.open, prompt, askPointer(id, app)), '_blank', 'noopener');
-      setNote(`Opening ${t.label} with your prompt. Send it there; anything to approve shows up here.`);
-    } else if (t.id === 'share') {
-      navigator.share({ text: prompt }).catch(() => {});
-    } else {
-      copyText(prompt).then(
-        () => setNote(`Copied. Paste it into ${t === COPY ? 'your agent' : t.label}.`),
-        () => setNote('Could not copy. Select the text and copy it.'),
-      );
-    }
+    send(target, words, askPrompt(words, app), app, setNote, setProblem);
   };
   // Choosing only sets what the main button does, and sends nothing: focus goes to that button, or to the box while it
   // is empty, before the menu closes.
@@ -238,7 +270,7 @@ export function Ask({
         onInput={(e) => setText(e.currentTarget.value)}
       />
       <div class={wide ? 'split wide' : 'split'} ref={split}>
-        <button type="button" ref={main} class={tone === 'action' ? 'action' : undefined} onClick={() => send(target)}>
+        <button type="button" ref={main} class={tone === 'action' ? 'action' : undefined} onClick={submit}>
           {target.button}
         </button>
         <button

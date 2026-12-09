@@ -1,14 +1,30 @@
 import { useState } from 'preact/hooks';
 import { FEEDBACK_DEVICES } from '../../src/contract';
 import { call, get } from './api';
-import { Problem, useAction, useLoad } from './ui';
+import { RemoveAccount } from './settings-remove';
+import { Back, Heading, Problem, useAction, useLoad } from './ui';
 
 // The device this browser most likely is, which the person can change.
 const guess = () =>
   /android/i.test(navigator.userAgent) ? 'Android' : /ipad/i.test(navigator.userAgent) ? 'iPad' : /iphone/i.test(navigator.userAgent) ? 'iPhone' : 'computer';
 
-/** Settings: a download of everything the account keeps, and "Send feedback". */
-export function ExportAndFeedback() {
+/** Everything the account keeps: a download of it, then the way to delete the account, which says to export first. */
+export const Data = () => (
+  <>
+    <Back to="/settings" name="Settings" />
+    <Heading title="Your data" />
+    <p class="muted">One file with your apps and their files, records, activity and settings. It leaves out every key, token and secret.</p>
+    <p>
+      <a class="button" href="/s/export" download>
+        Export my data
+      </a>
+    </p>
+    <RemoveAccount />
+  </>
+);
+
+/** A note to the people who run this Handroll, about it or about one app. */
+export function Feedback() {
   const { data: apps } = useLoad(get.apps);
   const act = useAction();
   const [text, setText] = useState('');
@@ -28,48 +44,40 @@ export function ExportAndFeedback() {
   };
   return (
     <>
-      <section aria-labelledby="s-export">
-        <h2 id="s-export">Your data</h2>
-        <p class="muted">One file with your apps and their files, records, activity and settings. It leaves out every key, token and secret.</p>
-        <a class="button" href="/s/export" download>
-          Export my data
-        </a>
-      </section>
-      <section aria-labelledby="s-feedback">
-        <h2 id="s-feedback">Send feedback</h2>
-        <form onSubmit={send}>
-          <label for="feedback-text">What would you like us to know?</label>
-          <textarea id="feedback-text" rows={4} required maxLength={2000} value={text} onInput={(e) => setText(e.currentTarget.value)} />
-          <label for="feedback-device">Device</label>
-          <select id="feedback-device" value={device} onChange={(e) => setDevice(e.currentTarget.value as typeof device)}>
-            {FEEDBACK_DEVICES.map((d) => (
-              <option key={d}>{d}</option>
-            ))}
-          </select>
-          {!!apps?.length && (
-            <>
-              <label for="feedback-app">About</label>
-              <select id="feedback-app" value={app} onChange={(e) => setApp(e.currentTarget.value)}>
-                <option value="">Handroll in general</option>
-                {apps.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-          <div class="row">
-            <button type="submit" disabled={act.busy}>
-              Send feedback
-            </button>
-          </div>
-        </form>
-        <Problem>{act.error}</Problem>
-        <p class="muted" role="status">
-          {sent ? 'Sent. Thank you.' : ''}
-        </p>
-      </section>
+      <Back to="/settings" name="Settings" />
+      <Heading title="Send feedback" />
+      <form onSubmit={send}>
+        <label for="feedback-text">What would you like us to know?</label>
+        <textarea id="feedback-text" rows={4} required maxLength={2000} value={text} onInput={(e) => setText(e.currentTarget.value)} />
+        <label for="feedback-device">Device</label>
+        <select id="feedback-device" value={device} onChange={(e) => setDevice(e.currentTarget.value as typeof device)}>
+          {FEEDBACK_DEVICES.map((d) => (
+            <option key={d}>{d}</option>
+          ))}
+        </select>
+        {!!apps?.length && (
+          <>
+            <label for="feedback-app">About</label>
+            <select id="feedback-app" value={app} onChange={(e) => setApp(e.currentTarget.value)}>
+              <option value="">Handroll in general</option>
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+        <div class="row">
+          <button type="submit" disabled={act.busy}>
+            Send feedback
+          </button>
+        </div>
+      </form>
+      <Problem>{act.error}</Problem>
+      <p class="muted" role="status">
+        {sent ? 'Sent. Thank you.' : ''}
+      </p>
     </>
   );
 }

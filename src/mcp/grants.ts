@@ -16,12 +16,16 @@ export interface AgentProps {
   agentId?: string;
 }
 
-/** Mark the agent revoked and revoke its OAuth grant, so its tokens stop working. */
+/** Mark the agent revoked, let go of the routines it held, and revoke its OAuth grant, so its tokens stop working. */
 export async function revokeAgent(env: Env, owner: string, agentId: string): Promise<void> {
-  // The row first: every MCP call checks it, so the agent is cut off even while KV still serves its token.
-  const row = await env.DB.prepare('UPDATE agents SET revoked = COALESCE(revoked, ?) WHERE id = ? AND owner = ? RETURNING grant_id')
-    .bind(Date.now(), agentId, owner)
-    .first<{ grant_id: string }>();
+  // The row first: every MCP call checks it, so the agent is cut off even while KV still serves its token. Its
+  // routines are let go in the same batch, so no routine is ever held by an agent that can no longer do it: the app
+  // shows it has nobody, and another agent can take it on.
+  const [revoked] = await env.DB.batch<{ grant_id: string }>([
+    env.DB.prepare('UPDATE agents SET revoked = COALESCE(revoked, ?) WHERE id = ? AND owner = ? RETURNING grant_id').bind(Date.now(), agentId, owner),
+    env.DB.prepare('UPDATE routines SET agent_id = NULL WHERE agent_id = ? AND owner = ?').bind(agentId, owner),
+  ]);
+  const row = revoked!.results[0];
   if (row) await oauthApi(env).revokeGrant(row.grant_id, owner);
 }
 

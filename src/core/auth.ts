@@ -147,7 +147,11 @@ export async function verifiedPasskey(env: Env, req: Request, challenge: string,
 /** Tells the owner's super-app devices that their account has one more passkey. Never rejects. */
 export async function passkeyAdded(env: Env, owner: Owner) {
   try {
-    await push.send(env, owner, null, { title: 'A passkey was added to your Handroll', body: 'If this was not you, remove it in Settings.', url: '/settings' });
+    await push.send(env, owner, null, {
+      title: 'A passkey was added to your Handroll',
+      body: 'If this was not you, remove it in Settings.',
+      url: '/settings/passkeys',
+    });
   } catch (error) {
     console.error('passkey push failed', error);
   }
@@ -433,15 +437,24 @@ export const auth: AuthCore = {
   async registerAgent(env, a) {
     const id = crypto.randomUUID();
     const redirectUri = a.redirectUri ?? null;
+    // Authorizing again replaced the earlier grant, so its row is dead too. The library replaces the grants of the same
+    // owner and client, and for a client whose id every installation shares only those made from the same redirect
+    // URI: this owner's other installations of it stay connected, and so do their rows. A row the owner revoked is not
+    // one of these, so a revoked agent's routines and requests stay where the revoke left them.
+    const replaced = 'SELECT id FROM agents WHERE owner = ?2 AND client_id = ?3 AND id != ?1 AND revoked IS NULL AND (?4 = 0 OR redirect_uri = ?5)';
+    const params = [id, a.owner, a.clientId, +!!a.shared, redirectUri];
     // One batch, in this order, so an owner at the most agents they may have can authorize again a client they already
     // have, and is never one over.
     await env.DB.batch([
-      // Authorizing again replaced the earlier grant, so its row is dead too. The library replaces the grants of the same
-      // owner and client, and for a client whose id every installation shares only those made from the same redirect
-      // URI: this owner's other installations of it stay connected, and so do their rows.
-      env.DB.prepare(
-        'UPDATE agents SET revoked = ?1 WHERE owner = ?2 AND client_id = ?3 AND id != ?4 AND revoked IS NULL AND (?5 = 0 OR redirect_uri = ?6)',
-      ).bind(Date.now(), a.owner, a.clientId, id, +!!a.shared, redirectUri),
+      // The same agent connecting again keeps what it did and what it asked for: the routines the rows it replaces hold,
+      // and their approvals that still wait, are the new row's before those rows end. Nothing is left without a holder
+      // in between, and an addition approved later goes to the connection that is live.
+      env.DB.prepare(`UPDATE routines SET agent_id = ?1 WHERE owner = ?2 AND agent_id IN (${replaced})`).bind(...params),
+      env.DB.prepare(`UPDATE approvals SET agent_id = ?1, agent_name = ?6 WHERE owner = ?2 AND status = 'pending' AND agent_id IN (${replaced})`).bind(
+        ...params,
+        a.name,
+      ),
+      env.DB.prepare(`UPDATE agents SET revoked = ?6 WHERE id IN (${replaced})`).bind(...params, Date.now()),
       env.DB.prepare('INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
         id,
         a.owner,
