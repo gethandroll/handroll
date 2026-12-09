@@ -34,7 +34,7 @@ import { riskyPattern } from './redos';
 import { blobs } from './blobs';
 import { artifactsOn, gitOff, repos } from './git';
 import { checkCron } from './cron';
-import { currentGrants, nextDue, scheduleWords, scriptState } from './scripts';
+import { nextDue, scheduleWords, scriptState } from './scripts';
 import { asCoreError } from './errors';
 import { attention } from './attention';
 import { quota } from './quota';
@@ -255,9 +255,7 @@ export const gatesOf = async (env: Env, owner: Owner): Promise<Gates> => ({
  * compared with the app's routines as they are now, so the owner reads what approving it would do.
  */
 export const approvalView = async (env: Env, row: ApprovalRow, username: string): Promise<ApprovalView> => {
-  const stored = JSON.parse(row.payload) as ApprovalPayload;
-  // A client reads a script's grants in the form written now; the stored payload is not rewritten.
-  const payload = stored.type === 'change_script_grants' ? { ...stored, grants: currentGrants(stored.grants) } : stored;
+  const payload = JSON.parse(row.payload) as ApprovalPayload;
   const schedule_words = payload.type === 'change_script_grants' ? scheduleWords(payload.grants.schedule) : undefined;
   const carried = payload.type === 'create_app' ? payload.app.routines : payload.type === 'change_routines' ? payload.routines : undefined;
   const routine_changes =
@@ -802,7 +800,7 @@ async function planScript(env: Env, actor: Author, appId: string, input: ScriptG
   const app = await loadApp(env, actor, appId);
   const grants = await checkScriptGrants(env, app.id, input);
   const raw = await env.DB.prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(app.id).first<string>('grants');
-  const before = currentGrants(raw === null ? {} : JSON.parse(raw)); // a schedule stored in an old form is compared as what it means
+  const before: ScriptGrants = raw === null ? {} : JSON.parse(raw);
   const sameSchedule = stable(grants.schedule) === stable(before.schedule);
   const listens = !before.on_record?.length && !!grants.on_record?.length;
   return {

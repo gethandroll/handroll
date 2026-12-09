@@ -1,7 +1,6 @@
 import { CoreError, type Actor, type ApprovalsCore, type Gates } from '../contract';
 import { approvalView, apps, commit, gatesOf, guard, plan, type ApprovalRow, type Author } from './apps';
 import { DEFAULT_GATES } from './auth';
-import { currentGrants } from './scripts';
 import { users } from './users';
 
 /** The rows an actor may see: the owner's session all of them, an agent only what it asked for. */
@@ -64,9 +63,7 @@ export const approvals: ApprovalsCore = {
     }
     // The change is the agent's: its events carry the agent who asked, not the session that said yes.
     const agent: Author = { type: 'agent', owner: row.owner, id: row.agent_id, name: row.agent_name };
-    const stored = JSON.parse(row.payload);
-    // A request made before schedules were cron expressions is applied, and stored, in the form written now.
-    const payload = stored.type === 'change_script_grants' ? { ...stored, grants: currentGrants(stored.grants) } : stored;
+    const payload = JSON.parse(row.payload);
     let appId: string;
     try {
       const change = await plan(env, agent, payload, row.app_id); // validated again: the world may have moved since it was asked

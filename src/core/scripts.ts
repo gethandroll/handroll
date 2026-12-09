@@ -80,34 +80,14 @@ const runView = (r: RunRow): ScriptRunView => ({
 
 // ---- the schedule ------------------------------------------------------------
 
-/** What a schedule in `scripts.grants` or an approval's payload may be: the forms written before a schedule was a cron expression, and the one written now. */
-type StoredSchedule = 'hourly' | { daily: number; tz: string } | { cron: string; tz: string };
-export type StoredGrants = Omit<ScriptGrants, 'schedule'> & { schedule?: StoredSchedule };
-
-/** A stored schedule as the cron and zone it means: the one place that reads the stored forms. */
-export function scheduleOf(schedule: StoredSchedule): { cron: string; tz: string } {
-  if (schedule === 'hourly') return { cron: '0 * * * *', tz: 'UTC' };
-  if ('cron' in schedule) return { cron: schedule.cron, tz: schedule.tz };
-  return { cron: `0 ${schedule.daily} * * *`, tz: schedule.tz };
+/** When a schedule is next due strictly after `after`, in unix milliseconds; null without one. Throws a `RangeError` for one that cannot be read. */
+export function nextDue(schedule: ScriptGrants['schedule'], after: number): number | null {
+  return schedule ? nextTime(schedule.cron, schedule.tz, after) : null;
 }
 
-/** Stored grants in the form written now. */
-export function currentGrants({ schedule, ...rest }: StoredGrants): ScriptGrants {
-  return schedule === undefined ? rest : { ...rest, schedule: scheduleOf(schedule) };
-}
-
-/** When a stored schedule is next due strictly after `after`, in unix milliseconds; null without one. Throws a `RangeError` for one that cannot be read. */
-export function nextDue(schedule: StoredSchedule | undefined, after: number): number | null {
-  if (!schedule) return null;
-  const { cron, tz } = scheduleOf(schedule);
-  return nextTime(cron, tz, after);
-}
-
-/** What the owner reads for a stored schedule, from `cronWords`; undefined without one. */
-export function scheduleWords(schedule: StoredSchedule | undefined, now = Date.now()): string | undefined {
-  if (!schedule) return undefined;
-  const { cron, tz } = scheduleOf(schedule);
-  return cronWords(cron, tz, now);
+/** What the owner reads for a schedule, from `cronWords`; undefined without one. */
+export function scheduleWords(schedule: ScriptGrants['schedule'], now = Date.now()): string | undefined {
+  return schedule ? cronWords(schedule.cron, schedule.tz, now) : undefined;
 }
 
 // ---- reading -----------------------------------------------------------------
@@ -157,7 +137,7 @@ export async function scriptState(env: Env, app: { id: string; live_version: num
   const stored = row.results[0] as { grants: string; paused: number | null } | undefined;
   const versions = (files.results as { version: number }[]).map((f) => f.version);
   if (!stored && !versions.length) return null;
-  const grants = currentGrants(stored ? JSON.parse(stored.grants) : {});
+  const grants: ScriptGrants = stored ? JSON.parse(stored.grants) : {};
   const schedule_words = scheduleWords(grants.schedule);
   return {
     version: app.live_version !== null && versions.includes(app.live_version) ? app.live_version : null,
@@ -430,7 +410,7 @@ export const scripts: ScriptsCore = {
     const ids = due.map((r) => r.app_id);
     const held = ids.length ? await attention.blocked(env, ids) : new Set<string>();
     const ran = await pool(due, async (row) => {
-      const grants = JSON.parse(row.grants) as StoredGrants;
+      const grants = JSON.parse(row.grants) as ScriptGrants;
       let next: number | null = null;
       try {
         next = nextDue(grants.schedule, now); // after now, so runs missed while the cron was away fold into this one
@@ -442,9 +422,7 @@ export const scripts: ScriptsCore = {
         .run();
       if (!claimed.meta.changes || next === null || held.has(row.app_id)) return false;
       const script = await live(env, row.app_id);
-      return (
-        !!script && !!(await execute(env, script.app, script.version, script.source, currentGrants(grants), { type: 'scheduled', at: row.next_run }, false))
-      );
+      return !!script && !!(await execute(env, script.app, script.version, script.source, grants, { type: 'scheduled', at: row.next_run }, false));
     });
 
     const lagging = (
@@ -489,7 +467,7 @@ export const scripts: ScriptsCore = {
         then('script.pause', { reason: 'owner' }),
       ]);
     } else {
-      const next = nextDue((JSON.parse(grants) as StoredGrants).schedule, now);
+      const next = nextDue((JSON.parse(grants) as ScriptGrants).schedule, now);
       await db.batch([
         db.prepare('UPDATE scripts SET paused = NULL, failures = 0, next_run = ? WHERE app_id = ? AND paused IS NOT NULL').bind(next, app.id),
         then('script.resume', null),

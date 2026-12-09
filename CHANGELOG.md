@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Every stored script schedule is now a cron expression
+
+A script's schedule saved before cron schedules, as `"hourly"` or `{daily, tz}`, is rewritten in storage to `{cron, tz}`: `"hourly"` becomes `0 * * * *` in UTC, and `{daily: 7, tz}` becomes `0 7 * * *` in the same time zone. Each runs at the same times as before, and its next run does not move. The rewrite covers scripts' grants and the requests to change them, decided or waiting. The code that read the two older forms is gone.
+
+If you deployed before this: there is nothing to set. The migration `0009_cron.sql` runs with the deploy. Deploy the previous release first if you skipped it, so nothing writes an older form after the migration has run.
+
 ## Routines, a note for your agents, and shorter Settings and app pages
 
 An agent can now declare the work it keeps doing for an app, as a routine: a name, one sentence on what it does, a cadence (a cron expression and a time zone, or none for work done when asked), the kinds it reads and writes, what it needs from outside, and the instructions whoever does it follows. Handroll stores a routine and who does it, and never runs one. An agent passes `routines` to `create_app`, changes the whole set with `change_app_routines`, and takes one on with `claim_routine`. An app has at most 5, and one routine's instructions are at most 8,000 bytes. The migration `0007_routines.sql` adds the table.
