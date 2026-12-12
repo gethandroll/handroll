@@ -12,7 +12,7 @@ import * as Fiber from 'effect/Fiber';
 import * as Stream from 'effect/Stream';
 import git from 'isomorphic-git';
 import { Volume, createFsFromVolume } from 'memfs';
-import { CoreError, LIMITS, type ReposCore } from '../contract';
+import { CoreError, LIMITS, type Owner, type ReposCore } from '../contract';
 import { waitUntil } from 'cloudflare:workers';
 import { blobs } from './blobs';
 import { Thrown, call, messageOf, run } from './effect';
@@ -44,7 +44,7 @@ const TREE_READS = 8; // folders of one commit read at a time
 type FileRow = { path: string; blob: string; size: number; git: string | null };
 type Head = { hash: string; treeHash: string } | null;
 type Fs = ReturnType<typeof createFsFromVolume>;
-type TreeEntry = Parameters<NonNullable<Parameters<ReposCore['tree']>[3]>>[0];
+type TreeEntry = Parameters<NonNullable<Parameters<ReposCore['tree']>[4]>>[0];
 
 const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code;
 const why = (error: unknown) => messageOf(error).slice(0, 500);
@@ -181,7 +181,7 @@ async function open(env: Env, appId: string, make: boolean): Promise<{ repo: Art
 // the last try at a commit failed; `attempts` counts the tries since the last success and `retry_at` is when the cron
 // tick tries next, null when there is nothing to try.
 
-/** The row of a repo that was made outside a commit (a token for an app with no version, a fork). */
+/** The row of a repo that was made outside a commit (a token for an app with no version). */
 const rowFor = (env: Env, appId: string) =>
   env.DB.prepare('INSERT INTO app_repos (app_id, owner, name, created) SELECT id, owner, ?2, ?3 FROM apps WHERE id = ?1 ON CONFLICT (app_id) DO NOTHING')
     .bind(appId, repoName(appId), Date.now())
@@ -423,44 +423,38 @@ export const commits = {
 };
 
 export const repos: ReposCore = {
-  mirror: (env, appId, version, message, wait = LIMITS.mirror_ms) => run(commits.mirror(env, appId, version, message, wait)),
+  mirror: (env, owner, appId, version, message, wait = LIMITS.mirror_ms) => run(commits.mirror(env, appId, version, message, wait)),
 
-  async head(env, appId) {
+  async head(env, owner, appId) {
     using repo = (await open(env, appId, false))?.repo;
     return repo ? ((await service.head(repo))?.hash ?? null) : null;
   },
 
-  async subject(env, appId, commit) {
+  async subject(env, owner, appId, commit) {
     using repo = (await open(env, appId, false))?.repo;
     return ((await repo?.readCommit(commit))?.message ?? '').split('\n')[0]!.trim();
   },
 
-  async tree(env, appId, commit, seen) {
+  async tree(env, owner, appId, commit, seen) {
     using repo = (await open(env, appId, false))?.repo;
     const root = (await repo?.readCommit(commit))?.treeHash;
     if (!repo || !root) throw new Error(`The app's repo has no commit ${commit}`);
     return await service.files(repo, root, seen); // awaited: the repo's handle is released when this returns
   },
 
-  async blobs(env, appId, gits, max, each) {
+  async blobs(env, owner, appId, gits, max, each) {
     using repo = (await open(env, appId, false))?.repo;
     for (const id of gits) await each(id, repo ? await service.blob(repo, id, max) : null);
   },
 
-  async token(env, appId, scope) {
+  async token(env, owner, appId, scope) {
     using repo = (await open(env, appId, true))!.repo;
     await rowFor(env, appId);
     const [info, token] = await Promise.all([repo.info(), repo.createToken(scope, LIMITS.git_token_seconds)]);
     return { remote: info.remote, token: token.plaintext, expires: Date.parse(token.expiresAt) };
   },
 
-  async fork(env, fromAppId, toAppId) {
-    using source = await env.REPOS.get(repoName(fromAppId));
-    await source.fork(repoName(toAppId), { defaultBranchOnly: true });
-    await rowFor(env, toAppId);
-  },
-
-  async remove(env, appId) {
+  async remove(env, owner, appId) {
     if (!artifactsOn(env)) return;
     try {
       if (!(await env.DB.prepare('SELECT 1 FROM app_repos WHERE app_id = ?').bind(appId).first())) return;
@@ -474,7 +468,7 @@ export const repos: ReposCore = {
     }
   },
 
-  async purge(env, appId) {
+  async purge(env, owner, appId) {
     if (env.REPOS) {
       try {
         await destroy(env, appId);
@@ -491,15 +485,15 @@ export const repos: ReposCore = {
     try {
       // The newest version of each app whose booked retry is due, the longest-waiting first.
       const due = await env.DB.prepare(
-        `SELECT r.app_id, v.version, v.note, v."commit" FROM app_repos r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
+        `SELECT r.app_id, a.owner, v.version, v.note, v."commit" FROM app_repos r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
          JOIN app_versions v ON v.app_id = r.app_id AND v.version = (SELECT MAX(version) FROM app_versions WHERE app_id = r.app_id)
          WHERE r.retry_at <= ? ORDER BY r.retry_at LIMIT ?`,
       )
         .bind(now, LIMITS.repair_apps)
-        .all<{ app_id: string; version: number; note: string | null; commit: string | null }>();
+        .all<{ app_id: string; owner: Owner; version: number; note: string | null; commit: string | null }>();
       for (const app of due.results) {
         // Each is waited for to its end, one app at a time. A version that has its commit needs none: `mirror` only clears what was booked.
-        if (await repos.mirror(env, app.app_id, app.version, app.note ?? `Version ${app.version}`, LIMITS.commit_ms + 5_000)) repaired++;
+        if (await repos.mirror(env, app.owner, app.app_id, app.version, app.note ?? `Version ${app.version}`, LIMITS.commit_ms + 5_000)) repaired++;
       }
     } catch (error) {
       console.error('repos.repair failed', error);

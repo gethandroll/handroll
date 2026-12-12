@@ -1,6 +1,7 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { useState } from 'preact/hooks';
-import { USERNAME_RULE, usernameProblem } from './account-words';
+import type { SignupDoor } from '../../src/contract';
+import { CANNOT, CREATE_BUTTON, SETUP_LEAD, SIGN_IN_BUTTON, SIGN_IN_LEAD, USERNAME_RULE, usernameProblem } from './account-words';
 import { ApiError, call } from './api';
 import { Heading, Link, Problem, useAction } from './ui';
 import { Mark } from './mark';
@@ -24,6 +25,15 @@ const friendly = (e: unknown) =>
         ? 'Passkeys do not work at this address. Open Handroll at the address it was set up on.'
         : 'Your passkey could not be used here. Try again, or open this page in another browser.';
 
+/**
+ * A browser that says it has neither a platform authenticator nor the hybrid transport cannot show a prompt that
+ * works, so it is told so before anything is asked of the server. One that does not say, or says yes to either, goes on.
+ */
+async function ensureCapable() {
+  const capabilities = await (globalThis.PublicKeyCredential as any)?.getClientCapabilities?.().catch(() => undefined);
+  if (capabilities?.userVerifyingPlatformAuthenticator === false && capabilities.hybridTransport === false) throw new ApiError(0, CANNOT, null);
+}
+
 /** Both requests carry `body`; `only` adds what goes with one of them. */
 async function ceremony<T>(
   kind: 'login' | 'enroll' | 'join' | 'recover',
@@ -31,12 +41,26 @@ async function ceremony<T>(
   ask: (options: any) => Promise<unknown>,
   only: { options?: object; verify?: object } = {},
 ) {
-  const { challenge_id, options } = await call<{ challenge_id: string; options: any }>(`/auth/${kind}/options`, 'POST', { ...body, ...only.options });
+  await ensureCapable();
+  const { challenge_id, options, signal_unknown } = await call<{ challenge_id: string; options: any; signal_unknown?: boolean }>(
+    `/auth/${kind}/options`,
+    'POST',
+    { ...body, ...only.options },
+  );
   const asked = Date.now();
   const response = await ask(options).catch((e) => {
     throw Object.assign(e, { ms: Date.now() - asked }); // how long the prompt was up, for `friendly`
   });
-  return call<T>(`/auth/${kind}/verify`, 'POST', { ...body, ...only.verify, challenge_id, response });
+  try {
+    return await call<T>(`/auth/${kind}/verify`, 'POST', { ...body, ...only.verify, challenge_id, response });
+  } catch (e) {
+    // Where the server allows it, the device is told to stop offering a passkey this Handroll does not hold.
+    if (signal_unknown && e instanceof ApiError && e.body?.error?.reason === 'unknown_passkey')
+      await (globalThis.PublicKeyCredential as any)
+        ?.signalUnknownCredential?.({ rpId: options.rpId, credentialId: (response as { id: string }).id })
+        ?.catch(() => {});
+    throw e;
+  }
 }
 
 /** A ceremony that makes a passkey. */
@@ -45,12 +69,13 @@ export const register = <T,>(kind: 'enroll' | 'join' | 'recover', body: Record<s
 
 /**
  * Add a passkey while signed in (Settings). A passkey the account already has is asked for first, and that answer goes
- * with the options request, which spends it. `cancelled` words a prompt that was dismissed.
+ * with the options request, which spends it. `cancelled` words a prompt that was dismissed. `elsewhere` steers the
+ * browser to offer a phone or a security key rather than this device.
  */
-export async function addPasskey(name: string, cancelled: (e: unknown) => never) {
+export async function addPasskey(name: string, cancelled: (e: unknown) => never, elsewhere?: boolean) {
   const { challenge_id, options } = await call<{ challenge_id: string; options: any }>('/auth/enroll/step-up', 'POST');
   const assertion = await startAuthentication({ optionsJSON: options }).catch(cancelled);
-  await register('enroll', { name }, { options: { assert_challenge_id: challenge_id, assertion } }).catch(cancelled);
+  await register('enroll', { name }, { options: { assert_challenge_id: challenge_id, assertion, elsewhere } }).catch(cancelled);
 }
 
 /**
@@ -106,11 +131,29 @@ export function UsernameField({ error }: { error: string }) {
   );
 }
 
-/** `review`: this Handroll has the reviewer's sign-in, a username and a code, behind a link of its own. */
-export function SignIn({ firstRun, review, onDone }: { firstRun: boolean; review: boolean; onDone: () => void }) {
+/** The frame of the screens that stand alone, signed out: the mark, which leads home, and what the screen says. */
+export const Screen = ({ children }: { children: preact.ComponentChildren }) => (
+  <main class="center">
+    <a href="/" aria-label="Handroll home">
+      <Mark big />
+    </a>
+    {children}
+  </main>
+);
+
+/** How many taps on the heading show the reviewer's link. */
+const REVIEW_TAPS = 5;
+
+/**
+ * `review`: this Handroll has the reviewer's sign-in, a username and a code. Its link is not on the screen until the
+ * heading has been tapped `REVIEW_TAPS` times: only an app store's reviewer has a use for it, and their notes say how.
+ * `signup`: while it is `open`, a stranger may make an account without an invite, so the screen links to that.
+ */
+export function SignIn({ firstRun, review, signup, onDone }: { firstRun: boolean; review: boolean; signup: SignupDoor; onDone: () => void }) {
   const { busy, error, fieldError, run } = usePasskey();
   const [show, setShow] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [taps, setTaps] = useState(0);
   const submit = (e: Event) => {
     e.preventDefault();
     const data = new FormData(e.currentTarget as HTMLFormElement);
@@ -124,26 +167,25 @@ export function SignIn({ firstRun, review, onDone }: { firstRun: boolean; review
   // The reviewer's form takes the screen's place, so its fields are on the page only once it is asked for.
   if (reviewing)
     return (
-      <main class="center">
-        <a href="/" aria-label="Handroll home">
-          <Mark big />
-        </a>
+      <Screen>
         <ReviewSignIn onDone={onDone} />
-      </main>
+      </Screen>
     );
   return (
-    <main class="center">
-      <a href="/" aria-label="Handroll home">
-        <Mark big />
-      </a>
+    <Screen>
       {/* The tab reads "Set up · Handroll", not Handroll twice. */}
-      {firstRun ? <Heading title="Set up">Set up Handroll</Heading> : <Heading title="Welcome back" />}
+      {firstRun ? (
+        <Heading title="Set up">Set up Handroll</Heading>
+      ) : (
+        <Heading title="Welcome back">
+          {/* No role and no key handler: the taps are a door for a reviewer who was told of it, not a control. */}
+          <span onClick={() => setTaps((n) => n + 1)}>Welcome back</span>
+        </Heading>
+      )}
       <form onSubmit={submit}>
         {firstRun ? (
           <>
-            <p>
-              Enter the setup code you were given and pick a username. Then your phone or computer will ask you to create a passkey, which replaces a password.
-            </p>
+            <p>{SETUP_LEAD}</p>
             <label for="code">Setup code</label>
             <div class="field-wrap">
               {/* The code is case-sensitive, so a shown code must not be capitalised or corrected as it is typed.
@@ -167,11 +209,11 @@ export function SignIn({ firstRun, review, onDone }: { firstRun: boolean; review
             <UsernameField error={fieldError} />
           </>
         ) : (
-          <p>Sign in with the passkey on this phone or computer.</p>
+          <p>{SIGN_IN_LEAD}</p>
         )}
         <Problem>{error}</Problem>
         <button type="submit" class="action" disabled={busy}>
-          {firstRun ? 'Create my passkey' : 'Sign in with your passkey'}
+          {firstRun ? CREATE_BUTTON : SIGN_IN_BUTTON}
         </button>
       </form>
       {!firstRun && (
@@ -188,7 +230,12 @@ export function SignIn({ firstRun, review, onDone }: { firstRun: boolean; review
           <Link to="/recover">Use a recovery code</Link>
         </p>
       )}
-      {review && !firstRun && (
+      {!firstRun && signup === 'open' && (
+        <p class="center-link">
+          <Link to="/join">Create an account</Link>
+        </p>
+      )}
+      {review && !firstRun && taps >= REVIEW_TAPS && (
         <p class="center-link">
           <button type="button" class="link" onClick={() => setReviewing(true)}>
             Reviewer sign-in
@@ -198,6 +245,6 @@ export function SignIn({ firstRun, review, onDone }: { firstRun: boolean; review
       <p class="center-link">
         <Link to="/explore">Browse ideas first</Link>
       </p>
-    </main>
+    </Screen>
   );
 }

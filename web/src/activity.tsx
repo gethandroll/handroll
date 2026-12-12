@@ -119,9 +119,10 @@ export function Activity({ app }: { app: string | null }) {
   if (error) return <Problem>{error.message}</Problem>;
   if (!events || !apps.data) return <Loading />;
   const names = new Map(apps.data.map((a) => [a.id, a.name]));
-  // Back goes where History was opened from, as the current tab does (app.tsx): an app's page, or Settings. An app
-  // removed since then leaves the way back to the list of apps. Choosing another app in Show changes neither.
-  const opener = /^\/apps\/([^/]+)/.exec(openedFrom())?.[1];
+  // Back goes where this was opened from, as the current tab does (app.tsx): an app's History screen, an app's page,
+  // or Settings. An app removed since then leaves the way back to the list of apps. Choosing another app in Show
+  // changes neither.
+  const [, opener, screen] = /^\/apps\/([^/]+)(?:\/([^/]+))?/.exec(openedFrom()) ?? [];
   const from = apps.data.find((a) => a.slug === opener);
   const nameOf = (e: EventView) => (e.app_id && names.get(e.app_id)) || (e.before as { name?: string } | null)?.name || 'an app';
   const more = () => {
@@ -159,7 +160,17 @@ export function Activity({ app }: { app: string | null }) {
 
   return (
     <>
-      {from ? <Back to={`/apps/${from.slug}`} name={from.name} /> : opener ? <Back to="/" name="Apps" /> : <Back to="/settings" name="Settings" />}
+      {from ? (
+        screen === 'history' ? (
+          <Back to={`/apps/${from.slug}/history`} name="History" />
+        ) : (
+          <Back to={`/apps/${from.slug}`} name={from.name} />
+        )
+      ) : opener ? (
+        <Back to="/" name="Apps" />
+      ) : (
+        <Back to="/settings" name="Settings" />
+      )}
       {/* The tab names the app shown, as the app's own page names this screen. */}
       <Heading title={filter ? `Everything that changed in ${filter.name}` : 'Everything that changed'}>Everything that changed</Heading>
       <label for="app-filter">Show</label>

@@ -4,6 +4,7 @@
 // it. Define no `connect`: without one, a script's raw sockets have nowhere to go.
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { LIMITS, type EgressProps, type HostMethod } from '../contract';
+import { owned } from '../core/db';
 import { secrets } from '../core/secrets';
 import { isOutsideHost, isTokenPath } from '../host';
 
@@ -194,7 +195,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   private log(method: string, host = '', path = '', allowed: boolean, status: number | null) {
     const { owner, appId } = this.ctx.props;
     this.ctx.waitUntil(
-      this.env.DB.prepare('INSERT INTO egress_log (owner, app_id, method, host, path, allowed, status, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      owned(this.env, owner)
+        .prepare('INSERT INTO egress_log (owner, app_id, method, host, path, allowed, status, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(
           owner,
           appId,

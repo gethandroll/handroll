@@ -1,9 +1,56 @@
 import { useState } from 'preact/hooks';
 import { LIMITS, type AppDetail, type GitAccess } from '../../src/contract';
 import { gitCommands } from '../../src/mcp/instructions';
-import { api, send } from './api';
-import { AppScreen, Problem, copyText, useAction } from './ui';
-import { firstLine, shortRef, when } from './words';
+import { UNDOABLE } from './activity';
+import { api, get, send } from './api';
+import { AppScreen, Failed, Link, Loading, Problem, copyText, useAction, useLoad } from './ui';
+import { firstLine, lines, sentence, shortRef, when } from './words';
+
+/**
+ * The last few changes to one app, with undo, and a way to the full history. For an app with a script, what the script
+ * did, and its pauses and resumes, are left to the script's own section on Inside, so a run is listed once.
+ */
+function Recent({ app }: { app: AppDetail }) {
+  const { data, error, reload } = useLoad(() => get.events(app.id), [app.id]);
+  const act = useAction();
+  if (error) return <Failed error={error} />;
+  if (!data) return <Loading />;
+  const undo = (event: number) =>
+    act.run(async () => {
+      await send(api.apps[':id'].undo.$post({ param: { id: app.id }, json: { event_id: event } }));
+      reload();
+    });
+  // A line with parts is a run (its `script.run` event, or what the run did when that event is older than the page).
+  const shown = lines(data.events).filter((l) => !(app.script && (l.parts || /^script\.(pause|resume)$/.test(l.event.action))));
+  const recent = shown.slice(0, 3).map((l) => ({ ...l.event, grouped: !!l.parts }));
+  return (
+    <section aria-labelledby="recent">
+      <h2 id="recent">Recent changes</h2>
+      {recent.length === 0 ? (
+        <p class="muted">{data.events.length ? 'Nothing else has changed lately.' : 'Nothing has changed yet.'}</p>
+      ) : (
+        <ul class="lines">
+          {recent.map((e) => (
+            <li key={e.id}>
+              <span>{sentence(e, app.name)}</span>
+              {UNDOABLE.has(e.action) && !e.grouped && !e.undone_by && !e.undoes ? (
+                <button class="link" disabled={act.busy} aria-label={`Undo: ${sentence(e, app.name)}`} onClick={() => undo(e.id)}>
+                  Undo
+                </button>
+              ) : (
+                <span class="muted nowrap">{when(e.created)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Problem>{act.error}</Problem>
+      <p>
+        <Link to={`/settings/history?app=${app.slug}`}>Everything that changed in {app.name}</Link>
+      </p>
+    </section>
+  );
+}
 
 /**
  * For someone who works with git: a command that copies the app's files to their computer. It is asked for on a tap,
@@ -64,7 +111,8 @@ function List({ app, onChange }: { app: AppDetail; onChange: () => void }) {
       onChange();
     });
   return (
-    <>
+    <section aria-labelledby="versions">
+      <h2 id="versions">Versions</h2>
       <Problem>{act.error}</Problem>
       {app.versions.length === 0 ? (
         <p>No versions yet.</p>
@@ -98,24 +146,27 @@ function List({ app, onChange }: { app: AppDetail; onChange: () => void }) {
         </p>
       )}
       {app.git && app.versions.length > 0 && <Clone app={app} />}
-    </>
+    </section>
   );
 }
 
 /**
- * An app's versions, each with the way back to it, and the command to clone with. `onChange` is called after going
- * back to a version, which can settle something the app needed its owner for.
+ * What changed in an app lately, and its versions, each with the way back to it, and the command to clone with.
+ * `onChange` is called after going back to a version, which can settle something the app needed its owner for.
  */
-export const Versions = ({ slug, onChange }: { slug: string; onChange?: () => void }) => (
-  <AppScreen slug={slug} title="Versions" tab={(name) => `Versions of ${name}`}>
+export const History = ({ slug, onChange }: { slug: string; onChange?: () => void }) => (
+  <AppScreen slug={slug} title="History" tab={(name) => `History of ${name}`}>
     {(app, reload) => (
-      <List
-        app={app}
-        onChange={() => {
-          reload();
-          onChange?.();
-        }}
-      />
+      <>
+        <Recent app={app} />
+        <List
+          app={app}
+          onChange={() => {
+            reload();
+            onChange?.();
+          }}
+        />
+      </>
     )}
   </AppScreen>
 );

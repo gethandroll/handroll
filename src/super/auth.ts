@@ -10,7 +10,8 @@ import { joinVerify, recoverVerify, users } from '../core/users';
 
 type C = Context<{ Bindings: Env }>;
 
-// /auth/* on the super host: passkey enrollment, sign-up with an invite, recovery, sign-in and sign-out.
+// /auth/* on the super host: passkey enrollment, sign-up with an invite or through the open door, recovery, sign-in and
+// sign-out.
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
 authRoutes.onError((error, c) => {
@@ -50,7 +51,7 @@ async function signIn(c: C, owner: string, passkeyId?: string) {
 }
 
 /**
- * RATE_JOIN, per address, on what an invite or a recovery code opens. As with `overLimit`, a request without
+ * RATE_JOIN, per address, on a join with or without an invite, and on what a recovery code opens. As with `overLimit`, a request without
  * `cf-connecting-ip` never came through the edge: a local run, which is not limited.
  */
 async function joinLimited(c: C) {
@@ -76,8 +77,8 @@ authRoutes.post('/enroll/verify', async (c) => {
 
 authRoutes.post('/join/options', async (c) => {
   if (await joinLimited(c)) return tooMany();
-  const { code, username } = await body(c);
-  return c.json(await users.joinOptions(c.env, c.req.raw, { code, username }));
+  const { code, username, turnstile } = await body(c);
+  return c.json(await users.joinOptions(c.env, c.req.raw, { code, username, turnstile, ip: c.req.header('cf-connecting-ip') }));
 });
 
 authRoutes.post('/join/verify', async (c) => {
@@ -103,7 +104,7 @@ authRoutes.post('/recover/verify', async (c) => {
 authRoutes.post('/login/options', async (c) => {
   if (await overLimit(c.env, c.req.raw, 'auth')) return tooMany();
   const { challengeId, options } = await auth.assertionOptions(c.env, 'login');
-  return c.json({ challenge_id: challengeId, options });
+  return c.json({ challenge_id: challengeId, options, signal_unknown: c.env.PASSKEY_SIGNAL === 'on' });
 });
 
 authRoutes.post('/login/verify', async (c) => {

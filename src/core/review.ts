@@ -1,4 +1,5 @@
 import { CoreError, type ReviewCore } from '../contract';
+import { directory } from './db';
 
 // The review account's sign-in: a username and a code, for the one account a deployment names. An app store's reviewer
 // can hold no passkey, and an invite works once. Off unless the deployment sets both REVIEW_OWNER and REVIEW_CODE.
@@ -23,7 +24,8 @@ export const review: ReviewCore = {
     if (!REVIEW_OWNER || !REVIEW_CODE || typeof code !== 'string' || !code || typeof username !== 'string' || !username) throw noReviewer();
     const [typed, set] = await Promise.all([codeDigest(code), codeDigest(REVIEW_CODE)]);
     if (!subtle.timingSafeEqual(typed, set)) throw noReviewer();
-    const row = await env.DB.prepare('SELECT 1 FROM users WHERE id = ? AND username = ? AND admin = 0 AND suspended IS NULL AND removed IS NULL')
+    const row = await directory(env)
+      .prepare('SELECT 1 FROM users WHERE id = ? AND username = ? AND admin = 0 AND suspended IS NULL AND removed IS NULL')
       .bind(REVIEW_OWNER, username)
       .first();
     if (!row) throw noReviewer();

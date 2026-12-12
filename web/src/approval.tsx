@@ -196,6 +196,8 @@ function Changes({ diff, name, open, version, commit }: { diff: VersionDiff; nam
   );
 }
 
+const SHARE_SHOWS = 'show up when you share a page, a photo or a file from your phone';
+
 function Facts({
   a,
   app,
@@ -219,6 +221,7 @@ function Facts({
           <AppIcon src={`/s/approvals/${a.id}/icon.svg`} accent={p.app.accent} />
           <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             <strong>{p.app.name}</strong>
+            {p.app.about && <div>{p.app.about}</div>}
             {a.app_url && <div class="muted">{new URL(a.app_url).host}</div>}
           </div>
         </div>
@@ -230,7 +233,8 @@ function Facts({
         <h2>It will keep</h2>
         {keeps(p.app.kinds)}
         <p>{youCan(p.app.grants.records, true)}.</p>
-        {p.app.grants.share_target && <p>It will show up when you share a page from your phone.</p>}
+        {p.app.grants.share_target && <p>It will {SHARE_SHOWS}.</p>}
+        {!!p.app.shortcuts?.length && <p>Long-press its icon for: {p.app.shortcuts.map((s) => s.name).join(', ')}</p>}
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
         {!!p.app.routines?.length &&
           // A copy brings its source's routines with nobody to do them, whoever asked for the copy.
@@ -273,9 +277,11 @@ function Facts({
       <>
         <p>{youCan(p.grants.records, true)}.</p>
         {p.grants.share_target ? (
-          <p>{name} will show up when you share a page from your phone.</p>
+          <p>
+            {name} will {SHARE_SHOWS}.
+          </p>
         ) : (
-          app?.grants.share_target && a.status === 'pending' && <p>{name} will no longer show up when you share a page.</p>
+          app?.grants.share_target && a.status === 'pending' && <p>{name} will no longer show up when you share a page, a photo or a file.</p>
         )}
       </>
     );
@@ -290,6 +296,17 @@ function Facts({
             {app && app.name !== p.name ? `, not ${app.name}` : ''}.
           </p>
         )}
+        {p.about !== undefined && (
+          <p>
+            {p.about ? (
+              <>
+                It will be described as: <q>{p.about}</q>
+              </>
+            ) : (
+              'It will have no description.'
+            )}
+          </p>
+        )}
         {p.accent !== undefined && (
           <p>
             Its colour will be <span class="icon" style={{ background: p.accent, width: '1em', height: '1em', verticalAlign: 'middle' }} /> {p.accent}.
@@ -302,6 +319,9 @@ function Facts({
               <img src={`/s/approvals/${a.id}/icon.svg`} alt="The new icon" width={43} height={43} />
             </span>
           </p>
+        )}
+        {p.shortcuts !== undefined && (
+          <p>{p.shortcuts.length ? `Long-press its icon for: ${p.shortcuts.map((s) => s.name).join(', ')}` : 'It will have no shortcuts on its icon.'}</p>
         )}
         <p>Its address stays the same. An installed copy picks up the change when your phone next refreshes it.</p>
       </>
@@ -348,10 +368,10 @@ function Facts({
           <p>
             It can contact only the {p.grants.hosts.length === 1 ? 'address' : 'addresses'} listed here
             {p.grants.hosts.some((h) => h.secret !== undefined) ? ', and it never sees your key: Handroll adds it on the way out' : ''}. Everything it sends is
-            listed on the app’s page.
+            listed on the app’s Inside screen.
           </p>
         )}
-        <p>It runs with nobody watching. You can pause it, and undo what a run changed, from the app’s page.</p>
+        <p>It runs with nobody watching. You can pause it from the app’s Inside screen, and undo what a run changed from its History.</p>
       </>
     );
   }

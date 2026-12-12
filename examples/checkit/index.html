@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#49387a">
+  <title>Check It</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<main class="binder">
+  <header class="cover">
+    <div class="nameplate"><span class="label">MY SOMEDAY BINDER</span><h1>Check It</h1></div>
+    <img class="sticker" src="/star.svg" alt="">
+  </header>
+  <div class="spread">
+    <div id="sheet" class="sheet sheet-all">
+      <i class="rings" aria-hidden="true"><b></b><b></b><b></b></i>
+      <div id="pageScroll" class="page-scroll">
+        <div id="alerts">
+          <button id="reload" type="button" class="note-banner note-update" hidden>
+            <span class="note-kicker">UPDATE READY</span>
+            <span class="note-text">New version waiting — tap to reload</span>
+          </button>
+          <a id="auth" href="/install" class="note-banner note-auth" hidden>
+            <span class="note-kicker">SIGN IN</span>
+            <span class="note-text">Sign in again to sync your binder</span>
+          </a>
+          <div id="loadError" class="note-banner note-error" hidden>
+            <div>
+              <span class="note-kicker">OFFLINE OR ERROR</span>
+              <span class="note-text">Couldn’t load the binder.</span>
+            </div>
+            <button id="retry" type="button" class="note-action">Try again</button>
+          </div>
+        </div>
+        <section aria-labelledby="catTitle">
+          <div class="page-head">
+            <div class="sectionHead">
+              <h2 id="catTitle">All tabs</h2>
+            </div>
+            <div class="page-bar">
+              <div id="allSummary" class="binder-tally" hidden></div>
+              <div id="filters" class="filters" role="group" aria-label="Filter ideas">
+                <button id="active" type="button" class="filter-tab filter-want" aria-pressed="true"><span class="filter-mark" aria-hidden="true">☐</span><span class="filter-label">Want to</span><span id="wantCount" class="filter-count">0</span></button>
+                <button id="finished" type="button" class="filter-tab filter-done" aria-pressed="false"><span class="filter-mark" aria-hidden="true">✓</span><span class="filter-label">Done</span><span id="doneCount" class="filter-count">0</span></button>
+              </div>
+              <button id="pick" type="button" class="pick-btn" aria-label="Pick an idea for me"><span aria-hidden="true">⚄</span><span>Pick</span></button>
+            </div>
+            <div id="searchWrap" class="search-wrap" hidden>
+              <input id="searchInput" class="search-input" type="search" aria-label="Filter items in this tab" placeholder="Filter…">
+              <button id="searchClear" type="button" class="search-clear" aria-label="Clear filter" hidden>×</button>
+            </div>
+          </div>
+          <div id="items"></div>
+          <p id="empty" class="empty" hidden>Nothing to check out yet. Tap + to jot something down, or share a link to Check It.</p>
+        </section>
+        <div id="status" role="status" aria-live="polite"></div>
+      </div>
+      <button id="capture" type="button" class="fab" aria-label="Quick capture" title="Quick capture"><span aria-hidden="true">＋</span></button>
+    </div>
+    <nav id="folders" aria-label="Category tabs"></nav>
+  </div>
+</main>
+<dialog id="editor" aria-labelledby="editHead">
+  <form id="editForm">
+    <div class="sectionHead"><h2 id="editHead">Quick capture</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <label for="title">Idea or link</label>
+    <input id="title" required autofocus placeholder="A title, a place, or a URL">
+    <label for="select">File under</label>
+    <select id="select"></select>
+    <details id="extras">
+      <summary>Link &amp; notes</summary>
+      <label for="url">Original link</label>
+      <input id="url" type="url" placeholder="https://">
+      <label for="note">Notes</label>
+      <textarea id="note" rows="3" placeholder="A neighborhood, a recommendation…"></textarea>
+    </details>
+    <p class="error" role="alert"></p>
+    <button class="primary wide" type="submit">Save idea</button>
+  </form>
+</dialog>
+<dialog id="categoryDialog" aria-labelledby="newHead">
+  <form id="catForm">
+    <div class="sectionHead"><h2 id="newHead">New tab</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <label for="name">Tab name</label>
+    <input id="name" maxlength="60" required placeholder="Concerts" autofocus>
+    <p class="error" role="alert"></p>
+    <button class="primary wide" type="submit">Add tab</button>
+  </form>
+</dialog>
+<dialog id="card" aria-labelledby="cardTitle">
+  <div class="sectionHead"><span id="cardCategory" class="label"></span><button type="button" data-close aria-label="Close">×</button></div>
+  <h2 id="cardTitle"></h2>
+  <p id="cardNote"></p>
+  <div id="original"></div>
+  <section class="research"><h3>Research notes</h3><div id="findings"></div></section>
+  <div class="buttons">
+    <button id="toggleDone" type="button" class="primary"></button>
+    <button id="edit" type="button">Edit idea</button>
+    <button id="share" type="button">Share</button>
+    <button id="reroll" type="button" hidden>Pick again</button>
+  </div>
+  <p class="error" role="alert"></p>
+</dialog>
+</body>
+</html>

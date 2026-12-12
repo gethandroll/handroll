@@ -16,3 +16,25 @@ export function usernameProblem(name: string) {
 
 /** A recovery code in groups of four, however it arrived spaced, so it can be read and copied down. */
 export const codeGroups = (code: string) => code.replace(/[^a-z0-9]/gi, '').match(/.{1,4}/g) ?? [];
+
+// The words of the join, set-up, sign-in and recover screens. They lead
+// with what the device asks for and name the passkey afterwards. The screens and their specs both read them from here.
+export const JOIN_LEAD =
+  "Pick a username. Your phone or computer then asks for your fingerprint, face or screen lock. Handroll never sees it, and there is no password. What it saves is called a passkey, and it is kept in your device's password manager.";
+export const SETUP_LEAD = `Enter the setup code you were given and pick a username. ${JOIN_LEAD.slice('Pick a username. '.length)}`;
+export const SIGN_IN_LEAD = 'Sign in with your fingerprint, face or screen lock.';
+export const RECOVER_LEAD =
+  'Enter your username and recovery code. Your phone or computer then asks for your fingerprint, face or screen lock and saves a new passkey.';
+export const INVITE_RECOVER_LEAD = 'Your phone or computer asks for your fingerprint, face or screen lock and saves a new passkey for your account.';
+/** The button of join, first-run set-up and recover. */
+export const CREATE_BUTTON = 'Continue';
+export const SIGN_IN_BUTTON = 'Sign in';
+export const PASSKEY_KEPT = "Your passkey is saved in this device's password manager. Settings lists it under Passkeys and sign-in.";
+export const SECOND_PASSKEY_BUTTON = 'Add a passkey on another device';
+export const SECOND_PASSKEY_HINT = 'For a second phone or a security key. You are asked for the one you just made first.';
+// Joining without an invite: what the screen says while the door is full or closed, and when its browser check fails.
+export const CHECK_FAILED = 'We could not check this browser. Try again.';
+export const FULL_LEAD = 'Sign-ups are full for today. Try again tomorrow, or join the waitlist.';
+export const INVITE_ONLY_LEAD = 'Handroll is invite-only for now. Join the waitlist for your invite.';
+export const WAITLIST_BUTTON = 'Join the waitlist';
+export const CANNOT = 'This browser cannot ask for a fingerprint, face or screen lock. Open Handroll in Safari or Chrome, or on your phone.';

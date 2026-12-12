@@ -23,6 +23,7 @@ const DEFAULT_VARS = {
   VAPID_SUBJECT: '',
   ENV_SUFFIX: '',
   APPROVAL_VIEW: 'simple',
+  PASSKEY_SIGNAL: 'off',
   AI_GATEWAY: 'handroll-scripts',
   ARTIFACTS: 'off',
   TWA_PACKAGE: '',
@@ -31,6 +32,8 @@ const DEFAULT_VARS = {
   IOS_APP_IDS: '',
   POLICIES: '',
   REVIEW_OWNER: '',
+  TURNSTILE_SITE_KEY: '',
+  STORE_CHECK: '',
 };
 // The domain nobody owns that a new copy's wrangler.jsonc starts with. While BASE_HOST says it, the deploy has no routes.
 const NO_DOMAIN = 'example.com';

@@ -18,7 +18,7 @@ import {
   type ScriptWrite,
 } from '../contract';
 import { checkNotification, push } from '../core/push';
-import { loadApp, records } from '../core/records';
+import { fileClaim, loadApp, records } from '../core/records';
 import { validateRecord } from '../core/validate';
 import { askAi } from './ai';
 import { asCoreError } from '../core/errors';
@@ -97,6 +97,8 @@ async function checkPut(env: Env, actor: ScriptActor, input: PutRecord[]): Promi
     checkCurrent(cur, p.version);
     out.push({ ...cur, data: p.data, version: cur.version + 1, updated: now });
   }
+  // The files each record names, checked as the write would check them, and claimed by none.
+  await fileClaim(env, actor.owner, app, out);
   return out;
 }
 

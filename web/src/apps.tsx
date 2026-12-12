@@ -1,13 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason, type RoutineView, type ScriptRunView } from '../../src/contract';
+import type { AppDetail, ApprovalView, AttentionReason } from '../../src/contract';
 import { approvalHeadline } from '../../src/headline';
-import { grantSentences } from '../../src/headline';
 import { routineAsk } from '../../src/mcp/instructions';
-import { UNDOABLE } from './activity';
 import { Gallery } from './gallery';
 import { api, send, get, removeRoutine, type Agent, type Me } from './api';
-import { Ask, CHANGE, NEW_APP, choices, targetOf, useHandOff } from './ask';
+import { Ask, CHANGE, NEW_APP, choices, useHandOff } from './ask';
 import { androidApp } from './install';
 import { appsChanged } from './native';
 import {
@@ -28,26 +26,7 @@ import {
   useAgents,
   useLoad,
 } from './ui';
-import {
-  ATTENTION_SHORT,
-  attentionWords,
-  cap,
-  connectionNames,
-  fields,
-  firstLine,
-  lines,
-  list,
-  youCan,
-  plural,
-  recordTitle,
-  requestLine,
-  requestOutcome,
-  scriptOf,
-  sentence,
-  tally,
-  when,
-  singular,
-} from './words';
+import { ATTENTION_SHORT, attentionWords, cap, firstLine, insideHint, list, recordTitle, scriptOf, when, singular } from './words';
 
 /**
  * Inside the Android app, other sites open in an in-app browser, which never offers an install, and Chrome will not
@@ -249,240 +228,8 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
   );
 }
 
-/**
- * The last few changes to one app, with undo, and a way to the full history. For an app with a script, what the script
- * did, and its pauses and resumes, are left to the script's own section, so a run is listed once on the page.
- */
-function Recent({ app }: { app: AppDetail }) {
-  const { data, error, reload } = useLoad(() => get.events(app.id), [app.id]);
-  const act = useAction();
-  if (error) return <Failed error={error} />;
-  if (!data) return <Loading />;
-  const undo = (event: number) =>
-    act.run(async () => {
-      await send(api.apps[':id'].undo.$post({ param: { id: app.id }, json: { event_id: event } }));
-      reload();
-    });
-  // A line with parts is a run (its `script.run` event, or what the run did when that event is older than the page).
-  const shown = lines(data.events).filter((l) => !(app.script && (l.parts || /^script\.(pause|resume)$/.test(l.event.action))));
-  const recent = shown.slice(0, 3).map((l) => ({ ...l.event, grouped: !!l.parts }));
-  return (
-    <section aria-labelledby="recent">
-      <h2 id="recent">Recent changes</h2>
-      {recent.length === 0 ? (
-        <p class="muted">{data.events.length ? 'Nothing else has changed lately.' : 'Nothing has changed yet.'}</p>
-      ) : (
-        <ul class="lines">
-          {recent.map((e) => (
-            <li key={e.id}>
-              <span>{sentence(e, app.name)}</span>
-              {UNDOABLE.has(e.action) && !e.grouped && !e.undone_by && !e.undoes ? (
-                <button class="link" disabled={act.busy} aria-label={`Undo: ${sentence(e, app.name)}`} onClick={() => undo(e.id)}>
-                  Undo
-                </button>
-              ) : (
-                <span class="muted nowrap">{when(e.created)}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <Problem>{act.error}</Problem>
-      <p>
-        <Link to={`/settings/history?app=${app.slug}`}>Everything that changed in {app.name}</Link>
-      </p>
-    </section>
-  );
-}
-
-/** What the app's script lately asked of other services, and whether Handroll let it. */
-function Requests({ appId }: { appId: string }) {
-  const { data, error } = useLoad(() => get.requests(appId), [appId]);
-  if (error) return <Failed error={error} />;
-  if (!data) return <Loading />;
-  return (
-    <>
-      <h3>What it contacted lately</h3>
-      {data.length === 0 ? (
-        <p class="muted">It has not contacted anything yet.</p>
-      ) : (
-        <ul class="lines requests">
-          {data.slice(0, 10).map((r) => (
-            <li key={r.id}>
-              <span>{requestLine(r)}</span>
-              <span class="muted">
-                {requestOutcome(r)} · {when(r.created)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
-const STARTED = { scheduled: 'on schedule', records: 'after a change', manual: 'started by hand' };
-
-/**
- * What the app's script may do, whether it is paused, how its last runs went, and Pause or Resume. A script that stopped
- * after failing is told at the top of the page, with the fix and Resume, so it is not repeated here.
- */
-function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => void; onAskFix?: (message: string) => void }) {
-  const act = useAction();
-  const script = app.script!;
-  const set = (to: 'pause' | 'resume') =>
-    act.run(async () => {
-      await send(api.apps[':id'].script[to].$post({ param: { id: app.id } }));
-      onChange();
-    });
-  // The agent's practice runs changed nothing, so they are not listed.
-  const real = script.last_runs.filter((r) => !r.dry_run);
-  // Newest first, with failures in a row that failed the same way as one entry: the newest of them, and how many.
-  const runs: { run: ScriptRunView; times: number }[] = [];
-  for (const run of real) {
-    const last = runs[runs.length - 1];
-    if (last && !run.ok && !last.run.ok && firstLine(run.error) === firstLine(last.run.error)) last.times++;
-    else runs.push({ run, times: 1 });
-  }
-  // A full list may not reach back to where its oldest entry began, so that one says "or more". (The server's count of
-  // failures in a row starts again at each resume, so it cannot say how far back a streak goes either.)
-  const open = script.last_runs.length < LIMITS.last_runs ? -1 : runs.length - 1;
-  // Told at the top only while its code is live. With no live code, a pause after failures is told here.
-  const stopped = app.attention.some((r) => r.reason === 'script_stopped');
-  const toggle = stopped ? null : script.paused !== null ? 'resume' : Object.keys(script.grants).length ? 'pause' : null;
-  // When the last run failed: whether paused by the owner or not, the fix is offered here.
-  const fix = !stopped && onAskFix && real[0] && !real[0].ok ? real[0] : null;
-  // Once a pause ends, from here or from the callout at the top, the section says so: the Resume that was tapped is gone.
-  const was = useRef(script.paused);
-  const [resumed, setResumed] = useState(false);
-  useEffect(() => {
-    setResumed(was.current !== null && script.paused === null);
-    was.current = script.paused;
-  }, [script.paused]);
-  // Which of the names it uses are connections, so each service is worded as what it is.
-  const named = !!script.grants.hosts?.some((h) => h.secret !== undefined);
-  const keys = useLoad(() => (named ? get.keys() : Promise.resolve([])), [named]);
-  return (
-    <section aria-labelledby="script">
-      <h2 id="script" tabIndex={-1}>
-        What it does on its own
-      </h2>
-      <ul class="plainlist">
-        {grantSentences(script.grants, app.name, connectionNames(keys.data), script.schedule_words).map((s) => (
-          <li key={s}>{s}</li>
-        ))}
-      </ul>
-      {/* Always there, so pausing is announced when the sentence arrives. */}
-      <div role="status">
-        {script.paused !== null && !stopped && (
-          <p class="notice">
-            <strong>Paused.</strong> {script.paused_reason === 'failures' ? 'It kept failing, so it was paused' : 'You paused it'} on {when(script.paused)}. It
-            will not run again until you resume it.
-          </p>
-        )}
-        {/* A missing key or a lapsed connection still holds it back, and the top of the page says so. */}
-        {resumed && script.version !== null && !app.attention.length && <p class="muted">{scriptOf(app.name)} will run again.</p>}
-      </div>
-      {script.paused === null && script.version === null && <p class="muted">Its code is not live yet, so nothing runs for now.</p>}
-      <h3>Last runs</h3>
-      {runs.length === 0 ? (
-        <p class="muted">It has not run yet.</p>
-      ) : (
-        <ul class="lines runs">
-          {runs.slice(0, 5).map(({ run: r, times }, i) => (
-            <li key={r.id}>
-              {r.ok ? (
-                <span>{['Worked', tally(r.usage.writes, r.usage.notifications)].filter(Boolean).join(': ')}</span>
-              ) : (
-                // The error is the script's own words, so it reads as detail under the plain line.
-                <span class="failed">
-                  {times > 1 ? `Failed ${times}${i === open ? ' or more' : ''} times in a row` : 'Failed'} <code>{firstLine(r.error)}</code>
-                </span>
-              )}
-              <span class="muted">
-                {times > 1 ? 'latest ' : ''}
-                {when(r.started)}, {STARTED[r.trigger]}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {!!script.grants.hosts?.length && <Requests appId={app.id} />}
-      <Problem>{act.error}</Problem>
-      {(toggle || fix) && (
-        <div class="row">
-          {toggle && (
-            <button type="button" class="plain" disabled={act.busy} onClick={() => set(toggle)}>
-              {cap(toggle)} {scriptOf(app.name)}
-            </button>
-          )}
-          {fix && (
-            <button type="button" class="plain" onClick={() => onAskFix!(`Fix ${scriptOf(app.name)} — the last run failed with: ${firstLine(fix.error)}`)}>
-              Ask to fix the last error
-            </button>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
 /** The connected agents as the app's page loads them: no `data` while they load, and an `error` when they could not be. */
-type Agents = { data?: Agent[]; error?: unknown };
-
-/** One routine, who has it, and a way to ask that agent to do it now. */
-function Routine({ app, routine, agents }: { app: AppDetail; routine: RoutineView; agents: Agents }) {
-  const { note, problem, hand } = useHandOff(app);
-  const name = useId();
-  const holder = routine.agent;
-  return (
-    <li>
-      <div>
-        <strong id={name}>{routine.name}</strong>
-        <p>{routine.does}</p>
-        <div class="muted">
-          {cap(routine.cadence_words ?? 'when you ask')} · {holder ? `${holder.name} has it` : 'No agent has it'}
-        </div>
-        {holder && (
-          <div class="row">
-            {/* Where the holder opens is known once the agents are listed; if they cannot be, the words are copied. */}
-            <button
-              type="button"
-              class="plain"
-              disabled={!agents.data && !agents.error}
-              aria-describedby={name}
-              onClick={() => hand(targetOf(agents.data?.find((a) => a.id === holder.id) ?? holder), routineAsk('do', app, routine.name))}
-            >
-              Ask {holder.name} to do it now
-            </button>
-          </div>
-        )}
-        <Problem>{problem}</Problem>
-        <p class="muted" role="status">
-          {note}
-        </p>
-      </div>
-    </li>
-  );
-}
-
-/** What agents keep doing for the app. One agent that holds it all is named in the heading. */
-function Routines({ app, agents }: { app: AppDetail; agents: Agents }) {
-  const first = app.routines[0].agent;
-  const only = first && app.routines.every((r) => r.agent?.id === first.id) ? first.name : null;
-  return (
-    <section aria-labelledby="routines">
-      <h2 id="routines" tabIndex={-1}>
-        {only ? `What ${only} does for it` : 'What your agents do for it'}
-      </h2>
-      <ul class="cards">
-        {app.routines.map((r) => (
-          <Routine key={r.name} app={app} routine={r} agents={agents} />
-        ))}
-      </ul>
-    </section>
-  );
-}
+export type Agents = { data?: Agent[]; error?: unknown };
 
 /** A routine nobody holds, at the top of the page: give it to a connected agent, or stop expecting it. */
 function Unheld({
@@ -642,6 +389,21 @@ function Needs({
   );
 }
 
+/** What a fix button on Inside left for the app's page: the words, and the app they are for. The page takes them once. */
+let asked: { app: string; text: string } | null = null;
+
+/** Opens the app's page with `text` in its ask box, and focus in the box. It is for that app and that visit only. */
+export function seedAsk(app: Pick<AppDetail, 'id' | 'slug'>, text: string) {
+  asked = { app: app.id, text };
+  go(`/apps/${app.slug}`);
+}
+
+const takeAsked = () => {
+  const seed = asked;
+  asked = null;
+  return seed;
+};
+
 /** `onChange` is called after a change here that can settle something the app needed its owner for. */
 export function AppPage({ slug, onChange }: { slug: string; onChange?: () => void }) {
   const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
@@ -649,12 +411,17 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
   const [removing, setRemoving] = useState(false);
   // The routine the owner is being asked about before it is dropped.
   const [stopping, setStopping] = useState<string | null>(null);
-  // What a fix button put in the ask box, and for which app. The page of another app never starts with it, and it is
-  // dropped once the page moves on, so coming back starts empty too.
-  const [seed, setSeed] = useState<{ app: string; text: string } | null>(null);
+  // What a fix button put in the ask box, and for which app: from Inside, read once as the page opens; from the block
+  // at the top, set here. The page of another app never starts with it (the router makes a new page for each app), and
+  // it is gone once the page moves on, so coming back starts empty too.
+  const [seed, setSeed] = useState(takeAsked);
   const act = useAction();
+  const rows = useRef<HTMLUListElement>(null);
 
-  useEffect(() => setSeed(null), [app?.id]);
+  // Arriving with words from Inside, the box is where the owner goes next.
+  useEffect(() => {
+    if (app && seed?.app === app.id) scrollFocus('change');
+  }, [app?.id]);
 
   if (error) return <Unavailable error={error} />;
   if (!app) return <Loading />;
@@ -665,19 +432,22 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
     reload();
     onChange?.();
   };
-  // Resume goes once pressed, so focus moves on: to what is still needed, or else to the script's section.
+  // The button that was pressed goes, so focus moves on: to what is still needed, or else to the row that leads Inside.
+  const moveOn = () => {
+    if (app.attention.length > 1) scrollFocus('needs');
+    else rows.current?.querySelector('a')?.focus({ preventScroll: true });
+  };
   const resumeScript = () =>
     act.run(async () => {
       await send(api.apps[':id'].script.resume.$post({ param: { id: app.id } }));
       changed();
-      scrollFocus(app.attention.length > 1 ? 'needs' : 'script');
+      moveOn();
     });
-  // The button that was pressed goes, so focus moves on: to what is still needed, the routines left, or what it keeps.
   const stopExpecting = (routine: string) =>
     act.run(async () => {
       await removeRoutine(app.id, routine);
       changed();
-      scrollFocus(app.attention.length > 1 ? 'needs' : app.routines.length > 1 ? 'routines' : 'keeps');
+      moveOn();
     });
   const remove = () =>
     act.run(async () => {
@@ -697,25 +467,26 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
       <div class="apphead">
         <AppIcon src={app.icon_url} accent={app.accent} size={64} />
         <Heading title={app.name} />
+        {live ? (
+          <div class="apphead-links">
+            <a class="button action" href={app.url}>
+              Open
+            </a>
+            <a class="button plain" href={installUrl(app.url)}>
+              Install
+            </a>
+          </div>
+        ) : (
+          <p class="muted apphead-links">Not live yet</p>
+        )}
       </div>
+      {app.about && <p>{app.about}</p>}
       {live && (
         <p class="muted">
           <code>{new URL(app.url).host}</code>
         </p>
       )}
       <Problem>{act.error}</Problem>
-      {live ? (
-        <div class="row">
-          <a class="button action" href={app.url}>
-            Open
-          </a>
-          <a class="button plain" href={installUrl(app.url)}>
-            Install
-          </a>
-        </div>
-      ) : (
-        <p class="muted">Not live yet. Your agent is still working on it.</p>
-      )}
       {!!app.attention.length && <Needs app={app} agents={agents} busy={act.busy} onAsk={askFix} onResume={resumeScript} onStop={setStopping} />}
 
       {noAgent ? (
@@ -735,43 +506,15 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         />
       )}
 
-      <section aria-labelledby="keeps">
-        <h2 id="keeps" tabIndex={-1}>
-          What it keeps
-        </h2>
-        {app.kinds.length === 0 ? (
-          <p>Nothing yet.</p>
-        ) : (
-          <ul class="plainlist">
-            {app.kinds.map((k) => (
-              <li key={k.name}>
-                <strong>{cap(plural(k.name))}</strong>: {fields(k).join(', ')}
-                <span class="muted"> · {k.record_count} saved</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p>{youCan(app.grants.records)}.</p>
-        <p>
-          <Link to={`/apps/${app.slug}/trash`}>Deleted items</Link>
-        </p>
-      </section>
-
-      {app.script && <Script key={app.id} app={app} onChange={changed} onAskFix={noAgent ? undefined : askFix} />}
-
-      {app.routines.length > 0 && <Routines key={app.id} app={app} agents={agents} />}
-
-      <Recent app={app} />
-
-      <section aria-labelledby="more">
-        <h2 id="more">More</h2>
-        <ul class="rows">
-          <Row to={`/apps/${app.slug}/versions`} label="Versions" hint={live ? `Version ${app.live_version} is live` : undefined} />
+      <nav aria-label={app.name}>
+        <ul class="rows" ref={rows}>
+          <Row to={`/apps/${app.slug}/inside`} label={`Inside ${app.name}`} hint={insideHint(app)} />
+          <Row to={`/apps/${app.slug}/history`} label="History" hint={live ? `Version ${app.live_version} is live` : undefined} />
           <Row to={`/apps/${app.slug}/copies`} label="Copies" hint={app.git ? 'Make a copy, or give one to someone' : 'Give a copy to someone'} />
           <Row to={`/apps/${app.slug}/devices`} label="Signed-in devices" />
           <Row to={`/apps/${app.slug}/report`} label="Report a problem" />
         </ul>
-      </section>
+      </nav>
 
       <section>
         <h2>Remove</h2>
@@ -833,7 +576,7 @@ export function Trash({ slug }: { slug: string }) {
     });
   return (
     <>
-      <Back to={`/apps/${slug}`} name={app.data.name} />
+      <Back to={`/apps/${slug}/inside`} name={`Inside ${app.data.name}`} />
       <Heading title={`Deleted items in ${app.data.name}`}>Deleted items</Heading>
       <Problem>{act.error}</Problem>
       {trash.data.length === 0 ? (

@@ -1,4 +1,15 @@
-import { CoreError, LIMITS, type Actor, type AppDetail, type RoutineChanges, type RoutineDef, type RoutineView, type RoutinesCore } from '../contract';
+import {
+  CoreError,
+  LIMITS,
+  type Actor,
+  type AppDetail,
+  type RoutineChanges,
+  type RoutineDef,
+  type RoutineView,
+  type Owner,
+  type RoutinesCore,
+} from '../contract';
+import { owned, type Handle } from './db';
 import { apps, commit, event, guard, loadApp, type Author } from './apps';
 import { checkCron, cronWords } from './cron';
 
@@ -130,15 +141,16 @@ const PRINT =
   '(SELECT json_group_array(json_array(name, does, cadence, reads, writes, needs, instructions)) FROM (SELECT * FROM routines WHERE app_id = ?1 ORDER BY name))';
 
 /** The app's routines as they are stored, by name. */
-export async function storedRoutines(env: Env, appId: string): Promise<RoutineDef[]> {
-  return (await env.DB.prepare('SELECT * FROM routines WHERE app_id = ? ORDER BY name').bind(appId).all<Row>()).results.map(defOf);
+export async function storedRoutines(env: Env, owner: Owner, appId: string): Promise<RoutineDef[]> {
+  return (await owned(env, owner).prepare('SELECT * FROM routines WHERE app_id = ? ORDER BY name').bind(appId).all<Row>()).results.map(defOf);
 }
 
 /** Each routine whole, with its cadence in words and the agent that holds it. */
-export async function routineViews(env: Env, appId: string): Promise<RoutineView[]> {
-  const { results } = await env.DB.prepare(
-    'SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? ORDER BY r.name',
-  )
+export async function routineViews(env: Env, owner: Owner, appId: string): Promise<RoutineView[]> {
+  const { results } = await owned(env, owner)
+    .prepare(
+      'SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? ORDER BY r.name',
+    )
     .bind(appId)
     .all<ViewRow>();
   const now = Date.now();
@@ -156,28 +168,30 @@ export async function routineViews(env: Env, appId: string): Promise<RoutineView
  * Writes one routine. `holder` is the agent that declared it: it holds the routine only if its connection is still
  * live when this runs, which for a change the owner approved is when they approve it. Null leaves it with nobody.
  */
-export const insertRoutine = (env: Env, appId: string, owner: string, def: RoutineDef, holder: string | null) =>
-  env.DB.prepare(
-    `INSERT INTO routines (id, app_id, owner, name, does, cadence, reads, writes, needs, instructions, agent_id, created)
+export const insertRoutine = (env: Env, appId: string, owner: Owner, def: RoutineDef, holder: string | null) =>
+  owned(env, owner)
+    .prepare(
+      `INSERT INTO routines (id, app_id, owner, name, does, cadence, reads, writes, needs, instructions, agent_id, created)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, (SELECT id FROM agents WHERE id = ?11 AND owner = ?3 AND revoked IS NULL), ?12)`,
-  ).bind(
-    crypto.randomUUID(),
-    appId,
-    owner,
-    def.name,
-    def.does,
-    def.cadence && JSON.stringify(def.cadence),
-    JSON.stringify(def.reads),
-    JSON.stringify(def.writes),
-    JSON.stringify(def.needs),
-    def.instructions,
-    holder,
-    Date.now(),
-  );
+    )
+    .bind(
+      crypto.randomUUID(),
+      appId,
+      owner,
+      def.name,
+      def.does,
+      def.cadence && JSON.stringify(def.cadence),
+      JSON.stringify(def.reads),
+      JSON.stringify(def.writes),
+      JSON.stringify(def.needs),
+      def.instructions,
+      holder,
+      Date.now(),
+    );
 
 /** Every routine of an app goes with it. */
-export const removeRoutines = (env: Env, appId: string, owner: string) =>
-  env.DB.prepare('DELETE FROM routines WHERE app_id = ? AND owner = ?').bind(appId, owner);
+export const removeRoutines = (env: Env, appId: string, owner: Owner) =>
+  owned(env, owner).prepare('DELETE FROM routines WHERE app_id = ? AND owner = ?').bind(appId, owner);
 
 /**
  * The statements that replace an app's routines with `next`, guarded against the routines as they were read: a
@@ -186,9 +200,10 @@ export const removeRoutines = (env: Env, appId: string, owner: string) =>
  * is held by `actor` when it is an agent.
  */
 export async function planRoutineChange(env: Env, actor: Author, app: { id: string; owner: string }, input: unknown, kinds: string[]) {
-  const [print, rows] = await env.DB.batch<Record<string, unknown>>([
-    env.DB.prepare(`SELECT ${PRINT} AS print`).bind(app.id),
-    env.DB.prepare('SELECT * FROM routines WHERE app_id = ? ORDER BY name').bind(app.id),
+  const db = owned(env, app.owner);
+  const [print, rows] = await db.batch<Record<string, unknown>>([
+    db.prepare(`SELECT ${PRINT} AS print`).bind(app.id),
+    db.prepare('SELECT * FROM routines WHERE app_id = ? ORDER BY name').bind(app.id),
   ]);
   const before = (rows!.results as Row[]).map(defOf);
   const names = new Set(before.map((r) => r.name));
@@ -199,29 +214,29 @@ export async function planRoutineChange(env: Env, actor: Author, app: { id: stri
     next,
     adds: waits(changes),
     statements: [
-      guard(env, `${PRINT} IS ?2`, app.id, print!.results[0]!.print),
+      guard(db, `${PRINT} IS ?2`, app.id, print!.results[0]!.print),
       ...(nothing
         ? []
         : [
-            env.DB.prepare('DELETE FROM routines WHERE app_id = ? AND owner = ? AND name IN (SELECT value FROM json_each(?))').bind(
-              app.id,
-              app.owner,
-              JSON.stringify(changes.removed),
-            ),
+            db
+              .prepare('DELETE FROM routines WHERE app_id = ? AND owner = ? AND name IN (SELECT value FROM json_each(?))')
+              .bind(app.id, app.owner, JSON.stringify(changes.removed)),
             ...changes.changed.map(({ to }) =>
-              env.DB.prepare(
-                'UPDATE routines SET does = ?, cadence = ?, reads = ?, writes = ?, needs = ?, instructions = ? WHERE app_id = ? AND owner = ? AND name = ?',
-              ).bind(
-                to.does,
-                to.cadence && JSON.stringify(to.cadence),
-                JSON.stringify(to.reads),
-                JSON.stringify(to.writes),
-                JSON.stringify(to.needs),
-                to.instructions,
-                app.id,
-                app.owner,
-                to.name,
-              ),
+              db
+                .prepare(
+                  'UPDATE routines SET does = ?, cadence = ?, reads = ?, writes = ?, needs = ?, instructions = ? WHERE app_id = ? AND owner = ? AND name = ?',
+                )
+                .bind(
+                  to.does,
+                  to.cadence && JSON.stringify(to.cadence),
+                  JSON.stringify(to.reads),
+                  JSON.stringify(to.writes),
+                  JSON.stringify(to.needs),
+                  to.instructions,
+                  app.id,
+                  app.owner,
+                  to.name,
+                ),
             ),
             ...changes.added.map((def) => insertRoutine(env, app.id, app.owner, def, actor.type === 'agent' ? actor.id : null)),
             event(env, actor, app.id, 'routine.change', {
@@ -232,10 +247,9 @@ export async function planRoutineChange(env: Env, actor: Author, app: { id: stri
   };
 }
 
-async function one(env: Env, appId: string, name: string) {
-  return env.DB.prepare(
-    'SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? AND r.name = ?',
-  )
+async function one(db: Handle<'owned'>, appId: string, name: string) {
+  return db
+    .prepare('SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? AND r.name = ?')
     .bind(appId, name)
     .first<ViewRow>();
 }
@@ -255,21 +269,24 @@ export const routines: RoutinesCore = {
   async claim(env, actor: Actor, ref, name): Promise<AppDetail> {
     const app = await loadApp(env, actor, ref);
     if (actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'Only a connected agent can take on a routine: it is then the one that does it');
-    const row = await one(env, app.id, name);
+    const db = owned(env, actor.owner);
+    const row = await one(db, app.id, name);
     if (!row) throw noRoutine(app, name);
     if (row.agent_id === actor.id) return apps.get(env, actor, app.id);
     if (row.agent_id !== null) throw heldByOther(row, app);
     try {
-      await commit(env, [
-        env.DB.prepare(
-          'UPDATE routines SET agent_id = ?1 WHERE id = ?2 AND agent_id IS NULL AND EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND owner = ?3 AND revoked IS NULL)',
-        ).bind(actor.id, row.id, actor.owner),
-        guard(env, 'changes() = 1'),
+      await commit(db, [
+        db
+          .prepare(
+            'UPDATE routines SET agent_id = ?1 WHERE id = ?2 AND agent_id IS NULL AND EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND owner = ?3 AND revoked IS NULL)',
+          )
+          .bind(actor.id, row.id, actor.owner),
+        guard(db, 'changes() = 1'),
         event(env, actor, app.id, 'routine.claim', { after: { routine: row.name } }),
       ]);
     } catch (error) {
       // Another agent took it, or the routine went, between the read and the write: say which.
-      const now = await one(env, app.id, name);
+      const now = await one(db, app.id, name);
       if (!now) throw noRoutine(app, name);
       if (now.agent_id !== null && now.agent_id !== actor.id) throw heldByOther(now, app);
       throw error;
@@ -280,20 +297,22 @@ export const routines: RoutinesCore = {
   async remove(env, actor, ref, name) {
     const app = await loadApp(env, actor, ref);
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can stop expecting a routine');
-    if (!(await one(env, app.id, name))) throw noRoutine(app, name);
-    await commit(env, [
-      env.DB.prepare('DELETE FROM routines WHERE app_id = ? AND owner = ? AND name = ?').bind(app.id, actor.owner, name),
-      guard(env, 'changes() = 1'),
+    const db = owned(env, actor.owner);
+    if (!(await one(db, app.id, name))) throw noRoutine(app, name);
+    await commit(db, [
+      db.prepare('DELETE FROM routines WHERE app_id = ? AND owner = ? AND name = ?').bind(app.id, actor.owner, name),
+      guard(db, 'changes() = 1'),
       event(env, actor, app.id, 'routine.change', { after: { added: [], changed: [], removed: [name] } }),
     ]);
     return apps.get(env, actor, app.id);
   },
 
   async heldBy(env, owner) {
-    const { results } = await env.DB.prepare(
-      `SELECT r.agent_id, r.app_id, a.name AS app, r.name AS routine FROM routines r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
+    const { results } = await owned(env, owner)
+      .prepare(
+        `SELECT r.agent_id, r.app_id, a.name AS app, r.name AS routine FROM routines r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
        WHERE r.owner = ? AND r.agent_id IS NOT NULL ORDER BY a.name, a.id, r.name`,
-    )
+      )
       .bind(owner)
       .all<{ agent_id: string; app_id: string; app: string; routine: string }>();
     const held = new Map<string, { app_id: string; app: string; routine: string }[]>();

@@ -28,6 +28,11 @@ tool({
         'Whole seconds a push service may hold the notification for a device that is off or dozing, 0 to 86400. Default 86400 (a day). Give a short one (a few minutes) when it is worthless late.',
       ),
     urgency: z.enum(['very-low', 'low', 'normal', 'high']).optional().describe('How pressing it is (RFC 8030). Default "high".'),
+    badge: z
+      .number()
+      .int()
+      .optional()
+      .describe("The count shown on the app's icon, a whole number 0 to 9999. 0 clears it. Leave it out to keep the badge as it is."),
   }),
   output: z.looseObject({
     sent: z.number().int().describe('Devices the push services took it for.'),
@@ -38,9 +43,9 @@ tool({
   }),
   // It reaches the user's devices through their push services, and what is sent cannot be taken back.
   annotations: { ...ADDS, openWorldHint: true },
-  run: async ({ app: appSlug, title, body, url, ttl, urgency }, { env, actor }) => {
+  run: async ({ app: appSlug, title, body, url, ttl, urgency, badge }, { env, actor }) => {
     const app = await appOf(env, actor, appSlug);
-    const { devices, sent, failed, removed } = await push.notify(env, actor, app.id, { title, body, url, ttl, urgency });
+    const { devices, sent, failed, removed } = await push.notify(env, actor, app.id, { title, body, url, ttl, urgency, badge });
     const message =
       devices === 0
         ? `Nothing was sent: the user has not turned notifications on for ${app.name} on any device. This is not an error. If it matters, tell them to open the app and turn notifications on there.`

@@ -8,6 +8,29 @@ import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/serv
 
 export type Owner = string;
 
+// ---- src/core/db.ts --------------------------------------------------------
+// Every statement is prepared through a handle that says whose data it is for: one person's (`owned`), the
+// directory's, read before the owner is known or listed for everyone (`directory`), or a named crossing between
+// people (`crossing`). The handle and its statements are D1's own; the class is a mark in the types alone.
+
+export type Store = 'owned' | 'directory' | 'crossing';
+declare const kind: unique symbol;
+/** D1's own statement, with a mark that exists only in the types. */
+export type Statement<S extends Store> = Omit<D1PreparedStatement, 'bind'> & {
+  bind(...values: unknown[]): Statement<S>;
+  readonly [kind]: S;
+};
+/** A statement no handle made. One a handle made is not this, since its mark is set. */
+export type Raw = D1PreparedStatement & { readonly [kind]?: never };
+/** What a batch takes. */
+export type Batchable<S extends Store> = Statement<S extends 'crossing' ? Store : S> | Raw;
+export interface Handle<S extends Store> {
+  prepare(sql: string): Statement<S>;
+  batch<T = unknown>(statements: Batchable<S>[]): Promise<D1Result<T>[]>;
+}
+/** What a crossing is for: `<file>.<what>`, in lower case. Each one is a statement or batch across people. */
+export type Crossing = `${string}.${string}`;
+
 /** Who is making a call. Built by the auth layer, trusted by core. */
 export type Actor =
   | { type: 'session'; owner: Owner; id: string; name: string; username: string } // passkey session on the super host; `name` is always 'You', `username` is the account's
@@ -50,12 +73,44 @@ export interface KindDef {
   schema: Record<string, unknown>;
   /** Top-level string (or string-array) fields that feed full-text search. Default: all of them. */
   search_fields?: string[];
+  /**
+   * Top-level string (or string-array) fields whose values are file ids from `handroll.files.put`. A file field is never
+   * a search field. Default: none. At most `LIMITS.kind_file_fields`.
+   */
+  file_fields?: string[];
 }
+
+/** A file on a record: what `files.put` answers and `files.get` reads. The bytes are in R2 at `att/<owner>/<id>`. */
+export interface FileView {
+  id: string;
+  kind: string;
+  size: number; // bytes
+  content_type: string; // one of ATTACHMENT_TYPES, or application/octet-stream
+  /** The record that claimed it; null until a record write names it. */
+  record_id: string | null;
+}
+
+/** The types a record's file is kept and served as. Anything else is kept as `application/octet-stream` and served as a download. */
+export const ATTACHMENT_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/wav',
+  'application/pdf',
+] as const;
 
 export interface AppSummary {
   id: string;
   slug: string;
   name: string;
+  /** One sentence on what the app does, written by the agent that made it. Empty for an app that has none. */
+  about: string;
   accent: string;
   /** The address the super app loads the icon from: it carries a hash of the icon, so a new icon is a new address. */
   icon_url: string;
@@ -99,6 +154,14 @@ export interface AppDetail extends AppSummary {
   pending_approvals: ApprovalView[];
   /** What agents keep doing for the app, by name. */
   routines: RoutineView[];
+  /** What a long-press on the installed app's icon offers, in order; [] when none. */
+  shortcuts: AppShortcut[];
+}
+
+/** One entry of an installed app's long-press menu. `url` is a path on the app's own host. */
+export interface AppShortcut {
+  name: string; // one line, 1 to LIMITS.shortcut_name_chars characters
+  url: string;
 }
 
 /** One file of one app version. The bytes live in R2 under `blobs/<blob>`, shared by every version and app that holds the same content. */
@@ -111,6 +174,9 @@ export interface FileEntry {
 
 /** The limits. Every module imports these; nobody repeats the numbers. */
 export const LIMITS = {
+  about_chars: 160, // an app's sentence on what it does, on one line
+  shortcuts: 4, // an app's long-press shortcuts; Chrome on Android shows three
+  shortcut_name_chars: 30, // one shortcut's name
   file_bytes: 10_000_000, // one file
   version_bytes: 25_000_000, // all files of one version
   version_files: 2_000, // files in one version; a pushed commit's tree with more is refused before any file is read
@@ -120,6 +186,11 @@ export const LIMITS = {
   user_records: 20_000, // records not in the trash
   user_record_bytes: 50_000_000, // their data, as stored
   user_agents: 5, // connected agents not revoked
+  user_attachment_bytes: 500_000_000, // records' files, of every app the owner has had (removed ones too) and of trashed records
+  // files on records (src/core/files.ts)
+  attachment_bytes: 10_000_000, // one file on a record
+  record_file_ids: 20, // file ids one record may name across its file fields
+  kind_file_fields: 8, // file fields one kind may have
   user_ai_per_day: 100, // AI requests per UTC day; the per-app `ai_per_day` still applies
   user_notifications_per_day: 50, // the per-app `notifications_per_day` still applies
   script_cpu_ms: 50, // a fuse, not a meter: the cut-off lands after about 2 s whatever this says
@@ -200,6 +271,7 @@ export interface DuplicateInput {
   /** The source's when left out. */
   icon?: string;
   accent?: string;
+  about?: string;
 }
 
 /** One file that differs between two versions. */
@@ -254,9 +326,9 @@ export interface ReposCore {
    * `app_repos.retry_at` for the cron tick; a commit that succeeds cancels it, and one that fails writes why to
    * `app_repos.error`. Null at once when Artifacts is off.
    */
-  mirror(env: Env, appId: string, version: number, message: string, wait?: number): Promise<string | null>;
+  mirror(env: Env, owner: Owner, appId: string, version: number, message: string, wait?: number): Promise<string | null>;
   /** `main`'s head as the repo has it now, or null for a repo with no commit. */
-  head(env: Env, appId: string): Promise<string | null>;
+  head(env: Env, owner: Owner, appId: string): Promise<string | null>;
   /**
    * Every file of a commit, flat, with its git blob id. A symlink or a submodule is listed with its `type`, for the
    * caller to refuse. `seen` is called for every file and folder as its parent is listed, before anything deeper is
@@ -264,12 +336,13 @@ export interface ReposCore {
    */
   tree(
     env: Env,
+    owner: Owner,
     appId: string,
     commit: string,
     seen?: (entry: { path: string; type: 'tree' | 'blob' | 'exec' | 'symlink' | 'gitlink' }) => void,
   ): Promise<{ path: string; git: string; type: 'blob' | 'exec' | 'symlink' | 'gitlink' }[]>;
   /** The first line of a commit's message ("" when it has none): the note of a version `apps.syncPush` makes from it. */
-  subject(env: Env, appId: string, commit: string): Promise<string>;
+  subject(env: Env, owner: Owner, appId: string, commit: string): Promise<string>;
   /**
    * Reads git blobs one after another, never two at once: Artifacts hands a blob over whole, so its size is known
    * only once it has arrived. `each` is given a blob's size, and its bytes unless it is larger than `max` (then
@@ -278,23 +351,22 @@ export interface ReposCore {
    */
   blobs(
     env: Env,
+    owner: Owner,
     appId: string,
     gits: string[],
     max: number,
     each: (git: string, file: { size: number; bytes: Uint8Array | null } | null) => Promise<void>,
   ): Promise<void>;
   /** A repo token good for `LIMITS.git_token_seconds`. */
-  token(env: Env, appId: string, scope: 'read' | 'write'): Promise<Pick<GitAccess, 'remote' | 'token' | 'expires'>>;
-  /** Fork the source app's repo as the new app's repo (default branch only) and write its `app_repos` row. */
-  fork(env: Env, fromAppId: string, toAppId: string): Promise<void>;
+  token(env: Env, owner: Owner, appId: string, scope: 'read' | 'write'): Promise<Pick<GitAccess, 'remote' | 'token' | 'expires'>>;
   /** Delete the app's repo, which ends its tokens, and its `app_repos` row. A no-op without a repo. */
-  remove(env: Env, appId: string): Promise<void>;
+  remove(env: Env, owner: Owner, appId: string): Promise<void>;
   /**
    * Delete the repo named for the app and its `app_repos` row, whether or not the row was there and whatever `ARTIFACTS`
    * says, for removing an account. No such repo, or no `REPOS` binding, counts as done; any other failure is 502
    * `upstream`, and the row is kept.
    */
-  purge(env: Env, appId: string): Promise<void>;
+  purge(env: Env, owner: Owner, appId: string): Promise<void>;
   /**
    * The cron tick's repair step: for at most `LIMITS.repair_apps` apps whose booked retry is due at `now`, the
    * longest-waiting first, `mirror` the newest version again, waiting for each. A try that fails books the next one
@@ -562,7 +634,7 @@ export interface ScriptOutcome {
   error: string | null; // the script's own throw, a limit ("Worker exceeded CPU time limit."), or "timed out after 25 s"
   logs: string[]; // console output and ctx.log, at most 100 lines of 500 characters
   writes: ScriptWrite[]; // dry run only: checked, not applied
-  notifications: Required<NotificationInput>[]; // dry run only: not sent, as a real run would send them (url, ttl and urgency filled in)
+  notifications: CheckedNotification[]; // dry run only: not sent, as a real run would send them (url, ttl and urgency filled in)
   usage: ScriptUsage; // from `scripts.run`, a real run's writes and notifications are counted from its events, not taken from the sandbox
   ms: number; // wall time
 }
@@ -741,6 +813,8 @@ export interface AppIdentity {
   name?: string;
   icon?: string; // SVG source, at most 20 kB
   accent?: string; // #rrggbb
+  about?: string; // one line, at most LIMITS.about_chars; empty removes it
+  shortcuts?: AppShortcut[]; // at most LIMITS.shortcuts; [] removes them
 }
 
 export interface CreateAppInput {
@@ -748,6 +822,10 @@ export interface CreateAppInput {
   name: string;
   icon: string; // SVG source, at most 20 kB
   accent: string; // #rrggbb
+  /** One line, at most LIMITS.about_chars. None when left out. */
+  about?: string;
+  /** At most `LIMITS.shortcuts`. None when left out. */
+  shortcuts?: AppShortcut[];
   kinds: KindDef[];
   /** `share_target` is false when left out. */
   grants: Omit<AppGrants, 'share_target'> & { share_target?: boolean };
@@ -846,7 +924,7 @@ export type Gated<T> = { status: 'applied'; value: T } | { status: 'pending' | '
  */
 export class CoreError extends Error {
   constructor(
-    public status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 502,
+    public status: 400 | 401 | 403 | 404 | 409 | 411 | 413 | 416 | 422 | 429 | 502,
     public code:
       | 'bad_request'
       | 'unauthenticated'
@@ -856,8 +934,14 @@ export class CoreError extends Error {
       | 'conflict' // 409: slug taken, undo no longer possible, ...
       | 'quota' // 409: a per-owner limit; `detail.limit`, `detail.used`, and a message saying what to remove
       | 'invalid' // 422: `detail.field`, `detail.schema`
+      | 'length_required' // 411: an upload without `content-length`
+      | 'too_large' // 413: an upload over `LIMITS.attachment_bytes`
+      | 'range' // 416: a `Range` that starts at or past the end of the file
       | 'rate_limited' // 429: too many requests in a minute; `detail.retry_after` is the seconds to wait
       | 'breaking_schema' // 422: change would invalidate existing records; `detail.why`
+      | 'turnstile' // 403: an open sign-up whose Turnstile token is missing or did not pass
+      | 'turnstile_off' // 409: the door cannot open without this deployment's Turnstile keys
+      | 'signup_full' // 409: the day's open sign-ups have reached the admin's cap
       | 'upstream', // 502: a service Handroll called failed: the AI model, for a script; or Artifacts, for `apps.gitAccess` and `apps.syncPush`
     message: string,
     public detail: Record<string, unknown> = {},
@@ -937,7 +1021,7 @@ export interface AppsCore {
    */
   writeFiles(env: Env, actor: Actor, appId: string, files: Record<string, string | Uint8Array | null>, note?: string): Promise<AppDetail>;
   /** One file's entry in the live version, or in the draft when `draft` is set. The bytes come from `blobs.get`. */
-  entry(env: Env, appId: string, path: string, draft: boolean): Promise<FileEntry | null>;
+  entry(env: Env, owner: Owner, appId: string, path: string, draft: boolean): Promise<FileEntry | null>;
   /**
    * Set what the app's script may do. A change that adds anything is gated for an agent, always; one that only
    * removes applies at once. Kinds named must exist; a host's `secret` must be a key the owner saved for that host.
@@ -950,8 +1034,8 @@ export interface AppsCore {
   /**
    * Artifacts on only (else `gitOff()`). A new app whose version 1, a draft, holds the files of the source's
    * live version (409 `conflict` when the source was never published). Gated by `create_app`, as a `create_app`
-   * approval with `from`. The new repo is a fork of the source's; if the fork fails the app is still made, and its repo
-   * is made by the next `mirror`.
+   * approval with `from`. The new repo is a plain one whose first commit is version 1: none of the source's history is
+   * copied. If it cannot be made at once the app is still made, and its repo is made by the next `mirror`.
    */
   duplicate(env: Env, actor: Actor, appId: string, input: DuplicateInput, reason: string): Promise<Gated<AppDetail>>;
   /**
@@ -969,11 +1053,17 @@ export interface AppsCore {
   /**
    * Session only, never gated. Makes the app, its kinds, and version 1 with its files, live and published, in one
    * batch with the app and file quotas: all of it or nothing. The statements in `also` run in the same batch after the
-   * app's own rows and before the quota guards, so they may name the new app. A slug the owner has is 409 `conflict`;
+   * app's own rows and before the quota guards, so they may name the new app; the batch then runs on `also.on`, a
+   * crossing, since what they touch may be another person's or the directory's. A slug the owner has is 409 `conflict`;
    * a removed owner is 401 `unauthenticated`. No approval is asked for and the app gets no script grants. Its
    * `app.create` event names no source app, so its repo starts with its own first version, not another app's history.
    */
-  install(env: Env, session: Extract<Actor, { type: 'session' }>, input: InstallInput, also?: D1PreparedStatement[]): Promise<AppDetail>;
+  install(
+    env: Env,
+    session: Extract<Actor, { type: 'session' }>,
+    input: InstallInput,
+    also?: { on: Handle<'crossing'>; statements: Batchable<'crossing'>[] },
+  ): Promise<AppDetail>;
 }
 
 // ---- src/core/routines.ts ------------------------------------------------
@@ -1043,6 +1133,7 @@ export interface PushPayload {
   title: string;
   body: string;
   url: string;
+  badge?: number; // as NotificationInput's: the service worker sets the app's badge to it, or clears it at 0
 }
 
 export interface PushResult {
@@ -1059,7 +1150,11 @@ export interface NotificationInput {
   url?: string; // a path inside the app, default "/"
   ttl?: number; // whole seconds a push service may hold it for a device that is off or dozing, 0 to 86,400
   urgency?: 'very-low' | 'low' | 'normal' | 'high'; // RFC 8030
+  badge?: number; // the app icon's count, a whole number 0 to 9,999; 0 clears it. None: the badge is left as it is
 }
+
+/** A notification as checked: every field filled in but `badge`, which is present only when the sender gave one. */
+export type CheckedNotification = Required<Omit<NotificationInput, 'badge'>> & { badge?: number };
 
 /** `appId` null is the super app: only a session may manage it. An app actor manages its own app. */
 export interface PushCore {
@@ -1164,7 +1259,7 @@ export interface ReviewCore {
 // ---- accounts ------------------------------------------------------------------------------------------------
 
 /** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
-export const TERMS_VERSION = '2026-12-07';
+export const TERMS_VERSION = '2026-12-11';
 
 /** How long an invite lasts unless the admin sets another expiry. */
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
@@ -1189,6 +1284,36 @@ export interface PersonView extends User {
   apps: number;
   storage_bytes: number; // distinct blobs across all the person's versions, as the file quota counts them
   removed: number | null; // when the account was removed; its username stays taken until `users.releaseUsername`
+  /** How the person joined: by an invite, or through the open door. `null` for the first account, made with the setup secret. */
+  joined_via: 'invite' | 'open' | null;
+}
+
+/** The door, as the admin sees it at `GET /s/admin/signup`. */
+export interface SignupState {
+  /** Whether a stranger may join without an invite. */
+  open: boolean;
+  /** How many open sign-ups one UTC day may take: an integer from 1 to `SIGNUP_CAP_MAX`. */
+  daily_cap: number;
+  /** Accounts made through the open door since the start of the current UTC day. */
+  joined_today: number;
+  /** Whether this deployment has Turnstile keys it may open with. Without them the door stays closed. */
+  turnstile: boolean;
+}
+
+export const SIGNUP_CAP_MAX = 10_000;
+
+/** What a signed-out `/s/me` says about joining: by invite only, open, or open but full for the day. */
+export type SignupDoor = 'invite' | 'open' | 'full';
+
+/**
+ * src/core/signup.ts: the door. `set` is the admin's alone (404 `not_found` for anyone else). A `daily_cap` that is not
+ * an integer from 1 to `SIGNUP_CAP_MAX` is 422 `invalid` with `field: 'daily_cap'`, and an `open` that is not a boolean
+ * the same with `field: 'open'`. Opening without Turnstile keys, or with a published test secret on a deployment that
+ * is not local, is 409 `turnstile_off`; closing is never refused. Fields left out keep their value.
+ */
+export interface SignupCore {
+  state(env: Env): Promise<SignupState>;
+  set(env: Env, admin: AdminSession, input: { open?: unknown; daily_cap?: unknown }): Promise<SignupState>;
 }
 
 export interface InviteView {
@@ -1224,9 +1349,24 @@ export interface UsersCore {
    * database from before accounts, who is asked at their next sign-in). 409 `conflict` when the account has one.
    */
   claimUsername(env: Env, session: AdminSession, username: unknown): Promise<void>;
-  /** Registration options for a new account. Checks the invite and the username, spends nothing. */
-  joinOptions(env: Env, req: Request, input: { code: unknown; username: unknown }): Promise<{ challenge_id: string; options: unknown }>;
-  /** Creates the user, settings, passkey and recovery hash and spends the invite, in one batch. `terms` must equal `TERMS_VERSION`. */
+  /**
+   * Registration options for a new account. Checks the invite and the username, spends nothing. With no `code` it is an
+   * open sign-up: while the door is closed, the same 404 `not_found` as an unknown invite; a `turnstile` token that is
+   * missing or does not pass is 403 `turnstile`; at the day's cap, 409 `signup_full`. Its challenge's purpose is
+   * `open:<owner>:<username>`, an invite's `join:<owner>:<username>`. `ip` is the browser's address, sent to Turnstile
+   * and kept nowhere.
+   */
+  joinOptions(
+    env: Env,
+    req: Request,
+    input: { code?: unknown; username: unknown; turnstile?: unknown; ip?: string },
+  ): Promise<{ challenge_id: string; options: unknown }>;
+  /**
+   * Creates the user, settings, passkey and recovery hash and spends the invite, in one batch. `terms` must equal
+   * `TERMS_VERSION`. With no `code`, only an open challenge finishes it, and the batch writes nothing unless the door
+   * is still open and the day's open sign-ups, this one included, are within the cap: 404 `not_found` if it closed,
+   * 409 `signup_full` if it is full. The account's `joined_via` is `invite` or `open`.
+   */
   joinVerify(
     env: Env,
     req: Request,
@@ -1300,13 +1440,15 @@ export interface GrantCore {
  */
 export interface QuotaCore {
   /** One more app for this owner. */
-  appGuard(env: Env, owner: Owner): Promise<D1PreparedStatement[]>;
+  appGuard(env: Env, owner: Owner): Promise<Statement<'owned'>[]>;
   /** The owner's file bytes (distinct blobs across all their versions) once `version` of `appId` is written. */
-  bytesGuard(env: Env, owner: Owner, appId: string, version: number): Promise<D1PreparedStatement[]>;
+  bytesGuard(env: Env, owner: Owner, appId: string, version: number): Promise<Statement<'owned'>[]>;
   /** `n` more records for this owner. */
-  recordsGuard(env: Env, owner: Owner, n: number): Promise<D1PreparedStatement[]>;
+  recordsGuard(env: Env, owner: Owner, n: number): Promise<Statement<'owned'>[]>;
   /** One more connected agent for this owner, counted after the agents it replaces are revoked. */
-  agentGuard(env: Env, owner: Owner): Promise<D1PreparedStatement[]>;
+  agentGuard(env: Env, owner: Owner): Promise<Statement<'owned'>[]>;
+  /** The owner's records' files, counted after the row the batch adds: every app, removed ones too, and trashed records. */
+  attachmentsGuard(env: Env, owner: Owner): Promise<Statement<'owned'>[]>;
 }
 
 /** One example in the gallery and in `get_example` without a name. */
@@ -1319,6 +1461,7 @@ export interface ExampleView {
 /** What `/copy/<code>` shows before the receiver accepts: nothing but what the giver chose to give. */
 export interface CopyOffer {
   name: string;
+  about: string;
   icon_url: string;
   accent: string;
   kinds: string[];
@@ -1387,6 +1530,8 @@ export interface AccountExport {
     app: AppDetail;
     files: { version: number; path: string; content_type: string; base64: string }[];
     records: RecordView[];
+    /** Every stored file of its records, those in the trash too. A file not yet stored is left out. */
+    attachments: { id: string; kind: string; record_id: string | null; content_type: string; size: number; base64: string }[];
     events: EventView[];
     /** Every run of its script still kept, not only the last ones `ScriptState.last_runs` lists. */
     runs: ScriptRunView[];

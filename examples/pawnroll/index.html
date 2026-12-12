@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#11151a">
+  <title>Pawnroll</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <p id="update" hidden><button id="reload" type="button">Update ready · Tap to reload</button></p>
+
+  <main id="title" hidden>
+    <div class="crest-banner">
+      <div id="crest-pieces" class="crest-pieces" aria-hidden="true"></div>
+      <span class="kicker">TABLETOP CHESS ROGUELIKE</span>
+      <h1 class="logo">Pawnroll</h1>
+      <p class="tag">Clear the board, recruit your warband, and outlast eight rounds.</p>
+    </div>
+    <div class="actions">
+      <button id="continue" type="button" class="primary" hidden>Continue run</button>
+      <button id="new-run" type="button" class="primary">New run</button>
+      <button id="how-btn" type="button">How to play</button>
+    </div>
+    <section id="how" class="codex" hidden>
+      <h2>Field manual</h2>
+      <ul>
+        <li>Clear a round by capturing <strong>every</strong> enemy piece before the turn clock expires. If time runs out you retreat with no bonus and lose one piece per enemy left standing.</li>
+        <li>Lose the run if your <strong>Commander</strong> is captured. Lost pieces stay lost.</li>
+        <li>You start each round with your Commander and your three strongest pieces. The rest wait in <strong>reserve</strong>: deploying one onto your back rows uses your move.</li>
+        <li>Captures earn gold. Between rounds, spend it on pieces and <strong>tactics</strong> that bend the rules.</li>
+        <li>Rounds 4 and 8 are bosses that fracture or curse the board.</li>
+        <li>A <strong>red diamond</strong> in a square's corner warns that the enemy can capture there immediately.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>Best runs</h2>
+      <ol id="best" class="best"></ol>
+      <p id="empty" class="muted" hidden>No finished runs yet.</p>
+    </section>
+  </main>
+
+  <main id="battle" hidden>
+    <header class="hud">
+      <div class="hud-cell"><span class="hud-lbl">Round</span><span id="hud-round" class="hud-val"></span></div>
+      <div class="hud-cell center"><span class="hud-lbl">Treasury</span><span id="hud-gold" class="hud-val gold"></span></div>
+      <div class="hud-cell right"><span class="hud-lbl">Turn</span><span id="hud-turn" class="hud-val"></span></div>
+    </header>
+    <p id="boss" class="boss" hidden></p>
+    <div class="board-frame">
+      <div id="board" class="board" role="grid" aria-label="Board"></div>
+    </div>
+    <p id="msg" class="msg" aria-live="polite"></p>
+    <section class="tray">
+      <h2>Reserve</h2>
+      <div id="reserve" class="chips"></div>
+    </section>
+    <section class="tray">
+      <h2>Tactics</h2>
+      <div id="tactics" class="chips"></div>
+    </section>
+    <div class="actions row">
+      <button id="wait" type="button">Pass turn</button>
+      <button id="forfeit" type="button" class="danger">Forfeit run</button>
+    </div>
+  </main>
+
+  <main id="shop" hidden>
+    <header class="hud two">
+      <div class="hud-cell"><span class="hud-lbl">Up next</span><span id="shop-round" class="hud-val"></span></div>
+      <div class="hud-cell right"><span class="hud-lbl">Treasury</span><span id="shop-gold" class="hud-val gold"></span></div>
+    </header>
+    <p id="shop-note" class="msg"></p>
+    <h2>Recruit</h2>
+    <div id="shop-pieces" class="cards"></div>
+    <h2>Tactics</h2>
+    <div id="shop-tactics" class="cards"></div>
+    <div class="actions">
+      <button id="reroll" type="button"></button>
+    </div>
+    <h2>Your warband <small id="army-count"></small></h2>
+    <p class="muted">Tap a piece to sell it for half price.</p>
+    <div id="army" class="chips"></div>
+    <h2 id="owned-h">Your tactics</h2>
+    <div id="owned" class="chips"></div>
+    <div class="actions">
+      <button id="next" type="button" class="primary"></button>
+    </div>
+  </main>
+
+  <main id="over" hidden>
+    <div class="crest-banner">
+      <span class="kicker">RUN LEDGER</span>
+      <p id="over-title" class="logo"></p>
+      <p id="over-why" class="tag"></p>
+    </div>
+    <dl id="over-stats" class="stats"></dl>
+    <div class="actions">
+      <button id="again" type="button" class="primary">New run</button>
+      <button id="home" type="button">Title screen</button>
+    </div>
+  </main>
+
+  <dialog id="forfeit-dialog" aria-labelledby="forfeit-head">
+    <h2 id="forfeit-head">Forfeit this run?</h2>
+    <p>Your current warband and tactics will be lost and the run will be recorded as a defeat.</p>
+    <div class="actions row">
+      <button id="forfeit-cancel" type="button">Keep fighting</button>
+      <button id="forfeit-confirm" type="button" class="danger">Forfeit run</button>
+    </div>
+  </dialog>
+
+  <ui-toast-region>
+    <template>
+      <ui-toast>
+        <ui-toast-title></ui-toast-title>
+        <ui-toast-action><button type="button"></button></ui-toast-action>
+      </ui-toast>
+    </template>
+  </ui-toast-region>
+</body>
+</html>

@@ -1,0 +1,101 @@
+/* Morsel look, Brick and butter: square corners, hard shadows, condensed headings.
+   Loaded after app.css, pantry.css and swaps.css, in the same layer, so it wins on equal specificity. */
+@layer app {
+  :root {
+    --bg: #f1e9d8; --fg: #241c17; --muted: #6a5c4f; --card: #fdf9f0; --soft: #f4e3bd; --line: #ddd1b9;
+    --butter: #e6b94f; --on-butter: #241c17; --link: #9b3a24; --danger: #a3271a; --ok: #3f6b3a;
+    --band: #9b3a24; --on-band: #fdf3e2; --ink: #241c17; --hard: #241c17;
+    --radius: 0px; --shadow: 4px 4px 0 var(--hard);
+    --serif: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17110e; --fg: #f4eadb; --muted: #b6a796; --card: #231b16; --soft: #3a2c1b; --line: #3e322a;
+      --butter: #e6b94f; --on-butter: #1b130e; --link: #f29a7c; --danger: #f2877a; --ok: #9cc790;
+      --band: #8a3220; --on-band: #fdf3e2; --ink: #e9dcc8; --hard: #000;
+      --shadow: 4px 4px 0 var(--hard);
+    }
+  }
+
+  h1, h2, h3 { font-stretch: condensed; }
+
+  /* top bar: a solid brick band */
+  .bar { background: var(--band); color: var(--on-band); border-bottom: 2px solid var(--hard); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .bar h1 { font: 800 1.55rem/1.1 var(--serif); letter-spacing: .02em; text-transform: uppercase; }
+  .bar button.ghost, .bar button.icon { color: var(--on-band); }
+
+  /* buttons and inputs: square, firm border, hard shadow */
+  button { border-radius: 0; border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--hard); font-weight: 600; }
+  button:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--hard); }
+  button.primary { background: var(--butter); color: var(--on-butter); border-color: var(--hard); font-weight: 700; }
+  button.ghost, button.icon, .star, .seg, .tabs button, .pick, .timer .icon, .plan-btns button.icon { border-color: transparent; box-shadow: none; border-radius: 0; }
+  button.ghost:active:not(:disabled), button.icon:active:not(:disabled), .star:active:not(:disabled), .seg:active:not(:disabled), .tabs button:active:not(:disabled), .pick:active:not(:disabled) { transform: none; box-shadow: none; }
+  button.danger { border-color: var(--danger); box-shadow: 3px 3px 0 var(--danger); }
+  input[type=text], input[type=search], input[type=url], input:not([type]), textarea, select { border-radius: 0; border: 2px solid var(--ink); }
+  input[type=checkbox] { accent-color: var(--band); }
+  .bar .bar-actions button:not(.ghost):not(.icon) { background: var(--card); color: var(--fg); }
+
+  /* library */
+  .search input { border-radius: 0; background: var(--card); border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--hard); }
+  .chip { border-radius: 0; box-shadow: none; border-width: 1.5px; }
+  .chip[aria-pressed=true] { background: var(--ink); color: var(--card); border-color: var(--ink); box-shadow: 2px 2px 0 var(--hard); }
+  .grid { gap: 14px; }
+  .card { border: 2px solid var(--ink); border-radius: 0; box-shadow: 3px 3px 0 var(--hard); }
+  .card:active { transform: translate(1.5px, 1.5px); box-shadow: 1.5px 1.5px 0 var(--hard); }
+  @media (max-width: 520px) { .grid { gap: 11px; } .card-title { font-size: 1.1rem; } }
+  .card-media { border-bottom: 2px solid var(--ink); }
+  .card-fav { border-radius: 0; border: 2px solid var(--ink); color: var(--band); background: var(--card); }
+  .card-title { font: 700 1.2rem/1.1 var(--serif); }
+  .card-plan { border-radius: 0; background: var(--butter); color: var(--on-butter); padding: 2px 8px; }
+
+  /* detail */
+  @media (min-width: 760px) { .hero { border-radius: 0; border: 2px solid var(--ink); box-shadow: 4px 4px 0 var(--hard); } }
+  .detail-title { font: 800 2.2rem/1.02 var(--serif); letter-spacing: 0; }
+  .facts li { border-radius: 0; background: var(--soft); }
+  .toggle[aria-pressed=true] { background: var(--soft); border-color: var(--ink); color: var(--fg); }
+  .block { border-top: 2px solid var(--ink); }
+  .block h3 { font: 800 1.6rem/1.1 var(--serif); }
+  .segmented { border-radius: 0; border: 2px solid var(--ink); padding: 0; gap: 0; background: var(--card); box-shadow: 3px 3px 0 var(--hard); }
+  .seg { border-radius: 0; }
+  .seg[aria-pressed=true] { background: var(--ink); color: var(--card); box-shadow: none; }
+  .ing-head { color: var(--link); }
+  .steps li::before { border-radius: 0; background: var(--butter); color: var(--on-butter); border: 2px solid var(--ink); line-height: 26px; }
+  .timer-chip { border-radius: 0; border: 1.5px solid var(--ink); background: var(--soft); color: var(--fg); box-shadow: none; }
+  .tag { border-radius: 0; border: 1.5px solid var(--line); background: var(--card); box-shadow: none; }
+
+  /* cook mode */
+  .progress { border-radius: 0; background: var(--line); }
+  .progress span { background: var(--band); }
+  .cook-count { color: var(--link); }
+  .cook-step { font: 1.4rem/1.5 var(--sans); }
+  .cook-uses { border-radius: 0; border: 2px solid var(--ink); background: var(--card); box-shadow: 4px 4px 0 var(--hard); }
+  .cook-uses h3 { font-family: var(--sans); }
+
+  /* timers, status, notices */
+  .timer { border-radius: 0; background: var(--ink); color: var(--card); box-shadow: 4px 4px 0 var(--band); }
+  .timer.done { background: var(--butter); color: var(--on-butter); }
+  .status { border-radius: 0; box-shadow: 4px 4px 0 var(--band); }
+  .status .undo { border-radius: 0; box-shadow: none; }
+  .notice { border-radius: 0; border: 2px solid var(--ink); background: var(--soft); }
+
+  /* bottom tabs */
+  .tabs { background: var(--card); border-top: 2px solid var(--ink); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .tabs button { font-size: .8rem; }
+  .tabs button[aria-current=page] { color: var(--link); box-shadow: inset 0 3px 0 var(--band); }
+
+  /* sheets: top-anchored & keyboard-aware */
+  dialog.sheet { inset: max(14px, env(safe-area-inset-top)) 0 auto 0; margin: 0 auto; width: calc(100% - 20px); max-width: 34rem; max-height: calc(100dvh - max(28px, env(safe-area-inset-top) + 14px)); border-radius: 0; border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--hard); }
+  .sheet-head h2 { font: 800 1.45rem/1.15 var(--serif); }
+  .sheet-actions { border-top: 2px solid var(--ink); }
+  .pick-recipes { border-radius: 0; border: 2px solid var(--ink); }
+
+  /* plan and pantry: calmer borders so dense lists breathe */
+  .plan-day { border-radius: 0; border: 1.5px solid var(--ink); box-shadow: 2px 2px 0 var(--hard); }
+  .plan-head h3 { font: 800 1.25rem var(--serif); }
+  .pick-head { font: 800 1.2rem var(--serif); }
+  .aisle h3 { font: 800 1.15rem/1.1 var(--serif); letter-spacing: .04em; color: var(--fg); }
+  .groceries { border-radius: 0; border: 1.5px solid var(--ink); box-shadow: none; margin-right: 0; }
+  .holdable.pressing { border-radius: 0; }
+  .swap-amt { color: var(--link); }
+  .empty-title { font: 800 1.45rem var(--serif); }
+}

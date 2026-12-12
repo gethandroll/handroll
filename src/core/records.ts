@@ -10,6 +10,7 @@
 import { waitUntil } from 'cloudflare:workers';
 import {
   CoreError,
+  LIMITS,
   type Actor,
   type EventAction,
   type KindDef,
@@ -21,7 +22,9 @@ import {
   type ScriptGrants,
 } from '../contract';
 import { quotaRefused } from './apps';
+import { crossing, owned, type Batchable, type Handle } from './db';
 import { asCoreError } from './errors';
+import { key as fileKey } from './files';
 import { quota } from './quota';
 import { countWrite } from './ratelimit';
 import { mustBeRunning, scripts, storedGrants } from './scripts';
@@ -45,15 +48,27 @@ export interface AppCtx {
 export async function loadApp(env: Env, actor: Actor, appId: string): Promise<AppCtx> {
   if ('appId' in actor && actor.appId !== appId)
     throw new CoreError(403, 'forbidden', actor.type === 'script' ? 'a script reaches only its own app' : 'this token covers another app');
-  const app = await env.DB.prepare("SELECT owner, grants -> '$.records' AS records FROM apps WHERE id = ? AND deleted IS NULL")
+  const app = await owned(env, actor.owner)
+    .prepare("SELECT owner, grants -> '$.records' AS records FROM apps WHERE id = ? AND deleted IS NULL")
     .bind(appId)
     .first<{ owner: string; records: string }>();
   if (!app || app.owner !== actor.owner) throw new CoreError(404, 'not_found', `no app ${appId}`);
-  const { results } = await env.DB.prepare('SELECT name, schema, search_fields FROM kinds WHERE app_id = ?')
+  const { results } = await owned(env, actor.owner)
+    .prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ?')
     .bind(appId)
-    .all<{ name: string; schema: string; search_fields: string }>();
-  const kinds = new Map(results.map((k) => [k.name, { name: k.name, schema: JSON.parse(k.schema), search_fields: JSON.parse(k.search_fields) } as KindDef]));
-  return { id: appId, records: JSON.parse(app.records), kinds, grants: actor.type === 'script' ? (actor.trial ?? (await storedGrants(env, appId))) : {} };
+    .all<{ name: string; schema: string; search_fields: string; file_fields: string }>();
+  const kinds = new Map(
+    results.map((k) => [
+      k.name,
+      { name: k.name, schema: JSON.parse(k.schema), search_fields: JSON.parse(k.search_fields), file_fields: JSON.parse(k.file_fields) } as KindDef,
+    ]),
+  );
+  return {
+    id: appId,
+    records: JSON.parse(app.records),
+    kinds,
+    grants: actor.type === 'script' ? (actor.trial ?? (await storedGrants(env, actor.owner, appId))) : {},
+  };
 }
 
 export function access(actor: Actor, ctx: AppCtx, kind: string): RecordAccess | 'none' {
@@ -111,7 +126,8 @@ const view = (r: Row): RecordView => ({
 
 async function readRows(env: Env, ctx: AppCtx, owner: string, ids: string[]): Promise<Map<string, RecordView>> {
   if (!ids.length) return new Map();
-  const { results } = await env.DB.prepare(`SELECT * FROM records WHERE app_id = ? AND owner = ? AND id IN (${ids.map(() => '?').join(',')})`)
+  const { results } = await owned(env, owner)
+    .prepare(`SELECT * FROM records WHERE app_id = ? AND owner = ? AND id IN (${ids.map(() => '?').join(',')})`)
     .bind(ctx.id, owner, ...ids)
     .all<Row>();
   return new Map(results.map((r) => [r.id, view(r)]));
@@ -136,10 +152,10 @@ function writeStmts(
   prev: RecordView | null,
   next: RecordView | null,
   undoes: number | null = null,
-): D1PreparedStatement[] {
-  const db = env.DB;
+): Batchable<'owned'>[] {
+  const db = owned(env, actor.owner);
   const r = (next ?? prev)!;
-  const s: D1PreparedStatement[] = [];
+  const s: Batchable<'owned'>[] = [];
   if (!prev)
     s.push(
       db
@@ -186,6 +202,81 @@ function writeStmts(
   return s;
 }
 
+const fileRefused = (kind: KindDef, field: string, message: string) =>
+  new CoreError(422, 'invalid', `${kind.name}.${field}: ${message}`, { field, schema: kind.schema });
+
+/** The file ids a record's data names, each with the file field that names it: a field holds one id or a list of them. */
+function namedFiles(kind: KindDef, data: Record<string, unknown>): { field: string; id: string }[] {
+  return (kind.file_fields ?? []).flatMap((field) => {
+    const value = data[field];
+    if (value === undefined || value === null) return [];
+    const ids = typeof value === 'string' ? [value] : Array.isArray(value) && value.every((v) => typeof v === 'string') ? (value as string[]) : null;
+    if (!ids) throw fileRefused(kind, field, 'a file field holds a file id or a list of file ids');
+    return ids.map((id) => ({ field, id }));
+  });
+}
+
+/**
+ * The check of a record write's file claims, with no write: every id a record names in its kind's file fields must be
+ * a stored file of the owner, this app and the record's kind, held by no record or by this one, and named by no other
+ * record of the same write; a record names at most `LIMITS.record_file_ids`. Refused with 422 `invalid` naming the
+ * field. Returns the distinct ids each record claims, by record id. `put` claims them in its batch behind a guard; a
+ * script's dry run calls this alone, so it refuses what the write would.
+ */
+export async function fileClaim(
+  env: Env,
+  owner: string,
+  ctx: AppCtx,
+  recs: { id: string; kind: string; data: Record<string, unknown> }[],
+): Promise<Map<string, string[]>> {
+  const named = recs.map((r) => {
+    const kind = ctx.kinds.get(r.kind) ?? { name: r.kind, schema: {} };
+    const files = namedFiles(kind, r.data);
+    if (files.length > LIMITS.record_file_ids)
+      throw fileRefused(kind, files[LIMITS.record_file_ids]!.field, `a record names at most ${LIMITS.record_file_ids} files; this one names ${files.length}`);
+    return { r, kind, files };
+  });
+  const ids = [...new Set(named.flatMap((n) => n.files.map((f) => f.id)))];
+  const claims = new Map<string, string[]>();
+  if (!ids.length) return claims;
+  const { results } = await owned(env, owner)
+    .prepare('SELECT id, app_id, kind, record_id, stored FROM record_files WHERE owner = ? AND id IN (SELECT value FROM json_each(?))')
+    .bind(owner, JSON.stringify(ids))
+    .all<{ id: string; app_id: string; kind: string; record_id: string | null; stored: number | null }>();
+  const found = new Map(results.map((f) => [f.id, f]));
+  const holders = new Map<string, string>(); // file id → the record of this write that names it
+  for (const { r, kind, files } of named) {
+    for (const { field, id } of files) {
+      const f = found.get(id);
+      // Another owner's file reads as missing, so a write learns nothing of it.
+      if (!f || f.app_id !== ctx.id) throw fileRefused(kind, field, `no file ${id} in this app; upload it with handroll.files.put first`);
+      if (f.kind !== kind.name) throw fileRefused(kind, field, `file ${id} was uploaded for a ${f.kind}, not a ${kind.name}`);
+      if (f.stored === null) throw fileRefused(kind, field, `file ${id} has not finished uploading; wait for its upload, then write again`);
+      if ((f.record_id !== null && f.record_id !== r.id) || (holders.get(id) ?? r.id) !== r.id)
+        throw fileRefused(kind, field, `file ${id} belongs to another record; a file is on one record only, so upload it again for this one`);
+      holders.set(id, r.id);
+    }
+    if (files.length) claims.set(r.id, [...new Set(files.map((f) => f.id))]);
+  }
+  return claims;
+}
+
+/** Fails the batch unless the claim before it took every file it named: another record took one since the check. */
+const CLAIMED = "SELECT CASE changes() WHEN ?1 THEN 1 ELSE json('file claim ' || changes()) END";
+
+/** Statements that give `ids` to the record, for its write's batch. A file already the record's is matched again and counts. */
+function claimStmts(env: Env, owner: string, ctx: AppCtx, record: RecordView, ids: string[]) {
+  const db = owned(env, owner);
+  return [
+    db
+      .prepare(
+        'UPDATE record_files SET record_id = ?1 WHERE owner = ?2 AND app_id = ?3 AND kind = ?4 AND stored IS NOT NULL AND (record_id IS NULL OR record_id = ?1) AND id IN (SELECT value FROM json_each(?5))',
+      )
+      .bind(record.id, owner, ctx.id, record.kind, JSON.stringify(ids)),
+    db.prepare(CLAIMED).bind(ids.length),
+  ];
+}
+
 /** The bytes of a record's data as stored, or 0 for one in the trash or none: what the record-bytes quota counts. */
 const storedBytes = (r: RecordView | null | undefined) => (r && !r.deleted ? new TextEncoder().encode(JSON.stringify(r.data)).length : 0);
 
@@ -207,24 +298,26 @@ const undoFailed = (error: unknown, conflict: string) => (error instanceof CoreE
 const idemKey = (actor: Actor, op: 'put' | 'remove', key: string) => `${op}:${actor.type}:${actor.id}:${key}`;
 
 async function stored<T>(env: Env, owner: string, appId: string, key: string): Promise<T | null> {
-  const row = await env.DB.prepare('SELECT response FROM idempotency WHERE owner = ? AND app_id = ? AND key = ?')
+  const row = await owned(env, owner)
+    .prepare('SELECT response FROM idempotency WHERE owner = ? AND app_id = ? AND key = ?')
     .bind(owner, appId, key)
     .first<{ response: string }>();
   return row && JSON.parse(row.response);
 }
 
-/** A client id that any record anywhere already uses: 409, without saying whose. */
+/** A client id that any record anywhere already uses: 409, without saying whose. It reads across people on purpose. */
 async function takenIds(env: Env, ids: string[]) {
   if (!ids.length) return;
-  const row = await env.DB.prepare(`SELECT id FROM records WHERE id IN (${ids.map(() => '?').join(',')}) LIMIT 1`)
+  const row = await crossing(env, 'records.taken-ids')
+    .prepare(`SELECT id FROM records WHERE id IN (${ids.map(() => '?').join(',')}) LIMIT 1`)
     .bind(...ids)
     .first<{ id: string }>();
   if (row) throw new CoreError(409, 'conflict', `the id ${row.id} is already taken; leave id out to get a fresh one`);
 }
 
 /** Runs the batch; returns the ids from every `RETURNING id` statement, in order. */
-async function commit(env: Env, stmts: D1PreparedStatement[]): Promise<number[]> {
-  const results = await env.DB.batch<{ id: number }>(stmts).catch((error: unknown) => {
+async function commit(handle: Handle<'owned'>, stmts: Batchable<'owned'>[]): Promise<number[]> {
+  const results = await handle.batch<{ id: number }>(stmts).catch((error: unknown) => {
     throw quotaRefused(error) ?? asCoreError(error) ?? error;
   });
   return results.flatMap((r) => (r.results[0]?.id === undefined ? [] : [r.results[0].id]));
@@ -266,7 +359,8 @@ export const records: RecordsCore = {
       sql += ' AND (updated < ? OR (updated = ? AND id < ?))';
       args.push(c[0], c[0], c[1]);
     }
-    const { results } = await env.DB.prepare(`${sql} ORDER BY updated DESC, id DESC LIMIT ?`)
+    const { results } = await owned(env, actor.owner)
+      .prepare(`${sql} ORDER BY updated DESC, id DESC LIMIT ?`)
       .bind(...args, limit + 1)
       .all<Row>();
     const page = results.slice(0, limit).map(view);
@@ -287,9 +381,10 @@ export const records: RecordsCore = {
       .map((t) => `"${t.replace(/"/g, '""')}"`);
     if (!terms.length) return { records: [] };
     const match = `${terms.join(' ')}*`;
-    const { results } = await env.DB.prepare(
-      `SELECT r.* FROM records_fts f JOIN records r ON r.id = f.record_id WHERE f.records_fts MATCH ? AND f.app_id = ? AND r.owner = ? AND r.deleted IS NULL${inList('f.kind', kinds)} ORDER BY f.rank LIMIT ?`,
-    )
+    const { results } = await owned(env, actor.owner)
+      .prepare(
+        `SELECT r.* FROM records_fts f JOIN records r ON r.id = f.record_id WHERE f.records_fts MATCH ? AND f.app_id = ? AND r.owner = ? AND r.deleted IS NULL${inList('f.kind', kinds)} ORDER BY f.rank LIMIT ?`,
+      )
       .bind(match, appId, actor.owner, ...(kinds ?? []), toLimit(q.limit))
       .all<Row>();
     return { records: results.map(view) };
@@ -350,7 +445,7 @@ export const records: RecordsCore = {
     );
 
     const now = Date.now();
-    const stmts: D1PreparedStatement[] = [];
+    const stmts: Batchable<'owned'>[] = [];
     const changes = input.map((p: PutRecord): [RecordView | null, RecordView] => {
       const prev = p.version === undefined ? null : current.get(p.id!)!;
       const next: RecordView = prev
@@ -360,16 +455,20 @@ export const records: RecordsCore = {
       return [prev, next];
     });
     const out = changes.map(([, next]) => next);
+    const claims = await fileClaim(env, actor.owner, ctx, out);
+    for (const r of out) if (claims.has(r.id)) stmts.push(...claimStmts(env, actor.owner, ctx, r, claims.get(r.id)!));
     if (key) {
       stmts.push(
-        env.DB.prepare(
-          "INSERT INTO idempotency (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_ids', json((SELECT json_group_array(id) FROM (SELECT id FROM events WHERE id > last_insert_rowid() - ? ORDER BY id)))), ?)",
-        ).bind(actor.owner, appId, key, JSON.stringify({ records: out }), input.length, now),
+        owned(env, actor.owner)
+          .prepare(
+            "INSERT INTO idempotency (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_ids', json((SELECT json_group_array(id) FROM (SELECT id FROM events WHERE id > last_insert_rowid() - ? ORDER BY id)))), ?)",
+          )
+          .bind(actor.owner, appId, key, JSON.stringify({ records: out }), input.length, now),
       );
     }
     stmts.push(...(await quotaGuards(env, actor, changes)));
     try {
-      const event_ids = await commit(env, stmts);
+      const event_ids = await commit(owned(env, actor.owner), stmts);
       kick(env, actor, appId);
       return { records: out, event_ids };
     } catch (err) {
@@ -380,6 +479,8 @@ export const records: RecordsCore = {
         if (prior) return prior;
       }
       check(await readRows(env, ctx, actor.owner, ids));
+      // Another record claimed one of the files between the check and the batch.
+      await fileClaim(env, actor.owner, ctx, out);
       // Another write took a client id between the check and the batch.
       if (String(err).includes('records.id')) throw new CoreError(409, 'conflict', 'a record id is already taken; leave id out to get a fresh one');
       throw err;
@@ -410,13 +511,15 @@ export const records: RecordsCore = {
     const stmts = writeStmts(env, actor, ctx, 'record.delete', prev, next);
     if (key) {
       stmts.push(
-        env.DB.prepare(
-          "INSERT INTO idempotency (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_id', last_insert_rowid()), ?)",
-        ).bind(actor.owner, appId, key, JSON.stringify({ record: next }), now),
+        owned(env, actor.owner)
+          .prepare(
+            "INSERT INTO idempotency (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_id', last_insert_rowid()), ?)",
+          )
+          .bind(actor.owner, appId, key, JSON.stringify({ record: next }), now),
       );
     }
     try {
-      const [event_id] = await commit(env, stmts);
+      const [event_id] = await commit(owned(env, actor.owner), stmts);
       kick(env, actor, appId);
       return { record: next, event_id };
     } catch (err) {
@@ -434,7 +537,8 @@ export const records: RecordsCore = {
     if (actor.type === 'script') throw new CoreError(403, 'forbidden', 'a script cannot undo');
     await countWrite(env, actor);
     const ctx = await loadApp(env, actor, appId);
-    const ev = await env.DB.prepare('SELECT action, record_id, kind, before, after, undone_by FROM events WHERE id = ? AND owner = ? AND app_id = ?')
+    const ev = await owned(env, actor.owner)
+      .prepare('SELECT action, record_id, kind, before, after, undone_by FROM events WHERE id = ? AND owner = ? AND app_id = ?')
       .bind(eventId, actor.owner, appId)
       .first<{ action: EventAction; record_id: string | null; kind: string | null; before: string | null; after: string | null; undone_by: number | null }>();
     if (!ev) throw new CoreError(404, 'not_found', `no event ${eventId} in this app`);
@@ -455,12 +559,14 @@ export const records: RecordsCore = {
     if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
     const stmts = [
       ...writeStmts(env, actor, ctx, action, prev, next, eventId),
-      env.DB.prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL').bind(eventId, actor.owner),
-      env.DB.prepare(GUARD),
+      owned(env, actor.owner)
+        .prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL')
+        .bind(eventId, actor.owner),
+      owned(env, actor.owner).prepare(GUARD),
       ...(await quotaGuards(env, actor, [[prev, next]])),
     ];
     try {
-      const [event_id] = await commit(env, stmts);
+      const [event_id] = await commit(owned(env, actor.owner), stmts);
       kick(env, actor, appId);
       return { record: next, event_id };
     } catch (error) {
@@ -472,11 +578,12 @@ export const records: RecordsCore = {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can undo a script run');
     await countWrite(env, actor);
     const ctx = await loadApp(env, actor, appId);
-    const { results } = await env.DB.prepare(
-      `SELECT id, action, record_id, before, after, undone_by FROM events WHERE run_id = ? AND owner = ? AND app_id = ? AND action IN (${Object.keys(REVERSE)
-        .map(() => '?')
-        .join(',')}) ORDER BY id DESC`,
-    )
+    const { results } = await owned(env, actor.owner)
+      .prepare(
+        `SELECT id, action, record_id, before, after, undone_by FROM events WHERE run_id = ? AND owner = ? AND app_id = ? AND action IN (${Object.keys(REVERSE)
+          .map(() => '?')
+          .join(',')}) ORDER BY id DESC`,
+      )
       .bind(runId, actor.owner, appId, ...Object.keys(REVERSE))
       .all<{ id: number; action: EventAction; record_id: string; before: string | null; after: string | null; undone_by: number | null }>();
     if (!results.length) throw new CoreError(404, 'not_found', `run ${runId} changed no records in this app`);
@@ -488,7 +595,7 @@ export const records: RecordsCore = {
     const at = await readRows(env, ctx, actor.owner, [...new Set(todo.map((ev) => ev.record_id))]);
     const walked = new Map<string, RecordView>(); // what the run's later write found: its earlier write must have left exactly that
     const now = Date.now();
-    const stmts: D1PreparedStatement[] = [];
+    const stmts: Batchable<'owned'>[] = [];
     const changes: [RecordView, RecordView][] = [];
     for (const ev of todo) {
       if (!ev.after) throw new CoreError(409, 'conflict', `record ${ev.record_id} was purged, so run ${runId} cannot be undone`);
@@ -504,8 +611,10 @@ export const records: RecordsCore = {
       if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
       stmts.push(
         ...writeStmts(env, actor, ctx, action, prev, next, ev.id),
-        env.DB.prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL').bind(ev.id, actor.owner),
-        env.DB.prepare(GUARD),
+        owned(env, actor.owner)
+          .prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL')
+          .bind(ev.id, actor.owner),
+        owned(env, actor.owner).prepare(GUARD),
       );
       changes.push([prev, next]);
       at.set(ev.record_id, next);
@@ -513,7 +622,7 @@ export const records: RecordsCore = {
     }
     stmts.push(...(await quotaGuards(env, actor, changes)));
     try {
-      const event_ids = await commit(env, stmts);
+      const event_ids = await commit(owned(env, actor.owner), stmts);
       kick(env, actor, appId);
       return { event_ids };
     } catch (error) {
@@ -528,11 +637,17 @@ export const records: RecordsCore = {
     if (!prev) throw new CoreError(404, 'not_found', `no record ${id}`);
     if (!prev.deleted) throw new CoreError(409, 'conflict', `record ${id} is not in the trash`);
     // Permanent includes the event log: earlier events keep who did what and when, but lose the data.
-    const db = env.DB;
+    // The record's files go with it: each row is deleted and its key left in `file_removals`, where the cron deletes
+    // the bytes. `fileKey(owner, '')` is the owner's prefix, so the key is built from each row's id in the batch.
+    const db = owned(env, actor.owner);
     try {
-      await commit(env, [
+      await commit(db, [
         db.prepare('DELETE FROM records WHERE id = ? AND owner = ? AND version = ?').bind(prev.id, actor.owner, prev.version),
         db.prepare(GUARD),
+        db
+          .prepare('INSERT OR REPLACE INTO file_removals (key, at) SELECT ?1 || id, ?2 FROM record_files WHERE owner = ?3 AND record_id = ?4')
+          .bind(fileKey(actor.owner, ''), Date.now(), actor.owner, id),
+        db.prepare('DELETE FROM record_files WHERE owner = ? AND record_id = ?').bind(actor.owner, id),
         db.prepare('UPDATE events SET before = NULL, after = NULL WHERE owner = ? AND app_id = ? AND record_id = ?').bind(actor.owner, ctx.id, id),
         db
           .prepare('INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')

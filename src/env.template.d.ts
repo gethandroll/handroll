@@ -13,6 +13,7 @@ interface Env {
   ENV_SUFFIX: string;
   RP_ID: string;
   APPROVAL_VIEW: string;
+  PASSKEY_SIGNAL: string;
   VAPID_SUBJECT: string;
   COMMIT: string;
   AI_GATEWAY: string;
@@ -23,7 +24,10 @@ interface Env {
   IOS_APP_IDS: string;
   POLICIES: string;
   REVIEW_OWNER: string;
+  STORE_CHECK: string;
   REVIEW_CODE?: string;
+  TURNSTILE_SITE_KEY: string;
+  TURNSTILE_SECRET?: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY: string;
   SECRETS_KEY: string;
@@ -35,6 +39,7 @@ declare namespace Cloudflare {
     ENV_SUFFIX: string;
     RP_ID: string;
     APPROVAL_VIEW: string;
+    PASSKEY_SIGNAL: string;
     VAPID_SUBJECT: string;
     COMMIT: string;
     AI_GATEWAY: string;
@@ -45,7 +50,10 @@ declare namespace Cloudflare {
     IOS_APP_IDS: string;
     POLICIES: string;
     REVIEW_OWNER: string;
+    STORE_CHECK: string;
     REVIEW_CODE?: string;
+    TURNSTILE_SITE_KEY: string;
+    TURNSTILE_SECRET?: string;
     VAPID_PUBLIC_KEY: string;
     VAPID_PRIVATE_KEY: string;
     SECRETS_KEY: string;

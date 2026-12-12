@@ -1,6 +1,7 @@
 // The activity feed: newest first, by owner. App and preview actors see only their app,
 // and an app actor only the kinds its phone scope lets it read. A script never reads the feed.
 import { CoreError, type EventView, type EventsCore } from '../contract';
+import { owned } from './db';
 import { loadApp, readableKinds } from './records';
 
 type Row = Omit<EventView, 'before' | 'after'> & { before: string | null; after: string | null };
@@ -29,7 +30,8 @@ export const events: EventsCore = {
       sql += ' AND id < ?';
       args.push(q.cursor);
     }
-    const { results } = await env.DB.prepare(`${sql} ORDER BY id DESC LIMIT ?`)
+    const { results } = await owned(env, actor.owner)
+      .prepare(`${sql} ORDER BY id DESC LIMIT ?`)
       .bind(...args, limit + 1)
       .all<Row>();
     const page = results.slice(0, limit).map((r) => ({ ...r, before: r.before && JSON.parse(r.before), after: r.after && JSON.parse(r.after) }));

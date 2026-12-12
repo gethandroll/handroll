@@ -148,6 +148,19 @@ hostingRoutes.use('*', async (c, next) => {
   if (!app) return c.text('No app here', 404, SECURITY);
   c.set('app', app);
   c.set('preview', host.preview);
+  // A share that no service worker took (the app's first load, before a worker controls the page) reaches the server as
+  // a POST. A navigation from the share sheet may carry no Origin, so this answers before the same-origin check below.
+  // That is safe: it writes nothing and only redirects, with the text and link and without the files.
+  if (c.req.method === 'POST' && c.req.path === '/share') {
+    if (host.preview || !app.grants.share_target) return c.text('Not found', 404, SECURITY);
+    const form = await c.req.formData().catch(() => new FormData());
+    const query = new URLSearchParams();
+    for (const field of ['title', 'text', 'url']) {
+      const value = form.get(field);
+      if (typeof value === 'string' && value !== '') query.set(field, value);
+    }
+    return c.redirect(`/share${query.size ? `?${query}` : ''}`, 303);
+  }
   // Every state change must come from the app's own origin.
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== requestOrigin(c.req.raw))
     throw new CoreError(403, 'forbidden', 'Cross-site request refused');
@@ -301,7 +314,7 @@ hostingRoutes.get('/sw.js', async (c) => {
   if (c.get('preview') || c.get('app').live_version === null) return c.text('No service worker here', 404, SECURITY);
   if (!(await actorOf(c))) return c.text(NO_GRANT, 401, SECURITY);
   const type = 'text/javascript; charset=utf-8';
-  return c.body(await serviceWorker(c.env, c.get('app').id), 200, {
+  return c.body(await serviceWorker(c.env, c.get('app').owner, c.get('app').id), 200, {
     'content-type': type,
     'cache-control': 'no-cache',
     'content-security-policy': fileCsp(type),
@@ -361,7 +374,7 @@ hostingRoutes.get('*', async (c) => {
   if (path === 'install') return page(c, (n) => installPage(n, app));
 
   const missing = () => page(c, (n) => messagePage(n, app, 'Not found', `${app.name} has no page at /${path}.`), 404);
-  const entry = (p: string) => apps.entry(c.env, app.id, p, preview);
+  const entry = (p: string) => apps.entry(c.env, app.owner, app.id, p, preview);
   let f = decoded === null ? null : await entry(path);
   // No file by that name: the route's own page (`/data` is data.html), else the app's start page, which routes itself.
   let html = path.endsWith('.html');

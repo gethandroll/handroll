@@ -3,7 +3,7 @@ import { LIMITS } from '../../contract';
 import { apps } from '../../core/apps';
 import { gated } from '../gated';
 import { gitCommands } from '../instructions';
-import { MB, appAccent, appBrief, appBriefView, appIcon, appName, gated as gatedOutput, reason, slug } from '../schemas';
+import { MB, appAbout, appAccent, appBrief, appBriefView, appIcon, appName, gated as gatedOutput, reason, slug } from '../schemas';
 import { ADDS, CHANGES, appOf, ok, tool } from '../tool';
 
 // Versions in git: with it on, every version of an app is also a commit in the app's own repo, and an agent can clone,
@@ -84,6 +84,7 @@ tool({
         "The new app's slug: lowercase letters and digits, starting with a letter, 2 to 31 characters. It becomes the copy's hostname and cannot change later.",
       ),
     name: appName,
+    about: appAbout.optional().describe(`${appAbout.description} Leave it out to keep the source app's.`),
     icon: appIcon.optional().describe("The copy's icon as SVG source. Leave it out to keep the source app's icon."),
     accent: appAccent.optional().describe("The copy's accent colour as #rrggbb. Leave it out to keep the source app's."),
     reason,

@@ -38,7 +38,7 @@ export const versionDiff: DiffCore['versionDiff'] = async (env, actor, appId, q)
   const base = q.from === undefined ? app.live_version : q.from;
   const from = base === null ? null : known(base);
 
-  const [before, after] = await Promise.all([from ? filesOf(env, app.id, from.version) : [], filesOf(env, app.id, to.version)]);
+  const [before, after] = await Promise.all([from ? filesOf(env, actor.owner, app.id, from.version) : [], filesOf(env, actor.owner, app.id, to.version)]);
   const was = new Map(before.map((f) => [f.path, f]));
   const now = new Map(after.map((f) => [f.path, f]));
   const paths = [...new Set([...was.keys(), ...now.keys()])].sort();

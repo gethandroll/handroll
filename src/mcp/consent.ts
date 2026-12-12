@@ -190,13 +190,16 @@ const SIGN_IN = `
         const reply = await answer.json().catch(() => null);
         throw refused((reply && reply.error && reply.error.message) || 'Something went wrong. Try again.');
       }
-      const { challenge_id, options } = await answer.json();
+      const { challenge_id, options, signal_unknown } = await answer.json();
       asked = Date.now();
       const response = await SimpleWebAuthnBrowser.startAuthentication({ optionsJSON: options });
       // So does a refusal of the passkey: one this Handroll does not know cannot work if tried again.
       const done = await post('/auth/login/verify', { challenge_id, response });
       if (!done.ok) {
         const reply = await done.json().catch(() => null);
+        // Where the server allows it, the device is told to stop offering a passkey this Handroll does not hold.
+        if (signal_unknown && reply && reply.error && reply.error.reason === 'unknown_passkey' && window.PublicKeyCredential && PublicKeyCredential.signalUnknownCredential)
+          await PublicKeyCredential.signalUnknownCredential({ rpId: options.rpId, credentialId: response.id }).catch(() => {});
         throw refused((reply && reply.error && reply.error.message) || 'That passkey was not accepted. Try again.');
       }
       location.reload();

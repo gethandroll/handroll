@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
-import { CoreError, type PushSubscriptionInput } from '../contract';
+import { ATTACHMENT_TYPES, CoreError, type PushSubscriptionInput } from '../contract';
 import { apps } from '../core/apps';
 import { auth } from '../core/auth';
+import { files, type ByteRange } from '../core/files';
 import { push } from '../core/push';
 import { records } from '../core/records';
 import type { HostingEnv } from './routes';
@@ -21,7 +22,8 @@ apiRoutes.use('*', async (c, next) => {
   if (!actor) throw new CoreError(401, 'unauthenticated', 'Open the app and confirm with your passkey first');
   c.set('actor', actor);
   await next();
-  c.header('cache-control', 'no-store');
+  // A file sets its own: its id is its content, so a browser keeps it.
+  if (!c.res.headers.has('cache-control')) c.header('cache-control', 'no-store');
 });
 
 const body = (c: { req: { json<T>(): Promise<T> } }) => c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
@@ -41,6 +43,7 @@ apiRoutes.get('/me', async (c) => {
       name: k.name,
       schema: k.schema,
       search_fields: k.search_fields,
+      file_fields: k.file_fields ?? [],
       access: actor.type === 'app' ? app.grants.records[k.name] : 'write',
     })),
   });
@@ -98,6 +101,67 @@ apiRoutes.post('/push', async (c) =>
 apiRoutes.delete('/push', async (c) => {
   await push.unsubscribe(c.env, c.get('actor'), c.get('app').id, (await body(c)).endpoint as string);
   return c.json({ ok: true });
+});
+
+// ---- files on records ----
+
+apiRoutes.put('/files/:id', async (c) => {
+  const length = c.req.header('content-length');
+  const { file, created } = await files.put(c.env, c.get('actor'), c.get('app').id, {
+    id: c.req.param('id'),
+    kind: c.req.query('kind') ?? '',
+    type: c.req.header('content-type') ?? '',
+    length: length !== undefined && /^\d+$/.test(length) ? Number(length) : null,
+    body: c.req.raw.body ?? new Blob([]).stream(),
+  });
+  return c.json({ file }, created ? 201 : 200);
+});
+
+/** The one range a `Range` header asks for, or undefined for no header or one that is not a single `bytes=start-end?`. */
+function rangeOf(header: string | undefined): ByteRange | undefined {
+  const match = /^bytes=(\d+)-(\d*)$/.exec(header?.trim() ?? '');
+  if (!match) return undefined;
+  const start = Number(match[1]);
+  const end = match[2] === '' ? undefined : Number(match[2]);
+  return end !== undefined && end < start ? undefined : { start, end };
+}
+
+/** True when `If-None-Match` names this file's tag, or is `*`. A proxy that compresses may have weakened the tag (`W/"…"`). */
+const sameTag = (header: string | undefined, etag: string) =>
+  (header ?? '').split(',').some((tag) => tag.trim() === '*' || tag.trim().replace(/^W\//, '') === etag);
+
+// Hono answers HEAD with the GET handler's headers and no body. The bytes are never cached at the edge: they are the
+// owner's, and this route has already checked the cookie that reads them.
+apiRoutes.get('/files/:id', async (c) => {
+  let found;
+  try {
+    found = await files.get(c.env, c.get('actor'), c.get('app').id, c.req.param('id'), rangeOf(c.req.header('range')));
+  } catch (error) {
+    if (error instanceof CoreError && error.status === 416) return c.json(error.toJSON(), 416, { 'content-range': `bytes */${error.detail.size}` });
+    throw error;
+  }
+  const { file, body, range } = found;
+  const etag = `"${file.id}"`;
+  const headers: Record<string, string> = {
+    'content-type': file.content_type,
+    etag,
+    'cache-control': 'private, max-age=31536000, immutable',
+    'content-security-policy': "default-src 'none'; sandbox",
+    'x-content-type-options': 'nosniff',
+  };
+  if (!(ATTACHMENT_TYPES as readonly string[]).includes(file.content_type)) headers['content-disposition'] = 'attachment';
+  if (sameTag(c.req.header('if-none-match'), etag)) {
+    await body.cancel();
+    return c.body(null, 304, headers);
+  }
+  const length = range ? range.end - range.start + 1 : file.size;
+  headers['content-length'] = String(length);
+  if (range) headers['content-range'] = `bytes ${range.start}-${range.end}/${range.total}`;
+  if (c.req.method === 'HEAD') {
+    await body.cancel();
+    return c.body(null, range ? 206 : 200, headers);
+  }
+  return c.body(body, range ? 206 : 200, headers);
 });
 
 apiRoutes.all('*', (c) => c.json(new CoreError(404, 'not_found', 'No such API path').toJSON(), 404));

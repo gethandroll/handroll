@@ -5,6 +5,7 @@ import { api } from './api';
 import { associationRoutes } from './association';
 import { authRoutes } from './auth';
 import { grantRoutes } from './grant';
+import { healthzRoutes } from './healthz';
 import { landingRequest, landingRoutes } from './landing';
 import { superHost } from '../host';
 
@@ -13,6 +14,7 @@ export const superRoutes = new Hono<{ Bindings: Env }>();
 
 superRoutes.get('/healthz', (c) => c.json({ ok: true, env: superHost(c.env), commit: c.env.COMMIT }));
 
+superRoutes.route('/', healthzRoutes);
 superRoutes.route('/auth', authRoutes);
 superRoutes.route('/s', api);
 superRoutes.route('/', grantRoutes);
@@ -63,9 +65,10 @@ superRoutes.get('/manifest.webmanifest', async (c) => {
   });
 });
 
-// Self only, nothing inline. Icons arrive through <img> from our own origin, so img-src needs no more.
+// Self only, nothing inline, but for the Turnstile widget the join screen loads: its script and its frame, both from
+// Cloudflare. Icons arrive through <img> from our own origin, so img-src needs no more.
 const CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 // The landing page uses none of these, so it asks for none of them.
 const LANDING_PERMISSIONS = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';

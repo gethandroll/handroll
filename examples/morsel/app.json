@@ -1,0 +1,150 @@
+{
+  "about": "Keeps your recipes, scales them, walks you through cooking one step at a time, and turns the meals you plan into a shopping list.",
+  "slug": "morsel",
+  "name": "Morsel",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"bt\" x1=\"0\" y1=\"0\" x2=\"0.4\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#f9d876\"/><stop offset=\"100%\" stop-color=\"#daa336\"/></linearGradient></defs><g transform=\"rotate(-4 60 60)\"><path d=\"M62 18a43 43 0 1 0 43 43c0-3-1-6-1-8-6 0-12-4-13-11-7-1-12-6-13-13-6-1-10-5-11-11-2 0-3 0-5 0z\" fill=\"#241c17\" transform=\"translate(6 6)\"/><path d=\"M60 15a43 43 0 1 0 43 43c0-3-1-6-1-8-6 0-12-4-13-11-7-1-12-6-13-13-6-1-10-5-11-11-2 0-3 0-5 0z\" fill=\"url(#bt)\" stroke=\"#241c17\" stroke-width=\"4.5\" stroke-linejoin=\"round\"/><path d=\"M35 37a27 27 0 0 1 20-11\" fill=\"none\" stroke=\"#fff4cc\" stroke-width=\"5\" stroke-linecap=\"round\" opacity=\"0.8\"/><circle cx=\"43\" cy=\"54\" r=\"4.5\" fill=\"#9b3a24\" opacity=\"0.65\"/><circle cx=\"62\" cy=\"70\" r=\"5\" fill=\"#9b3a24\" opacity=\"0.65\"/><circle cx=\"44\" cy=\"77\" r=\"3.5\" fill=\"#9b3a24\" opacity=\"0.55\"/><circle cx=\"96\" cy=\"24\" r=\"5.5\" fill=\"url(#bt)\" stroke=\"#241c17\" stroke-width=\"3\"/><circle cx=\"106\" cy=\"36\" r=\"3.5\" fill=\"url(#bt)\" stroke=\"#241c17\" stroke-width=\"2.6\"/></g></svg>",
+  "accent": "#9b3a24",
+  "kinds": [
+    {
+      "name": "grocery_item",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "aisle": {
+            "type": "string"
+          },
+          "checked": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "recipe": {
+            "type": "string"
+          },
+          "recipe_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "planned_meal",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "meal": {
+            "type": "string"
+          },
+          "recipe_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "title"
+      ]
+    },
+    {
+      "name": "recipe",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "cook_time": {
+            "type": "string"
+          },
+          "favorite": {
+            "type": "boolean"
+          },
+          "image": {
+            "type": "string"
+          },
+          "ingredients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "last_cooked": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "prep_time": {
+            "type": "string"
+          },
+          "rating": {
+            "maximum": 5,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "servings": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "want_to_cook": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "title",
+        "source",
+        "ingredients",
+        "tags",
+        "notes"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "grocery_item": "write",
+      "planned_meal": "write",
+      "recipe": "write"
+    },
+    "share_target": true
+  }
+}

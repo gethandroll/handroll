@@ -2,11 +2,13 @@
 // prepended: the live version's files and the platform files, each with its hash, so a publish or a
 // platform release changes these bytes and the browser installs the new worker.
 //
-// Three stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
-// (last answers to GET /api/*) and Workbox's `writes` queue (IndexedDB).
+// Five stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
+// (last answers to GET /api/*), the `files` cache (records' files read online), the `shared` cache (a share from the
+// share sheet that the app has not taken yet) and Workbox's `writes` queue (IndexedDB).
 import { matchPrecache, precacheAndRoute } from 'workbox-precaching';
 import { Queue } from 'workbox-background-sync';
 import { registerRoute } from 'workbox-routing';
+import { ATTACHMENT_TYPES } from '../src/contract';
 
 /* global MANIFEST */
 self.__WB_DISABLE_DEV_LOGS = true;
@@ -27,6 +29,8 @@ registerRoute(
 
 // ---- reads: network first, the last answer when offline or the server fails ----
 
+const offline = () => Response.json({ error: { code: 'offline', message: 'Offline, and this was never loaded before' } }, { status: 503 });
+
 async function read(request) {
   const cache = await caches.open('api');
   try {
@@ -35,7 +39,7 @@ async function read(request) {
     if (res.ok) await cache.put(request, res.clone());
     return res;
   } catch {
-    return (await cache.match(request)) ?? Response.json({ error: { code: 'offline', message: 'Offline, and this was never loaded before' } }, { status: 503 });
+    return (await cache.match(request)) ?? offline();
   }
 }
 
@@ -67,6 +71,7 @@ function retryAfter(res) {
 
 async function flush(why) {
   await navigator.locks.request('flush-writes', async () => {
+    const before = await queue.size();
     let sent = 0;
     let waited = false;
     try {
@@ -88,22 +93,29 @@ async function flush(why) {
           }
         }
         if (later(res.status)) throw new Error(`server ${res.status}`);
+        const url = new URL(head.request.url);
         if (res.status >= 400) {
-          const url = new URL(head.request.url);
-          const body = await head.request.clone().text();
-          const entry = {
-            status: res.status,
-            body: await res.json().catch(() => null),
-            request: { method: head.request.method, path: url.pathname + url.search, body: body ? JSON.parse(body) : null },
-          };
+          const request = { method: head.request.method, path: url.pathname + url.search };
+          // A file's bytes are not JSON and can be 10 MB: the entry names the upload and leaves its body out.
+          if (!isFile(url)) {
+            const body = await head.request.clone().text();
+            request.body = body ? JSON.parse(body) : null;
+          }
+          const entry = { status: res.status, body: await res.json().catch(() => null), request };
           await (await rejected()).put(`/_rejected/${crypto.randomUUID()}`, Response.json(entry));
+        } else if (res.ok && isFile(url)) {
+          // Delivered: keep it, so the file still shows offline once it has left the queue. A full cache is no reason to send it again.
+          await keepFile(url, await fileAnswer(head.request)).catch(() => {});
         }
         await queue.shiftRequest(); // safe under the lock: new writes are appended, so the head is still this entry
         sent++;
         if (res.status >= 400) await tell({ type: 'rejected' });
       }
     } finally {
-      await tell({ type: 'flushed', why, sent, left: (await queue.getAll()).length });
+      const left = (await queue.getAll()).length;
+      await tell({ type: 'flushed', why, sent, left });
+      // Delivered, dropped after a refusal, or past its retention time: the page shows what still waits.
+      if (left !== before) await tell({ type: 'queue', count: left });
     }
   });
 }
@@ -119,19 +131,91 @@ async function write(event) {
     return res;
   } catch {
     await queue.pushRequest({ request: copy }); // also registers the Background Sync tag
+    await tell({ type: 'queue', count: await queue.size() });
     event.waitUntil(flush('write').catch(() => {}));
     return Response.json({ queued: true }, { status: 202 });
   }
 }
 
+// Only record writes: the page lays these over what it reads, and an upload is not a record.
 const pending = async () =>
   Promise.all(
-    (await queue.getAll()).map(async ({ request }) => {
-      const url = new URL(request.url);
-      const body = await request.clone().text();
-      return { method: request.method, path: url.pathname + url.search, body: body ? JSON.parse(body) : null };
-    }),
+    (await queue.getAll())
+      .filter(({ request }) => !isFile(request.url))
+      .map(async ({ request }) => {
+        const url = new URL(request.url);
+        const body = await request.clone().text();
+        return { method: request.method, path: url.pathname + url.search, body: body ? JSON.parse(body) : null };
+      }),
   );
+
+// ---- files on records: an upload rides the writes queue; a read is answered from the queue, the network or the `files` cache ----
+
+const FILE = /^\/api\/files\/[^/]+$/;
+const isFile = (url) => FILE.test(new URL(url).pathname);
+const FILES_CACHE_ENTRIES = 200;
+
+/** An upload's bytes as the server serves them: a type it does not keep is a download, `application/octet-stream`. */
+async function fileAnswer(request) {
+  const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  return new Response(await request.clone().blob(), {
+    headers: { 'content-type': ATTACHMENT_TYPES.includes(type) ? type : 'application/octet-stream', 'x-content-type-options': 'nosniff' },
+  });
+}
+
+/** Keeps a whole file under its path alone (an upload's `?kind=` is not part of it), newest last; past the cap the oldest goes. */
+async function keepFile(url, res) {
+  const cache = await caches.open('files');
+  const key = new URL(url).pathname;
+  await cache.delete(key); // so a file kept again counts as the newest
+  await cache.put(key, res);
+  const keys = await cache.keys(); // in the order they were put
+  for (const old of keys.slice(0, Math.max(0, keys.length - FILES_CACHE_ENTRIES))) await cache.delete(old);
+}
+
+/** The newest upload of this path still queued, answered as the server will once it is delivered. */
+async function queuedFile(path) {
+  if ((await queue.size()) === 0) return null; // a count, so a read with nothing queued loads no bodies
+  const hit = (await queue.getAll()).findLast(({ request }) => request.method === 'PUT' && new URL(request.url).pathname === path);
+  return hit ? fileAnswer(hit.request) : null;
+}
+
+/**
+ * The request's `Range` cut from a whole answer: 206 with `content-range`, or 416 when it starts past the end. Kept
+ * files are whole, since the Cache API refuses a 206, so every range is cut here. A Range that is not one span of bytes
+ * gets the whole file, as a server may answer.
+ */
+async function ranged(request, res) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range')?.trim() ?? '');
+  if (!m || res.status !== 200 || (!m[1] && !m[2]) || (m[1] && m[2] && Number(m[2]) < Number(m[1]))) return res;
+  const blob = await res.blob();
+  const size = blob.size;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (start >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+  const headers = new Headers(res.headers);
+  headers.set('content-range', `bytes ${start}-${end}/${size}`);
+  headers.set('content-length', String(end - start + 1));
+  return new Response(blob.slice(start, end + 1), { status: 206, headers });
+}
+
+async function readFile(request) {
+  const url = new URL(request.url);
+  const queued = await queuedFile(url.pathname);
+  if (queued) return ranged(request, queued);
+  let res;
+  try {
+    // The whole file whatever the Range, so it can be kept. The timeout covers the wait for an answer, not the bytes.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 5000);
+    res = await fetch(url.href, { signal: abort.signal }).finally(() => clearTimeout(timer));
+    if (res.status >= 500) throw new Error(`server ${res.status}`);
+  } catch {
+    return ranged(request, (await (await caches.open('files')).match(url.pathname)) ?? offline());
+  }
+  if (res.status === 200) await keepFile(url, res.clone()).catch(() => {}); // a full disk still gets the answer
+  return ranged(request, res);
+}
 
 async function takeRejected() {
   const cache = await rejected();
@@ -143,14 +227,58 @@ async function takeRejected() {
   return out;
 }
 
+// ---- the share target: a share from the share sheet waits in the `shared` cache until the page has handed it to the app ----
+// The browser may stop the worker between its answer and the page's load, so the share is kept in the cache, never in
+// memory: one JSON entry, and one entry for each file's bytes.
+
+const SHARE = '/_shared/share';
+const sharedFile = (i) => `/_shared/files/${i}`;
+
+/** Keeps the multipart POST the share sheet sent, in place of any share still waiting, and sends the page to read it. */
+async function takeShare(request) {
+  const form = await request.formData();
+  const field = (name) => (typeof form.get(name) === 'string' ? form.get(name) : '');
+  // A file input left empty still sends one part, with no name and no bytes.
+  const files = form.getAll('files').filter((f) => typeof f !== 'string' && (f.name || f.size));
+  await caches.delete('shared');
+  const cache = await caches.open('shared');
+  for (const [i, f] of files.entries()) await cache.put(sharedFile(i), new Response(f));
+  const list = files.map((f) => ({ name: f.name, type: f.type, lastModified: f.lastModified }));
+  await cache.put(SHARE, Response.json({ title: field('title'), text: field('text'), url: field('url'), files: list }));
+  return Response.redirect(new URL('/share?shared=1', location.origin).href, 303);
+}
+
+/** The waiting share, `{title, text, url, files}` with each file a File again, or null. */
+async function waitingShare() {
+  const cache = await caches.open('shared');
+  const entry = await cache.match(SHARE);
+  if (!entry) return null;
+  const share = await entry.json();
+  const files = await Promise.all(
+    share.files.map(async ({ name, type, lastModified }, i) => new File([await (await cache.match(sharedFile(i))).blob()], name, { type, lastModified })),
+  );
+  return { ...share, files };
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
+  if (url.pathname === '/share' && event.request.method === 'POST') {
+    // A share the worker cannot keep (a full disk) goes on to the server, which hands its text to the page and drops the files.
+    const sent = event.request.clone();
+    return event.respondWith(takeShare(event.request).catch(() => fetch(sent)));
+  }
   if (url.pathname === '/share' && event.request.mode === 'navigate') {
-    // An Android share opens /share?title=&text=&url=; the app's own page handles it, offline too.
+    // /share?title=&text=&url= (the iOS app's share extension, and older installs) and /share?shared=1 (after a
+    // share the worker took): the app's own page handles both, offline too.
     return event.respondWith(matchPrecache('/index.html').then((res) => res ?? fetch(event.request)));
   }
   if (url.pathname === '/api/push') return; // notification state is never answered from a cache
+  if (FILE.test(url.pathname)) {
+    if (event.request.method === 'GET') return event.respondWith(readFile(event.request));
+    if (event.request.method === 'PUT') return event.respondWith(write(event)); // in the one queue, so it lands before the record that names it
+    return;
+  }
   if (url.pathname.startsWith('/api/records')) {
     if (event.request.method === 'GET') return event.respondWith(read(event.request));
     return event.respondWith(write(event));
@@ -167,6 +295,9 @@ self.addEventListener('message', (event) => {
   if (type === 'FLUSH') event.waitUntil(flush(why).catch(() => {}));
   if (type === 'PENDING') event.waitUntil(pending().then((list) => event.ports[0].postMessage(list)));
   if (type === 'REJECTED') event.waitUntil(takeRejected().then((list) => event.ports[0].postMessage(list)));
+  if (type === 'COUNT') event.waitUntil(queue.size().then((n) => event.ports[0].postMessage(n)));
+  if (type === 'SHARED') event.waitUntil(waitingShare().then((share) => event.ports[0].postMessage(share)));
+  if (type === 'SHARED_TAKEN') event.waitUntil(caches.delete('shared'));
 });
 
 // ---- notifications: the owner's agent sent something from this app (see handroll.push in client.js) ----
@@ -179,15 +310,25 @@ self.addEventListener('push', (event) => {
   // A push must show something, so a payload we cannot read still says that something happened.
   // One tag per app unless the sender names one, so a newer notification replaces the last instead of piling up.
   event.waitUntil(
-    self.registration.showNotification(String(note.title || 'New notification'), {
-      body: String(note.body || ''),
-      icon: '/icon-192.png',
-      badge: '/badge-96.png',
-      tag: String(note.tag || 'handroll-app'),
-      data: { url: note.url },
-    }),
+    Promise.all([
+      Number.isInteger(note.badge) && note.badge >= 0 ? setBadge(note.badge) : null,
+      self.registration.showNotification(String(note.title || 'New notification'), {
+        body: String(note.body || ''),
+        icon: '/icon-192.png',
+        badge: '/badge-96.png',
+        tag: String(note.tag || 'handroll-app'),
+        data: { url: note.url },
+      }),
+    ]),
   );
 });
+
+/** The count on the app's icon, cleared at 0. A browser without the Badging API, or one that refuses it, shows none. */
+async function setBadge(count) {
+  try {
+    await (count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge());
+  } catch {}
+}
 
 // The push service ended or rotated this device's subscription. Subscribe again as handroll.push.enable() does
 // (the server's key from GET /api/push, then POST the new subscription), so notifications keep arriving unasked.

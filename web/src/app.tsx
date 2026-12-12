@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { ApprovalView } from '../../src/contract';
+import type { ApprovalView, SignupDoor } from '../../src/contract';
 import { SIGNED_OUT, get, type Me } from './api';
 import { Join, PickUsername, Recover } from './account';
 import { Activity } from './activity';
 import { Copies } from './app-copy';
 import { Devices } from './app-devices';
+import { History } from './app-history';
+import { Inside } from './app-inside';
 import { Report } from './app-report';
-import { Versions } from './app-versions';
 import { AppPage, Apps, Trash } from './apps';
 import { Approval } from './approval';
 import { AcceptCopy } from './copy';
@@ -18,8 +19,14 @@ import { Preferences } from './settings-preferences';
 import { SignIn } from './signin';
 import { Back, go, Heading, Link, Loading, NotFound, openedFrom, Problem, useLoad, usePath } from './ui';
 
-/** Signed out, the session still says what this Handroll offers: its two texts (`policies`) and the reviewer's sign-in (`review`). */
-type Session = { state: 'loading' } | { state: 'out'; firstRun: boolean; policies: boolean; review: boolean } | { state: 'in'; me: Me };
+/**
+ * Signed out, the session still says what this Handroll offers: its two texts (`policies`), the reviewer's sign-in
+ * (`review`), and joining without an invite (`signup`, with the browser check's `siteKey` while it is open).
+ */
+type Session =
+  | { state: 'loading' }
+  | { state: 'out'; firstRun: boolean; policies: boolean; review: boolean; signup: SignupDoor; siteKey: string }
+  | { state: 'in'; me: Me };
 
 // Three tabs. Activity lives in each app's page and in Settings, the technical parts behind "For builders".
 const TABS = [
@@ -42,6 +49,9 @@ if (source === 'twa' || source === 'ios') {
 
 // The owner last seen signed in on this browser: see `load`.
 const OWNER = 'handroll:owner';
+
+// The saved Apps screen (web/public/sw.js) goes.
+const forgetApps = () => self.caches?.delete('apps').catch(() => {});
 
 // The admin's screen is for one person, so everyone else never downloads it.
 function AdminScreen() {
@@ -78,7 +88,7 @@ export function App() {
             last = localStorage.getItem(OWNER);
           } catch {}
           if (last !== me.id) {
-            await self.caches?.delete('apps').catch(() => {});
+            await forgetApps();
             try {
               localStorage.setItem(OWNER, me.id);
             } catch {}
@@ -91,7 +101,7 @@ export function App() {
         // `/share` through sign-in, then its words go to the ask box.
         if (arrive) {
           // Another account may have been signed in here before: its saved Apps screen goes.
-          void self.caches?.delete('apps').catch(() => {});
+          void forgetApps();
           go('/', true, signingIn);
         } else if (me.signed_in && location.pathname === '/share') {
           const p = new URLSearchParams(location.search);
@@ -101,10 +111,14 @@ export function App() {
         else if (signingIn) go(location.pathname + location.search, true);
         // The service worker keeps the Apps screen as last seen (web/public/sw.js). However the session ended, the
         // next person to sign in on this device must not be shown it.
-        if (!me.signed_in) void self.caches?.delete('apps').catch(() => {});
-        setSession(me.signed_in ? { state: 'in', me } : { state: 'out', firstRun: me.first_run, policies: me.policies, review: me.review });
+        if (!me.signed_in) void forgetApps();
+        setSession(
+          me.signed_in
+            ? { state: 'in', me }
+            : { state: 'out', firstRun: me.first_run, policies: me.policies, review: me.review, signup: me.signup, siteKey: me.turnstile_site_key },
+        );
       },
-      () => setSession({ state: 'out', firstRun: false, policies: false, review: false }),
+      () => setSession({ state: 'out', firstRun: false, policies: false, review: false, signup: 'invite', siteKey: '' }),
     );
   useEffect(() => {
     void load();
@@ -158,9 +172,12 @@ export function App() {
   // Joining and recovering stand alone, signed in or out: they stay up until the recovery code has been read.
   if (parts[0] === 'join' && n === 2)
     return <Join invite={parts[1]} policies={session.state === 'in' ? session.me.policies : session.policies} onDone={arrive} />;
+  if (parts[0] === 'join' && n === 1 && session.state === 'out')
+    return <Join door={session.signup} siteKey={session.siteKey} policies={session.policies} onDone={arrive} />;
   if (parts[0] === 'recover' && n === 1) return <Recover invite={params.get('invite')} onDone={arrive} />;
   // Explore also works signed out, so the Android app has something to try before signing in.
-  if (session.state === 'out' && !explore) return <SignIn firstRun={session.firstRun} review={session.review} onDone={() => void load()} />;
+  if (session.state === 'out' && !explore)
+    return <SignIn firstRun={session.firstRun} review={session.review} signup={session.signup} onDone={() => void load()} />;
   const me = session.state === 'in' && session.me;
 
   // History opened from an app's page stays under Apps; opened from Settings or by its address, it is under Settings.
@@ -187,12 +204,14 @@ export function App() {
     <Approval id={parts[1]} me={me} pending={pending} onPending={decided} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'trash' ? (
     <Trash key={parts[1]} slug={parts[1]} />
-  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'versions' ? (
-    <Versions key={parts[1]} slug={parts[1]} onChange={recount} />
+  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'history' ? (
+    <History key={parts[1]} slug={parts[1]} onChange={recount} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'copies' ? (
     <Copies key={parts[1]} slug={parts[1]} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'devices' ? (
     <Devices key={parts[1]} slug={parts[1]} />
+  ) : parts[0] === 'apps' && n === 3 && parts[2] === 'inside' ? (
+    <Inside key={parts[1]} slug={parts[1]} onChange={recount} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'report' ? (
     <Report key={parts[1]} slug={parts[1]} />
   ) : parts[0] === 'apps' && n === 2 ? (
@@ -233,7 +252,7 @@ export function App() {
         </Link>
       </header>
       {me && !onApproval && (
-        <nav aria-label="Main">
+        <nav aria-label="Main" class="tabs">
           {TABS.map((t) => (
             <Link key={t.to} to={t.to} aria-current={current === t.to ? 'page' : undefined}>
               <svg viewBox="0 0 24 24" aria-hidden="true">

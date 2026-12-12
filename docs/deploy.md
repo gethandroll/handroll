@@ -168,6 +168,7 @@ The push deploys it, and new database migrations are applied before the new code
 - **The landing page** at `/`, for a visitor who is not signed in, is `web/public/landing.html`: one line and a sign-in link.
 - **The rate limits** use the namespace ids `1001` to `1005` in `wrangler.jsonc`. They only need to be different from any other rate limit on your account.
 - **The AI Gateway's name** is the var `AI_GATEWAY`, `handroll-scripts` unless you add it to `vars`. The gateway's own page in the dashboard has its logs, rate limits and spend limits, and they apply to every AI call an app script makes.
+- **Forgetting a passkey this Handroll does not know** is the var `PASSKEY_SIGNAL`, `off` unless you add it to `vars`. With it `on`, a sign-in with a passkey that is not in this Handroll tells the device to stop offering it. Turn it on only when no other deployment uses the same passkey domain (`RP_ID`): a second copy on the same domain would have a device drop the first copy's passkeys.
 
 ## Checking a new deploy
 

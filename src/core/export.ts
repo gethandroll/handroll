@@ -1,9 +1,11 @@
 // An owner's whole account as one JSON file (`AccountExport`), written as it is read: rows a page at a time, and each
-// file from R2 one at a time, its bytes passed on as base64 as they arrive, so the Worker never holds a whole body or
+// file, and each file on a record, from R2 one at a time, its bytes passed on as base64 as they arrive, so the Worker never holds a whole body or
 // the whole account. Everything is scoped by the session's owner.
-import type { AgentFeedback, AppDetail, AppGrants, EgressLogView, EventView, ExportCore, RecordView, ScriptRunView, TesterFeedback } from '../contract';
+import type { AgentFeedback, AppDetail, AppGrants, EgressLogView, EventView, ExportCore, Owner, RecordView, ScriptRunView, TesterFeedback } from '../contract';
 import { apps, appOrigin, gatesOf, iconVersion } from './apps';
 import { approvals } from './approvals';
+import { crossing, directory, owned, type Handle, type Store } from './db';
+import { key } from './files';
 import { preferences } from './preferences';
 import { scriptState } from './scripts';
 import { secrets } from './secrets';
@@ -80,9 +82,9 @@ export async function* base64(body: ReadableStream<Uint8Array>): Text {
 }
 
 /** Every file of every version the app keeps, each read from R2 when its turn comes. */
-async function* files(env: Env, appId: string): Text {
+async function* files(env: Env, owner: Owner, appId: string): Text {
   const rows = (
-    await env.DB.prepare('SELECT version, path, content_type, blob FROM app_files WHERE app_id = ? ORDER BY version, path').bind(appId).all<{
+    await owned(env, owner).prepare('SELECT version, path, content_type, blob FROM app_files WHERE app_id = ? ORDER BY version, path').bind(appId).all<{
       version: number;
       path: string;
       content_type: string;
@@ -98,6 +100,23 @@ async function* files(env: Env, appId: string): Text {
   });
 }
 
+/** Every stored file of the owner's records on the app, those of trashed records too, each read from R2 when its turn comes. A row not stored has no bytes yet and is left out. */
+async function* attachmentsOf(env: Env, owner: Owner, appId: string): Text {
+  const rows = (
+    await owned(env, owner)
+      .prepare('SELECT id, kind, record_id, content_type, size FROM record_files WHERE owner = ?1 AND app_id = ?2 AND stored IS NOT NULL ORDER BY created, id')
+      .bind(owner, appId)
+      .all<{ id: string; kind: string; record_id: string | null; content_type: string; size: number }>()
+  ).results;
+  yield* array(rows, async function* (f) {
+    const object = await env.FILES.get(key(owner, f.id));
+    if (!object) throw new Error(`The file ${f.id} is missing from storage`);
+    yield `{"id":${JSON.stringify(f.id)},"kind":${JSON.stringify(f.kind)},"record_id":${JSON.stringify(f.record_id)},"content_type":${JSON.stringify(f.content_type)},"size":${f.size},"base64":"`;
+    yield* base64(object.body);
+    yield '"}';
+  });
+}
+
 type Session = Parameters<ExportCore['stream']>[1];
 
 type RecordRow = Omit<RecordView, 'data'> & { owner: string; data: string };
@@ -106,9 +125,10 @@ type RecordRow = Omit<RecordView, 'data'> & { owner: string; data: string };
 async function* recordsOf(env: Env, owner: string, appId: string) {
   let after = null as [number, string] | null;
   for (;;) {
-    const { results }: { results: RecordRow[] } = await env.DB.prepare(
-      `SELECT * FROM records WHERE app_id = ?1 AND owner = ?2 AND (?3 IS NULL OR updated < ?3 OR (updated = ?3 AND id < ?4)) ORDER BY updated DESC, id DESC LIMIT ?5`,
-    )
+    const { results }: { results: RecordRow[] } = await owned(env, owner)
+      .prepare(
+        `SELECT * FROM records WHERE app_id = ?1 AND owner = ?2 AND (?3 IS NULL OR updated < ?3 OR (updated = ?3 AND id < ?4)) ORDER BY updated DESC, id DESC LIMIT ?5`,
+      )
       .bind(appId, owner, after?.[0] ?? null, after?.[1] ?? '', PAGE)
       .all<RecordRow>();
     for (const { owner: _owner, ...r } of results) yield { ...r, data: JSON.parse(r.data) } as RecordView;
@@ -124,7 +144,8 @@ type EventRow = Omit<EventView, 'before' | 'after'> & { owner: string; before: s
 async function* eventsOf(env: Env, owner: string, appId: string) {
   let before = Number.MAX_SAFE_INTEGER;
   for (;;) {
-    const { results } = await env.DB.prepare('SELECT * FROM events WHERE owner = ? AND app_id = ? AND id < ? ORDER BY id DESC LIMIT ?')
+    const { results } = await owned(env, owner)
+      .prepare('SELECT * FROM events WHERE owner = ? AND app_id = ? AND id < ? ORDER BY id DESC LIMIT ?')
       .bind(owner, appId, before, PAGE)
       .all<EventRow>();
     for (const { owner: _owner, ...e } of results) yield { ...e, before: e.before && JSON.parse(e.before), after: e.after && JSON.parse(e.after) } as EventView;
@@ -139,7 +160,8 @@ type RunRow = Omit<ScriptRunView, 'dry_run' | 'ok' | 'logs' | 'usage'> & { rid: 
 async function* runsOf(env: Env, owner: string, appId: string) {
   let before = Number.MAX_SAFE_INTEGER;
   for (;;) {
-    const { results } = await env.DB.prepare('SELECT rowid AS rid, * FROM script_runs WHERE app_id = ? AND owner = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?')
+    const { results } = await owned(env, owner)
+      .prepare('SELECT rowid AS rid, * FROM script_runs WHERE app_id = ? AND owner = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?')
       .bind(appId, owner, before, PAGE)
       .all<RunRow>();
     for (const { rid: _rid, ...r } of results)
@@ -153,9 +175,8 @@ async function* runsOf(env: Env, owner: string, appId: string) {
 async function* egressOf(env: Env, owner: string, appId: string) {
   let before = Number.MAX_SAFE_INTEGER;
   for (;;) {
-    const { results } = await env.DB.prepare(
-      'SELECT id, method, host, path, allowed, status, created FROM egress_log WHERE owner = ? AND app_id = ? AND id < ? ORDER BY id DESC LIMIT ?',
-    )
+    const { results } = await owned(env, owner)
+      .prepare('SELECT id, method, host, path, allowed, status, created FROM egress_log WHERE owner = ? AND app_id = ? AND id < ? ORDER BY id DESC LIMIT ?')
       .bind(owner, appId, before, 500)
       .all<Omit<EgressLogView, 'allowed'> & { allowed: number }>();
     for (const r of results) yield { ...r, allowed: !!r.allowed } as EgressLogView;
@@ -168,6 +189,8 @@ type AppRow = {
   id: string;
   slug: string;
   name: string;
+  about: string;
+  shortcuts: string;
   icon: string;
   accent: string;
   grants: string;
@@ -180,19 +203,21 @@ type AppRow = {
  * An app in the trash as its page showed it before it was removed. `apps.get` refuses it, but its versions, files,
  * records and events are still the owner's, so they are exported. It has no pending approvals and no repository state.
  */
-async function removedDetail(env: Env, row: AppRow, username: string): Promise<AppDetail> {
+async function removedDetail(env: Env, owner: Owner, row: AppRow, username: string): Promise<AppDetail> {
   const shown = row.draft_version ?? row.live_version;
-  const [kinds, counts, versions, files] = await env.DB.batch([
-    env.DB.prepare('SELECT name, schema, search_fields FROM kinds WHERE app_id = ? ORDER BY name').bind(row.id),
-    env.DB.prepare('SELECT kind, COUNT(*) AS n FROM records WHERE app_id = ? AND deleted IS NULL GROUP BY kind').bind(row.id),
-    env.DB.prepare('SELECT version, note, created, created_by, published, "commit" FROM app_versions WHERE app_id = ? ORDER BY version').bind(row.id),
-    env.DB.prepare('SELECT path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ? ORDER BY path').bind(row.id, shown),
+  const db = owned(env, owner);
+  const [kinds, counts, versions, files] = await db.batch([
+    db.prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ? ORDER BY name').bind(row.id),
+    db.prepare('SELECT kind, COUNT(*) AS n FROM records WHERE app_id = ? AND deleted IS NULL GROUP BY kind').bind(row.id),
+    db.prepare('SELECT version, note, created, created_by, published, "commit" FROM app_versions WHERE app_id = ? ORDER BY version').bind(row.id),
+    db.prepare('SELECT path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ? ORDER BY path').bind(row.id, shown),
   ]);
   const count = new Map((counts!.results as { kind: string; n: number }[]).map((c) => [c.kind, c.n]));
   return {
     id: row.id,
     slug: row.slug,
     name: row.name,
+    about: row.about,
     accent: row.accent,
     icon_url: `/s/apps/${row.id}/icon.svg?v=${await iconVersion(row.icon)}`,
     url: appOrigin(env, row.slug, username),
@@ -200,19 +225,21 @@ async function removedDetail(env: Env, row: AppRow, username: string): Promise<A
     draft_version: row.draft_version,
     attention: [],
     icon: row.icon,
-    kinds: (kinds!.results as { name: string; schema: string; search_fields: string }[]).map((k) => ({
+    kinds: (kinds!.results as { name: string; schema: string; search_fields: string; file_fields: string }[]).map((k) => ({
       name: k.name,
       schema: JSON.parse(k.schema),
       search_fields: JSON.parse(k.search_fields),
+      file_fields: JSON.parse(k.file_fields),
       record_count: count.get(k.name) ?? 0,
     })),
     grants: JSON.parse(row.grants) as AppGrants,
     versions: versions!.results as AppDetail['versions'],
     files: files!.results as AppDetail['files'],
-    script: await scriptState(env, row),
+    script: await scriptState(env, owner, row),
     git: null,
     pending_approvals: [],
     routines: [],
+    shortcuts: JSON.parse(row.shortcuts) as AppDetail['shortcuts'],
   };
 }
 
@@ -221,18 +248,20 @@ async function* appsOf(env: Env, session: Session): Text {
   const owner = session.owner;
   const username = await users.usernameOf(env, owner);
   const rows = (
-    await env.DB.prepare(
-      'SELECT id, slug, name, icon, accent, grants, live_version, draft_version, deleted FROM apps WHERE owner = ? ORDER BY deleted IS NOT NULL, name, id',
-    )
+    await owned(env, owner)
+      .prepare(
+        'SELECT id, slug, name, about, shortcuts, icon, accent, grants, live_version, draft_version, deleted FROM apps WHERE owner = ? ORDER BY deleted IS NOT NULL, name, id',
+      )
       .bind(owner)
       .all<AppRow>()
   ).results;
   yield* array(rows, async function* (row) {
-    const app = row.deleted === null ? await apps.get(env, session, row.id) : await removedDetail(env, row, username);
+    const app = row.deleted === null ? await apps.get(env, session, row.id) : await removedDetail(env, session.owner, row, username);
     yield* object([
       ['app', json(app)],
-      ['files', files(env, app.id)],
+      ['files', files(env, owner, app.id)],
       ['records', array(recordsOf(env, owner, app.id))],
+      ['attachments', attachmentsOf(env, owner, app.id)],
       ['events', array(eventsOf(env, owner, app.id))],
       ['runs', array(runsOf(env, owner, app.id))],
       ['egress', array(egressOf(env, owner, app.id))],
@@ -240,19 +269,25 @@ async function* appsOf(env: Env, session: Session): Text {
   });
 }
 
-const rows = async <T>(env: Env, sql: string, owner: string) => (await env.DB.prepare(sql).bind(owner).all<T>()).results;
+const rows = async <T>(handle: Pick<Handle<Store>, 'prepare'>, sql: string, owner: string) => (await handle.prepare(sql).bind(owner).all<T>()).results;
 
 async function* account(env: Env, session: Session, now: number): Text {
   const { owner } = session;
-  const user = await env.DB.prepare('SELECT username, created FROM users WHERE id = ?').bind(owner).first<{ username: string | null; created: number }>();
+  const user = await directory(env)
+    .prepare('SELECT username, created FROM users WHERE id = ?')
+    .bind(owner)
+    .first<{ username: string | null; created: number }>();
   yield* object([
     ['exported', json(now)],
     ['user', json({ username: user?.username ?? '', created: user?.created ?? 0 })],
     ['apps', appsOf(env, session)],
     ['approvals', json(await approvals.list(env, session))],
-    ['requests', json(await rows(env, 'SELECT id, text, app_id, created FROM requests WHERE owner = ? ORDER BY created DESC, rowid DESC', owner))],
-    ['agents', json(await rows(env, 'SELECT name, created, revoked FROM agents WHERE owner = ? ORDER BY created', owner))],
-    ['passkeys', json(await rows(env, 'SELECT name, created, last_used FROM passkeys WHERE owner = ? ORDER BY created', owner))],
+    [
+      'requests',
+      json(await rows(owned(env, owner), 'SELECT id, text, app_id, created FROM requests WHERE owner = ? ORDER BY created DESC, rowid DESC', owner)),
+    ],
+    ['agents', json(await rows(owned(env, owner), 'SELECT name, created, revoked FROM agents WHERE owner = ? ORDER BY created', owner))],
+    ['passkeys', json(await rows(directory(env), 'SELECT name, created, last_used FROM passkeys WHERE owner = ? ORDER BY created', owner))],
     ['connector_keys', json(await secrets.list(env, session))],
     ['gates', json(await gatesOf(env, owner))],
     ['preferences', json(await preferences.get(env, session))],
@@ -260,7 +295,7 @@ async function* account(env: Env, session: Session, now: number): Text {
       'feedback',
       json(
         await rows<TesterFeedback>(
-          env,
+          directory(env),
           'SELECT f.id, u.username, f.app_id, f.text, f.device, f.created, f.status FROM tester_feedback f JOIN users u ON u.id = f.owner WHERE f.owner = ? ORDER BY f.created DESC',
           owner,
         ),
@@ -270,7 +305,7 @@ async function* account(env: Env, session: Session, now: number): Text {
       'agent_feedback',
       json(
         await rows<AgentFeedback>(
-          env,
+          crossing(env, 'export.agent-feedback'),
           `SELECT f.id, f.type, f.message, f.status, f.created, f.agent_name, f.app_id, a.name AS app_name
              FROM feedback f LEFT JOIN apps a ON a.id = f.app_id WHERE f.owner = ? ORDER BY f.status DESC, f.created DESC`,
           owner,

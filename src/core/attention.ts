@@ -1,4 +1,5 @@
 import type { AttentionCore, AttentionReason } from '../contract';
+import { crossing, owned } from './db';
 
 // Why an app needs its owner, read from what the tables already hold: nothing about it is stored.
 //
@@ -48,7 +49,9 @@ ORDER BY rank, ord, routine`;
 
 type Row = { id: string; reason: AttentionReason['reason']; secret: string | null; host: string | null; routine: string | null };
 
-const read = async (env: Env, owner: string | null, appIds: string[]) => (await env.DB.prepare(REASONS).bind(JSON.stringify(appIds), owner).all<Row>()).results;
+// One owner's apps are read on that owner's handle; the apps of many owners at once, with no owner, are a crossing.
+const read = async (env: Env, owner: string | null, appIds: string[]) =>
+  (await (owner === null ? crossing(env, 'attention.blocked') : owned(env, owner)).prepare(REASONS).bind(JSON.stringify(appIds), owner).all<Row>()).results;
 
 export const attention: AttentionCore = {
   async forApps(env, owner, appIds) {

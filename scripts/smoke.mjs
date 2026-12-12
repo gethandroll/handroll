@@ -22,6 +22,7 @@ const noApp = origin(process.argv[3] ?? `${new URL(base).protocol}//smoke--none.
 
 const checks = [
   ['health check names this environment', `${base}/healthz`, async (r) => r.status === 200 && (await r.json()).env === superHost],
+  ['deep health check', `${base}/healthz/deep`, async (r) => r.status === 200 && (await r.json()).ok === true],
   ['landing page for a visitor', `${base}/`, async (r) => r.status === 200 && (await r.text()).includes('href="/signin"')],
   ['super app page', `${base}/signin`, async (r) => r.status === 200 && (await r.text()).includes('<div id="app">')],
   ['super app manifest', `${base}/manifest.webmanifest`, async (r) => r.status === 200 && (await r.json()).display === 'standalone'],

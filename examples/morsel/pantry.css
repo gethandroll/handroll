@@ -1,0 +1,24 @@
+@layer app {
+  .card-plan { align-self: flex-start; margin-top: 2px; font-size: .75rem; font-weight: 600; color: var(--link); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 999px; padding: 1px 8px; }
+  .got .item-name { color: inherit; text-decoration: none; }
+  .item-title { font-weight: 500; }
+  .item-title::first-letter { text-transform: uppercase; }
+  .got .item-title { color: var(--muted); text-decoration: line-through; }
+  .pantry-summary { margin: 2px 2px 4px; color: var(--muted); }
+  .pantry-summary strong { color: var(--fg); }
+  .add-item { margin: 18px 0 0; }
+  .share-need { width: 100%; margin: 6px 0 4px; }
+  .plan-bar { justify-content: flex-end; margin-top: 0; }
+  .plan-tbd { border-style: dashed; }
+  .plan-item { display: flex; flex-direction: column; padding: 6px 0; }
+  .plan-item .plan-when { font-size: .8rem; font-weight: 400; color: var(--muted); }
+  .plan-list li:first-child { border-top: 0; }
+  .plan-actions { margin: 12px 0 0; }
+  .day-tbd { grid-column: 1 / -1; }
+  .plan-btns { display: flex; align-items: center; gap: 4px; flex: none; }
+  .plan-btns button.icon { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+  .plan-btns .cal-btn { color: var(--link); }
+  .cal-icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+  .later-day { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; font-size: .9rem; color: var(--muted); }
+  .later-day input { flex: 1; min-width: 0; font: inherit; color: var(--fg); }
+}

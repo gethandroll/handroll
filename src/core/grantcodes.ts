@@ -1,6 +1,7 @@
 import { CoreError, GRANT_CODE_TTL_MS, INSTALLED_TTL_MS, type GrantCore, type Owner } from '../contract';
 import { appHost, superHost } from '../host';
 import { auth, originOf, sha256Hex } from './auth';
+import { crossing, directory } from './db';
 
 // The grant as a redirect: `GrantCore` in src/contract.ts says what each step does.
 
@@ -31,9 +32,11 @@ const randomCode = () => {
  */
 export async function grantApp(env: Env, appId: unknown) {
   if (typeof appId !== 'string') return null;
-  const row = await env.DB.prepare(
-    'SELECT a.id, a.name, a.owner, a.slug, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.id = ? AND a.deleted IS NULL AND u.suspended IS NULL',
-  )
+  // The app is found by its id alone, with its owner's username beside it: a crossing.
+  const row = await crossing(env, 'grantcodes.app')
+    .prepare(
+      'SELECT a.id, a.name, a.owner, a.slug, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.id = ? AND a.deleted IS NULL AND u.suspended IS NULL',
+    )
     .bind(appId)
     .first<{ id: string; name: string; owner: Owner; slug: string; username: string | null }>();
   if (!row?.username) return null;
@@ -53,11 +56,12 @@ export const grantCodes: GrantCore = {
     if (app.owner !== who.owner) throw new CoreError(403, 'forbidden', 'This app belongs to another Handroll account');
     const code = randomCode();
     const now = Date.now();
-    await env.DB.batch([
-      env.DB.prepare('DELETE FROM grant_codes WHERE expires <= ?').bind(now),
-      env.DB.prepare(
-        'INSERT INTO grant_codes (code_hash, app_id, owner, actor_id, actor_name, state_hash, path, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      ).bind(await sha256Hex(code), app.id, app.owner, who.id, who.name, stateHash, path, now + GRANT_CODE_TTL_MS),
+    const db = directory(env);
+    await db.batch([
+      db.prepare('DELETE FROM grant_codes WHERE expires <= ?').bind(now),
+      db
+        .prepare('INSERT INTO grant_codes (code_hash, app_id, owner, actor_id, actor_name, state_hash, path, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(await sha256Hex(code), app.id, app.owner, who.id, who.name, stateHash, path, now + GRANT_CODE_TTL_MS),
     ]);
     return `${app.origin}/auth/grant/callback?${new URLSearchParams({ code })}`;
   },
@@ -66,7 +70,8 @@ export const grantCodes: GrantCore = {
     const expired = new CoreError(400, 'bad_request', EXPIRED);
     if (typeof code !== 'string' || !code || !state) throw expired;
     // Presenting a code spends it, whatever else is wrong: one statement, so two racing get it once between them.
-    const row = await env.DB.prepare('DELETE FROM grant_codes WHERE code_hash = ? RETURNING app_id, owner, actor_id, actor_name, state_hash, path, expires')
+    const row = await directory(env)
+      .prepare('DELETE FROM grant_codes WHERE code_hash = ? RETURNING app_id, owner, actor_id, actor_name, state_hash, path, expires')
       .bind(await sha256Hex(code))
       .first<{ app_id: string; owner: Owner; actor_id: string; actor_name: string; state_hash: string; path: string; expires: number }>();
     if (!row || row.app_id !== appId || row.expires <= Date.now() || row.state_hash !== (await sha256Hex(state))) throw expired;

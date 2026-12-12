@@ -2,6 +2,7 @@ import { CoreError, type Actor, type ApprovalsCore, type Gates } from '../contra
 import { approvalView, apps, commit, gatesOf, guard, plan, type ApprovalRow, type Author } from './apps';
 import { DEFAULT_GATES } from './auth';
 import { users } from './users';
+import { owned } from './db';
 
 /** The rows an actor may see: the owner's session all of them, an agent only what it asked for. */
 function mine(actor: Actor) {
@@ -47,11 +48,11 @@ export const approvals: ApprovalsCore = {
       env.DB.prepare(
         "UPDATE approvals SET status = ?, result = ?, app_id = COALESCE(app_id, ?), decided = ? WHERE id = ? AND owner = ? AND status = 'pending'",
       ).bind(status, result === null ? null : JSON.stringify(result), appId, Date.now(), id, actor.owner),
-      guard(env, 'changes() = 1'),
+      guard(owned(env, actor.owner), 'changes() = 1'),
     ];
     const deny = async (result: unknown) => {
       try {
-        await commit(env, settle('denied', result, null));
+        await commit(owned(env, actor.owner), settle('denied', result, null));
       } catch (error) {
         throw (await decided()) ?? error;
       }
@@ -68,7 +69,7 @@ export const approvals: ApprovalsCore = {
     try {
       const change = await plan(env, agent, payload, row.app_id); // validated again: the world may have moved since it was asked
       try {
-        await commit(env, [...settle('approved', null, change.appId), ...change.statements]);
+        await commit(owned(env, actor.owner), [...settle('approved', null, change.appId), ...change.statements]);
       } catch (error) {
         const lost = await decided();
         if (lost) throw lost;

@@ -4,6 +4,8 @@ import { rpId } from '../host';
 import { guard } from './apps';
 import { auth } from './auth';
 import { repos } from './git';
+import { crossing, directory, owned } from './db';
+import { key as fileKey } from './files';
 
 // An owner removes their own account. It takes three steps, so that no repository of the owner's outlives the account
 // and a failure leaves the account as it was:
@@ -52,6 +54,7 @@ const OWNED = [
   'copies',
   'tester_feedback',
   'routines',
+  'record_files',
   'records',
   'kinds',
 ] as const;
@@ -65,12 +68,14 @@ const expired = () => new CoreError(400, 'bad_request', 'The passkey challenge e
  */
 async function check(env: Env, session: Session, input: Parameters<RemovalCore['remove']>[2]) {
   const challengeId = String(input.assert_challenge_id ?? '');
-  const challenge = await env.DB.prepare('SELECT challenge, purpose, expires FROM challenges WHERE id = ?')
+  const challenge = await directory(env)
+    .prepare('SELECT challenge, purpose, expires FROM challenges WHERE id = ?')
     .bind(challengeId)
     .first<{ challenge: string; purpose: string; expires: number }>();
   if (!challenge || challenge.expires < Date.now()) throw expired();
 
-  const user = await env.DB.prepare('SELECT username, admin FROM users WHERE id = ? AND removed IS NULL')
+  const user = await directory(env)
+    .prepare('SELECT username, admin FROM users WHERE id = ? AND removed IS NULL')
     .bind(session.owner)
     .first<{ username: string | null; admin: number }>();
   if (!user) throw new CoreError(401, 'unauthenticated', 'Sign in first');
@@ -82,7 +87,8 @@ async function check(env: Env, session: Session, input: Parameters<RemovalCore['
   const refused = new CoreError(401, 'unauthenticated', 'The passkey could not be verified');
   const assertion = input.assertion as AuthenticationResponseJSON;
   if (challenge.purpose !== REMOVE_PURPOSE || typeof assertion?.id !== 'string') throw refused;
-  const passkey = await env.DB.prepare('SELECT id, owner, public_key, counter, transports FROM passkeys WHERE id = ?')
+  const passkey = await directory(env)
+    .prepare('SELECT id, owner, public_key, counter, transports FROM passkeys WHERE id = ?')
     .bind(assertion.id)
     .first<{ id: string; owner: string; public_key: ArrayBuffer | number[]; counter: number; transports: string | null }>();
   if (!passkey) throw new CoreError(401, 'unauthenticated', 'This Handroll does not know that passkey. Try again and choose a different one.');
@@ -114,34 +120,41 @@ export const removal: RemovalCore = {
     const challengeId = await check(env, session, input);
     const owner = session.owner;
 
-    const before = await env.DB.prepare('SELECT id FROM apps WHERE owner = ?').bind(owner).all<{ id: string }>();
+    const before = await owned(env, owner).prepare('SELECT id FROM apps WHERE owner = ?').bind(owner).all<{ id: string }>();
     const appIds = new Set(before.results.map((a) => a.id));
     // One at a time, so a failure stops with the ones before it deleted.
-    for (const id of appIds) await repos.purge(env, id);
+    for (const id of appIds) await repos.purge(env, owner, id);
 
     const now = Date.now();
+    // One batch across both classes: the directory's rows of the owner and the owner's own tables.
+    const across = crossing(env, 'removal.account');
     const statements = [
       // The challenge is still unspent and the account still removable: two removals with one touch make one.
       guard(
-        env,
+        across,
         'EXISTS (SELECT 1 FROM challenges WHERE id = ?1 AND expires >= ?2) AND EXISTS (SELECT 1 FROM users WHERE id = ?3 AND removed IS NULL AND admin = 0)',
         challengeId,
         now,
         owner,
       ),
-      env.DB.prepare('DELETE FROM challenges WHERE id = ?').bind(challengeId),
-      env.DB.prepare('UPDATE users SET removed = ?, recovery_hash = NULL WHERE id = ?').bind(now, owner),
+      across.prepare('DELETE FROM challenges WHERE id = ?').bind(challengeId),
+      across.prepare('UPDATE users SET removed = ?, recovery_hash = NULL WHERE id = ?').bind(now, owner),
       // A link another owner gave stays spent, pointing at no app; a join invite the owner used stays used, by nobody.
-      env.DB.prepare(`UPDATE copies SET used_by_app = NULL WHERE used_by_app IN (${OWNER_APPS})`).bind(owner),
-      env.DB.prepare('UPDATE invites SET used_by = NULL WHERE used_by = ?').bind(owner),
+      across.prepare(`UPDATE copies SET used_by_app = NULL WHERE used_by_app IN (${OWNER_APPS})`).bind(owner),
+      across.prepare('UPDATE invites SET used_by = NULL WHERE used_by = ?').bind(owner),
       ...APP_KEYED.map((t) =>
-        env.DB.prepare(`DELETE FROM ${t} WHERE app_id IN (${OWNER_APPS})${t === 'usage' ? " OR app_id = 'owner:' || ?1" : ''}`).bind(owner),
+        across.prepare(`DELETE FROM ${t} WHERE app_id IN (${OWNER_APPS})${t === 'usage' ? " OR app_id = 'owner:' || ?1" : ''}`).bind(owner),
       ),
-      ...OWNED.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE owner = ?`).bind(owner)),
-      env.DB.prepare(`DELETE FROM app_versions WHERE app_id IN (${OWNER_APPS})`).bind(owner),
-      env.DB.prepare('DELETE FROM apps WHERE owner = ? RETURNING id').bind(owner),
+      // Every file of the owner's, claimed or not, leaves its key in `file_removals`, which has no owner column and so
+      // outlasts the account; the cron deletes the bytes. `fileKey(owner, '')` is the owner's prefix of each key.
+      across
+        .prepare('INSERT OR REPLACE INTO file_removals (key, at) SELECT ?1 || id, ?2 FROM record_files WHERE owner = ?3')
+        .bind(fileKey(owner, ''), now, owner),
+      ...OWNED.map((t) => across.prepare(`DELETE FROM ${t} WHERE owner = ?`).bind(owner)),
+      across.prepare(`DELETE FROM app_versions WHERE app_id IN (${OWNER_APPS})`).bind(owner),
+      across.prepare('DELETE FROM apps WHERE owner = ? RETURNING id').bind(owner),
     ];
-    const done = await env.DB.batch(statements).catch((error: unknown) => {
+    const done = await across.batch(statements).catch((error: unknown) => {
       if (String(error).includes('malformed JSON')) throw new CoreError(409, 'conflict', 'This account changed while it was being removed. Start again.');
       throw error;
     });
@@ -151,6 +164,8 @@ export const removal: RemovalCore = {
     // The account is removed whatever happens here: what is left to delete is only a repository a commit made since
     // the first step, so a failure is logged and the next app is tried.
     for (const id of appIds)
-      await repos.purge(env, id).catch((error: unknown) => console.error('removal: a repository could not be deleted after the account was removed', error));
+      await repos
+        .purge(env, owner, id)
+        .catch((error: unknown) => console.error('removal: a repository could not be deleted after the account was removed', error));
   },
 };

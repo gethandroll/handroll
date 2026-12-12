@@ -2,6 +2,34 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Files on records, Android shortcuts and badges, a deeper health check
+
+A kind can name file fields (`file_fields`, at most 8), whose values are ids of files an app keeps with `handroll.files.put` and reads with `handroll.files.get`. One file is at most 10 MB, a record names at most 20, and an account keeps at most 500 MB of them. A record's purge and an account's removal delete its files, and the account's export carries them. The migration `0011_record_files.sql` adds the tables and the column.
+
+An app has one sentence on what it does, at most 160 characters, written by the agent that made it and shown on its page and on the approval page. An app's page puts its records, script and routines on an Inside screen, and its versions and recent changes on a History screen. The migration `0010_about.sql` adds the column.
+
+On Android, an app can name up to four long-press shortcuts with its identity, a notification can set the icon's badge, a page can hold a wake lock, and files shared to an installed app reach it. The data client says how many writes wait to be sent. The migration `0012_app_shortcuts.sql` adds the column.
+
+The MCP tool list is held to a budget: what it lists is shorter, gated tools declare only the approval they start, and `list_apps`, `get_app` and `read_guide` are marked to stay loaded. The sign-in screen words passkeys more plainly and offers a second one; with the var `PASSKEY_SIGNAL` set to `"on"`, it tells a device to forget a passkey this Handroll does not know (off by default; leave it off when another deployment shares your passkey domain). The setup page follows each client's own documentation, there is a new example app, and a copy of an app starts with no git history.
+
+`/healthz/deep` checks D1, KV and R2 and answers 503 when one fails, and the smoke check that ends every deploy now asks it.
+
+If you deployed before this: there is nothing to set. The three migrations run with the deploy.
+
+## Sign-up without an invite, behind a switch
+
+The admin screen can now open Handroll to people without an invite, with a cap on how many may join in one UTC day, and close it again at once; no deploy is needed. A sign-up without an invite passes a Cloudflare Turnstile check before a passkey is made, and the admin's people list says how each person joined. While the door is closed, or the day is full, the join screen offers the waitlist.
+
+Opening needs the widget's site key in the var `TURNSTILE_SITE_KEY` and its secret in the secret `TURNSTILE_SECRET`. The migration `0013_signup.sql` starts every Handroll closed.
+
+If you deployed before this: there is nothing to do. With either Turnstile value missing, sign-up stays invite-only, as it was.
+
+## Every statement says whose data it is for
+
+The Worker now prepares its SQL through handles in `src/core/db.ts`: one person's tables, the directory's (accounts, sign-ins, invites and links, read before the owner is known), or a named crossing between people. A handle reads the tables out of each statement and checks their class. The new var `STORE_CHECK` set to `"throw"` refuses a statement of the wrong class; empty, the default, logs it and runs it.
+
+If you deployed before this: there is nothing to do. With `STORE_CHECK` missing or empty nothing is refused.
+
 ## Every stored script schedule is now a cron expression
 
 A script's schedule saved before cron schedules, as `"hourly"` or `{daily, tz}`, is rewritten in storage to `{cron, tz}`: `"hourly"` becomes `0 * * * *` in UTC, and `{daily: 7, tz}` becomes `0 7 * * *` in the same time zone. Each runs at the same times as before, and its next run does not move. The rewrite covers scripts' grants and the requests to change them, decided or waiting. The code that read the two older forms is gone.

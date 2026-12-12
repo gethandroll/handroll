@@ -14,10 +14,17 @@ export class HandrollError extends Error {
   }
 }
 
-const handlers = { change: new Set(), 'update-ready': new Set(), 'write-failed': new Set(), 'auth-required': new Set(), shared: new Set() };
+const handlers = {
+  change: new Set(),
+  'update-ready': new Set(),
+  'write-failed': new Set(),
+  'auth-required': new Set(),
+  shared: new Set(),
+  queue: new Set(),
+};
 const emit = (type, detail) => handlers[type].forEach((fn) => queueMicrotask(() => fn(detail)));
 let updateReady = false;
-let shared = null; // a share that arrived before the app listened
+let shared = null; // `{share, taken}`: a share that arrived before the app listened, and what to do once it is handed over
 
 const PREVIEW = location.hostname.split('.')[0].includes('--preview');
 const sw = !PREVIEW && 'serviceWorker' in navigator ? navigator.serviceWorker : null;
@@ -25,11 +32,12 @@ let registration = null;
 
 async function call(method, path, body, write) {
   const headers = {};
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  const raw = body instanceof Blob; // a file's bytes, sent as they are
+  if (body !== undefined) headers['content-type'] = raw ? body.type || 'application/octet-stream' : 'application/json';
   if (write) headers['idempotency-key'] = crypto.randomUUID();
   let res;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(path, { method, headers, body: body === undefined || raw ? body : JSON.stringify(body) });
   } catch {
     throw new HandrollError(0, null);
   }
@@ -40,15 +48,18 @@ async function call(method, path, body, write) {
   return json;
 }
 
-/** Ask the service worker for something over a MessageChannel; `fallback` when there is no worker. */
-function ask(type, fallback) {
+/**
+ * Ask the service worker for something over a MessageChannel; `fallback` when there is no worker, or when it has not
+ * answered within `wait` milliseconds. A `wait` of null waits for the answer however long it takes.
+ */
+function ask(type, fallback, wait = 2000) {
   const worker = sw?.controller;
   if (!worker) return Promise.resolve(fallback);
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     channel.port1.onmessage = (e) => resolve(e.data);
     worker.postMessage({ type }, [channel.port2]);
-    setTimeout(() => resolve(fallback), 2000);
+    if (wait !== null) setTimeout(() => resolve(fallback), wait);
   });
 }
 
@@ -90,6 +101,24 @@ const query = (q) => {
   return p.size ? `?${p}` : '';
 };
 
+/** A picture whose longer edge is over `edge` pixels, drawn smaller and sent as a JPEG; anything else as it is. */
+async function shrink(blob, edge) {
+  if (!blob.type.startsWith('image/')) return blob;
+  const picture = await createImageBitmap(blob);
+  const scale = edge / Math.max(picture.width, picture.height);
+  if (scale >= 1) {
+    picture.close();
+    return blob;
+  }
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(picture.width * scale)), Math.max(1, Math.round(picture.height * scale)));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; // a JPEG has no transparency
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  picture.close();
+  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+}
+
 // ---- notifications ----
 
 const pushSupported = () => !!sw && 'PushManager' in window && 'Notification' in window;
@@ -104,6 +133,44 @@ async function pushState() {
   if (!sub) return 'off';
   const [{ devices }, mine] = await Promise.all([call('GET', '/api/push'), sha256Hex(sub.endpoint)]);
   return devices.some((d) => d.endpoint_hash === mine) ? 'on' : 'off';
+}
+
+// ---- the phone: the screen kept on, the icon's count ----
+
+let lock = null; // the WakeLockSentinel while the screen is kept on
+let keepAwake = false; // the app asked for the lock and has not released it
+let taking = null; // a request to the browser on its way, so two calls at once take one lock
+
+/** Asks the browser to keep the screen on. False where it has no wake lock or refuses one (a hidden page, a low battery). */
+function takeLock() {
+  taking ??= (async () => {
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      // The browser lets go whenever the page is hidden; the lock is taken again when it is shown.
+      sentinel.addEventListener('release', () => {
+        if (lock === sentinel) lock = null;
+      });
+      lock = sentinel;
+      return true;
+    } catch {
+      return false;
+    }
+  })().finally(() => (taking = null));
+  return taking;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && keepAwake && !lock) takeLock();
+});
+
+/** Calls a Badging API method: true once done, false where the browser has none or refuses it. */
+async function badge(method, ...args) {
+  try {
+    await navigator[method](...args);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const handroll = {
@@ -139,15 +206,76 @@ export const handroll = {
     },
   },
 
+  /** Files for records: a picture, a recording, a PDF of at most 10 MB. A kind's `file_fields` (see `me()`) hold file ids. */
+  files: {
+    /**
+     * Uploads `blob` for a record of `kind`: `{id}`, or `{id, queued: true}` offline (the upload waits in the same queue
+     * as record writes, and is sent in order). `resize` is the longest edge in pixels, for a picture: a larger one is
+     * drawn smaller and sent as a JPEG; a smaller one, and anything that is not a picture, is sent as it is.
+     *
+     * Online, `await` the upload before the record write that names its id in a file field: a record can only name a
+     * file already stored, and the write is refused otherwise. Offline, both calls return at once and the queue sends
+     * the file first, then the record.
+     */
+    async put(blob, { kind, resize } = {}) {
+      const id = crypto.randomUUID();
+      const res = await call('PUT', `/api/files/${id}?kind=${encodeURIComponent(kind)}`, resize ? await shrink(blob, resize) : blob);
+      return res.queued ? { id, queued: true } : { id };
+    },
+    /** Where the file is read, in an `<img>` or `<audio>`: the same address online and off, delivered or still queued. */
+    url: (id) => `/api/files/${encodeURIComponent(id)}`,
+  },
+
   /** Reverse a write by the `event_id` it returned. Needs a connection. */
   undo: (eventId) => call('POST', '/api/undo', { event_id: eventId }),
+
+  /**
+   * The screen kept on while the app is in front. `request()` resolves true once held, false where the browser has no
+   * wake lock or refuses it; the browser lets go whenever the app is hidden, and it is taken again each time the app is
+   * shown, until `release()`.
+   */
+  wakeLock: {
+    async request() {
+      if (lock) return true;
+      if (!(await takeLock())) return false;
+      keepAwake = true;
+      return true;
+    },
+    async release() {
+      keepAwake = false;
+      const held = lock;
+      lock = null;
+      await held?.release().catch(() => {});
+    },
+    get held() {
+      return !!lock && !lock.released;
+    },
+  },
+
+  /**
+   * The count on the app's icon. Each call resolves true once done, false where the browser shows no count or refuses
+   * it. `set` takes a whole number from 0 to 9,999, and 0 clears the count; anything else rejects with a TypeError.
+   */
+  badge: {
+    async set(count) {
+      if (!Number.isInteger(count) || count < 0 || count > 9999) throw new TypeError(`handroll.badge.set: ${count} is not a whole number from 0 to 9999`);
+      return count === 0 ? badge('clearAppBadge') : badge('setAppBadge', count);
+    },
+    clear: () => badge('clearAppBadge'),
+  },
+
+  /** The writes this device still holds to send, record writes and file uploads both: 0 with no service worker. */
+  queue: {
+    count: () => ask('COUNT', 0),
+  },
 
   /**
    * 'change': data may have changed (queued writes delivered, app shown again): read again.
    * 'update-ready': a new version is installed; call applyUpdate() when the user agrees.
    * 'write-failed': a queued write was refused (a HandrollError with `request`).
    * 'auth-required': this device's sign-in ended; queued writes wait until the user signs in again.
-   * 'shared': `{title, text, url}` shared to the app from Android's share sheet.
+   * 'shared': `{title, text, url, files}` shared to the app from the share sheet; `files` is a list of File, [] when none.
+   * 'queue': `{count}`, the writes still held to send, when a write is queued and when sending changes the count.
    * Returns a function that removes the handler.
    */
   on(type, fn) {
@@ -155,9 +283,10 @@ export const handroll = {
     handlers[type].add(fn);
     if (type === 'update-ready' && updateReady) queueMicrotask(() => fn());
     if (type === 'shared' && shared) {
-      const s = shared;
+      const { share, taken } = shared;
       shared = null;
-      queueMicrotask(() => fn(s));
+      queueMicrotask(() => fn(share));
+      if (taken) queueMicrotask(taken);
     }
     return () => handlers[type].delete(fn);
   },
@@ -201,11 +330,29 @@ export const handroll = {
 
 // ---- share target ----
 
+/** Hands a share to the app's 'shared' handlers, or keeps it for the first one; then `taken`, if given, runs. */
+function hand({ title, text, url, files }, taken) {
+  // Android apps often put the link in `text`.
+  const share = { title, text, url: url || (text.match(/https?:\/\/\S+/)?.[0] ?? ''), files };
+  if (!handlers.shared.size) {
+    shared = { share, taken };
+    return;
+  }
+  emit('shared', share);
+  if (taken) queueMicrotask(taken);
+}
+
 if (location.pathname === '/share') {
   const p = new URLSearchParams(location.search);
-  const text = p.get('text') ?? '';
-  // Android apps often put the link in `text`.
-  shared = { title: p.get('title') ?? '', text, url: p.get('url') || (text.match(/https?:\/\/\S+/)?.[0] ?? '') };
+  if (p.has('shared')) {
+    // The service worker took a share from the share sheet and kept it. Wait for it however long the worker takes (a
+    // share must not be lost to a time-out), and let the worker forget it only once the app has it.
+    ask('SHARED', null, null).then((share) => {
+      if (share) hand(share, () => sw.controller?.postMessage({ type: 'SHARED_TAKEN' }));
+    });
+  } else {
+    hand({ title: p.get('title') ?? '', text: p.get('text') ?? '', url: p.get('url') ?? '', files: [] });
+  }
   history.replaceState(null, '', '/');
 }
 
@@ -222,6 +369,7 @@ if (sw) {
     if (e.data?.handroll === 'flushed' && e.data.sent) emit('change', { why: 'synced' });
     if (e.data?.handroll === 'rejected') collectRejected();
     if (e.data?.handroll === 'auth-required') emit('auth-required');
+    if (e.data?.handroll === 'queue') emit('queue', { count: e.data.count });
   });
   sw.register('/sw.js').then((reg) => {
     registration = reg;

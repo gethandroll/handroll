@@ -5,6 +5,7 @@ import * as Context from 'effect/Context';
 import * as Data from 'effect/Data';
 import * as Effect from 'effect/Effect';
 import { z } from 'zod';
+import { owned, type Handle } from '../core/db';
 import { runPromise } from '../core/effect';
 import { AI_MODELS, CoreError, LIMITS, type AiAnswer, type AiInput, type AiModel, type ScriptActor, type ScriptGrants } from '../contract';
 
@@ -40,7 +41,7 @@ const Request = z.strictObject({
 
 const COUNT = "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'ai', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?";
 /** Fails its batch, naming whose cap it was, unless the count just before it took a place. */
-const took = (env: Env, whose: 'app' | 'owner') => env.DB.prepare(`SELECT CASE changes() WHEN 1 THEN 1 ELSE json_extract('{}', 'spent:${whose}') END`);
+const took = (db: Handle<'owned'>, whose: 'app' | 'owner') => db.prepare(`SELECT CASE changes() WHEN 1 THEN 1 ELSE json_extract('{}', 'spent:${whose}') END`);
 
 /**
  * One of the day's requests for the app and one of its owner's, taken in one batch, so requests arriving together
@@ -49,11 +50,12 @@ const took = (env: Env, whose: 'app' | 'owner') => env.DB.prepare(`SELECT CASE c
  */
 async function spend(env: Env, appId: string, day: string, owner: string): Promise<boolean | 'owner'> {
   try {
-    await env.DB.batch([
-      env.DB.prepare(COUNT).bind(appId, day, LIMITS.ai_per_day),
-      took(env, 'app'),
-      env.DB.prepare(COUNT).bind(`owner:${owner}`, day, LIMITS.user_ai_per_day),
-      took(env, 'owner'),
+    const db = owned(env, owner);
+    await db.batch([
+      db.prepare(COUNT).bind(appId, day, LIMITS.ai_per_day),
+      took(db, 'app'),
+      db.prepare(COUNT).bind(`owner:${owner}`, day, LIMITS.user_ai_per_day),
+      took(db, 'owner'),
     ]);
     return true;
   } catch (error) {

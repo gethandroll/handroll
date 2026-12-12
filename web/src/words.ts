@@ -1,6 +1,7 @@
 // Plain-language wording. The default screens never say schema, kind, scope, token, grant or OAuth.
 import {
   LIMITS,
+  type AppDetail,
   type AttentionReason,
   type EgressLogView,
   type EventView,
@@ -15,11 +16,21 @@ import {
 const FIELD: Record<string, string> = { url: 'link', id: 'ID' };
 const text = (s: string) => s.replace(/_/g, ' ');
 
-export const fields = (kind: KindDef) => Object.keys((kind.schema.properties as object | undefined) ?? {}).map((k) => FIELD[k] ?? text(k));
+const properties = (kind: KindDef) => Object.entries((kind.schema.properties as Record<string, { type?: unknown } | undefined> | undefined) ?? {});
 
-/** Whether a kind has a field that looks like the address of a picture, which the app would load from another site. */
+/** What a kind keeps, field by field. A file field says it is a file: the owner's yes to the kind is the yes to its files. */
+export const fields = (kind: KindDef) =>
+  properties(kind).map(([k, def]) => {
+    const name = FIELD[k] ?? text(k);
+    return kind.file_fields?.includes(k) ? `${name} ${def?.type === 'array' ? '(files)' : '(a file)'}` : name;
+  });
+
+/**
+ * Whether a kind has a field that looks like the address of a picture, which the app would load from another site.
+ * A file field is not one: its pictures come from the app's own address.
+ */
 export const loadsPictures = (kinds: KindDef[]) =>
-  kinds.some((k) => Object.keys((k.schema.properties as object | undefined) ?? {}).some((f) => /image|photo|picture|thumbnail/i.test(f)));
+  kinds.some((k) => properties(k).some(([f]) => !k.file_fields?.includes(f) && /image|photo|picture|thumbnail/i.test(f)));
 export const PICTURES = 'This app may load pictures from other websites, which lets those sites see your IP address.';
 
 export function plural(kind: string) {
@@ -193,8 +204,13 @@ export function sentence(e: EventView, appName: string, by?: string) {
       return `${w} made ${appName} live${(e.after as { live_version?: number } | null)?.live_version ? ` (version ${(e.after as { live_version: number }).live_version})` : ''}`;
     case 'app.remove':
       return `${w} removed the app ${appName}`;
-    case 'identity.change':
-      return `${w} changed the name or look of ${appName}`;
+    case 'identity.change': {
+      // `after` holds the fields that changed; an icon is only marked.
+      const fields = Object.keys(e.after ?? {});
+      const described = fields.includes('about');
+      if (described && fields.length === 1) return `${w} changed the description of ${appName}`;
+      return `${w} changed the ${described ? 'name, look or description' : 'name or look'} of ${appName}`;
+    }
     case 'kind.change':
       return `${w} changed what ${appName} keeps`;
     case 'app.notify':
@@ -345,3 +361,30 @@ export const slugFrom = (name: string) =>
     .replace(/[^a-z0-9]/g, '')
     .replace(/^[0-9]+/, '')
     .slice(0, 31);
+
+/**
+ * The line under "Inside <app>" on the app's page, from what the app already answers: what is saved, how its script is
+ * doing, and how many routines agents keep. A part that does not apply is left out.
+ */
+export function insideHint(app: Pick<AppDetail, 'kinds' | 'script' | 'routines'>) {
+  const saved = app.kinds.reduce((n, k) => n + k.record_count, 0);
+  const parts = [saved ? `${saved} saved` : 'Nothing saved yet'];
+  const script = app.script;
+  if (script) {
+    // The agent's practice runs changed nothing, so they do not say how the script is doing.
+    const last = script.last_runs.find((r) => !r.dry_run);
+    parts.push(
+      script.paused !== null
+        ? script.paused_reason === 'failures'
+          ? 'script stopped'
+          : 'script paused'
+        : !last
+          ? 'script has not run yet'
+          : last.ok
+            ? 'script worked'
+            : 'script failed',
+    );
+  }
+  if (app.routines.length) parts.push(`${app.routines.length} ${app.routines.length === 1 ? 'routine' : 'routines'}`);
+  return parts.join(' · ');
+}

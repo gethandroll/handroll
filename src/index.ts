@@ -6,6 +6,7 @@ import { mcpRoutes } from './mcp/routes';
 import { auth } from './core/auth';
 import { repos } from './core/git';
 import { scripts } from './core/scripts';
+import { files } from './core/files';
 import { SMOKE_PATH, smoke } from './scripts';
 
 // Entrypoints the Worker binds to itself through `ctx.exports`: a script's one binding, and the door its outbound requests go through.
@@ -57,5 +58,10 @@ export default {
   // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off),
   // and deletes app tokens that ended long enough ago.
   scheduled: async (controller, env) =>
-    void (await Promise.all([scripts.tick(env, controller.scheduledTime), repos.repair(env), auth.purgeTokens(env, controller.scheduledTime)])),
+    void (await Promise.all([
+      scripts.tick(env, controller.scheduledTime),
+      repos.repair(env),
+      auth.purgeTokens(env, controller.scheduledTime),
+      files.sweep(env, controller.scheduledTime),
+    ])),
 } satisfies ExportedHandler<Env>;

@@ -5,6 +5,7 @@ import { originOf } from '../core/auth';
 import { superHost } from '../host';
 import { EXAMPLE_URI, examples } from './examples';
 import { SERVER_INSTRUCTIONS } from './instructions';
+import { listed } from './listing';
 import { skills } from './skills';
 import { attachTasks } from './tasks';
 import { agent, refused, tools } from './tool';
@@ -62,8 +63,8 @@ export async function createServer() {
       {
         title: t.title,
         description: t.description,
-        inputSchema: t.input,
-        ...(t.output && { outputSchema: t.output }),
+        inputSchema: listed(t.input),
+        ...(t.output && { outputSchema: listed(t.output) }),
         annotations: { title: t.title, ...t.annotations },
         ...(t.meta && { _meta: t.meta }),
       },

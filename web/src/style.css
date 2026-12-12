@@ -224,8 +224,8 @@ main.solo {
   padding-bottom: 48px;
 }
 
-/* The tab bar floats over the page, clear of the screen's edges, on phones and desktops alike. */
-nav {
+/* The tab bar floats over the page, clear of the screen's edges, on phones and desktops alike. Other navs, such as the rows on an app's page, are plain lists. */
+nav.tabs {
   position: fixed;
   z-index: 2;
   left: max(12px, env(safe-area-inset-left));
@@ -240,7 +240,7 @@ nav {
   border-radius: var(--radius);
   box-shadow: var(--shadow-float);
 }
-nav a {
+nav.tabs a {
   position: relative;
   flex: 1;
   display: flex;
@@ -254,18 +254,18 @@ nav a {
   font-size: 0.8rem;
   text-decoration: none;
 }
-nav a[aria-current] {
+nav.tabs a[aria-current] {
   color: var(--bg);
   background: var(--text);
   font-weight: 700;
 }
 @media (hover: hover) {
-  nav a:not([aria-current]):hover {
+  nav.tabs a:not([aria-current]):hover {
     background: var(--surface-hover);
     color: var(--text);
   }
 }
-nav svg {
+nav.tabs svg {
   width: 24px;
   height: 24px;
   fill: none;
@@ -304,14 +304,14 @@ nav svg {
 
 @media (min-width: 720px) {
   /* The same single column and the same floating tabs, with room for labels beside their icons. */
-  nav a {
+  nav.tabs a {
     flex-direction: row;
     justify-content: center;
     gap: 8px;
     font-size: 0.95rem;
     min-height: 48px;
   }
-  nav .badge {
+  nav.tabs .badge {
     position: static;
     margin-left: 2px;
   }
@@ -835,6 +835,17 @@ dialog h2 {
   gap: 16px;
 }
 .apphead h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Open above Install, beside the name: the name wraps before these shrink. */
+.apphead-links {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
   margin: 0;
 }
 
@@ -1394,7 +1405,7 @@ button.wide {
   width: 100%;
   margin-top: 1rem;
 }
-nav a[aria-current] .badge {
+nav.tabs a[aria-current] .badge {
   background: var(--bg);
   color: var(--text);
 }

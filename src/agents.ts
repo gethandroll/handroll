@@ -23,3 +23,28 @@ export function askUrl(open: (message: string) => string, words: string, pointer
  */
 export const claudeConnectUrl = (mcpUrl: string) =>
   `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Handroll&connectorUrl=${encodeURIComponent(mcpUrl)}`;
+
+/** How far a client got when a person last tried it. Each step includes the ones before it. */
+export type ClientReach = 'connected' | 'built' | 'installed';
+
+export interface Client {
+  /** The name every surface uses. */
+  name: string;
+  /** Hosts of the client's own documentation and product. A link on the client's section must be on one. */
+  hosts: string[];
+  /** The last test by a person, or null before one. `fails` is empty when nothing failed. */
+  tested: { on: string; reach: ClientReach; fails: string } | null;
+}
+
+/**
+ * The clients docs/connect-your-agent.md has a section for, in its order. A test holds the page, the
+ * connect card and every other place that names clients to this list.
+ */
+export const CLIENTS: Client[] = [
+  { name: 'Gemini', hosts: ['gemini.google.com', 'support.google.com'], tested: null },
+  { name: 'Gemini CLI', hosts: ['geminicli.com', 'github.com'], tested: null },
+  { name: 'Claude', hosts: ['claude.ai', 'claude.com', 'support.claude.com', 'code.claude.com'], tested: null },
+  { name: 'ChatGPT', hosts: ['chatgpt.com', 'help.openai.com', 'developers.openai.com'], tested: null },
+  { name: 'Muse', hosts: ['meta.com'], tested: null },
+  { name: 'Grok Bot', hosts: ['grok.com', 'docs.grok.com'], tested: null },
+];

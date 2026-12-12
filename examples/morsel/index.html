@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#9b3a24" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#8a3220" media="(prefers-color-scheme: dark)">
+  <title>Morsel</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="pantry.css">
+  <link rel="stylesheet" href="swaps.css">
+  <link rel="stylesheet" href="grub.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <button id="back" type="button" class="ghost back" aria-label="Back" hidden>‹ Back</button>
+    <h1 id="heading">Morsel</h1>
+    <div id="actions" class="bar-actions"></div>
+  </header>
+  <div id="update" class="notice" role="status" hidden>
+    <span>A new version is ready.</span>
+    <button id="reload" type="button">Update</button>
+  </div>
+  <main>
+    <div id="view"><p class="empty">Loading recipes…</p></div>
+    <div id="empty" class="empty" hidden>
+      <p class="empty-title">No recipes yet</p>
+      <p>Add one by hand, paste one in, or share a link to this app from another app.</p>
+      <button id="first" type="button" class="primary">Add your first recipe</button>
+    </div>
+  </main>
+  <div id="timers" class="timers" aria-label="Timers" hidden></div>
+  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+  <nav id="tabs" class="tabs" aria-label="Sections" hidden>
+    <button type="button" data-tab="recipes"><span class="tab-icon" aria-hidden="true">▤</span>Recipes</button>
+    <button type="button" data-tab="plan" hidden><span class="tab-icon" aria-hidden="true">▦</span>Plan</button>
+    <button type="button" data-tab="pantry" hidden><span class="tab-icon" aria-hidden="true">✓</span>Pantry</button>
+  </nav>
+</body>
+</html>

@@ -1,0 +1,19 @@
+@layer app {
+  /* Press and hold (or right-click) an ingredient for swaps and more. */
+  .holdable { -webkit-touch-callout: none; }
+  @media (hover: none) { .holdable { -webkit-user-select: none; user-select: none; } }
+  .holdable.pressing { background: var(--soft); transition: background .2s ease .15s; border-radius: 8px; }
+  .hold-hint { margin: 0 0 4px; }
+  .pantry-hint { display: block; margin-top: 2px; }
+  .more-line { margin: 0 0 6px; }
+  .swap-tip { margin: 4px 0 8px; font-size: .95rem; }
+  .swaps { list-style: none; margin: 0; padding: 0; }
+  .swap { padding: 10px 0; }
+  .swap + .swap { border-top: 1px solid var(--line); }
+  .swap-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
+  .swap-amt { color: var(--link); font-weight: 600; font-size: .9rem; }
+  .swap-how { margin: 4px 0 0; color: var(--muted); font-size: .95rem; }
+  .swap .note-swap { margin: 4px 0 0 -10px; }
+  .more-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+  .more-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 0 0 0 -10px; }
+}

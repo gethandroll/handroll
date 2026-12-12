@@ -2,7 +2,7 @@
 
 A Handroll app is a few HTML, CSS and JavaScript files you upload with `write_app_files`. It runs on its own origin, `{{APP_HOST}}`, installs to the phone's home screen and works offline. The platform owns everything around your files: sign-in, the records API, the offline write queue, updates, the manifest, the install page and the share target. You write the app; the design is yours.
 
-The example further down is a complete, working app. Start from it, once you and the user know what you are building. Call `get_example` to list the finished examples, and to get one whole: its `create_app` arguments and every file.
+The example further down is a complete, working app. Start from it, once you and the user know what you are building. Call `get_example` to list the finished examples. With a name it gives that example's `create_app` arguments and a list of its files; with a name and a file, that file's text. Read the files you need.
 
 ## Deciding the app with the user
 
@@ -27,53 +27,21 @@ Files are a draft, and changing a draft costs nothing: layout, wording and colou
 | What the app is for, and the few things its first version does | It decides everything else. A first version that does three things well is published sooner and corrected sooner |
 | What it stores: the kinds and their fields | A kind only grows. A field can be added later (optional, with one approval); a field can never be removed, retyped or made required |
 | Who writes the records: the user on the phone, a script, you, or a mix | It shapes the kinds and the pages. See "Your part after the app is live" |
-| The name, the icon and the accent colour | They are on the home screen every day. Each later change is another approval |
+| The name, the icon and the accent colour | They are on the home screen every day. Each later change is another approval. Read the guide's part `design` before you draw the icon |
+| Shortcuts, when the app has a few things done every day (`shortcuts`) | They are part of the identity too, so each later change is another approval. See On the phone |
+| One sentence on what the app does (`about`) | It is shown under the name on the app's page in Handroll, and is part of what the user approves. One line of at most 160 characters, in plain words, such as "Keeps your recipes and the week's dinner plan." Pass it to `create_app`; an app without one shows none |
 | The slug | It is the app's address and never changes |
 
-The user approves all of it once, on a page that shows the name, the icon and what the app will store. So the proposal you make in the conversation and the page they then see must say the same thing.
+The user approves all of it once, on a page that shows the name, the sentence, the icon and what the app will store. So the proposal you make in the conversation and the page they then see must say the same thing.
 
 ### How to ask
 
 - **Offer choices, not open questions.** "What should it be called?" is work for the user. "Larder, Pantry or Stock? I would pick Larder: short, and it reads well under an icon" is a tap. Two to four options, your pick first, with the reason in a few words. If the app you run in has a way to ask a multiple-choice question, use it.
 - **Offer the features as a list to pick from.** Name what the first version does whatever they answer, then three to five extras they can take or leave, each in one line, with the ones you would include marked. Say what you are leaving out for now: it tells them it can come later.
-- **Show it.** Taste is hard to state and easy to recognise. An icon is SVG, so draw two or three and show them as pictures. For the look, show a mockup of the main screen at phone width, with entries that could be theirs ("Oat milk, 2 left"), not placeholder text. Use whatever the app you run in can show the user: a rendered page, an image, a picture you draw. Two directions that differ on purpose (dense and plain, or roomy and colourful) teach you more than three that are alike.
+- **Show it.** Taste is hard to state and easy to recognise. An icon is SVG, so draw two or three (the part `design` says how) and show them as pictures. For the look, show a mockup of the main screen at phone width, with entries that could be theirs ("Oat milk, 2 left"), not placeholder text. Use whatever the app you run in can show the user: a rendered page, an image, a picture you draw. Two directions that differ on purpose (dense and plain, or roomy and colourful) teach you more than three that are alike.
 - **Ask everything in one go.** One message with the proposal and its choices, not a question a turn. Two rounds at the very most before something is built.
 - **Then let the draft do the talking.** Once the app exists, the best mockup is the app. Build it, open the preview, and show the user a screenshot of it before you publish, with what you would still change. The preview link is for your browser, not theirs, so send the picture.
 - **Expect a second pass.** People learn what they want by using the thing. When you publish, tell them that changes are cheap and how to ask: in this conversation, or in the "ask" box on the app's page in Handroll. When they come back, read what they kept (`list_app_records`) before you propose the change: how they use the app says more than the first request did.
-
-### Designing the icon
-
-The icon is the one part of the app the user sees every day without opening it, so give it as much care as the main screen. An icon that is a single white pictogram from an icon set looks like a settings toggle, not an app.
-
-**What the platform does with it.** Your SVG is the glyph, not the tile. Handroll draws a tile of the accent colour with rounded corners and puts your SVG on it at 60% of the tile's width (56% on Android, whose launcher cuts the tile into its own shape). The same SVG becomes the notification badge, with every painted pixel turned white. So:
-
-- **Leave the background transparent.** The accent is the background. A rectangle of your own shows up as a smaller tile inside the tile.
-- **Fill the square viewBox.** The platform already leaves the margin. Let the subject reach the edges of the viewBox, or near them.
-- **No text.** `<text>` draws nothing when the icon is drawn as a PNG for the home screen. A letter you need must be a path.
-- **It must read at 48 pixels.** Look at it that small before you show it. Fine lines and small details turn to mush; a subject with a strong silhouette survives.
-
-**What makes it look made, not generated.**
-
-- **One subject, specific to this app.** Not "a list" for a list app: the thing the list is about. A reading log is an open book with a ribbon marker; a plant tracker is a leaf with a water drop on it; a pantry app is a jar with a lid, not a generic box. Think about what object in the user's life the app stands in for.
-- **Paper, lit from the top left.** Build the subject from flat shapes with crisp edges, as if cut and folded from paper, and light every one of them from the same place: above and to the left. Faces turned toward the light are lighter, faces turned away and undersides are darker, and shadows fall down and to the right. One light for the whole icon is what makes the shapes read as one object rather than stickers.
-- **Depth through colour, not outline.** Draw the subject in three to five related tones: a base colour, a lighter face toward the light, a darker side or underside, and one small highlight. A `linearGradient` across the main shape, from light at the top to slightly darker at the bottom, does most of the work. A soft shadow under the subject (a dark ellipse at low opacity) lifts it off the tile. Keep edges hard: no blur filters or feathered shapes, which go muddy when small.
-- **Contrast with the accent.** The tile is the accent, so the subject needs colours that stand off it: near-white and warm creams on a saturated accent, a deep shade of the accent for the shadows, and one complementary colour for a small detail (an orange spark on a blue tile, a red ribbon on a green one). Avoid painting the subject in the accent itself; it disappears into the tile.
-- **Overlap and angle.** Two shapes overlapping (a card behind a card, a cup on a saucer) or the subject tilted a few degrees reads as an object with weight. A subject square to the frame and perfectly centred reads as a symbol.
-- **Rounded, consistent geometry.** Round the corners of shapes (`rx`, `stroke-linejoin="round"`) by the same radius throughout. Mixed sharp and soft corners look unfinished.
-- **Set the mood for the kind of app.** The subject says what the app is for; the drawing says how it should feel:
-
-  | The app | The drawing |
-  |---|---|
-  | Money, records, anything kept exact | Calm and precise: geometric shapes, straight edges, few tones, no ornament |
-  | Health, habits, routines | Soft: rounded, organic shapes and gentle tones |
-  | Hobbies and collections (books, plants, recipes, trips) | Warm and illustrative: the most detail and personality the size allows |
-  | Tools and quick utilities | Bold: one strong silhouette in two or three tones |
-
-  These are moods, not colours. Do not reach for blue because the app is about money.
-- **Stand apart from the user's other apps.** The icon lives on a home screen beside the user's other Handroll apps, so the risk is not looking like a competitor but looking like a sibling: five blue tiles with a white shape each. Before you propose, call `list_apps` for the accents already taken and `get_app` for the icons, and choose an accent and a subject that differ from them. Match their care, not their look.
-- **Check the badge.** Every painted pixel goes white for the badge, so the subject's silhouette alone must still say what it is. Highlights and shading drawn as separate shapes inside the silhouette vanish there, which is fine; a shadow outside it keeps its opacity but turns white, so keep it faint.
-
-An icon of this kind is a few hundred bytes to a few kilobytes of SVG, well under the 20 kB limit. Sketch three or four before you pick any: the first idea is usually the obvious one. When you offer the user choices, make them differ on purpose (a different subject, or the same subject flat and in depth) and show each on its accent at home-screen size, next to the user's other app icons, so they judge it where it will live.
 
 ### When they just want it made
 
@@ -142,7 +110,7 @@ Then make something start it:
 - **Reading back.** `get_app` lists each file as `path`, `blob` (the sha-256 of its bytes), `size` and `content_type`; compare `blob` and `size` to check an upload without downloading it. `get_app_file` returns a text file as `content` and any other file as `base64`, and refuses a file that is not text above 1 MB: look at that one in the preview.
 - **Paths** are relative, like `index.html` or `js/list.js`: letters, digits, `.`, `_`, `-`, `@` and `+`, so `img/logo@2x.png` and `fonts/inter+latin.woff2` are fine. `/` serves `index.html`; `/about/` serves `about/index.html`. A path with no extension that no file has, like `/quests/42`, serves `quests/42.html` if there is one, else `index.html`, so an app that routes in the browser opens at any of its addresses, offline too. A missing path with an extension is a 404.
 - **`script.js` at the root is reserved** for the app's server script: it is stored with the app's files and never served to the browser, so name browser code something else (`app.js`). See Scripts below.
-- **Reserved** (the platform's, you cannot upload them): `api/`, `auth/`, `_handroll/`, `install`, `share`, `sw.js`, `manifest.webmanifest`, `icon.svg`, and the PNG icons the platform draws from it (`icon-192.png`, `icon-512.png`, `icon-maskable-192.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, `badge-96.png`). The app's name, icon and accent come from `create_app`, not from files; change them later with `change_app_identity`, which asks the user once. The slug cannot change.
+- **Reserved** (the platform's, you cannot upload them): `api/`, `auth/`, `_handroll/`, `install`, `share`, `sw.js`, `manifest.webmanifest`, `icon.svg`, and the PNG icons the platform draws from it (`icon-192.png`, `icon-512.png`, `icon-maskable-192.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, `badge-96.png`). The app's name, the sentence on what it does (`about`), icon and accent come from `create_app`, not from files; change them later with `change_app_identity` (an empty `about` removes the sentence), which asks the user once. The slug cannot change.
 - **Content security policy.** Scripts, styles and requests go to the app's own origin only. Images may load from any `https:` address or `data:`. So:
   - no CDNs: use the platform files below instead;
   - no inline event handlers (`onclick="…"`) and no `style="…"` attributes in HTML; attach handlers and set `el.style` from JavaScript;
@@ -338,6 +306,11 @@ load();
 | `handroll.records.remove(id, version)` | `{record, event_id}`; a soft delete |
 | `handroll.undo(event_id)` | reverses that write; needs a connection |
 | `handroll.push.status()` / `.enable()` / `.disable()` | notifications on this device: each resolves to `'on'`, `'off'`, `'blocked'` or `'unsupported'`; see Notifications |
+| `handroll.wakeLock.request()` | `true` once the screen is kept on while the app is in front, `false` where the browser cannot; see On the phone |
+| `handroll.wakeLock.release()` | lets the screen sleep again |
+| `handroll.wakeLock.held` | whether the screen is kept on now |
+| `handroll.badge.set(count)` / `.clear()` | `true` once the count on the app's icon is set or cleared, `false` where the browser shows none; see On the phone |
+| `handroll.queue.count()` | how many writes and uploads this device still holds to send; see Offline and updates |
 | `handroll.on(event, fn)` | a function that removes the handler |
 | `handroll.applyUpdate()` | switches to the waiting version and reloads |
 
@@ -353,6 +326,22 @@ Failures throw a `HandrollError` with `status`, `code` and `message`:
 - **401**: this device is no longer signed in to the app (the user removed it in Handroll, or a long time passed). `auth-required` fires as well; handle it there.
 - **0** `offline`: no connection and no service worker yet (the very first load).
 
+## Files on a record
+
+A photo, a voice note or a PDF is a file kept beside the record that names it, never inside its JSON.
+
+1. **Declare the field** in the kind: `file_fields: ["photo"]`, a top-level string (one file) or array of strings (several) of the schema. At most 8 to a kind, never a search field, and only a new property: an existing property cannot become one, and one is never taken out.
+2. **Upload, then write the record:** `const {id} = await handroll.files.put(blob, {kind: 'plant', resize: 1600})`, then `handroll.records.create('plant', {name, photo: id})`. Online, `await` the upload before the record write. A record names at most 20 files, and a file belongs to the one record that names it.
+3. **Pass `resize` for photos:** the longer edge in pixels. At 1600 a phone photo leaves as a few hundred kB, not several MB.
+4. **Show it** with `handroll.files.url(id)`, in an `<img>` or `<audio controls>`. It works offline for a file the device has shown or still has waiting to upload.
+
+Offline, `put` answers at once with `{id, queued: true}`; use the id the same way, and the record write queues behind the upload.
+
+- **Limits:** 10 MB a file, 500 MB for all of an account's files.
+- **Types:** images (JPEG, PNG, WebP, GIF, AVIF), audio (WebM, Ogg, MP4, MP3, WAV) and PDF show in the page. Any other type is kept but served as a download.
+- **When files go:** with the record when it is purged, not when it is trashed. A file no record names within 8 days is removed.
+- **When it fails:** online, a refused upload makes `put` throw. A queued upload refused later fires `write-failed` (its `error.request` is `{method, path}`, no body), and so does the record write behind it, which names a file that never arrived. Tell the user.
+
 ## Offline and updates, for free
 
 - The app opens with no signal: its files are cached, and so are the last answers to `list`, `search`, `get` and `me`.
@@ -361,17 +350,22 @@ Failures throw a `HandrollError` with `status`, `code` and `message`:
 - When this device's sign-in has ended, **`auth-required`** fires. Nothing is lost: the write that met it and every write behind it stay queued, in order. Ask the user to sign in again with a link or button to `/install`, which shows the passkey screen while the device is signed out; the queue is sent as soon as the app is open again. Do not drop or resend anything yourself.
 - A server that asks for a pause (a 429 or a 408) is not a refusal either: the write stays queued and is sent again later, by itself.
 - **`change`** fires when data may have changed under you: queued writes were delivered, or the app came back to the front. Read again.
+- **`queue`** fires with `{count}` when a write is queued and when sending changes how many wait: `handroll.on('queue', ({count}) => …)`. `handroll.queue.count()` gives the same number at any time, record writes and file uploads together. Show it while it is above 0 ("2 changes not sent yet"), so the user knows what has not reached the server. With no service worker in front (the very first load, a preview) the count is 0 and the event never fires.
 - A publish installs in the background. **`update-ready`** fires while the old version keeps running; show a "tap to reload" control that calls `handroll.applyUpdate()`. An app opened fresh gets the new version.
 
 ## Share target
 
-With `share_target: true` in the app's `grants`, the installed app appears in Android's share sheet. A share opens the app, and `handroll.on('shared', ({title, text, url}) => …)` receives it (the link is in `url` even when the sending app put it in `text`). It works offline: create the record and the queue delivers it later.
+With `share_target: true` in the app's `grants`, the installed app appears in Android's share sheet. A share opens the app, and `handroll.on('shared', ({title, text, url, files}) => …)` receives it (the link is in `url` even when the sending app put it in `text`). It works offline: create the record and the queue delivers it later.
+
+`files: File[]` holds the pictures, PDFs and other files shared, `[]` when none: keep each with `handroll.files.put` (see Files on a record). A share from the iPhone app brings its text and link but no files, and so does one that arrives while the app has no service worker on this device (its site data was cleared).
 
 ## Notifications
 
-Your agent can notify the user from the app: the `send_notification` tool takes `app`, `title` (80 characters at most), `body` (240) and an optional `url` (a path inside the app, default `/`, opened when they tap it), `ttl` and `urgency`. It reaches only devices where the user turned notifications on in this app, so the app must offer that switch. No device on is not an error: the tool says nothing was sent. An app may send 20 a day, so save it for what the user would want to know now (a timer done, a reminder due), not for every change.
+Your agent can notify the user from the app: the `send_notification` tool takes `app`, `title` (80 characters at most), `body` (240) and an optional `url` (a path inside the app, default `/`, opened when they tap it), `ttl`, `urgency` and `badge`. It reaches only devices where the user turned notifications on in this app, so the app must offer that switch. No device on is not an error: the tool says nothing was sent. An app may send 20 a day, so save it for what the user would want to know now (a timer done, a reminder due), not for every change.
 
 By default the push service keeps a notification for a day if the phone is off or dozing. A nudge tied to an hour ("your appointment is at 3") is worth nothing at 4:30, so give it a short `ttl` (whole seconds, 0 to 86,400; say 900 for fifteen minutes) and `urgency: "high"` so the phone wakes for it. `urgency` is `"very-low"`, `"low"`, `"normal"` or `"high"`; left out, it is `"high"`.
+
+A notification can also set the count on the app's icon as it arrives, so the icon says how much waits even before the app is opened: `send_notification {app, title: "3 bills due this week", body: "…", badge: 3}`. `badge` is a whole number from 0 to 9,999, and 0 clears the count; left out, the count stays as it was. Send the count the app itself would show, and set it from the page too (`handroll.badge`, see On the phone) so the two agree once the user has looked. Where no count shows, the notification still does; on Android the unread notification puts its own dot on the icon.
 
 ```js
 import { handroll } from '/_handroll/client.js';
@@ -397,6 +391,15 @@ handroll.push.status().then((s) => { state = s; render(); });
 - `enable()` and `disable()` can throw a `HandrollError` (offline, or more than 10 devices) or the browser's own error if its push service is unreachable; show it.
 - The notification shows the app's title and body, with its icon. A newer one from the app replaces the one still on screen. Tapping it focuses the open app or opens `url`; it never leaves the app's own address.
 - **Make `url` a deep link that works offline**: the start page with a query or a hash, like `/?bookmark=<id>` or `/#bookmark=<id>`, read with `location.search` or `location.hash` when the page loads (and on `hashchange`). A tap can open the app with no signal, when only the app's own files are there, so a path that is not one of your files (`/bookmarks/42`) shows nothing.
+
+## On the phone
+
+The data client wraps what the phone offers. Each call checks for the browser's feature first: where the browser lacks it or refuses it, the call resolves `false` and nothing throws, so the app works the same without it.
+
+- **Keep the screen on** while the user follows something on it: a recipe, a timer, a workout. `await handroll.wakeLock.request()` resolves `true` once the screen stays on, and `false` where the browser has no screen wake lock or refuses one (the page is hidden, the battery is low); the screen then sleeps as it always does. The phone lets go whenever the app is hidden, and the data client takes it again each time the app is shown, until `handroll.wakeLock.release()`. `handroll.wakeLock.held` says whether it is held now. Ask for it from the screen that needs it, and release it when that screen closes, not at load.
+- **The count on the app's icon:** `handroll.badge.set(count)`, a whole number from 0 to 9,999, and `handroll.badge.clear()`; `set(0)` clears too, and a value that is not such a number rejects with a `TypeError`. Make it a count the user would want on their home screen (unread, due today) and set it whenever that number changes. The number shows on desktop Chrome and Edge and on an iPhone's home-screen app. Android never shows it: the launcher puts a dot on the icon while a notification is unread instead. In a browser tab, or wherever the call resolves `false`, nothing shows.
+- **Shortcuts:** pass `shortcuts` to `create_app` or `change_app_identity`: at most four `{name, url}`, the most used first, such as `[{"name": "Add expense", "url": "/?add"}]`. They show when the user long-presses the installed app's icon. A name is one line of at most 30 characters; `url` is a path inside the app, as a notification's is, so make it a deep link that works offline. A change waits for the user's yes, as a new name does, and `[]` removes them. Android shows the first three, and an installed app may take a day to show new ones; a browser that does not install apps shows none.
+- **What has not been sent:** `handroll.queue.count()` and the `'queue'` event (see Offline and updates).
 
 ## Scripts
 
@@ -428,7 +431,7 @@ Every method takes **one object** and returns a promise (`ctx.ai.run` alone take
 | `ctx.records.get({id})` | the record, also when it is in the trash (`deleted` is then a time) |
 | `ctx.records.put({records: [{kind, data, id?, version?}], idempotency_key?})` | `{records, event_ids}`: the records as written, in the order given, and one event id for each; 1 to 100 records, all or nothing. With `id` and `version` it edits that record (`data` replaces the whole data); without them it creates one |
 | `ctx.records.remove({id, version, idempotency_key?})` | `{record, event_id}`: the record as it now is, with `deleted` set; a soft delete, to the app's trash |
-| `ctx.notify({title, body, url?, ttl?, urgency?})` | `{devices, sent, failed, removed}`, all counts: devices tried, taken by the push service, refused, and gone. `title` at most 80 characters, `body` at most 240. `url` is a path inside the app (default `/`) that a tap opens, so the nudge can land on the one thing it is about. `ttl` is whole seconds the push service may hold it for a device that is off or dozing (0 to 86,400, default 86,400); `urgency` is `"very-low"`, `"low"`, `"normal"` or `"high"` (default `"high"`). A bad value throws `invalid` with a `field`. `devices: 0` means the user has not turned notifications on in the app on any device: nothing was sent, nothing counts toward the daily limit, and it is not an error |
+| `ctx.notify({title, body, url?, ttl?, urgency?, badge?})` | `{devices, sent, failed, removed}`, all counts: devices tried, taken by the push service, refused, and gone. `title` at most 80 characters, `body` at most 240. `url` is a path inside the app (default `/`) that a tap opens, so the nudge can land on the one thing it is about. `ttl` is whole seconds the push service may hold it for a device that is off or dozing (0 to 86,400, default 86,400); `urgency` is `"very-low"`, `"low"`, `"normal"` or `"high"` (default `"high"`). `badge` sets the count on the app's icon, a whole number from 0 to 9,999 (0 clears it), as `send_notification`'s does. A bad value throws `invalid` with a `field`. `devices: 0` means the user has not turned notifications on in the app on any device: nothing was sent, nothing counts toward the daily limit, and it is not an error |
 | `ctx.ai.run(model, input)` | `{response}`: a language model's answer. Needs the `ai` grant; see AI below |
 | `ctx.log(...parts)` | nothing; one log line. `console.log` and the other `console` levels do the same. At most 100 lines of 500 characters a run |
 | `ctx.now` | the run's start time in unix milliseconds, fixed for the run |
@@ -524,7 +527,7 @@ A script may do only what the user has granted it. You ask with `change_script_g
 | One AI request | the `input` is at most 32,000 bytes as JSON; the answer is at most 400 tokens (`max_tokens`), and 256 when you leave `max_tokens` out. Handroll gives up after 20 seconds and `ctx.ai.run` throws `upstream` |
 | Hosts | at most 10 in a script's grants |
 | One `fetch` request | a body of at most 1,000,000 bytes. The answer's size is not limited |
-| Failures | after 5 failed runs in a row the triggers are **paused** and the user is told. Scheduled and record runs share the one count, and any of them succeeding sets it back to zero; the runs you start yourself neither count nor reset it. A run fails when the handler throws, an uncaught refusal included, or a limit cuts it off. Only the user resumes the triggers, on the app's page; `get_app` shows `script.paused` and `script.paused_reason` (`"failures"` or `"owner"`). Fix the script, publish, and ask them to resume |
+| Failures | after 5 failed runs in a row the triggers are **paused** and the user is told. Scheduled and record runs share the one count, and any of them succeeding sets it back to zero; the runs you start yourself neither count nor reset it. A run fails when the handler throws, an uncaught refusal included, or a limit cuts it off. Only the user resumes the triggers, under Inside the app in Handroll (a script that stopped after failing also has Resume in the notice at the top of the app); `get_app` shows `script.paused` and `script.paused_reason` (`"failures"` or `"owner"`). Fix the script, publish, and ask them to resume |
 
 A run that goes over the call or time limit is cut off: `ok` is false, `error` names the limit, and its logs are lost. A handler that throws keeps the log lines written before the throw.
 
@@ -532,7 +535,7 @@ A run that goes over the call or time limit is cut off: `ok` is false, `error` n
 
 | `reason` | What to do |
 |---|---|
-| `script_stopped` | Failed runs paused the triggers. Read the errors in `script.last_runs`, fix the script, publish, and ask the user to resume it on the app's page |
+| `script_stopped` | Failed runs paused the triggers. Read the errors in `script.last_runs`, fix the script, publish, and ask the user to resume it in Handroll: the notice at the top of the app has Resume, and so does Inside the app |
 | `script_needs_key` | The key `secret` is not saved for `host`, so the triggers are held. Only the user can save it, under Settings, "Keys & connected services": tell them which key and which host |
 | `connection_lapsed` | The service stopped accepting the connection `secret` for `host`, so the triggers are held. Only the user can reconnect it, in the same place: tell them which one and its host |
 | `script_not_set_up` | The published script has no grants yet, as in a copied app. Ask for them with `change_script_grants` |
@@ -661,7 +664,7 @@ Never upload a script that loops without end; a run that hangs is cut off and co
 
 ### What the user sees
 
-Each run that wrote records, sent a notification or failed is one line in the app's Activity in Handroll ("Recipes' script ran at 7:00: 1 change, 1 notification"), with its logs. Writes are attributed to the script, not to you. The user can **undo a run** there, and can pause and resume the script on the app's page. So write log lines a person can read.
+Each run that wrote records, sent a notification or failed is one line in the app's Activity in Handroll ("Recipes' script ran at 7:00: 1 change, 1 notification"), with its logs. Writes are attributed to the script, not to you. The user can **undo a run** there, and can pause and resume the script under Inside the app. So write log lines a person can read.
 
 ### A worked example
 
@@ -841,7 +844,7 @@ A host that uses a connection reads "…, using the Strava connection you set up
 - **A dry run sends `GET` only.** `dry_run_script` refuses every other method with a 403 ("a dry run only sends GET"), because a `POST` would change something outside that no undo reaches. So test reads in a dry run, and writes to a service in a real run.
 - **A trial never gets a key.** In a dry run with `script_grants` (a set the user has not approved), a request to a host that names a `secret` is refused with a 403 ("a trial run with grants the owner has not approved never uses a key"); hosts without a key work. To test with the key: get the grants approved, then dry-run without `script_grants`: that run sends the key, on `GET`. A trial never trades a key for a token either. A dry run with the approved grants does: the trade is Handroll's own `POST`, which changes nothing the user can see, so it is allowed while the script's own requests stay `GET` only.
 
-**What the user sees.** Every request the script makes or tries is recorded (when, the method, the host and the path, whether it was allowed and the service's status; never the query string, headers or body) and listed on the app's page in Handroll under "What it contacted lately". A refused request is on that list too, and so is each trade of a key for a token, as a `POST` to its `token_path`.
+**What the user sees.** Every request the script makes or tries is recorded (when, the method, the host and the path, whether it was allowed and the service's status; never the query string, headers or body) and listed under Inside the app in Handroll, under "What it contacted lately". A refused request is on that list too, and so is each trade of a key for a token, as a `POST` to its `token_path`.
 
 ```js connector-example.js
 // Recipes-style sketch: once an hour, keep one `reading` record with the temperature outside.
@@ -875,7 +878,7 @@ Read a component's Composition and Usage sections at https://ui-sdk.dev/docs/web
 
 ## Designing the screens
 
-The app is opened on a phone, often one-handed and in passing, many times a day. This part is the detail that makes it feel made with care rather than generated: layout, type, colour, surfaces, motion, words and touch, then the checks before you publish. Read it before you write the first page, and again before you call a redesign done.
+The app is opened on a phone, often one-handed and in passing, many times a day. This part is the detail that makes it feel made with care rather than generated: layout, type, colour, surfaces, the app's icon, motion, words and touch, then the checks before you publish. Read it before you draw the icon or write the first page, and again before you call a redesign done.
 
 The numbers are starting points unless a line calls them exact. A look the user chose wins over any of them; the same detail done two ways in one app does not. Much of this part is adapted from Jakub Krehel's interface skills (https://github.com/jakubkrehel/skills, MIT licence), fitted to plain files, `base.css` and the UI SDK components.
 
@@ -922,6 +925,40 @@ The numbers are starting points unless a line calls them exact. A look the user 
 - **Icons are one SVG in `currentColor`,** recoloured for each state by `color` and `opacity`. Outline by default, filled for the selected tab. Match the stroke to the text beside it: about `1.5px` next to regular text, `2px` to `2.5px` next to bold. One icon set per screen, uploaded with the app's files.
 - **Photos get an edge.** Give a content image an inset outline: `outline: 1px solid oklch(0 0 0 / 0.1); outline-offset: -1px`, with `oklch(1 0 0 / 0.1)` in the dark. Not on logos or drawings with a transparent background.
 - **Centre by eye.** A play triangle moves toward its point; a button with an icon and a label takes `2px` less padding on the icon's side.
+
+### Designing the icon
+
+The icon is the one part of the app the user sees every day without opening it, so give it as much care as the main screen. An icon that is a single white pictogram from an icon set looks like a settings toggle, not an app.
+
+**What the platform does with it.** Your SVG is the glyph, not the tile. Handroll draws a tile of the accent colour with rounded corners and puts your SVG on it at 60% of the tile's width (56% on Android, whose launcher cuts the tile into its own shape). The same SVG becomes the notification badge, with every painted pixel turned white. So:
+
+- **Leave the background transparent.** The accent is the background. A rectangle of your own shows up as a smaller tile inside the tile.
+- **Fill the square viewBox.** The platform already leaves the margin. Let the subject reach the edges of the viewBox, or near them.
+- **No text.** `<text>` draws nothing when the icon is drawn as a PNG for the home screen. A letter you need must be a path.
+- **It must read at 48 pixels.** Look at it that small before you show it. Fine lines and small details turn to mush; a subject with a strong silhouette survives.
+
+**What makes it look made, not generated.**
+
+- **One subject, specific to this app.** Not "a list" for a list app: the thing the list is about. A reading log is an open book with a ribbon marker; a plant tracker is a leaf with a water drop on it; a pantry app is a jar with a lid, not a generic box. Think about what object in the user's life the app stands in for.
+- **Paper, lit from the top left.** Build the subject from flat shapes with crisp edges, as if cut and folded from paper, and light every one of them from the same place: above and to the left. Faces turned toward the light are lighter, faces turned away and undersides are darker, and shadows fall down and to the right. One light for the whole icon is what makes the shapes read as one object rather than stickers.
+- **Depth through colour, not outline.** Draw the subject in three to five related tones: a base colour, a lighter face toward the light, a darker side or underside, and one small highlight. A `linearGradient` across the main shape, from light at the top to slightly darker at the bottom, does most of the work. A soft shadow under the subject (a dark ellipse at low opacity) lifts it off the tile. Keep edges hard: no blur filters or feathered shapes, which go muddy when small.
+- **Contrast with the accent.** The tile is the accent, so the subject needs colours that stand off it: near-white and warm creams on a saturated accent, a deep shade of the accent for the shadows, and one complementary colour for a small detail (an orange spark on a blue tile, a red ribbon on a green one). Avoid painting the subject in the accent itself; it disappears into the tile.
+- **Overlap and angle.** Two shapes overlapping (a card behind a card, a cup on a saucer) or the subject tilted a few degrees reads as an object with weight. A subject square to the frame and perfectly centred reads as a symbol.
+- **Rounded, consistent geometry.** Round the corners of shapes (`rx`, `stroke-linejoin="round"`) by the same radius throughout. Mixed sharp and soft corners look unfinished.
+- **Set the mood for the kind of app.** The subject says what the app is for; the drawing says how it should feel:
+
+  | The app | The drawing |
+  |---|---|
+  | Money, records, anything kept exact | Calm and precise: geometric shapes, straight edges, few tones, no ornament |
+  | Health, habits, routines | Soft: rounded, organic shapes and gentle tones |
+  | Hobbies and collections (books, plants, recipes, trips) | Warm and illustrative: the most detail and personality the size allows |
+  | Tools and quick utilities | Bold: one strong silhouette in two or three tones |
+
+  These are moods, not colours. Do not reach for blue because the app is about money.
+- **Stand apart from the user's other apps.** The icon lives on a home screen beside the user's other Handroll apps, so the risk is not looking like a competitor but looking like a sibling: five blue tiles with a white shape each. Before you propose, call `list_apps` for the accents already taken and `get_app` for the icons, and choose an accent and a subject that differ from them. Match their care, not their look.
+- **Check the badge.** Every painted pixel goes white for the badge, so the subject's silhouette alone must still say what it is. Highlights and shading drawn as separate shapes inside the silhouette vanish there, which is fine; a shadow outside it keeps its opacity but turns white, so keep it faint.
+
+An icon of this kind is a few hundred bytes to a few kilobytes of SVG, well under the 20 kB limit. Sketch three or four before you pick any: the first idea is usually the obvious one. When you offer the user choices, make them differ on purpose (a different subject, or the same subject flat and in depth) and show each on its accent at home-screen size, next to the user's other app icons, so they judge it where it will live.
 
 ### Motion
 
@@ -1109,9 +1146,9 @@ That is not a fault and retrying does not help. Use `write_app_files` for everyt
 
 ### Copying an app
 
-`duplicate_app` (`app` is the source's slug; `slug` and `name` are the copy's; `icon` and `accent` default to the source's) makes a new app whose first draft holds the files of the source's **live** version, with the same kinds and grants. It needs the user's approval like `create_app`, and the page tells them it is a copy and that the records are not copied.
+`duplicate_app` (`app` is the source's slug; `slug` and `name` are the copy's; `icon`, `accent` and `about` default to the source's) makes a new app whose first draft holds the files of the source's **live** version, with the same kinds and grants. It needs the user's approval like `create_app`, and the page tells them it is a copy and that the records are not copied.
 
-- **Not copied:** the records (the copy starts empty), what the script may do (a copied `script.js` runs nothing until you ask for `script_grants` on the copy and the user approves), the devices it is installed on, and the version list in `get_app`. The copy's repo does keep the source's git history.
+- **Not copied:** the records (the copy starts empty), what the script may do (a copied `script.js` runs nothing until you ask for `script_grants` on the copy and the user approves), the devices it is installed on, the version list in `get_app`, and the git history: the copy's repo starts with one commit, its version 1.
 - **Routines are copied, with no agent doing them.** Once the copy exists, `claim_routine` the ones you will do on it, as when the user hands you a routine.
 - **The source must have been published**, else `conflict`: publish it first.
 - The copy has a draft and nothing live. `preview_app` it, then `publish_app`.

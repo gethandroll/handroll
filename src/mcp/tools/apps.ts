@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CoreError, LIMITS } from '../../contract';
+import { CoreError, LIMITS, type Owner } from '../../contract';
 import { apps } from '../../core/apps';
 import { approvals } from '../../core/approvals';
 import { auth, originOf } from '../../core/auth';
@@ -10,6 +10,8 @@ import { appHost } from '../../host';
 import { gated, settled } from '../gated';
 import {
   MB,
+  appAbout,
+  appShortcuts,
   appAccent,
   appBrief,
   appBriefView,
@@ -55,7 +57,8 @@ tool({
   }),
   annotations: READS,
   // Prose that the agent is meant to read whole: let clients that cut long results keep it in the conversation.
-  meta: { 'anthropic/maxResultSizeChars': 200_000 },
+  // One of the three tools every Handroll conversation starts with: Claude Code loads these up front, not on demand.
+  meta: { 'anthropic/maxResultSizeChars': 200_000, 'anthropic/alwaysLoad': true },
   run: async ({ section }) => ({ content: [{ type: 'text', text: guideSection(section) }] }),
 });
 
@@ -73,6 +76,7 @@ tool({
       ),
   }),
   annotations: READS,
+  meta: { 'anthropic/alwaysLoad': true },
   // The note travels in this result and nowhere else: the tool list, the instructions and the guide are the same for
   // every user and may be kept by a shared cache.
   run: async (_, { env, actor }) => {
@@ -89,6 +93,7 @@ tool({
   input: z.strictObject({ app: slug }),
   output: appDetail,
   annotations: READS,
+  meta: { 'anthropic/alwaysLoad': true },
   run: async ({ app }, { env, actor }) => ok(appView(await apps.get(env, actor, (await appOf(env, actor, app)).id))),
 });
 
@@ -128,8 +133,8 @@ const decoded = (files: Record<string, FileInput> = {}) =>
  * One file of the draft (else live) with its bytes, or null. `text` is set when the file is text: its content
  * type is a text one (core gives those a utf-8 charset) or unknown (octet-stream), and the bytes are valid UTF-8.
  */
-async function readFile(env: Env, appId: string, path: string, maxBinary = Infinity) {
-  const entry = await apps.entry(env, appId, path, true);
+async function readFile(env: Env, owner: Owner, appId: string, path: string, maxBinary = Infinity) {
+  const entry = await apps.entry(env, owner, appId, path, true);
   if (!entry) return null;
   const textual = /charset=utf-8|^application\/octet-stream$/.test(entry.content_type);
   if (!textual && entry.size > maxBinary) return { entry };
@@ -150,6 +155,7 @@ async function readFile(env: Env, appId: string, path: string, maxBinary = Infin
 /** The full new text of each file named in `edits`: every old_string must occur exactly once. */
 async function edited(
   env: Env,
+  owner: Owner,
   appId: string,
   files: Record<string, FileInput> | undefined,
   edits: { path: string; old_string: string; new_string: string }[] = [],
@@ -160,7 +166,7 @@ async function edited(
       throw new CoreError(400, 'bad_request', `"${path}" is in both files and edits. Send its full text in files, or edit it, not both.`);
     let text = out[path];
     if (text === undefined) {
-      const found = await readFile(env, appId, path);
+      const found = await readFile(env, owner, appId, path);
       if (!found) throw new CoreError(404, 'not_found', `edits[${i}]: no file "${path}" to edit. get_app lists the files.`);
       if (found.text === undefined)
         throw new CoreError(
@@ -199,7 +205,7 @@ tool({
   meta: { 'anthropic/maxResultSizeChars': 500_000 },
   run: async ({ app: appSlug, path }, { env, actor }) => {
     const app = await appOf(env, actor, appSlug);
-    const found = await readFile(env, app.id, path, BASE64_READ_BYTES);
+    const found = await readFile(env, actor.owner, app.id, path, BASE64_READ_BYTES);
     if (!found) throw new CoreError(404, 'not_found', `No file "${path}" in this app. get_app lists its files.`);
     const { entry, bytes, text } = found;
     if (!bytes)
@@ -255,7 +261,9 @@ tool({
   run: async ({ app: appSlug, files, edits, note }, { env, actor }) => {
     if (!files && !edits) throw new CoreError(400, 'bad_request', 'write_app_files needs "files" or "edits".');
     const app = await appOf(env, actor, appSlug);
-    return ok({ app: appBriefView(await apps.writeFiles(env, actor, app.id, { ...decoded(files), ...(await edited(env, app.id, files, edits)) }, note)) });
+    return ok({
+      app: appBriefView(await apps.writeFiles(env, actor, app.id, { ...decoded(files), ...(await edited(env, actor.owner, app.id, files, edits)) }, note)),
+    });
   },
 });
 
@@ -298,12 +306,14 @@ tool({
 tool({
   name: 'create_app',
   title: 'Create an app',
-  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants) and its routines. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, icon or colour is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
+  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants) and its routines. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
   input: z.strictObject({
     slug: z
       .string()
       .describe("Lowercase letters and digits, starting with a letter, 2 to 31 characters. Becomes the app's hostname, so it cannot change later."),
     name: appName,
+    about: appAbout.optional(),
+    shortcuts: appShortcuts.optional(),
     icon: appIcon,
     accent: appAccent,
     kinds: z.array(kindDef).describe('The kinds of record this app stores. At least one.'),
@@ -372,14 +382,24 @@ tool({
 tool({
   name: 'change_app_identity',
   title: 'Rename or restyle an app',
-  description: `Change an app's name, icon or accent colour: what it is called and how it looks. The slug and address never change. ${NEEDS_APPROVAL}`,
-  input: z.strictObject({ app: slug, name: appName.optional(), icon: appIcon.optional(), accent: appAccent.optional(), reason }),
+  description: `Change an app's name, its sentence on what it does, its icon, its accent colour or its long-press shortcuts: what it is called and how it looks. The slug and address never change. ${NEEDS_APPROVAL}`,
+  input: z.strictObject({
+    app: slug,
+    name: appName.optional(),
+    about: appAbout.optional().describe(`${appAbout.description} Empty removes it.`),
+    icon: appIcon.optional(),
+    accent: appAccent.optional(),
+    shortcuts: appShortcuts.optional().describe(`${appShortcuts.description} The whole list: [] removes them.`),
+    reason,
+  }),
   output: gatedOutput,
   annotations: CHANGES,
-  run: async ({ app, name, icon, accent, reason }, call) => {
-    if (name === undefined && icon === undefined && accent === undefined)
-      throw new CoreError(400, 'bad_request', 'change_app_identity needs "name", "icon" or "accent".');
-    return gated(call, async () => apps.changeIdentity(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, { name, icon, accent }, reason));
+  run: async ({ app, name, about, icon, accent, shortcuts, reason }, call) => {
+    if (name === undefined && about === undefined && icon === undefined && accent === undefined && shortcuts === undefined)
+      throw new CoreError(400, 'bad_request', 'change_app_identity needs "name", "about", "icon", "accent" or "shortcuts".');
+    return gated(call, async () =>
+      apps.changeIdentity(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, { name, about, icon, accent, shortcuts }, reason),
+    );
   },
 });
 

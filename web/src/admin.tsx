@@ -1,12 +1,88 @@
 // The admin's screen: invites, and the people who have accounts. Loaded only for the admin.
 import { useState } from 'preact/hooks';
-import type { InviteView, PersonView } from '../../src/contract';
+import type { InviteView, PersonView, SignupState } from '../../src/contract';
 import { FeedbackInbox } from './admin-feedback';
 import { RemovedAccounts } from './admin-removed';
-import { inviteState } from './admin-words';
-import { api, send } from './api';
+import { CAP_HINT, CAP_LABEL, DOOR_CLOSED, DOOR_LABEL, DOOR_OPEN, howJoined, inviteState, joinedToday, ofCap } from './admin-words';
+import { ApiError, api, send } from './api';
 import { Back, Confirm, CopyBox, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
 import { fileSize, when } from './words';
+
+// The body type of this route asks for both fields; the server takes either alone, and a change to one must not
+// send the other's old value.
+const put = (change: Partial<Pick<SignupState, 'open' | 'daily_cap'>>) => send(api.admin.signup.$put({ json: change as { open: boolean; daily_cap: number } }));
+
+/** The door: whether a stranger may join without an invite, how many a UTC day may take, and how many have today. */
+function Door() {
+  const { data, error } = useLoad(() => send(api.admin.signup.$get()));
+  const [shown, setShown] = useState<SignupState | null>(null);
+  const [cap, setCap] = useState<string | null>(null);
+  const [capError, setCapError] = useState('');
+  const act = useAction();
+  const state = shown ?? data;
+  if (error) return <Failed error={error} />;
+  if (!state) return <Loading />;
+  // The switch moves at once; it moves back if the server refuses, and says why.
+  const toggle = async (open: boolean) => {
+    setShown({ ...state, open });
+    if (!(await act.run(async () => setShown(await put({ open }))))) setShown(state);
+  };
+  const saveCap = (e: Event) => {
+    e.preventDefault();
+    setCapError('');
+    void act.run(async () => {
+      try {
+        setShown(await put({ daily_cap: Number(cap ?? state.daily_cap) }));
+        setCap(null);
+      } catch (e) {
+        // The refusal of the number itself goes by the field; anything else is the screen's.
+        if (e instanceof ApiError && e.body?.error?.field === 'daily_cap') return setCapError(e.message);
+        throw e;
+      }
+    });
+  };
+  return (
+    <>
+      <label class="check">
+        <input type="checkbox" checked={state.open} disabled={act.busy} onChange={(e) => void toggle(e.currentTarget.checked)} />
+        {DOOR_LABEL}
+      </label>
+      <p class="muted" role="status">
+        {state.open ? DOOR_OPEN : DOOR_CLOSED}
+      </p>
+      <Problem>{act.error}</Problem>
+      <form onSubmit={saveCap}>
+        <label for="signup-cap">{CAP_LABEL}</label>
+        <input
+          id="signup-cap"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          value={cap ?? String(state.daily_cap)}
+          aria-describedby="signup-cap-hint"
+          aria-invalid={!!capError}
+          onInput={(e) => {
+            setCap(e.currentTarget.value);
+            setCapError('');
+          }}
+        />
+        <p class="muted" id="signup-cap-hint">
+          {CAP_HINT}
+        </p>
+        <Problem>{capError}</Problem>
+        <div class="row">
+          <button type="submit" class="action" disabled={act.busy}>
+            Save the cap
+          </button>
+        </div>
+      </form>
+      <p>
+        {joinedToday(state.joined_today)}
+        <span class="muted"> {ofCap(state.daily_cap)}</span>
+      </p>
+    </>
+  );
+}
 
 function Invites({ made: count }: { made: number }) {
   const { data, error, reload } = useLoad(() => send(api.admin.invites.$get()), [count]);
@@ -129,7 +205,7 @@ function People({ onInvite }: { onInvite: () => void }) {
                 {p.removed ? <span class="tag">Removed</span> : p.suspended && <span class="tag">Suspended</span>}
                 <div class="muted">
                   Joined {when(p.created)}
-                  {p.invited_by_username ? ` · invited by ${p.invited_by_username}` : ''}
+                  {howJoined(p) && ` · ${howJoined(p)}`}
                 </div>
                 <div class="muted">
                   {p.apps} {p.apps === 1 ? 'app' : 'apps'} · {fileSize(p.storage_bytes)} stored
@@ -189,6 +265,10 @@ export function Admin() {
     <>
       <Back to="/settings" name="Settings" />
       <Heading title="Admin" />
+      <section aria-labelledby="s-door">
+        <h2 id="s-door">Sign-up without an invite</h2>
+        <Door />
+      </section>
       <section aria-labelledby="s-invites">
         <h2 id="s-invites">Invites</h2>
         <Invites made={made} />

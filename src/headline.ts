@@ -4,10 +4,10 @@ import { LIMITS, kindsGranted, type ApprovalPayload, type Gates, type HostGrant,
 
 /**
  * What each approval rule holds back, as Settings lists the switches and the agent consent page lists what an
- * agent will ask first. A change of name, icon or colour follows `create_app`, so its label says so.
+ * agent will ask first. A change of name, description, icon or colour follows `create_app`, so its label says so.
  */
 export const GATE_LABELS: [keyof Gates, string][] = [
-  ['create_app', 'Creating a new app, or changing an app’s name, icon or colour'],
+  ['create_app', 'Creating a new app, or changing an app’s name, description, icon or colour'],
   ['change_kinds', 'Changing what an app keeps'],
   ['change_grants', 'Letting you do more in an app'],
   ['publish', 'Making a new version of an app live'],
@@ -27,10 +27,18 @@ export function approvalHeadline(agentName: string, payload: ApprovalPayload, ap
       return `${agentName} wants to change what ${appName} keeps`;
     case 'change_grants':
       return `${agentName} wants to change what you can do in ${appName}`;
-    case 'change_identity':
+    case 'change_identity': {
+      // Shortcuts are not a way the app looks or is described, so they are said apart.
+      const lone = payload.name === undefined && payload.about === undefined && payload.icon === undefined && payload.accent === undefined;
+      if (lone && payload.shortcuts !== undefined) return `${agentName} wants to change the shortcuts of ${appName}`;
+      const how = [
+        (payload.icon !== undefined || payload.accent !== undefined || (payload.name === undefined && payload.about === undefined)) && 'looks',
+        payload.about !== undefined && 'is described',
+      ].filter(Boolean);
       return payload.name === undefined
-        ? `${agentName} wants to change how ${appName} looks`
-        : `${agentName} wants to rename ${appName} to ${payload.name}${payload.icon === undefined && payload.accent === undefined ? '' : ' and change how it looks'}`;
+        ? `${agentName} wants to change how ${appName} ${how.join(' and ')}`
+        : `${agentName} wants to rename ${appName} to ${payload.name}${how.length ? ` and change how it ${how.join(' and ')}` : ''}`;
+    }
     case 'change_script_grants':
       return `${agentName} wants to change what ${appName} may do on its own`;
     case 'publish':

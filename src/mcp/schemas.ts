@@ -25,6 +25,10 @@ export const kindDef = z.strictObject({
       'A JSON Schema with type "object" describing one record\'s data. Validation is strict: a field that is not in "properties" is rejected. Later changes must be additive (new optional fields); anything that would invalidate existing records is refused.',
     ),
   search_fields: z.array(z.string()).optional().describe('Top-level string (or string-array) fields that feed full-text search. Default: all of them.'),
+  file_fields: z
+    .array(z.string())
+    .optional()
+    .describe('Top-level string (or string-array) fields whose values are file ids from handroll.files.put. Never search fields. Default: none.'),
 });
 
 export const recordGrants = z
@@ -44,6 +48,17 @@ export const appGrants = z
   .describe("What the installed app (the app's own pages, on any device the user opens it on) may do. Always the whole set: what you leave out is removed.");
 
 export const appName = z.string().describe("The name shown under the app's icon. Short.");
+export const appAbout = z
+  .string()
+  .describe(`One sentence on what the app does, for the user reading their list of apps: one line, at most ${LIMITS.about_chars} characters.`);
+export const appShortcuts = z
+  .array(
+    z.strictObject({
+      name: z.string().describe(`One line, 1 to ${LIMITS.shortcut_name_chars} characters.`),
+      url: z.string().describe('A path in the app, like "/today".'),
+    }),
+  )
+  .describe(`Up to ${LIMITS.shortcuts} shortcuts shown on a long-press of the installed app's icon.`);
 export const appIcon = z.string().describe('The app icon as SVG source, at most 20 kB. Square viewBox, no scripts or external references.');
 export const appAccent = z.string().describe("The app's accent colour as #rrggbb.");
 
@@ -188,6 +203,15 @@ const approval = z.looseObject({
   decided: time.nullable(),
 });
 
+/** An approval as a gated tool names it: what identifies it and where it stands. get_approval declares the rest. */
+const approvalRef = z.looseObject({
+  id: approval.shape.id,
+  type: approval.shape.type,
+  status: approval.shape.status,
+  url: approval.shape.url,
+  result: approval.shape.result,
+});
+
 /** An approval with what was asked for, as get_approval returns it. */
 const approvalAsked = approval.extend({ payload: z.record(z.string(), z.unknown()).describe('Exactly what was asked for.') });
 
@@ -195,6 +219,7 @@ export const appSummary = z.looseObject({
   id: z.string(),
   slug: z.string(),
   name: z.string(),
+  about: appAbout.describe(`${appAbout.description} Empty when the app has none.`),
   accent: z.string(),
   url: z.string().describe('Where the live app is served.'),
   live_version: count.nullable().describe('The version the installed app serves; null until the app is first published.'),
@@ -249,10 +274,12 @@ export const appDetail = z.looseObject({
       name: z.string(),
       schema: z.record(z.string(), z.unknown()).describe("The JSON Schema of one record's data."),
       search_fields: z.array(z.string()).optional(),
+      file_fields: z.array(z.string()).optional(),
       record_count: count,
     }),
   ),
   grants: appGrantsOut,
+  shortcuts: appShortcuts.describe(`${appShortcuts.description} Empty when the app has none.`),
   versions: versions.describe('Oldest first.'),
   files: z.array(fileEntry).describe('The files of the draft, or of the live version when there is no draft.'),
   script: scriptWithRuns,
@@ -303,7 +330,7 @@ export const gated = z.looseObject({
     .enum(['applied', 'pending', 'denied'])
     .describe('"applied": done, "value" is the app. "pending": nothing has changed yet; the user decides at approval.url. "denied": not applied.'),
   value: appAfter.optional().describe('Only when applied: the app after the change, whole, with every field get_app returns (its result schema names them).'),
-  approval: approval.optional().describe('The request to the user. Only when pending or denied.'),
+  approval: approvalRef.optional().describe('The request to the user. get_approval has the rest of it. Only when pending or denied.'),
   message: z.string().optional().describe('What to do next.'),
 });
 

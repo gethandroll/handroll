@@ -5,6 +5,7 @@ import uiJs from '../../client/dist/ui.js?raw';
 import swBody from '../../client/dist/sw.js?raw';
 import { sha256Hex } from '../core/auth';
 import { liveFiles } from '../core/apps';
+import { ATTACHMENT_TYPES, type AppShortcut, type Owner } from '../contract';
 
 const JS = 'text/javascript; charset=utf-8';
 
@@ -24,16 +25,16 @@ export async function platformFile(path: string) {
 }
 
 /** The service worker for an app's live version: its files and the platform's, each with its hash. Not `script.js`: it runs on the server and is never served. */
-export async function serviceWorker(env: Env, appId: string) {
+export async function serviceWorker(env: Env, owner: Owner, appId: string) {
   const hashes = await platformHashes();
   const manifest = [
-    ...(await liveFiles(env, appId)).filter((f) => f.path !== 'script.js').map((f) => ({ url: `/${f.path}`, revision: f.blob })),
+    ...(await liveFiles(env, owner, appId)).filter((f) => f.path !== 'script.js').map((f) => ({ url: `/${f.path}`, revision: f.blob })),
     ...Object.keys(files).map((p) => ({ url: p, revision: hashes[p] })),
   ];
   return `const MANIFEST = ${JSON.stringify(manifest)};\n${swBody}`;
 }
 
-export function webManifest(app: { name: string; accent: string; grants: { share_target: boolean } }, origin: string) {
+export function webManifest(app: { name: string; accent: string; grants: { share_target: boolean }; shortcuts: AppShortcut[] }, origin: string) {
   const png = (src: string, size: number, purpose: string) => ({ src, sizes: `${size}x${size}`, type: 'image/png', purpose });
   return {
     id: '/',
@@ -56,8 +57,18 @@ export function webManifest(app: { name: string; accent: string; grants: { share
     launch_handler: { client_mode: ['navigate-existing', 'auto'] },
     // The app names itself, so /install can ask navigator.getInstalledRelatedApps() whether it is installed.
     related_applications: [{ platform: 'webapp', url: `${origin}/manifest.webmanifest` }],
+    // A share is a multipart POST so that files can come with it. The app's service worker takes it; the server answers
+    // one that no worker caught with a redirect.
     ...(app.grants.share_target && {
-      share_target: { action: '/share', method: 'GET', enctype: 'application/x-www-form-urlencoded', params: { title: 'title', text: 'text', url: 'url' } },
+      share_target: {
+        action: '/share',
+        method: 'POST',
+        enctype: 'multipart/form-data',
+        params: { title: 'title', text: 'text', url: 'url', files: [{ name: 'files', accept: [...ATTACHMENT_TYPES] }] },
+      },
+    }),
+    ...(app.shortcuts.length && {
+      shortcuts: app.shortcuts.map((s) => ({ name: s.name, url: s.url, icons: [png('/icon-192.png', 192, 'any'), png('/icon-512.png', 512, 'any')] })),
     }),
   };
 }

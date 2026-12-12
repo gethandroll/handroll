@@ -30,12 +30,14 @@ import {
   type ScriptState,
   type ScriptTrigger,
   type ScriptsCore,
+  type Owner,
 } from '../contract';
 import { runtime } from '../scripts';
 import { apps, checkScriptGrants } from './apps';
 import { attention } from './attention';
 import { blobs } from './blobs';
 import { cronWords, nextTime } from './cron';
+import { crossing, owned, type Batchable, type Handle } from './db';
 import { push } from './push';
 
 const LEASE_MS = 60_000; // well past LIMITS.script_wall_ms: a live delivery never loses its lease
@@ -93,8 +95,8 @@ export function scheduleWords(schedule: ScriptGrants['schedule'], now = Date.now
 // ---- reading -----------------------------------------------------------------
 
 /** What the owner approved for this app's script; nothing when there is no row. Core checks a script actor against this, never against what it passes. */
-export async function storedGrants(env: Env, appId: string): Promise<ScriptGrants> {
-  const grants = await env.DB.prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(appId).first<string>('grants');
+export async function storedGrants(env: Env, owner: Owner, appId: string): Promise<ScriptGrants> {
+  const grants = await owned(env, owner).prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(appId).first<string>('grants');
   return grants ? JSON.parse(grants) : {};
 }
 
@@ -104,7 +106,8 @@ export async function storedGrants(env: Env, appId: string): Promise<ScriptGrant
  */
 export async function mustBeRunning(env: Env, actor: ScriptActor) {
   if (actor.trial) throw new CoreError(403, 'forbidden', 'a dry run with proposed grants changes nothing');
-  const live = await env.DB.prepare('SELECT 1 FROM runs_in_flight WHERE run_id = ? AND app_id = ? AND until > ?')
+  const live = await owned(env, actor.owner)
+    .prepare('SELECT 1 FROM runs_in_flight WHERE run_id = ? AND app_id = ? AND until > ?')
     .bind(actor.run, actor.appId, Date.now())
     .first();
   if (!live) throw new CoreError(403, 'forbidden', 'a script writes only as the run it is in');
@@ -112,7 +115,7 @@ export async function mustBeRunning(env: Env, actor: ScriptActor) {
 
 /** Keep `actor.run` in flight while `fn` runs: core takes the script's writes and notifications for exactly that long. */
 export async function inFlight<T>(env: Env, actor: ScriptActor, fn: () => Promise<T>): Promise<T> {
-  const db = env.DB;
+  const db = owned(env, actor.owner);
   // Past the wall-clock limit nothing is taken, even from a run whose worker died before it could clear its row.
   await db
     .prepare('INSERT INTO runs_in_flight (run_id, app_id, until) VALUES (?, ?, ?)')
@@ -125,9 +128,12 @@ export async function inFlight<T>(env: Env, actor: ScriptActor, fn: () => Promis
   }
 }
 
+/** The versions of an app that may hold its script. */
+type Versions = { id: string; live_version: number | null; draft_version: number | null };
+
 /** `AppDetail.script`: null while the app has neither a script.js (live or draft) nor grants. */
-export async function scriptState(env: Env, app: { id: string; live_version: number | null; draft_version: number | null }): Promise<ScriptState | null> {
-  const db = env.DB;
+export async function scriptState(env: Env, owner: Owner, app: Versions): Promise<ScriptState | null> {
+  const db = owned(env, owner);
   const [row, files, runs, pause] = await db.batch([
     db.prepare('SELECT grants, paused FROM scripts WHERE app_id = ?').bind(app.id),
     db.prepare("SELECT version FROM app_files WHERE app_id = ? AND path = 'script.js' AND version IN (?, ?)").bind(app.id, app.live_version, app.draft_version),
@@ -152,34 +158,38 @@ export async function scriptState(env: Env, app: { id: string; live_version: num
 /** The app as the owner or their agent names it, by id or slug. */
 async function authored(env: Env, actor: Actor, ref: string, what: string) {
   if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', `Only the owner or a connected agent can ${what}`);
-  const app = await env.DB.prepare(`${APP} WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL`).bind(actor.owner, ref, ref).first<AppRow>();
+  const app = await owned(env, actor.owner)
+    .prepare(`${APP} WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL`)
+    .bind(actor.owner, ref, ref)
+    .first<AppRow>();
   if (!app) throw new CoreError(404, 'not_found', `No app "${ref}"`);
   return app;
 }
 
-async function source(env: Env, appId: string, draft: boolean) {
-  const entry = await apps.entry(env, appId, 'script.js', draft);
+async function source(env: Env, owner: Owner, appId: string, draft: boolean) {
+  const entry = await apps.entry(env, owner, appId, 'script.js', draft);
   const body = entry && (await blobs.get(env, entry.blob));
   return body ? new Response(body).text() : null;
 }
 
 /** What the triggers run: the live version's script.js. */
 async function live(env: Env, appId: string) {
-  const app = await env.DB.prepare(`${APP} WHERE id = ? AND deleted IS NULL`).bind(appId).first<AppRow>();
-  const text = app && app.live_version !== null ? await source(env, appId, false) : null;
+  // Found by id alone, before the owner is known: the owner is read from the row.
+  const app = await crossing(env, 'scripts.deliver').prepare(`${APP} WHERE id = ? AND deleted IS NULL`).bind(appId).first<AppRow>();
+  const text = app && app.live_version !== null ? await source(env, app.owner, appId, false) : null;
   return text === null ? null : { app: app!, version: app!.live_version!, source: text };
 }
 
 // ---- one run -------------------------------------------------------------------
 
-const event = (env: Env, app: AppRow, by: Who, action: EventAction, after: unknown, runId: string | null = null) =>
-  env.DB.prepare(
-    'INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, run_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).bind(app.owner, app.id, by.type, by.id, by.name, action, after === null ? null : JSON.stringify(after), runId, Date.now());
+const event = (db: Handle<'owned'>, app: AppRow, by: Who, action: EventAction, after: unknown, runId: string | null = null) =>
+  db
+    .prepare('INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, run_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(app.owner, app.id, by.type, by.id, by.name, action, after === null ? null : JSON.stringify(after), runId, Date.now());
 
 /** One more failure in a row. The one that reaches the limit pauses the triggers and tells the owner, once. */
 async function failed(env: Env, app: AppRow, error: string | null) {
-  const db = env.DB;
+  const db = owned(env, app.owner);
   const now = Date.now();
   const by = scriptOf(app);
   // The pause and its event are one transaction: a paused script always has the event that says why.
@@ -216,7 +226,7 @@ async function execute(
   dryRun: boolean,
   trial = false,
 ): Promise<(ScriptOutcome & { run_id: string }) | null> {
-  const db = env.DB;
+  const db = owned(env, app.owner);
   const actor: ScriptActor = {
     type: 'script',
     owner: app.owner,
@@ -245,7 +255,7 @@ async function execute(
         .bind(actor.run)
         .first<{ changes: number; notifications: number }>())!;
   const outcome = dryRun ? ran : { ...ran, usage: { calls: ran.usage.calls, writes: did.changes, notifications: did.notifications } };
-  const statements = [
+  const statements: Batchable<'owned'>[] = [
     db
       .prepare(
         'INSERT INTO script_runs (id, app_id, owner, version, trigger, dry_run, ok, error, logs, usage, started, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -266,7 +276,7 @@ async function execute(
       ),
   ];
   if (!dryRun && (did.changes || did.notifications || !outcome.ok)) {
-    statements.push(event(env, app, actor, 'script.run', { trigger: trigger.type, ok: outcome.ok, error: outcome.error, ...did }, actor.run));
+    statements.push(event(db, app, actor, 'script.run', { trigger: trigger.type, ok: outcome.ok, error: outcome.error, ...did }, actor.run));
   }
   await db.batch(statements);
 
@@ -279,10 +289,11 @@ async function execute(
 // ---- the outbox ------------------------------------------------------------------
 
 /** One record-triggered run of today's allowance, or false when it is used up. */
-async function spend(env: Env, appId: string) {
-  const taken = await env.DB.prepare(
-    "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'record_runs', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?",
-  )
+async function spend(db: Handle<'owned'>, appId: string) {
+  const taken = await db
+    .prepare(
+      "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'record_runs', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?",
+    )
     .bind(appId, new Date().toISOString().slice(0, 10), LIMITS.record_runs_per_day)
     .run();
   return taken.meta.changes > 0;
@@ -290,7 +301,8 @@ async function spend(env: Env, appId: string) {
 
 /** Hand over one batch. True when more is waiting. */
 async function round(env: Env, appId: string): Promise<boolean> {
-  const db = env.DB;
+  // The apps and scripts of one id, before the owner is known: a delivery is kicked by an app's id alone.
+  const db = crossing(env, 'scripts.deliver');
   const now = Date.now();
   const lease = now + LEASE_MS;
   const held = await db
@@ -327,7 +339,7 @@ async function round(env: Env, appId: string): Promise<boolean> {
   if (batch.length) {
     const script = await live(env, appId);
     // Held is asked before the allowance is spent: a change that is not run must not use up a run of the day.
-    const runs = script && !(await attention.blocked(env, [appId])).has(appId) && (await spend(env, appId));
+    const runs = script && !(await attention.blocked(env, [appId])).has(appId) && (await spend(owned(env, script.app.owner), appId));
     if (runs) await execute(env, script.app, script.version, script.source, grants, { type: 'records', events: batch }, false);
     else cursor = present; // nothing to run it, held for a key, or today's runs are used up: skip what is pending
   }
@@ -374,9 +386,9 @@ export const scripts: ScriptsCore = {
         'bad_request',
         'Proposed grants are for a dry run only. A real run uses the grants the user approved: ask for them with change_script_grants, then run with run_script.',
       );
-    const trial = grants === undefined ? null : await checkScriptGrants(env, app.id, grants);
+    const trial = grants === undefined ? null : await checkScriptGrants(env, actor.owner, app.id, grants);
     const version = draft ? (app.draft_version ?? app.live_version) : app.live_version;
-    const text = version === null ? null : await source(env, app.id, draft);
+    const text = version === null ? null : await source(env, actor.owner, app.id, draft);
     if (text === null) {
       throw new CoreError(
         409,
@@ -391,7 +403,7 @@ export const scripts: ScriptsCore = {
       app,
       version!,
       text,
-      trial ?? (await storedGrants(env, app.id)),
+      trial ?? (await storedGrants(env, actor.owner, app.id)),
       { type: 'manual', handler, ...(events && { events }) },
       dryRun,
       !!trial,
@@ -399,7 +411,8 @@ export const scripts: ScriptsCore = {
   },
 
   async tick(env, now) {
-    const db = env.DB;
+    // Every owner's scripts at once, and each claimed by its app id before its owner is known.
+    const db = crossing(env, 'scripts.tick');
     const due = (
       await db
         .prepare(`SELECT app_id, grants, next_run FROM scripts WHERE next_run <= ? AND paused IS NULL AND ${UNSUSPENDED} ORDER BY next_run LIMIT ?`)
@@ -450,7 +463,7 @@ export const scripts: ScriptsCore = {
   async setPaused(env, actor, appId, paused) {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can pause or resume a script');
     const app = await authored(env, actor, appId, 'pause a script');
-    const db = env.DB;
+    const db = owned(env, app.owner);
     const grants = await db.prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(app.id).first<string>('grants');
     if (grants === null) throw new CoreError(409, 'conflict', 'This app has no script to pause');
     const now = Date.now();
@@ -479,7 +492,7 @@ export const scripts: ScriptsCore = {
 
   async getRun(env, actor, appId, runId) {
     const app = await authored(env, actor, appId, 'read a script run');
-    const row = await env.DB.prepare('SELECT * FROM script_runs WHERE id = ? AND app_id = ?').bind(runId, app.id).first<RunRow>();
+    const row = await owned(env, actor.owner).prepare('SELECT * FROM script_runs WHERE id = ? AND app_id = ?').bind(runId, app.id).first<RunRow>();
     if (!row) throw new CoreError(404, 'not_found', `No run ${runId} in this app`);
     return runView(row);
   },

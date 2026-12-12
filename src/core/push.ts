@@ -6,6 +6,7 @@ import {
   CoreError,
   LIMITS,
   type Actor,
+  type CheckedNotification,
   type NotificationInput,
   type PushCore,
   type PushDevice,
@@ -28,6 +29,7 @@ const WINDOW_MS = 86_400_000;
 const MAX_TITLE = 80;
 const MAX_BODY = 240;
 const MAX_URL = 200;
+const MAX_BADGE = 9999;
 const REASON_CHARS = 140;
 /**
  * The push services browsers actually use, by host. A subscription naming any other host is refused, so an app's
@@ -131,9 +133,9 @@ const device = async (r: DeviceRow): Promise<PushDevice> => ({
   failed: r.failed,
 });
 
-/** A path on the service worker's own origin, returned in its plain form. */
-function sameOriginPath(url: unknown) {
-  const bad = invalid('url', 'url is a path within the app, like "/" or "/recipes/3"');
+/** A path on the app's own origin, returned in its plain form: a notification's `url` and a shortcut's. */
+export function appPath(url: unknown, field = 'url') {
+  const bad = invalid(field, `${field} is a path within the app, like "/" or "/recipes/3"`);
   if (typeof url !== 'string' || url.length > MAX_URL || !url.startsWith('/') || url.startsWith('//') || url.includes('\\')) throw bad;
   const base = new URL('https://app.invalid');
   const parsed = new URL(url, base);
@@ -152,13 +154,21 @@ const decode = (field: string, value: unknown, length: number) => {
 };
 
 /** What a notification asks for, checked: the same rules for an agent, a script and a script's dry run. */
-export function checkNotification(input: unknown): Required<NotificationInput> {
-  const { title, body, url, ttl, urgency } = (input ?? {}) as Partial<NotificationInput>;
+export function checkNotification(input: unknown): CheckedNotification {
+  const { title, body, url, ttl, urgency, badge } = (input ?? {}) as Partial<NotificationInput>;
   if (typeof title !== 'string' || !title.trim() || title.length > MAX_TITLE) throw invalid('title', `title is required, at most ${MAX_TITLE} characters`);
   if (typeof body !== 'string' || body.length > MAX_BODY) throw invalid('body', `body is text, at most ${MAX_BODY} characters`);
   if (ttl !== undefined && (!Number.isInteger(ttl) || ttl < 0 || ttl > MAX_TTL)) throw invalid('ttl', `ttl is whole seconds, 0 to ${MAX_TTL}`);
   if (urgency !== undefined && !URGENCIES.includes(urgency)) throw invalid('urgency', `urgency is one of ${URGENCIES.map((u) => `"${u}"`).join(', ')}`);
-  return { title: title.trim(), body, url: sameOriginPath(url ?? '/'), ttl: ttl ?? MAX_TTL, urgency: urgency ?? DEFAULT_URGENCY };
+  if (badge !== undefined && (!Number.isInteger(badge) || badge < 0 || badge > MAX_BADGE)) throw invalid('badge', `badge is a whole number, 0 to ${MAX_BADGE}`);
+  return {
+    title: title.trim(),
+    body,
+    url: appPath(url ?? '/'),
+    ttl: ttl ?? MAX_TTL,
+    urgency: urgency ?? DEFAULT_URGENCY,
+    ...(badge !== undefined && { badge }),
+  };
 }
 
 export const push: PushCore = {
@@ -274,9 +284,9 @@ export const push: PushCore = {
     if (actor.type !== 'agent' && actor.type !== 'script')
       throw new CoreError(403, 'forbidden', "Only a connected agent or the app's script sends notifications from an app");
     // A script speaks for its own app only, and only if the owner granted it: the stored grants decide, not the caller.
-    if (actor.type === 'script' && (actor.appId !== appId || !(await storedGrants(env, appId)).notify))
+    if (actor.type === 'script' && (actor.appId !== appId || !(await storedGrants(env, actor.owner, appId)).notify))
       throw new CoreError(403, 'forbidden', 'this script may not send notifications');
-    const { title, body, url, ttl, urgency } = checkNotification(input);
+    const { title, body, url, ttl, urgency, badge } = checkNotification(input);
     if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
       throw new CoreError(404, 'not_found', 'No such app');
     if (actor.type === 'script') await mustBeRunning(env, actor);
@@ -330,7 +340,7 @@ export const push: PushCore = {
         `This app has used its ${LIMIT} notifications for the last 24 hours. It can send again from ${new Date(again).toISOString()} (in about ${Math.max(1, Math.ceil((again - Date.now()) / 60_000))} minutes). Do not retry sooner.`,
       );
     }
-    return push.send(env, actor.owner, appId, { title, body, url }, { ttl, urgency });
+    return push.send(env, actor.owner, appId, { title, body, url, ...(badge !== undefined && { badge }) }, { ttl, urgency });
   },
 
   async notifyApproval(env, owner, approval) {

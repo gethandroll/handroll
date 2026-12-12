@@ -11,7 +11,8 @@ const kind = z.string().optional().describe('Only records of this kind. Kind nam
 tool({
   name: 'list_app_records',
   title: 'List records',
-  description: "List one app's records, most recently changed first, a page at a time.",
+  description:
+    'List one app\'s records, most recently changed first, a page at a time. It returns the records and a "cursor": pass the cursor back to get the next page, and a null cursor means there are no more. Use it to walk through everything an app keeps, or everything of one kind, when you do not know what you are looking for. To find records by their words use search_app_records, and to read one record you already have the id of use get_app_record.',
   input: z.strictObject({
     app: slug,
     kind,
@@ -26,7 +27,8 @@ tool({
 tool({
   name: 'search_app_records',
   title: 'Search records',
-  description: "Full-text search within one app's records, best match first.",
+  description:
+    'Full-text search within one app\'s records, best match first. The "query" is words to look for in the search fields of the app\'s kinds, and it returns the matching records, at most "limit" of them, with no cursor. Use it when you know a word the record holds, such as a title or a name. To go through everything a page at a time use list_app_records, and to read one record by its id use get_app_record.',
   input: z.strictObject({
     app: slug,
     query: z.string().describe("Words to look for in the records' search fields."),
@@ -41,7 +43,8 @@ tool({
 tool({
   name: 'get_app_record',
   title: 'Get a record',
-  description: 'Read one record of one app by its id.',
+  description:
+    'Read one record of one app by its "id". It returns the record: its kind, its data and the version that put_app_records and delete_app_record ask for. Use it when you already have the id, from a list, a search or a write, and want the record as it is now, or its current version before an edit. To find records you do not have the id of use search_app_records or list_app_records.',
   input: z.strictObject({ app: slug, id: z.string().describe("The record's id.") }),
   output: record,
   annotations: READS,

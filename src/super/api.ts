@@ -11,6 +11,7 @@ import {
   type DuplicateInput,
   type Gates,
   type PushSubscriptionInput,
+  type SignupDoor,
 } from '../contract';
 import { apps, iconVersion } from '../core/apps';
 import { approvals } from '../core/approvals';
@@ -27,7 +28,8 @@ import { requests } from '../core/requests';
 import { routines } from '../core/routines';
 import { scripts } from '../core/scripts';
 import { secrets } from '../core/secrets';
-import { users } from '../core/users';
+import { signup } from '../core/signup';
+import { asAdmin, users } from '../core/users';
 import { revokeAgent } from '../mcp/grants';
 import { starterPrompt } from '../mcp/instructions';
 import * as q from './queries';
@@ -114,7 +116,18 @@ export const api = new Hono<SessionEnv>()
       // A cookie the server no longer knows (the session ran out, was ended elsewhere, or its account is gone) is
       // deleted here, so the iOS app, which reads the session from the cookie, learns of it at its next load.
       if (getCookie(c, SESSION_COOKIE)) deleteCookie(c, SESSION_COOKIE, { secure: true, path: '/' });
-      return c.json({ signed_in: false as const, first_run, policies, review: review.enabled(c.env) });
+      // `signup`: whether a stranger may join without an invite now. `turnstile_site_key` is for the join screen's
+      // widget, and empty while the door is closed.
+      const door = await signup.state(c.env);
+      const open = door.open && door.turnstile;
+      return c.json({
+        signed_in: false as const,
+        first_run,
+        policies,
+        review: review.enabled(c.env),
+        signup: (!open ? 'invite' : door.joined_today >= door.daily_cap ? 'full' : 'open') as SignupDoor,
+        turnstile_site_key: open ? c.env.TURNSTILE_SITE_KEY : '',
+      });
     }
     const admin = await q.isAdmin(c.env, me.owner);
     return c.json({
@@ -382,7 +395,15 @@ export const api = new Hono<SessionEnv>()
     return c.json({ ok: true });
   })
 
-  // The admin: invites and the people who have accounts.
+  // The admin: the open door, invites and the people who have accounts.
+  .get('/admin/signup', async (c) => {
+    await asAdmin(c.env, c.var.me);
+    return c.json(await signup.state(c.env));
+  })
+  .put('/admin/signup', sends.json<Partial<{ open: boolean; daily_cap: number }>>(), async (c) => {
+    const { open, daily_cap } = c.req.valid('json');
+    return c.json(await signup.set(c.env, c.var.me, { open, daily_cap }));
+  })
   .get('/admin/invites', async (c) => c.json({ invites: await users.invites.list(c.env, c.var.me) }))
   .post('/admin/invites', sends.json<InviteInput>(), async (c) => {
     const { kind, note, owner, expires } = c.req.valid('json');

@@ -15,6 +15,7 @@ import { asCoreError } from './errors';
 import { push } from './push';
 import { quota } from './quota';
 import { checkUsername } from './users';
+import { crossing, directory, owned, type Batchable } from './db';
 
 export const SESSION_COOKIE = '__Host-session';
 export const APP_COOKIE = '__Host-app';
@@ -42,16 +43,18 @@ const cookie = (req: Request, name: string) => parse(req.headers.get('cookie') ?
 async function saveChallenge(env: Env, challenge: string, purpose: string) {
   const id = crypto.randomUUID();
   const now = Date.now();
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM challenges WHERE expires < ?').bind(now),
-    env.DB.prepare('INSERT INTO challenges (id, challenge, purpose, expires) VALUES (?, ?, ?, ?)').bind(id, challenge, purpose, now + CHALLENGE_TTL_MS),
+  const db = directory(env);
+  await db.batch([
+    db.prepare('DELETE FROM challenges WHERE expires < ?').bind(now),
+    db.prepare('INSERT INTO challenges (id, challenge, purpose, expires) VALUES (?, ?, ?, ?)').bind(id, challenge, purpose, now + CHALLENGE_TTL_MS),
   ]);
   return id;
 }
 
 /** Single use: the row is gone whether or not what follows succeeds. */
 export async function takeChallenge(env: Env, id: unknown) {
-  const row = await env.DB.prepare('DELETE FROM challenges WHERE id = ? RETURNING challenge, purpose, expires')
+  const row = await directory(env)
+    .prepare('DELETE FROM challenges WHERE id = ? RETURNING challenge, purpose, expires')
     .bind(String(id))
     .first<{ challenge: string; purpose: string; expires: number }>();
   if (!row || row.expires < Date.now()) throw new CoreError(400, 'bad_request', 'The passkey challenge expired or was already used. Start again.');
@@ -65,18 +68,17 @@ export async function takeChallenge(env: Env, id: unknown) {
 export async function createSession(env: Env, owner: Owner, passkeyId?: string) {
   const token = randomToken();
   const now = Date.now();
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM sessions WHERE expires < ?').bind(now),
-    env.DB.prepare('INSERT INTO sessions (token_hash, owner, passkey_id, created, expires) VALUES (?, ?, ?, ?, ?)').bind(
-      await sha256Hex(token),
-      owner,
-      passkeyId ?? null,
-      now,
-      now + SESSION_TTL_MS,
-    ),
-  ]).catch((error: unknown) => {
-    throw asCoreError(error) ?? error;
-  });
+  const db = directory(env);
+  await db
+    .batch([
+      db.prepare('DELETE FROM sessions WHERE expires < ?').bind(now),
+      db
+        .prepare('INSERT INTO sessions (token_hash, owner, passkey_id, created, expires) VALUES (?, ?, ?, ?, ?)')
+        .bind(await sha256Hex(token), owner, passkeyId ?? null, now, now + SESSION_TTL_MS),
+    ])
+    .catch((error: unknown) => {
+      throw asCoreError(error) ?? error;
+    });
   return token;
 }
 
@@ -84,7 +86,8 @@ export async function createSession(env: Env, owner: Owner, passkeyId?: string) 
 export async function sessionPasskey(env: Env, req: Request) {
   const token = cookie(req, SESSION_COOKIE);
   if (!token) return null;
-  const row = await env.DB.prepare('SELECT passkey_id FROM sessions WHERE token_hash = ? AND expires > ?')
+  const row = await directory(env)
+    .prepare('SELECT passkey_id FROM sessions WHERE token_hash = ? AND expires > ?')
     .bind(await sha256Hex(token), Date.now())
     .first<{ passkey_id: string | null }>();
   return row?.passkey_id ?? null;
@@ -93,7 +96,8 @@ export async function sessionPasskey(env: Env, req: Request) {
 export async function endSession(env: Env, req: Request) {
   const token = cookie(req, SESSION_COOKIE);
   if (token)
-    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?')
+    await directory(env)
+      .prepare('DELETE FROM sessions WHERE token_hash = ?')
       .bind(await sha256Hex(token))
       .run();
 }
@@ -103,9 +107,13 @@ export const ENROLL_PURPOSE = 'enroll-step-up';
 
 const closed = () => new CoreError(403, 'forbidden', 'Enrollment is closed');
 
-/** Registration options for one more passkey of `owner`, which the passkey picker shows as `username`. `purpose` binds the challenge to its ceremony. */
-export async function registrationOptions(env: Env, owner: Owner, username: string, purpose: string) {
-  const existing = await env.DB.prepare('SELECT id FROM passkeys WHERE owner = ?').bind(owner).all<{ id: string }>();
+/**
+ * Registration options for one more passkey of `owner`, which the passkey picker shows as `username`. `purpose` binds the challenge to its ceremony.
+ * `steer` tells the browser where to offer making it: `here`, on this device; `elsewhere`, on a phone or a security key; absent, no hint.
+ * Only hints are set, never an authenticator attachment, which would forbid the other choices outright.
+ */
+export async function registrationOptions(env: Env, owner: Owner, username: string, purpose: string, steer?: 'here' | 'elsewhere') {
+  const existing = await directory(env).prepare('SELECT id FROM passkeys WHERE owner = ?').bind(owner).all<{ id: string }>();
   const options = await generateRegistrationOptions({
     rpName: 'Handroll',
     rpID: rpId(env),
@@ -114,6 +122,7 @@ export async function registrationOptions(env: Env, owner: Owner, username: stri
     excludeCredentials: existing.results.map((p) => ({ id: p.id })),
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
   });
+  if (steer) options.hints = steer === 'here' ? ['client-device'] : ['hybrid', 'security-key'];
   return { challenge_id: await saveChallenge(env, options.challenge, purpose), options };
 }
 
@@ -132,15 +141,9 @@ export async function verifiedPasskey(env: Env, req: Request, challenge: string,
   // Unnamed, it is named by the day it was added (UTC), which says more than a bare "Passkey". It can be renamed later.
   const day = new Date(now).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const label = typeof name === 'string' && name.trim() ? name.trim().slice(0, NAME_MAX) : `Passkey added ${day}`;
-  const insert = env.DB.prepare('INSERT INTO passkeys (id, owner, public_key, counter, transports, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(
-    id,
-    owner,
-    publicKey,
-    counter,
-    JSON.stringify(transports ?? []),
-    label,
-    now,
-  );
+  const insert = directory(env)
+    .prepare('INSERT INTO passkeys (id, owner, public_key, counter, transports, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, owner, publicKey, counter, JSON.stringify(transports ?? []), label, now);
   return { id, insert };
 }
 
@@ -167,13 +170,12 @@ async function setupOpen(env: Env, setupSecret: unknown) {
   // The cast: tsconfig has no "lib", so `crypto` resolves to the DOM type, which lacks the Workers-only timingSafeEqual.
   const subtle = crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
   if (!subtle.timingSafeEqual(await sha256(setupSecret), await sha256(env.SETUP_SECRET))) throw closed();
-  const admin = await env.DB.prepare('SELECT id, username FROM users WHERE admin = 1 ORDER BY created LIMIT 1').first<{
+  const db = directory(env);
+  const admin = await db.prepare('SELECT id, username FROM users WHERE admin = 1 ORDER BY created LIMIT 1').first<{
     id: string;
     username: string | null;
   }>();
-  if (
-    admin ? await env.DB.prepare('SELECT 1 FROM passkeys WHERE owner = ?').bind(admin.id).first() : await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first()
-  )
+  if (admin ? await db.prepare('SELECT 1 FROM passkeys WHERE owner = ?').bind(admin.id).first() : await db.prepare('SELECT 1 FROM users LIMIT 1').first())
     throw closed();
   return admin;
 }
@@ -186,6 +188,7 @@ type EnrollBody = {
   challenge_id?: unknown;
   response?: unknown;
   name?: unknown;
+  elsewhere?: unknown;
 };
 
 /**
@@ -200,15 +203,16 @@ export async function enrollOptions(env: Env, req: Request, body: EnrollBody) {
       throw new CoreError(403, 'forbidden', 'Confirm with a passkey you already have first.');
     const proof = await auth.verifyAssertion(env, String(body.assert_challenge_id), ENROLL_PURPOSE, body.assertion, requestOrigin(req));
     if (proof.owner !== session.owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
-    return registrationOptions(env, session.owner, session.username || 'Handroll', `enroll:${session.owner}`);
+    const steer = body.elsewhere === true ? 'elsewhere' : undefined;
+    return registrationOptions(env, session.owner, session.username || 'Handroll', `enroll:${session.owner}`, steer);
   }
   // With no passkey left, the admin gets the new one and keeps their apps and records: the way back in after a
   // passkey is lost or the RP ID changes. An account from before accounts has no username until it picks one.
   const admin = await setupOpen(env, body.setup_secret);
-  if (admin) return registrationOptions(env, admin.id, admin.username || 'Handroll', `setup:${admin.id}:`);
+  if (admin) return registrationOptions(env, admin.id, admin.username || 'Handroll', `setup:${admin.id}:`, 'here');
   const username = await checkUsername(env, body.username);
   const owner = crypto.randomUUID();
-  return registrationOptions(env, owner, username, `setup:${owner}:${username}`);
+  return registrationOptions(env, owner, username, `setup:${owner}:${username}`, 'here');
 }
 
 /** Stores the passkey; on an empty database it also creates the admin and their settings. `signedIn` is false when the caller still needs a session. */
@@ -223,17 +227,19 @@ export async function enrollVerify(env: Env, req: Request, body: EnrollBody) {
   const username = setup?.[2] ?? '';
   const passkey = await verifiedPasskey(env, req, challenge.challenge, body.response, owner, body.name);
   // The conditions are checked again inside the batch, so two enrollments racing with the secret make one passkey or one admin.
-  const statements = session
+  // The first setup writes the admin's user and settings together, so the batch is a crossing, whole.
+  const db = crossing(env, 'auth.setup');
+  const statements: Batchable<'crossing'>[] = session
     ? [passkey.insert]
     : username
       ? [
-          guard(env, 'NOT EXISTS (SELECT 1 FROM users)'),
-          env.DB.prepare('INSERT INTO users (id, username, admin, created) VALUES (?, ?, 1, ?)').bind(owner, username, Date.now()),
-          env.DB.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?)').bind(owner, JSON.stringify(DEFAULT_GATES)),
+          guard(db, 'NOT EXISTS (SELECT 1 FROM users)'),
+          db.prepare('INSERT INTO users (id, username, admin, created) VALUES (?, ?, 1, ?)').bind(owner, username, Date.now()),
+          db.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?)').bind(owner, JSON.stringify(DEFAULT_GATES)),
           passkey.insert,
         ]
-      : [guard(env, 'NOT EXISTS (SELECT 1 FROM passkeys WHERE owner = ?)', owner), passkey.insert];
-  await env.DB.batch(statements).catch((error) => {
+      : [guard(db, 'NOT EXISTS (SELECT 1 FROM passkeys WHERE owner = ?)', owner), passkey.insert];
+  await db.batch(statements).catch((error) => {
     if (!session && String(error).includes('malformed JSON')) throw closed();
     throw error;
   });
@@ -248,7 +254,7 @@ export const PASSKEY_PURPOSE = 'remove-passkey';
 export async function renamePasskey(env: Env, owner: Owner, id: string, name: unknown) {
   const clean = typeof name === 'string' ? name.trim() : '';
   if (!clean || clean.length > NAME_MAX) throw new CoreError(422, 'invalid', `Give the passkey a name of 1 to ${NAME_MAX} characters.`, { field: 'name' });
-  const done = await env.DB.prepare('UPDATE passkeys SET name = ? WHERE id = ? AND owner = ?').bind(clean, id, owner).run();
+  const done = await directory(env).prepare('UPDATE passkeys SET name = ? WHERE id = ? AND owner = ?').bind(clean, id, owner).run();
   if (!done.meta.changes) throw new CoreError(404, 'not_found', 'No such passkey');
 }
 
@@ -267,18 +273,16 @@ export async function removePasskey(env: Env, owner: Owner, id: string, assertio
 export async function dropPasskey(env: Env, owner: Owner, id: string) {
   // One transaction: the count is read as the row goes, and what it signed in ends only if it really went.
   const gone = 'NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?)';
-  const [removed] = await env.DB.batch([
-    env.DB.prepare('DELETE FROM passkeys WHERE id = ? AND owner = ? AND (SELECT COUNT(*) FROM passkeys WHERE owner = ?) > 1').bind(id, owner, owner),
-    env.DB.prepare(`UPDATE app_tokens SET revoked = ? WHERE owner = ? AND type = 'installed' AND actor_id = ? AND revoked IS NULL AND ${gone}`).bind(
-      Date.now(),
-      owner,
-      id,
-      id,
-    ),
-    env.DB.prepare(`DELETE FROM sessions WHERE owner = ? AND passkey_id = ? AND ${gone}`).bind(owner, id, id),
+  const db = directory(env);
+  const [removed] = await db.batch([
+    db.prepare('DELETE FROM passkeys WHERE id = ? AND owner = ? AND (SELECT COUNT(*) FROM passkeys WHERE owner = ?) > 1').bind(id, owner, owner),
+    db
+      .prepare(`UPDATE app_tokens SET revoked = ? WHERE owner = ? AND type = 'installed' AND actor_id = ? AND revoked IS NULL AND ${gone}`)
+      .bind(Date.now(), owner, id, id),
+    db.prepare(`DELETE FROM sessions WHERE owner = ? AND passkey_id = ? AND ${gone}`).bind(owner, id, id),
   ]);
   if (removed!.meta.changes) return;
-  if (await env.DB.prepare('SELECT 1 FROM passkeys WHERE id = ? AND owner = ?').bind(id, owner).first()) {
+  if (await db.prepare('SELECT 1 FROM passkeys WHERE id = ? AND owner = ?').bind(id, owner).first()) {
     throw new CoreError(409, 'conflict', 'This is your only passkey, so removing it would lock you out. Add another passkey first, then remove this one.');
   }
   throw new CoreError(404, 'not_found', 'No such passkey');
@@ -300,16 +304,19 @@ export const sessionHash = async (req: Request) => {
 export async function appTokenActor(env: Env, token: string, appId: string) {
   const hash = await sha256Hex(token);
   const now = Date.now();
-  const row = await env.DB.prepare(
-    `SELECT t.owner, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
+  // The token is how the owner is found, and the app it is for is an owned row: a crossing.
+  const row = await crossing(env, 'auth.token')
+    .prepare(
+      `SELECT t.owner, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
      WHERE t.token_hash = ? AND t.app_id = ? AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
-  )
+    )
     .bind(hash, appId, now)
     .first<{ owner: string; type: 'installed' | 'preview'; actor_id: string; actor_name: string; last_used: number | null }>();
   if (!row) return null;
   if (row.type === 'installed' && (row.last_used === null || row.last_used <= now - DAY_MS))
     // The age is checked again in the statement, so requests arriving together write once between them.
-    await env.DB.prepare('UPDATE app_tokens SET last_used = ?1, expires = ?2 WHERE token_hash = ?3 AND (last_used IS NULL OR last_used <= ?4)')
+    await directory(env)
+      .prepare('UPDATE app_tokens SET last_used = ?1, expires = ?2 WHERE token_hash = ?3 AND (last_used IS NULL OR last_used <= ?4)')
       .bind(now, now + INSTALLED_TTL_MS + DAY_MS, hash, now - DAY_MS)
       .run();
   return { type: row.type === 'installed' ? ('app' as const) : ('preview' as const), owner: row.owner, id: row.actor_id, name: row.actor_name, appId };
@@ -322,14 +329,15 @@ export async function appTokenActor(env: Env, token: string, appId: string) {
  * named the passkey that signed it in, and by the token's actor where no passkey did.
  */
 async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>, appId: string) {
-  if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, session.owner).first()))
+  if (!(await owned(env, session.owner).prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, session.owner).first()))
     throw new CoreError(404, 'not_found', 'No such app');
-  const { results } = await env.DB.prepare(
-    `SELECT t.token_hash, COALESCE(p.name, t.actor_name) AS name, t.created, t.last_used FROM app_tokens t
+  const { results } = await directory(env)
+    .prepare(
+      `SELECT t.token_hash, COALESCE(p.name, t.actor_name) AS name, t.created, t.last_used FROM app_tokens t
      LEFT JOIN passkeys p ON p.id = t.actor_id AND p.owner = t.owner
      WHERE t.app_id = ? AND t.owner = ? AND t.type = 'installed' AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)
      ORDER BY COALESCE(t.last_used, t.created) DESC, t.created DESC`,
-  )
+    )
     .bind(appId, session.owner, Date.now())
     .all<{ token_hash: string; name: string; created: number; last_used: number | null }>();
   return Promise.all(
@@ -345,11 +353,12 @@ async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>
  */
 export async function exchangePreviewToken(env: Env, token: string, appId: string) {
   const now = Date.now();
-  const spent = await env.DB.prepare(
-    `UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND app_id = ? AND type = 'preview' AND revoked IS NULL AND expires > ?
+  const spent = await crossing(env, 'auth.token')
+    .prepare(
+      `UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND app_id = ? AND type = 'preview' AND revoked IS NULL AND expires > ?
        AND EXISTS (SELECT 1 FROM apps a WHERE a.id = app_tokens.app_id AND a.deleted IS NULL)
      RETURNING owner, actor_id, actor_name, expires`,
-  )
+    )
     .bind(now, await sha256Hex(token), appId, now)
     .first<{ owner: string; actor_id: string; actor_name: string; expires: number }>();
   if (!spent) return null;
@@ -362,9 +371,10 @@ export const auth: AuthCore = {
   async session(env, req) {
     const token = cookie(req, SESSION_COOKIE);
     if (!token) return null;
-    const row = await env.DB.prepare(
-      'SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL AND u.removed IS NULL',
-    )
+    const row = await directory(env)
+      .prepare(
+        'SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL AND u.removed IS NULL',
+      )
       .bind(await sha256Hex(token), Date.now())
       .first<{ owner: string; username: string | null }>();
     // One owner, one person: events read "You", and the id is the owner so it survives signing in again. A suspended
@@ -383,7 +393,8 @@ export const auth: AuthCore = {
     const now = Date.now();
     // Only an absent ttl takes the default: 90 days for an installed app, no end for a preview. 0 is already expired.
     const ttlMs = t.ttlMs ?? (t.type === 'installed' ? INSTALLED_TTL_MS : undefined);
-    await env.DB.prepare('INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    await directory(env)
+      .prepare('INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(await sha256Hex(token), t.owner, t.appId, t.type, t.actorId, t.actorName, now, ttlMs === undefined ? null : now + Math.max(0, ttlMs || 0))
       .run();
     return token;
@@ -394,7 +405,8 @@ export const auth: AuthCore = {
     // That can include passkeys this Handroll cannot verify: one removed in Settings, or another environment's.
     // Where the owner is known, the browser is told their passkeys and offers only those.
     const known = owner
-      ? (await env.DB.prepare('SELECT id, transports FROM passkeys WHERE owner = ?').bind(owner).all<{ id: string; transports: string | null }>()).results
+      ? (await directory(env).prepare('SELECT id, transports FROM passkeys WHERE owner = ?').bind(owner).all<{ id: string; transports: string | null }>())
+          .results
       : [];
     const options = await generateAuthenticationOptions({
       rpID: rpId(env),
@@ -409,11 +421,15 @@ export const auth: AuthCore = {
     const refused = new CoreError(401, 'unauthenticated', 'The passkey could not be verified');
     const assertion = response as AuthenticationResponseJSON;
     if (challenge.purpose !== purpose || typeof assertion?.id !== 'string') throw refused;
-    const passkey = await env.DB.prepare('SELECT id, owner, public_key, counter, transports, name FROM passkeys WHERE id = ?')
+    const passkey = await directory(env)
+      .prepare('SELECT id, owner, public_key, counter, transports, name FROM passkeys WHERE id = ?')
       .bind(assertion.id)
       .first<{ id: string; owner: string; public_key: ArrayBuffer | number[]; counter: number; transports: string | null; name: string }>();
     // The browser offered a passkey that is not in this Handroll: say so, since trying the same one again cannot work.
-    if (!passkey) throw new CoreError(401, 'unauthenticated', 'This Handroll does not know that passkey. Try again and choose a different one.');
+    if (!passkey) {
+      const message = 'This Handroll does not know that passkey. Try again and choose a different one.';
+      throw new CoreError(401, 'unauthenticated', message, { reason: 'unknown_passkey' });
+    }
     const result = await verifyAuthenticationResponse({
       response: assertion,
       expectedChallenge: challenge.challenge,
@@ -428,7 +444,8 @@ export const auth: AuthCore = {
       requireUserVerification: true,
     }).catch(() => null);
     if (!result?.verified) throw refused;
-    await env.DB.prepare('UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?')
+    await directory(env)
+      .prepare('UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?')
       .bind(result.authenticationInfo.newCounter, Date.now(), passkey.id)
       .run();
     return { owner: passkey.owner, passkeyId: passkey.id, passkeyName: passkey.name };
@@ -445,37 +462,33 @@ export const auth: AuthCore = {
     const params = [id, a.owner, a.clientId, +!!a.shared, redirectUri];
     // One batch, in this order, so an owner at the most agents they may have can authorize again a client they already
     // have, and is never one over.
-    await env.DB.batch([
-      // The same agent connecting again keeps what it did and what it asked for: the routines the rows it replaces hold,
-      // and their approvals that still wait, are the new row's before those rows end. Nothing is left without a holder
-      // in between, and an addition approved later goes to the connection that is live.
-      env.DB.prepare(`UPDATE routines SET agent_id = ?1 WHERE owner = ?2 AND agent_id IN (${replaced})`).bind(...params),
-      env.DB.prepare(`UPDATE approvals SET agent_id = ?1, agent_name = ?6 WHERE owner = ?2 AND status = 'pending' AND agent_id IN (${replaced})`).bind(
-        ...params,
-        a.name,
-      ),
-      env.DB.prepare(`UPDATE agents SET revoked = ?6 WHERE id IN (${replaced})`).bind(...params, Date.now()),
-      env.DB.prepare('INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
-        id,
-        a.owner,
-        a.name,
-        a.clientId,
-        a.grantId,
-        redirectUri,
-        a.opens ?? null,
-        Date.now(),
-      ),
-      // After the insert, as every quota guard counts what its batch has written.
-      ...(await quota.agentGuard(env, a.owner)),
-    ]).catch((error: unknown) => {
-      throw quotaRefused(error) ?? asCoreError(error) ?? error;
-    });
+    const db = owned(env, a.owner);
+    await db
+      .batch([
+        // The same agent connecting again keeps what it did and what it asked for: the routines the rows it replaces hold,
+        // and their approvals that still wait, are the new row's before those rows end. Nothing is left without a holder
+        // in between, and an addition approved later goes to the connection that is live.
+        db.prepare(`UPDATE routines SET agent_id = ?1 WHERE owner = ?2 AND agent_id IN (${replaced})`).bind(...params),
+        db
+          .prepare(`UPDATE approvals SET agent_id = ?1, agent_name = ?6 WHERE owner = ?2 AND status = 'pending' AND agent_id IN (${replaced})`)
+          .bind(...params, a.name),
+        db.prepare(`UPDATE agents SET revoked = ?6 WHERE id IN (${replaced})`).bind(...params, Date.now()),
+        db
+          .prepare('INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, a.owner, a.name, a.clientId, a.grantId, redirectUri, a.opens ?? null, Date.now()),
+        // After the insert, as every quota guard counts what its batch has written.
+        ...(await quota.agentGuard(env, a.owner)),
+      ])
+      .catch((error: unknown) => {
+        throw quotaRefused(error) ?? asCoreError(error) ?? error;
+      });
     return { id };
   },
 
   async purgeTokens(env, now) {
     // A preview token goes as soon as its hour is up: each preview makes new ones, and none can be used again.
-    const done = await env.DB.prepare("DELETE FROM app_tokens WHERE expires < ?1 OR revoked < ?1 OR (type = 'preview' AND expires <= ?2)")
+    const done = await directory(env)
+      .prepare("DELETE FROM app_tokens WHERE expires < ?1 OR revoked < ?1 OR (type = 'preview' AND expires <= ?2)")
       .bind(now - PURGE_AFTER_MS, now)
       .run();
     return done.meta.changes;
@@ -488,6 +501,6 @@ export const auth: AuthCore = {
   async endDevice(env, session, appId, deviceId) {
     const device = (await appDevices(env, session, appId)).find((d) => d.view.id === deviceId);
     if (!device) throw new CoreError(404, 'not_found', 'No such device. It may have been signed out already.');
-    await env.DB.prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND revoked IS NULL').bind(Date.now(), device.hash).run();
+    await directory(env).prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND revoked IS NULL').bind(Date.now(), device.hash).run();
   },
 };
