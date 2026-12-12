@@ -2,10 +2,12 @@ import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { CoreError, GRANT_COOKIE, GRANT_STATE_TTL_MS, retryAfter, type Actor } from '../contract';
 import { parseHost } from '../host';
-import { appBySlug, apps } from '../core/apps';
+import type { appBySlug } from '../core/apps';
+import { apps } from '../core/apps';
+import { appContext } from '../core/context';
 import { blobs } from '../core/blobs';
 import { asCoreError } from '../core/errors';
-import { APP_COOKIE, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
+import { APP_COOKIE, appCookie, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
 import { grantCodes } from '../core/grantcodes';
 import { actorOf, apiRoutes } from './api';
 import type { IconVariant } from './icons';
@@ -14,8 +16,16 @@ import { platformFile, serviceWorker, webManifest } from './platform';
 
 // App hosts, as appHost() in src/host.ts spells them: <slug>--<user> (live) and <slug>--<user>--preview (the draft). Never the super app's assets.
 export type App = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
-/** `actor` is set by /api's auth middleware only. */
-export type HostingEnv = { Bindings: Env; Variables: { app: App; preview: boolean; actor: Extract<Actor, { type: 'app' | 'preview' }> } };
+type AppActor = Extract<Actor, { type: 'app' | 'preview' }>;
+/**
+ * `address` is the slug and username the host spells; it says nothing about whether such an app exists. `held` is the
+ * actor the request's cookie stands for, read with the app, or null: a request with no actor is a stranger. `app` is set
+ * only with a cookie, so a route reads it only after the stranger's answer. `actor` is set by /api's auth middleware only.
+ */
+export type HostingEnv = {
+  Bindings: Env;
+  Variables: { address: { slug: string; user: string }; app: App; preview: boolean; held: AppActor | null; actor: AppActor };
+};
 export type C = Context<HostingEnv>;
 
 const INSTALLED_TTL_S = 400 * 86_400; // Chrome's cap on a cookie's lifetime
@@ -141,18 +151,19 @@ async function blobBody(c: C, blob: string) {
   return out;
 }
 
+// The host decides who is asking before it decides what exists. Only a request with the app cookie reads anything
+// stored; the rest is a stranger, whose answer depends on the method, the path and whether the host is live or a
+// preview, so a stranger cannot tell an app that is there from one that is not.
 hostingRoutes.use('*', async (c, next) => {
   const host = parseHost(new URL(c.req.url).host, c.env);
   if (host.kind !== 'app') return c.notFound();
-  const app = await appBySlug(c.env, host.slug, host.user);
-  if (!app) return c.text('No app here', 404, SECURITY);
-  c.set('app', app);
+  c.set('address', { slug: host.slug, user: host.user });
   c.set('preview', host.preview);
   // A share that no service worker took (the app's first load, before a worker controls the page) reaches the server as
   // a POST. A navigation from the share sheet may carry no Origin, so this answers before the same-origin check below.
   // That is safe: it writes nothing and only redirects, with the text and link and without the files.
   if (c.req.method === 'POST' && c.req.path === '/share') {
-    if (host.preview || !app.grants.share_target) return c.text('Not found', 404, SECURITY);
+    if (host.preview) return c.text('Not found', 404, SECURITY);
     const form = await c.req.formData().catch(() => new FormData());
     const query = new URLSearchParams();
     for (const field of ['title', 'text', 'url']) {
@@ -164,6 +175,11 @@ hostingRoutes.use('*', async (c, next) => {
   // Every state change must come from the app's own origin.
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== requestOrigin(c.req.raw))
     throw new CoreError(403, 'forbidden', 'Cross-site request refused');
+  const token = appCookie(c.req.raw);
+  const found = token ? await appContext(c.env, token, host.slug, host.user) : null;
+  if (found) c.set('app', found.app);
+  // Read before the preview middleware below may set a fresh cookie; a request that does redirects and never uses it.
+  c.set('held', found?.actor ?? null);
   await next();
 });
 
@@ -174,7 +190,8 @@ hostingRoutes.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   url.searchParams.delete('t');
   const clean = () => c.redirect(url.pathname + url.search, 302);
-  const fresh = await exchangePreviewToken(c.env, t, c.get('app').id);
+  const { slug, user } = c.get('address');
+  const fresh = await exchangePreviewToken(c.env, t, slug, user);
   if (fresh) {
     setCookie(c, APP_COOKIE, fresh.token, {
       httpOnly: true,
@@ -186,16 +203,10 @@ hostingRoutes.use('*', async (c, next) => {
     return clean();
   }
   // The same link again in the browser that opened it (a reload, a second tab) still has that browser's cookie.
-  if ((await actorOf(c))?.type === 'preview') return clean();
+  if (actorOf(c)?.type === 'preview') return clean();
   return page(
     c,
-    (n) =>
-      messagePage(
-        n,
-        c.get('app'),
-        'Preview link used or expired',
-        'A preview link opens once, in one browser, for an hour. Ask your agent for a new preview link.',
-      ),
+    (n) => messagePage(n, 'Preview link used or expired', 'A preview link opens once, in one browser, for an hour. Ask your agent for a new preview link.'),
     403,
   );
 });
@@ -214,7 +225,8 @@ async function startGrant(c: C) {
     .replace(/\//g, '_')
     .replace(/=+$/, '');
   const url = new URL(c.req.url);
-  const to = await grantCodes.start(c.env, c.get('app').id, await sha256Hex(state), `/${url.pathname.replace(/^\/+/, '')}${url.search}`);
+  const { slug, user } = c.get('address');
+  const to = await grantCodes.start(c.env, slug, user, await sha256Hex(state), `/${url.pathname.replace(/^\/+/, '')}${url.search}`);
   setCookie(c, GRANT_COOKIE, state, { ...GRANT_COOKIE_OPTIONS, maxAge: GRANT_STATE_TTL_MS / 1000 });
   c.header('cache-control', 'no-store');
   return c.redirect(to, 302);
@@ -222,29 +234,50 @@ async function startGrant(c: C) {
 
 /** Step 5: the code back from the super host, good only in the browser that holds the state it was issued for. */
 hostingRoutes.get('/auth/grant/callback', async (c) => {
-  const app = c.get('app');
   if (c.get('preview')) return c.json(new CoreError(404, 'not_found', 'No such path').toJSON(), 404);
   const state = getCookie(c, GRANT_COOKIE);
   deleteCookie(c, GRANT_COOKIE, GRANT_COOKIE_OPTIONS);
   c.header('cache-control', 'no-store');
   try {
-    const { token, path } = await grantCodes.redeem(c.env, c.req.query('code'), app.id, state);
+    const { slug, user } = c.get('address');
+    const { token, path } = await grantCodes.redeem(c.env, c.req.query('code'), slug, user, state);
     setCookie(c, APP_COOKIE, token, { ...GRANT_COOKIE_OPTIONS, maxAge: INSTALLED_TTL_S });
     return c.redirect(`${requestOrigin(c.req.raw)}${path}`, 302);
   } catch (error) {
-    if (error instanceof CoreError && error.status === 400) return page(c, (n) => grantExpiredPage(n, app, error.message), 400);
+    if (error instanceof CoreError && error.status === 400) return page(c, (n) => grantExpiredPage(n, error.message), 400);
     throw error;
   }
 });
 
 hostingRoutes.all('/auth/*', (c) => c.json(new CoreError(404, 'not_found', 'No such path').toJSON(), 404));
 
-// ---- platform files ----
+// ---- what every host answers alike: nothing here reads the app ----
 
 hostingRoutes.get('/_handroll/*', async (c) => {
   const f = await platformFile(c.req.path);
   return f ? file(c, f) : c.text('Not found', 404, SECURITY);
 });
+
+// The well-known files, such as the Digital Asset Links an Android app built from this one would need. None is served
+// from an app host, and an app cannot upload a dot path, so the answer is the platform's.
+hostingRoutes.get('/.well-known/*', (c) => c.text('Not found', 404, SECURITY));
+
+// The app's server script is stored and versioned with its files and never served, on either host.
+hostingRoutes.get('/script.js', (c) => c.text('Not found', 404, SECURITY));
+
+// ---- the stranger's answer: from here on, a route may read the app ----
+
+// Every file of an app is its owner's alone. A page sends the stranger to the grant, or on the preview origin tells
+// them a link is needed; anything else is refused. Other methods fall through to the router's own 404.
+hostingRoutes.use('*', async (c, next) => {
+  if (actorOf(c) || !['GET', 'HEAD'].includes(c.req.method)) return next();
+  if (!target(c).isPage) return c.text(NO_GRANT, 401, SECURITY);
+  if (c.get('preview'))
+    return page(c, (n) => messagePage(n, 'Preview link needed', 'Open this preview from the link your agent gave you. It lasts an hour.'), 403);
+  return startGrant(c);
+});
+
+// ---- platform files of the app ----
 
 hostingRoutes.get('/manifest.webmanifest', (c) =>
   c.body(JSON.stringify(webManifest(c.get('app'), requestOrigin(c.req.raw))), 200, {
@@ -304,15 +337,9 @@ for (const [path, [variant, size]] of Object.entries(ICONS))
     return c.body(png, 200, fileHeaders(f));
   });
 
-// Digital Asset Links, which an Android app built from this one would need. None is built yet; an app cannot upload a
-// dot path, so the answer is the platform's.
-hostingRoutes.get('/.well-known/assetlinks.json', (c) => c.text('Not found', 404, SECURITY));
-
 // The preview origin has no service worker: it must never cache a draft or queue writes.
-// It lists the app's files, so it needs the cookie like they do.
 hostingRoutes.get('/sw.js', async (c) => {
   if (c.get('preview') || c.get('app').live_version === null) return c.text('No service worker here', 404, SECURITY);
-  if (!(await actorOf(c))) return c.text(NO_GRANT, 401, SECURITY);
   const type = 'text/javascript; charset=utf-8';
   return c.body(await serviceWorker(c.env, c.get('app').owner, c.get('app').id), 200, {
     'content-type': type,
@@ -323,9 +350,6 @@ hostingRoutes.get('/sw.js', async (c) => {
 });
 
 // ---- the app's own files ----
-
-// The app's server script is stored and versioned with its files and never served, on either host.
-hostingRoutes.get('/script.js', (c) => c.text('Not found', 404, SECURITY));
 
 // The router matches on a path decoded with decodeURI, which leaves the escapes of reserved characters alone ("%40",
 // "%2B", "%2F"). A file is looked up by the fully decoded path, so these names are refused on that path as well.
@@ -348,32 +372,35 @@ function filePath(pathname: string) {
   }
 }
 
-/** Pages: the app's HTML with the platform's tags added, or the grant / not published / 403 screen. */
-hostingRoutes.get('*', async (c) => {
-  const app = c.get('app');
-  const preview = c.get('preview');
+/**
+ * What a request for `c`'s path asks for: the path of the app's file it names (`decoded` is null when none can have that
+ * name), and whether it is a page. A path with no extension may be a route of the app's own (an Expo Router deep link):
+ * a page if no file has its name.
+ */
+function target(c: C) {
   const decoded = filePath(new URL(c.req.url).pathname);
   let path = decoded ?? c.req.path.slice(1);
   if (path === '' || path.endsWith('/')) path += 'index.html';
   if (path === 'share') path = 'index.html'; // the share target opens the app's start page; the data client hands over the share
+  const route = decoded !== null && !path.split('/').pop()!.includes('.');
+  return { decoded, path, route, isPage: path === 'install' || path.endsWith('.html') || route };
+}
+
+/** Pages: the app's HTML with the platform's tags added, or the not published screen. The cookie's owner only: the stranger's answer came before. */
+hostingRoutes.get('*', async (c) => {
+  const app = c.get('app');
+  const preview = c.get('preview');
+  const { decoded, path, route } = target(c);
 
   if (!preview && app.live_version === null)
     return page(
       c,
-      (n) => messagePage(n, app, `${app.name} is not published yet`, 'Its agent is still building it. Check back once it has published a version.'),
+      (n) => messagePage(n, `${app.name} is not published yet`, 'Its agent is still building it. Check back once it has published a version.', app),
       404,
     );
-  // A path with no extension may be a route of the app's own (an Expo Router deep link): a page if no file has its name.
-  const route = decoded !== null && !path.split('/').pop()!.includes('.');
-  const isPage = path === 'install' || path.endsWith('.html') || route;
-  const actor = await actorOf(c); // every file of an app is its owner's alone
-  if (preview && !actor)
-    return page(c, (n) => messagePage(n, app, 'Preview link needed', 'Open this preview from the link your agent gave you. It lasts an hour.'), 403);
-  if (isPage && !actor) return startGrant(c);
-  if (!actor) return c.text(NO_GRANT, 401, SECURITY);
-  if (path === 'install') return page(c, (n) => installPage(n, app));
+  if (path === 'install') return page(c, (n) => installPage(n, app, `${new URL(c.req.url).origin}/install`));
 
-  const missing = () => page(c, (n) => messagePage(n, app, 'Not found', `${app.name} has no page at /${path}.`), 404);
+  const missing = () => page(c, (n) => messagePage(n, 'Not found', `${app.name} has no page at /${path}.`, app), 404);
   const entry = (p: string) => apps.entry(c.env, app.owner, app.id, p, preview);
   let f = decoded === null ? null : await entry(path);
   // No file by that name: the route's own page (`/data` is data.html), else the app's start page, which routes itself.
@@ -394,7 +421,7 @@ hostingRoutes.get('*', async (c) => {
   const shim = styleNonceShim(nonce);
   // The accent sits in a layer of its own, above the base stylesheet's default and below every rule of the app's,
   // layered or not: an app that sets its own --accent inside an @layer still wins.
-  const head = `<script>${shim}</script><meta property="csp-nonce">${preview ? '' : '<link rel="manifest" href="/manifest.webmanifest">'}<style nonce="${nonce}">@layer ui-sdk,handroll,handroll-accent;@layer handroll-accent{:root{${accentVars(app.accent)}}}</style><script type="module" src="/_handroll/client.js"></script>`;
+  const head = `<script>${shim}</script><meta property="csp-nonce">${preview ? '' : '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">'}<style nonce="${nonce}">@layer ui-sdk,handroll,handroll-accent;@layer handroll-accent{:root{${accentVars(app.accent)}}}</style><script type="module" src="/_handroll/client.js"></script>`;
   const res = new Response(source, {
     headers: {
       'content-type': f.content_type,

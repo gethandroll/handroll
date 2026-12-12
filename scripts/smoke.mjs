@@ -33,7 +33,11 @@ const checks = [
   ],
   ['MCP refuses a call without a token', `${base}/mcp`, async (r) => r.status === 401],
   ['OAuth metadata', `${base}/.well-known/oauth-authorization-server`, async (r) => r.status === 200 && (await r.json()).issuer === base],
-  ['an unknown app host is a 404', `${noApp}/`, async (r) => r.status === 404],
+  [
+    'an unknown app host sends a page to the grant (302)',
+    `${noApp}/`,
+    async (r) => r.status === 302 && new URL(r.headers.get('location')).pathname === '/grant',
+  ],
 ];
 
 for (const [name, url, ok] of checks) {

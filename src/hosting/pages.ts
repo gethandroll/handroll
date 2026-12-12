@@ -1,7 +1,11 @@
 import { html, raw } from 'hono/html';
+import { renderSVG } from 'uqr';
 
 // The platform's own pages on an app host. Each gets the app CSP; `nonce` is that response's nonce.
 type App = { name: string; accent: string };
+
+/** The accent of a page that names no app: the platform's own. An app's accent would name it. */
+export const PLATFORM_ACCENT = '#c23a2b';
 
 /** `--accent` and `--on-accent`: black or white, whichever reads better on the accent (WCAG relative luminance). */
 export function accentVars(accent: string) {
@@ -14,16 +18,16 @@ export function accentVars(accent: string) {
 const BRAND_FOOT = html`<footer class="brand-foot"><svg class="mark" viewBox="16 10 32 44" aria-hidden="true"><polygon class="crease" points="16,47 26,32.6 16,54"/><polygon class="crease" points="36.3,34 41,24 38,34"/><polygon class="crease" points="38,34 48,34 38,39"/><polygon class="paper" points="16,10 26,10 26,32.6 16,47"/><polygon class="paper" points="16,54 27,54 41,24 30,24"/><polygon class="paper" points="41,24 48,34 38,34"/><polygon class="paper" points="38,39 48,34 48,54 38,54"/></svg><span>Handroll</span></footer>`;
 
 // Handroll's own 4px corners, and the app's icon drawn at 60% on its accent tile with the 14% corner, as the super app shows it.
-const shell = (nonce: string, app: Pick<App, 'name' | 'accent'>, title: string, body: unknown, head: unknown = '', foot: unknown = '') => html`<!doctype html>
+const shell = (nonce: string, accent: string, title: string, body: unknown, head: unknown = '', foot: unknown = '') => html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="${app.accent}">
+<meta name="theme-color" content="${accent}">
 <title>${title}</title>
 <link rel="stylesheet" href="/_handroll/base.css">
 <style nonce="${nonce}">
-:root { ${raw(accentVars(app.accent))}; --radius: 4px; }
+:root { ${raw(accentVars(accent))}; --radius: 4px; }
 main { max-width: 26rem; margin: 2rem auto; text-align: center; }
 main > img { width: 96px; height: 96px; padding: 19px; border-radius: 14%; background: var(--accent); display: block; margin: 0 auto 1.25rem; }
 button.primary { min-height: 48px; padding: 0 20px; }
@@ -42,17 +46,16 @@ ${head}
 
 /**
  * The grant that could not finish: its code was used, expired, or is not for this browser. Anyone can load it, so it
- * says no more than the manifest and icon already do. Opening `/` again starts a fresh grant.
+ * names no app and takes the platform's accent. Opening `/` again starts a fresh grant.
  */
-export const grantExpiredPage = (nonce: string, app: App, text: string) =>
+export const grantExpiredPage = (nonce: string, text: string) =>
   shell(
     nonce,
-    app,
-    `Open ${app.name}`,
-    html`<img src="/icon.svg" alt="">
-<h1>Open ${app.name}</h1>
+    PLATFORM_ACCENT,
+    'Open the app',
+    html`<h1>Open the app</h1>
 <p>${text}</p>
-<p><a href="/">Open ${app.name}</a></p>`,
+<p><a href="/">Open the app</a></p>`,
     '',
     BRAND_FOOT,
   );
@@ -82,11 +85,15 @@ const IOS_STEPS = html`<ol class="steps" data-os="ios">
 <li><p>Tap <strong>Add</strong>.</p></li>
 </ol>`;
 
-/** `/install`: Chrome's install prompt where it fires, and the steps by hand, in pictures, where it does not. */
-export const installPage = (nonce: string, app: App) =>
+/**
+ * `/install`: Chrome's install prompt where it fires, and the steps by hand, in pictures, where it does not. On a
+ * computer it also shows `url`, this page's own address, as a QR code, so the app can go from the computer to a phone:
+ * the phone opens this page, signs in with the passkey (the browser offers the computer's across devices) and installs.
+ */
+export const installPage = (nonce: string, app: App, url: string) =>
   shell(
     nonce,
-    app,
+    app.accent,
     `Install ${app.name}`,
     html`<img src="/icon.svg" alt="">
 <h1>Install ${app.name}</h1>
@@ -97,10 +104,14 @@ ${ANDROID_STEPS}
 <p id="in-app" class="hint muted" data-os="android">No such entry in the menu? This page opened inside another app: choose <strong>Open in browser</strong> from that app’s menu first.</p>
 ${IOS_STEPS}
 <p class="hint muted" data-os="ios">No <strong>Add to Home Screen</strong> in the list? This page opened inside another app: open it in Safari first.</p>
-<p class="hint muted" data-os="other">On a computer, use the install icon in the address bar of Chrome or Edge. On a phone, open this page there.</p>
+<div data-os="other">
+<p class="hint">To put ${app.name} on your phone, scan this with its camera.</p>
+<figure class="qr">${raw(renderSVG(url, { border: 1 }).replace('<svg ', '<svg role="img" aria-label="QR code for this page" '))}</figure>
+<p class="hint muted">On this computer, use the install icon in the address bar of Chrome or Edge.</p>
+</div>
 <p><a href="/">Open ${app.name} here instead</a></p>
 ${ARROW}`,
-    html`<link rel="manifest" href="/manifest.webmanifest">
+    html`<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <style nonce="${nonce}">
 .steps { list-style: none; margin: 1.5rem 0 0; padding: 0; counter-reset: step; text-align: left; }
 .steps > li { counter-increment: step; position: relative; margin-bottom: 1.75rem; }
@@ -116,6 +127,8 @@ ${ARROW}`,
 .pic.menu > span { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.7rem 0.9rem; }
 .pic > .hit { background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: 10px; outline: 3px solid var(--fg); outline-offset: 2px; }
 .pic.bar > .hit { border-radius: 50%; }
+.qr { width: 12rem; margin: 0.5rem auto 1rem; }
+.qr > svg { display: block; width: 100%; height: auto; border-radius: 8px; }
 .glyph { width: 1.6rem; height: 1.6rem; flex: none; }
 .point { position: fixed; top: 6px; right: 12px; width: 44px; height: 60px; color: var(--accent); filter: drop-shadow(0 0 2px var(--bg)) drop-shadow(0 0 2px var(--bg)); pointer-events: none; animation: point 1s ease-in-out infinite alternate; }
 @keyframes point { to { transform: translateY(12px); } }
@@ -162,5 +175,6 @@ addEventListener('appinstalled', () => { prompt = null; installed = true; status
     BRAND_FOOT,
   );
 
-export const messagePage = (nonce: string, app: Pick<App, 'name' | 'accent'>, title: string, text: string) =>
-  shell(nonce, app, title, html`<h1>${title}</h1><p>${text}</p>`, '', BRAND_FOOT);
+/** A message of the platform's. With the owner's cookie it takes the app's accent; for anyone else `app` is left out and it names none. */
+export const messagePage = (nonce: string, title: string, text: string, app?: Pick<App, 'accent'>) =>
+  shell(nonce, app?.accent ?? PLATFORM_ACCENT, title, html`<h1>${title}</h1><p>${text}</p>`, '', BRAND_FOOT);

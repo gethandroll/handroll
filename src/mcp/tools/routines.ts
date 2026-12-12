@@ -15,7 +15,7 @@ tool({
   name: 'change_app_routines',
   title: "Change an app's routines",
   description:
-    'Set the routines of an app, the work you keep doing for it. The set is whole: one you leave out is removed. Adding one, or changing what the user reads of one, needs their approval by default. Rewording instructions or removing one applies at once.',
+    'Set the routines of an app, the work you keep doing for it. The set is whole: one you leave out is removed. Adding one, or changing what the user reads of one, needs their approval by default. Rewording the instructions of a routine you do, or removing one, applies at once; only the agent that does a routine may reword it, so claim_routine one no agent does first.',
   input: z.strictObject({
     app: appSlug,
     routines: routinesInput,

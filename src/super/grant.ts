@@ -3,7 +3,7 @@ import { html, raw } from 'hono/html';
 import { CoreError } from '../contract';
 import { asCoreError } from '../core/errors';
 import { auth, requestOrigin, sessionPasskey } from '../core/auth';
-import { checkGrant, grantApp, grantCodes } from '../core/grantcodes';
+import { checkGrant, grantCodes, isAppAddress } from '../core/grantcodes';
 import { overLimit, tooMany } from '../core/ratelimit';
 
 // /grant: an app host with no cookie sends the browser here. The owner confirms, by a live session or a passkey, and
@@ -36,7 +36,6 @@ const STYLE = `
   .bar { background: var(--bar-bg); color: var(--on-bar); padding: 6px 16px; }
   .bar-in { max-width: 26rem; margin: 0 auto; min-height: 44px; display: flex; align-items: center; font-weight: 700; font-size: 1.15rem; }
   main { max-width: 26rem; margin: 2rem auto; padding: 0 1rem 3rem; text-align: center; }
-  main > img { width: 96px; height: 96px; border-radius: 14%; display: block; margin: 0 auto 1.25rem; }
   h1 { font-size: 1.6rem; line-height: 1.2; margin: 0 0 0.75rem; }
   .note { color: var(--muted); font-size: 0.95rem; }
   button { min-height: 48px; padding: 0 20px; font: inherit; font-weight: 600; border: 2px solid var(--action); border-radius: var(--radius); background: var(--action); color: var(--on-action); cursor: pointer; }
@@ -54,17 +53,17 @@ const CONFIRM = `
   const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw Object.assign(new Error(), { name: 'Offline' }); });
   const refused = async (res, text) => { const reply = await res.json().catch(() => null); return Object.assign(new Error((reply && reply.error && reply.error.message) || text), { name: 'Refused' }); };
   button.addEventListener('click', async () => {
-    const { app, state, path } = button.dataset;
+    const { slug, user, state, path } = button.dataset;
     out.textContent = '';
     button.disabled = true;
     let asked = 0;
     try {
-      const options = await post('/grant/options', { app, state });
+      const options = await post('/grant/options', { slug, user, state });
       if (!options.ok) throw await refused(options, 'Something went wrong. Try again.');
       const { challenge_id, options: optionsJSON } = await options.json();
       asked = Date.now();
       const response = await SimpleWebAuthnBrowser.startAuthentication({ optionsJSON });
-      const done = await post('/grant/verify', { challenge_id, response, app, state, path });
+      const done = await post('/grant/verify', { challenge_id, response, slug, user, state, path });
       if (!done.ok) throw await refused(done, 'That passkey was not accepted. Try again.');
       location.replace((await done.json()).location);
     } catch (error) {
@@ -80,8 +79,8 @@ const CONFIRM = `
   });
 `;
 
-/** The page under its own policy: this response's style and scripts, and images from here and the app's own host. */
-function respond(nonce: string, title: string, main: unknown, status: 200 | 400 | 403 | 404, appOrigin = '') {
+/** The page under its own policy: this response's style and scripts, and images from here only. */
+function respond(nonce: string, title: string, main: unknown, status: 200 | 400 | 403 | 404) {
   const body = html`<!doctype html>
 <html lang="en">
 <head>
@@ -97,7 +96,7 @@ function respond(nonce: string, title: string, main: unknown, status: 200 | 400 
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self'${appOrigin ? ` ${appOrigin}` : ''}; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
       'Cache-Control': 'no-store',
       // Not no-referrer: under it a same-origin POST carries `Origin: null`, which the same-origin check refuses.
       'Referrer-Policy': 'same-origin',
@@ -109,14 +108,12 @@ function respond(nonce: string, title: string, main: unknown, status: 200 | 400 
 
 const problem = (status: 400 | 403 | 404, text: string) => respond(crypto.randomUUID(), 'Handroll', html`<h1>That did not work</h1><p>${text}</p>`, status);
 
-const purpose = (appId: string, stateHash: string) => `grant:${appId}:${stateHash}`;
-const actorName = (app: { name: string }) => `${app.name} app`;
+const purpose = (address: string, stateHash: string) => `grant:${address}:${stateHash}`;
 
 grantRoutes.get('/grant', async (c) => {
-  const { app: appId, state, path } = c.req.query();
-  const app = await grantApp(c.env, appId);
-  if (!app) return problem(404, 'No app here.');
+  const { slug, user, state, path } = c.req.query();
   try {
+    if (!isAppAddress(slug, user)) throw new Error('not an address');
     checkGrant(state, path);
   } catch {
     return problem(400, 'That link is not right. Open the app again.');
@@ -124,19 +121,26 @@ grantRoutes.get('/grant', async (c) => {
   const session = await auth.session(c.env, c.req.raw);
   if (session) {
     // The owner is signed in here: the code goes out at once, to the app's own host only.
-    if (session.owner !== app.owner) return problem(403, 'This app belongs to another Handroll account.');
-    const who = { owner: session.owner, id: (await sessionPasskey(c.env, c.req.raw)) ?? session.owner, name: actorName(app) };
-    return new Response(null, { status: 302, headers: { Location: await grantCodes.issue(c.env, who, app.id, state, path), 'Cache-Control': 'no-store' } });
+    const who = { owner: session.owner, id: (await sessionPasskey(c.env, c.req.raw)) ?? session.owner };
+    try {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: await grantCodes.issue(c.env, who, slug, user, state, path), 'Cache-Control': 'no-store' },
+      });
+    } catch (error) {
+      if (asCoreError(error)?.status !== 404) throw error;
+      return problem(404, user === session.username ? `You have no app called ${slug}.` : 'No app here.');
+    }
   }
+  // No one is known yet, so nothing is read: the page is the same for every address of this shape.
   const nonce = crypto.randomUUID();
-  const main = html`<img src="${app.origin}/icon.svg" alt="">
-<h1>Open ${app.name} on this device</h1>
+  const main = html`<h1>Open ${slug}--${user} on this device</h1>
 <p class="note">It will use only the records you approved for it in Handroll.</p>
-<p><button id="confirm" type="button" data-app="${app.id}" data-state="${state}" data-path="${path}">Confirm with passkey</button></p>
+<p><button id="confirm" type="button" data-slug="${slug}" data-user="${user}" data-state="${state}" data-path="${path}">Confirm with passkey</button></p>
 <p id="out" role="alert"></p>
 <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
 <script nonce="${nonce}">${raw(CONFIRM)}</script>`;
-  return respond(nonce, `Open ${app.name}`, main, 200, app.origin);
+  return respond(nonce, `Open ${slug}--${user}`, main, 200);
 });
 
 const sameOrigin = (req: Request) => {
@@ -146,23 +150,22 @@ const sameOrigin = (req: Request) => {
 grantRoutes.post('/grant/options', async (c) => {
   sameOrigin(c.req.raw);
   if (await overLimit(c.env, c.req.raw, 'auth')) return tooMany();
-  const { app: appId, state } = await c.req.json<{ app?: unknown; state?: unknown }>().catch(() => ({}) as Record<string, undefined>);
-  const app = await grantApp(c.env, appId);
-  if (!app || typeof state !== 'string') throw new CoreError(404, 'not_found', 'No app here');
+  const { slug, user, state } = await c.req.json<{ slug?: unknown; user?: unknown; state?: unknown }>().catch(() => ({}) as Record<string, undefined>);
+  if (!isAppAddress(slug, user) || typeof state !== 'string') throw new CoreError(404, 'not_found', 'No app here');
   // No owner named: the browser offers every passkey it holds here, and one of another account is refused at verify.
-  const { challengeId, options } = await auth.assertionOptions(c.env, purpose(app.id, state));
+  const { challengeId, options } = await auth.assertionOptions(c.env, purpose(`${slug}--${user}`, state));
   return c.json({ challenge_id: challengeId, options });
 });
 
 grantRoutes.post('/grant/verify', async (c) => {
   sameOrigin(c.req.raw);
   const body = await c.req
-    .json<{ challenge_id?: unknown; response?: unknown; app?: unknown; state?: unknown; path?: unknown }>()
+    .json<{ challenge_id?: unknown; response?: unknown; slug?: unknown; user?: unknown; state?: unknown; path?: unknown }>()
     .catch(() => ({}) as Record<string, undefined>);
-  const app = await grantApp(c.env, body.app);
-  if (!app) throw new CoreError(404, 'not_found', 'No app here');
+  const { slug, user } = body;
+  if (!isAppAddress(slug, user)) throw new CoreError(404, 'not_found', 'No app here');
   const state = String(body.state);
-  const proof = await auth.verifyAssertion(c.env, String(body.challenge_id), purpose(app.id, state), body.response, requestOrigin(c.req.raw));
-  const location = await grantCodes.issue(c.env, { owner: proof.owner, id: proof.passkeyId, name: actorName(app) }, app.id, state, String(body.path));
+  const proof = await auth.verifyAssertion(c.env, String(body.challenge_id), purpose(`${slug}--${user}`, state), body.response, requestOrigin(c.req.raw));
+  const location = await grantCodes.issue(c.env, { owner: proof.owner, id: proof.passkeyId }, slug as string, user as string, state, String(body.path));
   return c.json({ location });
 });

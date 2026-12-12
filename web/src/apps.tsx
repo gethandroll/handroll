@@ -7,7 +7,8 @@ import { Gallery } from './gallery';
 import { api, send, get, removeRoutine, type Agent, type Me } from './api';
 import { Ask, CHANGE, NEW_APP, choices, useHandOff } from './ask';
 import { androidApp } from './install';
-import { appsChanged } from './native';
+import { appsChanged, inApp } from './native';
+import { usePush } from './push';
 import {
   AgentsUnknown,
   AppIcon,
@@ -64,21 +65,18 @@ const scrollFocus = (id: string) => {
   el.focus({ preventScroll: true });
 };
 
-/** The first run's first two steps, before an agent is connected and after; "Install" is always the third. */
+/** The first run's steps once an agent is connected; before that, the first run leads with apps to add in one tap. */
 const STEPS = [
-  [
-    ['Connect.', 'Link Claude or another agent once.'],
-    ['Ask & approve.', 'Say what you want; tap yes when it’s ready.'],
-  ],
-  [
-    ['Ask.', 'Say it in your own words.'],
-    ['Approve.', 'One tap when it’s ready.'],
-  ],
+  ['Ask.', 'Say it in your own words.'],
+  ['Approve.', 'One tap when it’s ready.'],
+  ['Install.', 'It goes on your home screen.'],
 ];
 
 /**
- * No apps yet: what Handroll is, in three steps, and either connecting an agent or the first ask. What waits for the
- * owner comes under the heading, as on the list of apps, so it is read next once the heading has focus (go()).
+ * No apps yet. Before an agent is connected: an app to add in one tap comes first, so a person has one on their phone
+ * before they meet connectors, and connecting the agent follows as the way to change it. Once one is connected: the
+ * three steps and the first ask, with the examples after. What waits for the owner comes under the heading, as on the
+ * list of apps, so it is read next once the heading has focus (go()).
  */
 function FirstRun({
   me,
@@ -98,20 +96,19 @@ function FirstRun({
   const connected = !!agents?.length;
   return (
     <>
-      <Heading class="hero" title="Easy as: ask + install">
-        Easy as:{' '}
-        <span class="nowrap">
-          <span class="red">ask</span> + <span class="red">install</span>.
-        </span>
+      <Heading class="hero" title="Software made just for you">
+        Software made <span class="red">just for you</span>.
       </Heading>
-      <p class="lede">Say what you wish existed. Your agent builds it, and it lands right here.</p>
+      <p class="lede">
+        {connected
+          ? 'Say what you wish existed. Your agent builds it, and it lands right here.'
+          : 'Start with an app: one tap and it’s on your home screen. Then connect your agent to change it, or to make one of your own.'}
+      </p>
       {waiting}
-      {!agents ? (
-        <AgentsUnknown check={check} />
-      ) : (
+      {connected ? (
         <>
           <ol class="steps">
-            {[...STEPS[+connected], ['Install.', 'It goes on your home screen.']].map(([step, says], i) => (
+            {STEPS.map(([step, says], i) => (
               <li key={step}>
                 <span aria-hidden="true">{i + 1}</span>
                 <p>
@@ -123,21 +120,74 @@ function FirstRun({
           <p class="muted" role="status">
             {joined}
           </p>
-          {connected ? (
-            <Ask id="first-ask" label="What your first app should do" phrases={NEW_APP} agents={agents} initial={ask} wide />
+          <Ask id="first-ask" label="What your first app should do" phrases={NEW_APP} agents={agents!} initial={ask} wide />
+          <p class="center-link">
+            <Link to="/explore">Not sure yet? Browse ideas</Link>
+          </p>
+          <Gallery />
+        </>
+      ) : (
+        <>
+          <Gallery title="Start with an app" />
+          <p class="muted" role="status">
+            {joined}
+          </p>
+          {!agents ? (
+            <AgentsUnknown check={check} />
           ) : (
             <>
               <ConnectCard me={me} primary />
-              <p class="muted center-link">Once it’s connected, come back here and ask for your first app.</p>
+              <p class="muted center-link">Once it’s connected, ask it to change your app or to make a new one.</p>
             </>
           )}
           <p class="center-link">
-            <Link to="/explore">{connected ? 'Not sure yet? Browse ideas' : 'Browse app ideas while you set up'}</Link>
+            <Link to="/explore">Browse app ideas</Link>
           </p>
         </>
       )}
-      <Gallery />
     </>
+  );
+}
+
+const OFFER_DISMISSED = 'handroll.notify-offer';
+
+/**
+ * Once there is an app, an offer to turn on notifications for this device, so an approval an agent asks for while the
+ * owner is away reaches them. It goes for good with "Not now", and it is not shown where notifications are on,
+ * blocked or impossible, or inside the iPhone and iPad app, which has none yet. Settings keeps the switch.
+ */
+function NotifyOffer() {
+  const { state, turnOn, act } = usePush();
+  const [gone, setGone] = useState(() => {
+    try {
+      return localStorage.getItem(OFFER_DISMISSED) === '1';
+    } catch {
+      return false;
+    }
+  });
+  if (gone || inApp() || state !== 'off') return null;
+  const dismiss = () => {
+    try {
+      localStorage.setItem(OFFER_DISMISSED, '1');
+    } catch {
+      // Without storage the offer comes back next time; nothing else depends on it.
+    }
+    setGone(true);
+  };
+  return (
+    <section class="card" aria-labelledby="notify-offer">
+      <h2 id="notify-offer">Know when your agent needs a yes</h2>
+      <p>Get a notification on this device when an agent asks for your approval, so a new app or a change never waits on you unseen.</p>
+      <div class="row">
+        <button type="button" class="plain" disabled={act.busy} onClick={turnOn}>
+          Turn on notifications
+        </button>
+        <button type="button" class="plain" onClick={dismiss}>
+          Not now
+        </button>
+      </div>
+      <Problem>{act.error}</Problem>
+    </section>
   );
 }
 
@@ -215,6 +265,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
           <p class="muted" role="status">
             {joined}
           </p>
+          <NotifyOffer />
           {!agents ? (
             <AgentsUnknown check={check} />
           ) : hasAgent ? (

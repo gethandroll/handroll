@@ -14,6 +14,13 @@ const codeDigest = async (code: string) =>
 // The cast: tsconfig has no "lib", so `crypto` resolves to the DOM type, which lacks the Workers-only timingSafeEqual.
 const subtle = crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
 
+/** Whether `code` is the review code, as `signIn` takes it typed. */
+async function isCode(set: string, code: unknown) {
+  if (typeof code !== 'string' || !code) return false;
+  const [typed, wanted] = await Promise.all([codeDigest(code), codeDigest(set)]);
+  return subtle.timingSafeEqual(typed, wanted);
+}
+
 export const review: ReviewCore = {
   enabled: (env) => !!env.REVIEW_OWNER && !!env.REVIEW_CODE,
 
@@ -21,14 +28,26 @@ export const review: ReviewCore = {
   // released name is taken by a new account, the code opens nothing. It is never the admin, and not while suspended.
   async signIn(env, { username, code }) {
     const { REVIEW_OWNER, REVIEW_CODE } = env;
-    if (!REVIEW_OWNER || !REVIEW_CODE || typeof code !== 'string' || !code || typeof username !== 'string' || !username) throw noReviewer();
-    const [typed, set] = await Promise.all([codeDigest(code), codeDigest(REVIEW_CODE)]);
-    if (!subtle.timingSafeEqual(typed, set)) throw noReviewer();
+    if (!REVIEW_OWNER || !REVIEW_CODE || typeof username !== 'string' || !username) throw noReviewer();
+    if (!(await isCode(REVIEW_CODE, code))) throw noReviewer();
     const row = await directory(env)
       .prepare('SELECT 1 FROM users WHERE id = ? AND username = ? AND admin = 0 AND suspended IS NULL AND removed IS NULL')
       .bind(REVIEW_OWNER, username)
       .first();
     if (!row) throw noReviewer();
     return { owner: REVIEW_OWNER };
+  },
+
+  // Allow on the consent page, where this account has no passkey to touch. The account is checked before the code, so
+  // a session of any other account learns nothing of it; it must still be live, as at sign-in.
+  async confirm(env, owner, code) {
+    const { REVIEW_OWNER, REVIEW_CODE } = env;
+    if (!REVIEW_OWNER || !REVIEW_CODE || owner !== REVIEW_OWNER) throw noReviewer();
+    if (!(await isCode(REVIEW_CODE, code))) throw noReviewer();
+    const row = await directory(env)
+      .prepare('SELECT 1 FROM users WHERE id = ? AND admin = 0 AND suspended IS NULL AND removed IS NULL')
+      .bind(REVIEW_OWNER)
+      .first();
+    if (!row) throw noReviewer();
   },
 };

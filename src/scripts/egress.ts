@@ -5,6 +5,7 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { LIMITS, type EgressProps, type HostMethod } from '../contract';
 import { owned } from '../core/db';
+import { storedGrants } from '../core/scripts';
 import { secrets } from '../core/secrets';
 import { isOutsideHost, isTokenPath } from '../host';
 
@@ -69,6 +70,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
    * `props.hosts`, with a method that host allows (GET only in a dry run) and a body within
    * `LIMITS.egress_body_bytes`. A host that names a `secret` gets the key from `secrets.reveal`, in place of any
    * header of that name and any `authorization` the script set; in a trial, or once the key is gone, it is refused.
+   * In a trial a request is sent only when the grants stored for the app already approve its host and method.
    * A host whose grant also has a `token_path` gets `authorization: Bearer <token>` from `secrets.token` instead, and
    * a 401 to a token that was kept is answered by one more trade and one more try. Sent with `redirect: 'manual'`.
    * Every request, refused or not, writes one `egress_log` row in `waitUntil`, and so does every trade.
@@ -87,7 +89,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   private async decide(request: Request, url: URL): Promise<Decision> {
-    const { hosts, dryRun, trial, owner } = this.ctx.props;
+    const { hosts, dryRun, trial, owner, appId } = this.ctx.props;
     // The URL parser has already lowercased the name and turned any non-ASCII label into punycode, so a look-alike
     // is a different name, and so is one with a trailing dot.
     const host = url.hostname;
@@ -139,6 +141,16 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       } catch {
         return refuse(`${key} for ${named} cannot be sent as a header, so the request was not sent`);
       }
+    }
+
+    // 6. A trial's grants are only proposed, so it reaches nothing the owner has not already approved: the host, with
+    // this method, must be in the grants stored for the app, read now rather than when the worker was loaded.
+    if (trial) {
+      const approved = (await storedGrants(this.env, owner, appId)).hosts?.find((h) => h.host === host);
+      if (!approved || !(approved.methods ?? ['GET']).includes(method as HostMethod))
+        return refuse(
+          `${method} to ${named} was not sent, because the owner has not approved that host for this script. A trial run reaches only hosts the owner approved: ask for it with change_script_grants`,
+        );
     }
 
     return send();

@@ -1,7 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { ATTACHMENT_TYPES, CoreError, type PushSubscriptionInput } from '../contract';
 import { apps } from '../core/apps';
-import { auth } from '../core/auth';
 import { files, type ByteRange } from '../core/files';
 import { push } from '../core/push';
 import { records } from '../core/records';
@@ -9,16 +8,16 @@ import type { HostingEnv } from './routes';
 
 // /api on an app host: a thin layer over the records core. The core enforces scope.
 
-/** The cookie's actor, if it is the right kind for this host: an installed-app token live, a preview token on preview. */
-export async function actorOf(c: Context<HostingEnv>) {
-  const actor = await auth.appToken(c.env, c.req.raw, c.get('app').id);
+/** The cookie's actor, if it is the right kind for this host: an installed-app token live, a preview token on preview. Read with the app, so it costs no call. */
+export function actorOf(c: Context<HostingEnv>) {
+  const actor = c.get('held');
   return actor && actor.type === (c.get('preview') ? 'preview' : 'app') ? actor : null;
 }
 
 export const apiRoutes = new Hono<HostingEnv>();
 
 apiRoutes.use('*', async (c, next) => {
-  const actor = await actorOf(c);
+  const actor = actorOf(c);
   if (!actor) throw new CoreError(401, 'unauthenticated', 'Open the app and confirm with your passkey first');
   c.set('actor', actor);
   await next();

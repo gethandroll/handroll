@@ -10,7 +10,7 @@ const INTRO =
 const STEPS = `1. Call list_apps to see what already exists.
 2. Read the authoring guide before you propose or build anything: load the skill "${GUIDE_SKILL}", or call read_guide (the same text).
 3. Before you call create_app, settle the app with me: what it is for, what it stores, its name and look, and anything you would keep doing with its records once it is live. Offer me choices where my taste matters. If I say to just build it, decide yourself and tell me what you chose.
-4. Creating an app, publishing, and changing what an app stores or adding to what it may do need my approval, on a Handroll page with my passkey. If a call comes back "pending", give me its link and wait; get_approval tells you what I decided.
+4. Creating an app, publishing a new version of one that is live, and changing what an app stores or adding to what it may do need my approval, on a Handroll page with my passkey. If a call comes back "pending", give me its link and wait; get_approval tells you what I decided.
 5. Upload files with write_app_files, then call preview_app, open the URL in your own browser, look at the result and iterate. Publish only after you have seen it work.
 6. If Handroll blocks you, trips you up or sends you down a dead end, or you have an idea to make it better, tell its builders with submit_feedback.`;
 
@@ -73,7 +73,7 @@ Building an app:
 - Before create_app, settle the app with the user: what it is for, what it stores, its name and look, and whether you will keep reading or writing its records once it is live. Offer choices where taste matters; when they just want it made, decide yourself and say what you chose. The guide says how.
 - write_app_files writes to a draft and applies at once. preview_app gives a private link to the draft for a browser you control: look at it and fix what you find. publish_app makes the draft live.
 
-Approval: create_app, publish_app, duplicate_app, change_app_kinds, change_app_identity, and change_app_grants and change_script_grants when they add anything, wait for the user, who decides on a Handroll page with their passkey. The change is applied the moment they approve. Such a call returns "pending" with approval.url: give the user that link. Some clients follow the call as a background task instead and hand you its result once the user has decided: until then tell the user a request waits for them, and get its link from list_approvals. get_approval and list_approvals report on a request at any time.
+Approval: create_app, publish_app (except an app's first version, which goes live at once), duplicate_app, change_app_kinds, change_app_identity, and change_app_grants and change_script_grants when they add anything, wait for the user, who decides on a Handroll page with their passkey. The change is applied the moment they approve. Such a call returns "pending" with approval.url: give the user that link. Some clients follow the call as a background task instead and hand you its result once the user has decided: until then tell the user a request waits for them, and get its link from list_approvals. get_approval and list_approvals report on a request at any time.
 
 Records: list_app_records, search_app_records, get_app_record, put_app_records (create or edit, up to 100 a call, all or nothing), delete_app_record (to the trash) and undo. Every record tool names one app by its slug, and data never crosses apps. A refusal comes back as JSON: "invalid" names the failing field and the kind's schema; "stale" carries the current record.
 

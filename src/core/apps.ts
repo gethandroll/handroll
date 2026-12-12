@@ -38,7 +38,7 @@ import { checkCron } from './cron';
 import { appPath } from './push';
 import { nextDue, scheduleWords, scriptState } from './scripts';
 import { asCoreError } from './errors';
-import { owned, type Batchable, type Handle, type Store } from './db';
+import { crossing, owned, type Batchable, type Handle, type Store } from './db';
 import { attention } from './attention';
 import { quota } from './quota';
 import { checkRoutines, diff, insertRoutine, planRoutineChange, removeRoutines, routineViews, routineWords, storedRoutines } from './routines';
@@ -236,20 +236,23 @@ export const ownedAppBySlug = (env: Env, owner: Owner, slug: string) =>
     .bind(owner, slug)
     .first<Pick<AppRow, 'id' | 'slug' | 'name' | 'draft_version'>>();
 
-/** What the hosting layer needs to know about an app before anyone has signed in to it. */
-export async function appBySlug(
-  env: Env,
-  slug: string,
-  username: string,
-): Promise<(AppSummary & { owner: Owner; icon: string; grants: AppGrants; shortcuts: AppShortcut[] }) | null> {
-  const row = await env.DB.prepare(
+type HostedApp = AppSummary & { owner: Owner; icon: string; grants: AppGrants; shortcuts: AppShortcut[] };
+
+/** The statement that finds an app by its address, for a caller that runs it in a batch with others. `appOfRow` reads its first row. */
+export const appBySlugStatement = (env: Env, slug: string, username: string) =>
+  env.DB.prepare(
     'SELECT a.* FROM apps a JOIN users u ON u.id = a.owner WHERE a.slug = ? AND u.username = ? AND a.deleted IS NULL AND u.suspended IS NULL',
-  )
-    .bind(slug, username)
-    .first<AppRow>();
-  return (
-    row && { ...(await summary(env, row, username)), owner: row.owner, icon: row.icon, grants: JSON.parse(row.grants), shortcuts: JSON.parse(row.shortcuts) }
-  );
+  ).bind(slug, username);
+
+/** What `appBySlug` answers for the first row of `appBySlugStatement`, or null for none. */
+export const appOfRow = async (env: Env, row: AppRow | null | undefined, username: string): Promise<HostedApp | null> =>
+  row
+    ? { ...(await summary(env, row, username)), owner: row.owner, icon: row.icon, grants: JSON.parse(row.grants), shortcuts: JSON.parse(row.shortcuts) }
+    : null;
+
+/** What the hosting layer needs to know about an app before anyone has signed in to it. */
+export async function appBySlug(env: Env, slug: string, username: string): Promise<HostedApp | null> {
+  return appOfRow(env, await appBySlugStatement(env, slug, username).first<AppRow>(), username);
 }
 
 /** Paths and blobs of the live version: the hosting layer's service worker precache list, before auth. */
@@ -1001,8 +1004,13 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
   // A change of grants that only removes never waits. What a script may do has no gate to switch off: an agent's change that adds anything always waits.
   // A change of identity or of routines follows `create_app`, which approved the app's name, look and routines in the first place.
   const adds = change.grants?.adds ?? true;
-  const gate = payload.type === 'change_identity' || payload.type === 'change_routines' ? 'create_app' : payload.type;
-  if (actor.type === 'agent' && adds && (gate === 'change_script_grants' || (await gatesOf(env, actor.owner))[gate])) {
+  // The first version of an app that has never been live does not wait either: approving `create_app` or
+  // `duplicate_app` was the owner's yes to the app, and asking again once it is built is a second trip for the same
+  // decision. Nobody but the owner has the app yet, and later versions keep their own approval. A first version made
+  // live meanwhile is caught by the guard in `applyFirst`.
+  const first = payload.type === 'publish' && (await loadApp(env, actor, change.appId)).live_version === null;
+  const gate = first ? null : payload.type === 'change_identity' || payload.type === 'change_routines' ? 'create_app' : payload.type;
+  if (actor.type === 'agent' && adds && gate && (gate === 'change_script_grants' || (await gatesOf(env, actor.owner))[gate])) {
     if (change.grants) payload = change.grants.payload;
     if (payload.type === 'publish')
       payload = { ...payload, files: await fileBlobs(env, change.appId, payload.version), commit: await commitOf(env, change.appId, payload.version) };
@@ -1025,10 +1033,16 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
       .run();
     return { status: 'pending', approval: await approvalView(env, row, await users.usernameOf(env, row.owner)) };
   }
-  await commit(owned(env, actor.owner), change.statements);
+  await commit(owned(env, actor.owner), first ? applyFirst(env, actor.owner, change) : change.statements);
   await change.after?.();
   return { status: 'applied', value: await apps.get(env, actor, change.appId) };
 }
+
+/** A first publish that skipped the owner's gate applies only while the app is still not live. */
+const applyFirst = (env: Env, owner: Owner, change: Plan) => [
+  guard(owned(env, owner), '(SELECT live_version FROM apps WHERE id = ?) IS NULL', change.appId),
+  ...change.statements,
+];
 
 // The rules every file of a version meets, however it arrived: `writeFiles` and `syncPush` share them.
 function checkPath(path: string) {
@@ -1485,10 +1499,14 @@ const reasons = async (env: Env, actor: Actor, appIds: string[]) =>
 
 export const apps: AppsCore = {
   async list(env, actor) {
-    const rows = await env.DB.prepare('SELECT * FROM apps WHERE owner = ?1 AND deleted IS NULL AND (?2 IS NULL OR id = ?2) ORDER BY name')
+    // The owner's apps and their username in one statement: `apps` is the owner's and `users` the directory's, so the
+    // join is a crossing. Every app has an owner row, so the join drops none.
+    const rows = await crossing(env, 'apps.list')
+      .prepare(
+        'SELECT a.*, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.owner = ?1 AND a.deleted IS NULL AND (?2 IS NULL OR a.id = ?2) ORDER BY a.name',
+      )
       .bind(actor.owner, 'appId' in actor ? actor.appId : null)
-      .all<AppRow>();
-    const username = await users.usernameOf(env, actor.owner);
+      .all<AppRow & { username: string | null }>();
     const needs = await reasons(
       env,
       actor,
@@ -1496,7 +1514,7 @@ export const apps: AppsCore = {
     );
     return Promise.all(
       rows.results.map(async (row) => ({
-        ...(await summary(env, row, username)),
+        ...(await summary(env, row, row.username ?? '')),
         attention: needs.get(row.id) ?? [],
       })),
     );

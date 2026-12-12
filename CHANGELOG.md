@@ -2,6 +2,26 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## History kept 90 days, and app hosts that tell strangers nothing
+
+Undo, the activity feed and a script run's logs now reach back 90 days (`LIMITS.history_days`), and a cron prunes what is older; a deleted record not undone stays, so the trash can still restore it. What record writes add to the change history is capped at 100 MB an account a UTC day (`LIMITS.user_history_bytes_per_day`); past it, writes wait for midnight UTC with 429 `rate_limited`, but the owner's own undo is never refused. The migration `0015_history.sql` adds the indexes the pruning reads.
+
+An app host now decides who is asking before it reads what exists. A request with no app cookie, or one that stands for no one, gets the same answer whether or not an app is there, and the pages it can reach name no app. `/grant` takes the address's slug and username instead of the app's id, and answers one 404 for an app that does not exist and for another person's.
+
+A new app's first version goes live with the approval that created it, without a second approval to publish; every later version still waits when the publish gate is on. A trial run of a script reaches only the hosts and AI the owner approved, and only the agent that holds a routine may reword it, with the owner shown the old and new text.
+
+A new account opens on the example apps before it asks to connect an agent, Apps offers notifications once there is an app, and the install page shows a QR code that takes it to the phone. The guide an agent reads is now one file per part in `client/guide/`, starting with `core.md`.
+
+An optional secret, `OPENAI_APPS_CHALLENGE`, answers OpenAI's domain check at `/.well-known/openai-apps-challenge`; while it is unset that address is a 404.
+
+If you deployed before this: there is nothing to set. The migrations run with the deploy.
+
+## Fewer database calls for each request
+
+An app host now reads the app, the visitor's sign-in and what the app may reach in one database call, and a record write reads nothing before its one batch: a write or a read on an app host costs two calls instead of five to seven, and an agent's `put_app_records` and `list_apps` four. The record quotas read a running total for each account, kept by the database itself, instead of counting every record on each write.
+
+If you deployed before this: there is nothing to do. The migration `0014_record_totals.sql` adds the totals and fills them from the records already there.
+
 ## Files on records, Android shortcuts and badges, a deeper health check
 
 A kind can name file fields (`file_fields`, at most 8), whose values are ids of files an app keeps with `handroll.files.put` and reads with `handroll.files.get`. One file is at most 10 MB, a record names at most 20, and an account keeps at most 500 MB of them. A record's purge and an account's removal delete its files, and the account's export carries them. The migration `0011_record_files.sql` adds the tables and the column.

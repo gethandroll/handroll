@@ -7,6 +7,7 @@ import { auth } from './core/auth';
 import { repos } from './core/git';
 import { scripts } from './core/scripts';
 import { files } from './core/files';
+import { history } from './core/history';
 import { SMOKE_PATH, smoke } from './scripts';
 
 // Entrypoints the Worker binds to itself through `ctx.exports`: a script's one binding, and the door its outbound requests go through.
@@ -14,8 +15,8 @@ export { Capabilities, Egress } from './scripts';
 
 // Routes by Host before anything else, so app hosts never see the super app's files.
 // Every well-known file is the OAuth provider's except assetlinks.json, which belongs to the super app's Android build,
-// and apple-app-site-association, which belongs to its iOS build.
-const MCP_PATH = /^\/(mcp|oauth\/|\.well-known\/(?!(?:assetlinks\.json|apple-app-site-association)$))/;
+// apple-app-site-association, which belongs to its iOS build, and openai-apps-challenge, the token with which OpenAI verifies the domain.
+const MCP_PATH = /^\/(mcp|oauth\/|\.well-known\/(?!(?:assetlinks\.json|apple-app-site-association|openai-apps-challenge)$))/;
 
 // One year, every subdomain (each app is a name under BASE_HOST, the apps' domain), and no `preload`: preload is all but permanent and
 // binds every name under the zone, so it waits until the whole zone is known to be HTTPS-only for good.
@@ -56,12 +57,13 @@ export default {
   // The handler's own promise, not a `waitUntil`: a tick can outlast one run's wall-clock limit many times over, and the
   // runtime waits for this promise for a cron invocation's full 15 minutes.
   // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off),
-  // and deletes app tokens that ended long enough ago.
+  // deletes app tokens that ended long enough ago, and prunes the change history past its retention.
   scheduled: async (controller, env) =>
     void (await Promise.all([
       scripts.tick(env, controller.scheduledTime),
       repos.repair(env),
       auth.purgeTokens(env, controller.scheduledTime),
       files.sweep(env, controller.scheduledTime),
+      history.prune(env, controller.scheduledTime),
     ])),
 } satisfies ExportedHandler<Env>;

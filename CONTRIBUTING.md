@@ -43,7 +43,7 @@ If you send code in an issue, these make it easier to take:
 - The simplest thing that fully works. No compatibility layers, no speculative options.
 - A new migration is a new numbered file in `migrations/`. Never edit one that exists, and only add to the schema, so that the version of the code before it still works and a deploy can be rolled back.
 - Errors should teach: say what failed and what to do next, the way the existing ones do.
-- If you change how apps behave, [`client/guide.md`](client/guide.md) changes too. It is what an agent reads before it builds an app.
+- If you change how apps behave, [`client/guide/`](client/guide/) changes too: one file per part, starting with `core.md`. It is what an agent reads before it builds an app.
 - A comment says the fact and the reason. Code is published with its comments.
 
 ## Using coding agents

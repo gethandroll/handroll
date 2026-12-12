@@ -55,6 +55,7 @@ const OWNED = [
   'tester_feedback',
   'routines',
   'record_files',
+  'record_totals',
   'records',
   'kinds',
 ] as const;

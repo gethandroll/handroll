@@ -35,8 +35,10 @@ export type Crossing = `${string}.${string}`;
 export type Actor =
   | { type: 'session'; owner: Owner; id: string; name: string; username: string } // passkey session on the super host; `name` is always 'You', `username` is the account's
   | { type: 'agent'; owner: Owner; id: string; name: string } // OAuth grant; id = agents.id
-  | { type: 'app'; owner: Owner; id: string; name: string; appId: string } // installed-app token; limited by the app's `grants`
-  | { type: 'preview'; owner: Owner; id: string; name: string; appId: string } // preview token; acts as the agent, one app
+  // `access` on an app or preview actor is what core needs to know of the app for a records call. Only the code that
+  // read it in the same batch as the token sets it, so it is never older than the request; without it, core reads it.
+  | { type: 'app'; owner: Owner; id: string; name: string; appId: string; access?: AppAccess } // installed-app token; limited by the app's `grants`
+  | { type: 'preview'; owner: Owner; id: string; name: string; appId: string; access?: AppAccess } // preview token; acts as the agent, one app
   // An app's script, while it runs. `id` is the app id (an app has one script), `name` is "<App name> script",
   // `version` is the app version whose script.js is running and `run` is the script_runs id every event it writes carries.
   // Limited to its own app and, by kind, to the grants stored for that app, never to anything it passes itself.
@@ -50,6 +52,9 @@ export type ScriptActor = Extract<Actor, { type: 'script' }>;
 export type RecordAccess = 'read' | 'write';
 /** What a holder may do with the records of each kind, by kind name. `write` includes `read`; a kind left out is out of reach. */
 export type RecordGrants = Record<string, RecordAccess>;
+
+/** What a records call needs to know of an app: the installed app's record grants, its kinds, and whether its script listens for record changes. */
+export type AppAccess = { records: Record<string, RecordAccess>; kinds: KindDef[]; listens: boolean };
 
 /** The kinds a grant set gives exactly this access, sorted. */
 export const kindsGranted = (records: RecordGrants = {}, access: RecordAccess) =>
@@ -187,6 +192,13 @@ export const LIMITS = {
   user_record_bytes: 50_000_000, // their data, as stored
   user_agents: 5, // connected agents not revoked
   user_attachment_bytes: 500_000_000, // records' files, of every app the owner has had (removed ones too) and of trashed records
+  // What record writes add to the change history in one UTC day: the bytes of each event's before and after, as
+  // stored, by every actor (src/core/history.ts). Twice `user_record_bytes`, so importing a full account and then
+  // editing all of it once fits in a day; past it, writes wait for midnight UTC with 429 `rate_limited`.
+  user_history_bytes_per_day: 100_000_000,
+  // How long the cron keeps record events, script runs, the egress log and idempotency keys: what undo, the activity
+  // feed, a replayed write and a run's logs can reach back to. A delete not undone stays, so the trash can restore.
+  history_days: 90,
   // files on records (src/core/files.ts)
   attachment_bytes: 10_000_000, // one file on a record
   record_file_ids: 20, // file ids one record may name across its file fields
@@ -598,7 +610,10 @@ export interface EgressProps {
   hosts: HostGrant[];
   /** Only GET passes. */
   dryRun: boolean;
-  /** A dry run with proposed grants the owner has not approved: no connector key is added, and a host that names one is refused. */
+  /**
+   * A dry run with proposed grants the owner has not approved: no connector key is added, a host that names one is
+   * refused, and a request is sent only when the grants stored for the app hold its host and method.
+   */
   trial: boolean;
 }
 
@@ -772,7 +787,9 @@ export type EventAction =
   | 'script.run' // one per run that wrote, notified or failed; `after` is `{trigger, ok, error, changes, notifications}`
   | 'script.pause' // `after` is `{reason: 'owner' | 'failures'}`
   | 'script.resume'
-  | 'routine.change' // `after` is `{added, changed, removed}`, each a list of routine names
+  // `after` is `{added, changed, removed}`, each a list of routine names. When instructions were reworded, `before` and
+  // `after` also carry `instructions`: each reworded routine's text, by name, as it was and as it is.
+  | 'routine.change'
   | 'routine.claim'; // an agent took on a routine nobody held; `after` is `{routine}`
 
 export interface EventView {
@@ -797,10 +814,12 @@ export interface Gates {
   create_app: boolean; // default true
   change_kinds: boolean; // default true
   change_grants: boolean; // default true
-  publish: boolean; // default false
+  publish: boolean; // default true
 }
 
 /**
+ * The first version of an app that has never been live goes live without the `publish` gate: approving `create_app`
+ * or `duplicate_app` approved the app. Every later version is gated as usual.
  * A change of identity has no gate of its own: `create_app`, which approved the name and look in the first place, decides.
  * A change of routines has none either, for the same reason: `create_app` approved the routines an app was made with.
  * `change_script_grants` has none and cannot be switched off: an agent's change that adds anything to a script's
@@ -937,7 +956,7 @@ export class CoreError extends Error {
       | 'length_required' // 411: an upload without `content-length`
       | 'too_large' // 413: an upload over `LIMITS.attachment_bytes`
       | 'range' // 416: a `Range` that starts at or past the end of the file
-      | 'rate_limited' // 429: too many requests in a minute; `detail.retry_after` is the seconds to wait
+      | 'rate_limited' // 429: too many requests in a minute, or the day's history bytes used up; `detail.retry_after` is the seconds to wait
       | 'breaking_schema' // 422: change would invalidate existing records; `detail.why`
       | 'turnstile' // 403: an open sign-up whose Turnstile token is missing or did not pass
       | 'turnstile_off' // 409: the door cannot open without this deployment's Turnstile keys
@@ -1254,6 +1273,12 @@ export interface ReviewCore {
   enabled(env: Env): boolean;
   /** The one account, by the username it has now and the code. Every refusal is the same 404. */
   signIn(env: Env, input: { username: unknown; code: unknown }): Promise<{ owner: Owner }>;
+  /**
+   * Allow on the consent page for the review account, which holds no passkey: resolves only when review is on, `owner` is
+   * that account (checked before the code) and `code` is the review code, typed as `signIn` takes it. Else the 404 of
+   * `signIn`, which the consent page answers as a failed passkey touch.
+   */
+  confirm(env: Env, owner: Owner, code: unknown): Promise<void>;
 }
 
 // ---- accounts ------------------------------------------------------------------------------------------------
@@ -1414,23 +1439,25 @@ export interface UsersCore {
  */
 export interface GrantCore {
   /**
-   * The app host's side of step 1: the super host URL to redirect to, `https://<SUPER_HOST>/grant?app=&state=&path=`.
+   * The app host's side of step 1: the super host URL to redirect to, `https://<SUPER_HOST>/grant?slug=&user=&state=&path=`.
+   * It names the address the browser used, never the app, and reads nothing, so it is the same for an app that does not exist.
    * `stateHash` is the hash of the `__Host-grant` cookie the caller sets. 400 `bad_request` unless `path` starts with exactly one `/`.
    */
-  start(env: Env, appId: string, stateHash: string, path: string): Promise<string>;
+  start(env: Env, slug: string, username: string, stateHash: string, path: string): Promise<string>;
   /**
    * The super host's side, once `who` has confirmed (a passkey assertion, or a live session). Stores the code and
    * returns the URL to send the browser back to: `https://<the app's host>/auth/grant/callback?code=<code>`, the host
-   * built from the app's slug and its owner's username, never from the request. 403 `forbidden`
-   * "This app belongs to another Handroll account" when the app is not `who.owner`'s; 404 for no such app.
+   * built from the app's slug and its owner's username. 404 `not_found` "No app here" alike for no such app and for an
+   * app that is not `who.owner`'s. The phone token's actor is `who.id`, named "<the app's name> app", so the caller
+   * needs to read nothing of the app before the person is known.
    */
-  issue(env: Env, who: { owner: Owner; id: string; name: string }, appId: string, stateHash: string, path: string): Promise<string>;
+  issue(env: Env, who: { owner: Owner; id: string }, slug: string, username: string, stateHash: string, path: string): Promise<string>;
   /**
-   * The app host's callback: takes the code (`DELETE … RETURNING`), and unless it is for this app, unexpired, and
+   * The app host's callback: takes the code (`DELETE … RETURNING`), and unless it is for the app at this address, unexpired, and
    * the hash of `state` (the `__Host-grant` cookie) is the stored one, 400 `bad_request` "That link expired. Open the app again."
    * Otherwise issues the phone token and answers it with the path to land on.
    */
-  redeem(env: Env, code: unknown, appId: string, state: string | undefined): Promise<{ token: string; path: string }>;
+  redeem(env: Env, code: unknown, slug: string, username: string, state: string | undefined): Promise<{ token: string; path: string }>;
 }
 
 /**

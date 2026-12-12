@@ -39,8 +39,8 @@ Husky Hop is one of nine apps on that phone, all made with Handroll. Four of the
 
 What the platform does around the agent's files:
 
-- **Records.** Every write is checked against the kind's schema, versioned and logged. Deletes are soft and every change can be undone.
-- **Approvals.** Creating an app, renaming or restyling it, changing what it stores or what the phone may touch, adding to a script's grants, and (unless you turn it off) publishing a new version all wait for your yes.
+- **Records.** Every write is checked against the kind's schema, versioned and logged. Deletes are soft and every change can be undone for 90 days.
+- **Approvals.** Creating an app, renaming or restyling it, changing what it stores or what the phone may touch, adding to a script's grants, and (unless you turn it off) publishing a new version of a live app all wait for your yes.
 - **Isolation.** Each app is its own origin with a strict content security policy and a token that reaches only its own kinds. A draft is served on a separate preview origin.
 - **Offline.** Apps open with no signal, and writes made offline are queued and sent when the phone is back online.
 - **Notifications.** An app can offer Web Push, and the agent can send through it (20 a day per app).
@@ -114,7 +114,7 @@ The super app is then at `http://handroll.localhost:8787`. Enrol your first pass
 | `pnpm build` | Production build into `web/dist/` |
 | `node scripts/smoke.mjs <origin>` | Probe a running Handroll: health check, landing page, super app, MCP, OAuth metadata, a subdomain with no app |
 
-[`client/guide.md`](client/guide.md) is the guide your agent reads before it writes an app.
+[`client/guide/`](client/guide/) is the guide, one file per part, starting with `core.md`. It is what your agent reads before it writes an app.
 
 ## What this repository is
 

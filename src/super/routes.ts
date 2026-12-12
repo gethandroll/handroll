@@ -51,6 +51,14 @@ superRoutes.get('/.well-known/assetlinks.json', (c) => {
   });
 });
 
+// The token OpenAI gives the owner to verify the domain before listing the MCP server in its app directory. With none
+// configured there is nothing to prove, so the path is a 404.
+superRoutes.get('/.well-known/openai-apps-challenge', (c) => {
+  const token = c.env.OPENAI_APPS_CHALLENGE;
+  if (!token) return c.notFound();
+  return new Response(token, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+});
+
 // The built manifest, plus the Play listing once there is an Android app, so a browser can offer it instead.
 superRoutes.get('/manifest.webmanifest', async (c) => {
   // A plain GET for the file, whatever was asked: a HEAD or a conditional request would bring back no body to read.

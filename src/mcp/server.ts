@@ -1,4 +1,5 @@
 import { McpServer, ResourceNotFoundError, ResourceTemplate, preloadSchemas } from '@modelcontextprotocol/server';
+import { getMcpAuthContext } from 'agents/mcp/server';
 import { env as workerEnv } from 'cloudflare:workers';
 import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
@@ -8,6 +9,7 @@ import { SERVER_INSTRUCTIONS } from './instructions';
 import { listed } from './listing';
 import { skills } from './skills';
 import { attachTasks } from './tasks';
+import type { AgentProps } from './grants';
 import { agent, refused, tools } from './tool';
 // Each of these adds its tools to the list, in the order `tools/list` gives them.
 import './tools/apps';
@@ -32,7 +34,7 @@ const origin = originOf(superHost(env));
 
 /** How long a client may keep what changes only with a deploy: the tool list, the examples, what the server says of itself. */
 const HOUR = { ttlMs: 3_600_000 };
-/** The same for every user: a shared cache may keep it too. */
+/** The same for every user: a shared cache may keep it too. The tool list is not: it differs by the agent asking (`WITHHELD_FROM_CHATGPT`). */
 const SHARED = { ...HOUR, cacheScope: 'public' } as const;
 
 /** Who this server is, for a client's list of connections. The icons are served by the super host, the server's own origin. */
@@ -49,15 +51,24 @@ const INFO = {
   ],
 };
 
+/**
+ * The tools an agent connected through ChatGPT is not offered. The git tools hand out a credential for a shell, which
+ * ChatGPT does not have, and a store's review refuses a tool that returns a credential. Where the browser went back
+ * after consent says which agent this is (`opens`); a call to a withheld tool is a call to one that does not exist.
+ */
+const WITHHELD_FROM_CHATGPT = new Set(['git_token', 'git_sync']);
+
 export async function createServer() {
+  const opens = (getMcpAuthContext()?.props as AgentProps | undefined)?.opens;
   const server = new McpServer(INFO, {
     instructions: SERVER_INSTRUCTIONS,
     // Every list is fixed by the deploy: no client needs to hold a stream open for a change that cannot come.
     capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-    cacheHints: { 'server/discover': SHARED, 'tools/list': SHARED, 'resources/list': SHARED, 'resources/templates/list': SHARED },
+    cacheHints: { 'server/discover': SHARED, 'tools/list': HOUR, 'resources/list': SHARED, 'resources/templates/list': SHARED },
   });
 
   for (const t of tools) {
+    if (opens === 'chatgpt' && WITHHELD_FROM_CHATGPT.has(t.name)) continue;
     server.registerTool(
       t.name,
       {

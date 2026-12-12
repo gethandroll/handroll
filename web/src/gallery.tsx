@@ -12,7 +12,7 @@ const installPage = (url: string) => {
 };
 
 /** The example apps a person can add in one tap: each is made, published, and opened on its install page. */
-export function Gallery() {
+export function Gallery({ title = 'Or start from an example' }: { title?: string }) {
   const { data, error } = useLoad(() => send(api.examples.$get()).then((r) => r.examples));
   const add = useAction();
   if (error) return <Failed error={error} />;
@@ -24,7 +24,7 @@ export function Gallery() {
     });
   return (
     <section aria-labelledby="gallery">
-      <h2 id="gallery">Or start from an example</h2>
+      <h2 id="gallery">{title}</h2>
       <ul class="cards">
         {data.map((e) => (
           <li key={e.name}>

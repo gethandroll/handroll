@@ -21,10 +21,12 @@ import {
   type RecordsCore,
   type ScriptGrants,
 } from '../contract';
+import { readAccess } from './access';
 import { quotaRefused } from './apps';
 import { crossing, owned, type Batchable, type Handle } from './db';
 import { asCoreError } from './errors';
 import { key as fileKey } from './files';
+import { historyGuard, historyRefused, jsonBytes } from './history';
 import { quota } from './quota';
 import { countWrite } from './ratelimit';
 import { mustBeRunning, scripts, storedGrants } from './scripts';
@@ -40,6 +42,8 @@ export interface AppCtx {
   /** What the installed app may do with each kind. */
   records: RecordGrants;
   kinds: Map<string, KindDef>;
+  /** Whether the app's script listens for record changes: a write hands it its events only then. */
+  listens: boolean;
   /** For a script actor: what the owner granted, as stored, or the proposed set of a trial dry run (reads only). Never what the sandbox passed. */
   grants: ScriptGrants;
 }
@@ -48,25 +52,14 @@ export interface AppCtx {
 export async function loadApp(env: Env, actor: Actor, appId: string): Promise<AppCtx> {
   if ('appId' in actor && actor.appId !== appId)
     throw new CoreError(403, 'forbidden', actor.type === 'script' ? 'a script reaches only its own app' : 'this token covers another app');
-  const app = await owned(env, actor.owner)
-    .prepare("SELECT owner, grants -> '$.records' AS records FROM apps WHERE id = ? AND deleted IS NULL")
-    .bind(appId)
-    .first<{ owner: string; records: string }>();
-  if (!app || app.owner !== actor.owner) throw new CoreError(404, 'not_found', `no app ${appId}`);
-  const { results } = await owned(env, actor.owner)
-    .prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ?')
-    .bind(appId)
-    .all<{ name: string; schema: string; search_fields: string; file_fields: string }>();
-  const kinds = new Map(
-    results.map((k) => [
-      k.name,
-      { name: k.name, schema: JSON.parse(k.schema), search_fields: JSON.parse(k.search_fields), file_fields: JSON.parse(k.file_fields) } as KindDef,
-    ]),
-  );
+  // An actor that carries its access was read with its token, so it is not older than the request.
+  const access =
+    (actor.type === 'app' || actor.type === 'preview') && actor.appId === appId && actor.access ? actor.access : await readAccess(env, actor.owner, appId);
   return {
     id: appId,
-    records: JSON.parse(app.records),
-    kinds,
+    records: access.records,
+    kinds: new Map(access.kinds.map((k) => [k.name, k])),
+    listens: access.listens,
     grants: actor.type === 'script' ? (actor.trial ?? (await storedGrants(env, actor.owner, appId))) : {},
   };
 }
@@ -90,11 +83,11 @@ function need(actor: Actor, ctx: AppCtx, kind: string, level: 'read' | 'write') 
 
 /**
  * The outbox kick: after a commit, hand the new events to the app's script without making the caller wait.
- * `deliver` itself finds out whether there is a script that listens, so a write costs no extra query.
+ * Only an app whose script listens has anything to deliver, so any other write makes no query for it.
  * A script's own writes never kick: delivery skips them.
  */
-function kick(env: Env, actor: Actor, appId: string) {
-  if (actor.type !== 'script') waitUntil(scripts.deliver(env, appId));
+function kick(env: Env, actor: Actor, ctx: AppCtx) {
+  if (actor.type !== 'script' && ctx.listens) waitUntil(scripts.deliver(env, ctx.id));
 }
 
 function kindOf(actor: Actor, ctx: AppCtx, name: string): KindDef {
@@ -143,7 +136,11 @@ function searchText(kind: KindDef, data: Record<string, unknown>): string {
     .join(' ');
 }
 
-/** Statements that move a record to `next` (fts rows included), plus its event. The event comes last: idempotency reads last_insert_rowid(). */
+/**
+ * Statements that move a record to `next` (fts rows included), plus its event, and the bytes the event adds to the
+ * history (its before and after JSON), for the batch's `historyGuard`. The event comes last: idempotency reads
+ * last_insert_rowid().
+ */
 function writeStmts(
   env: Env,
   actor: Actor,
@@ -152,7 +149,7 @@ function writeStmts(
   prev: RecordView | null,
   next: RecordView | null,
   undoes: number | null = null,
-): Batchable<'owned'>[] {
+): { stmts: Batchable<'owned'>[]; bytes: number } {
   const db = owned(env, actor.owner);
   const r = (next ?? prev)!;
   const s: Batchable<'owned'>[] = [];
@@ -178,6 +175,8 @@ function writeStmts(
         .prepare('INSERT INTO records_fts (record_id, app_id, kind, text) VALUES (?, ?, ?, ?)')
         .bind(r.id, ctx.id, r.kind, searchText(ctx.kinds.get(r.kind) ?? { name: r.kind, schema: {} }, next.data)),
     );
+  const before = prev && JSON.stringify(prev);
+  const after = next && JSON.stringify(next);
   s.push(
     db
       .prepare(
@@ -192,14 +191,14 @@ function writeStmts(
         action,
         r.id,
         r.kind,
-        prev && JSON.stringify(prev),
-        next && JSON.stringify(next),
+        before,
+        after,
         undoes,
         actor.type === 'script' ? actor.run : null,
         Date.now(),
       ),
   );
-  return s;
+  return { stmts: s, bytes: jsonBytes(before) + jsonBytes(after) };
 }
 
 const fileRefused = (kind: KindDef, field: string, message: string) =>
@@ -318,7 +317,7 @@ async function takenIds(env: Env, ids: string[]) {
 /** Runs the batch; returns the ids from every `RETURNING id` statement, in order. */
 async function commit(handle: Handle<'owned'>, stmts: Batchable<'owned'>[]): Promise<number[]> {
   const results = await handle.batch<{ id: number }>(stmts).catch((error: unknown) => {
-    throw quotaRefused(error) ?? asCoreError(error) ?? error;
+    throw quotaRefused(error) ?? historyRefused(error) ?? asCoreError(error) ?? error;
   });
   return results.flatMap((r) => (r.results[0]?.id === undefined ? [] : [r.results[0].id]));
 }
@@ -399,9 +398,9 @@ export const records: RecordsCore = {
   },
 
   async put(env, actor, appId, input, idempotencyKey) {
-    await countWrite(env, actor);
-    const ctx = await loadApp(env, actor, appId);
     if (!input.length || input.length > MAX_PUT) throw new CoreError(400, 'bad_request', `put takes 1 to ${MAX_PUT} records`);
+    await countWrite(env, actor, input.length);
+    const ctx = await loadApp(env, actor, appId);
     const ids = input.flatMap((p) => (p.id === undefined ? [] : [p.id]));
     if (ids.some((id) => typeof id !== 'string' || !UUID.test(id)))
       throw new CoreError(400, 'bad_request', 'id must be a uuid; leave it out to get a fresh one');
@@ -415,12 +414,17 @@ export const records: RecordsCore = {
       validateRecord(kind, p.data);
     });
     if (actor.type === 'script') await mustBeRunning(env, actor);
-    // After the scope check, so a replay is authorised exactly like the first call.
+    // After the scope check, so a replay is authorised exactly like the first call. The key is not read before the write:
+    // the batch inserts it, its primary key refuses a replay, and the catch below answers with what the first call stored.
+    // A check that refuses the write reads it first, since a replay is refused by what the first call did (the record's
+    // version moved on, its id is taken).
     const key = idempotencyKey && idemKey(actor, 'put', idempotencyKey);
-    if (key) {
-      const prior = await stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key);
+    const priorOf = () => (key ? stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key) : null);
+    const refused = async (err: unknown) => {
+      const prior = await priorOf();
       if (prior) return prior;
-    }
+      throw err;
+    };
 
     // Throws stale/conflict/not_found for anything the current rows rule out.
     const check = (current: Map<string, RecordView>) => {
@@ -438,24 +442,32 @@ export const records: RecordsCore = {
       }
     };
     const current = await readRows(env, ctx, actor.owner, ids);
-    check(current);
-    await takenIds(
-      env,
-      input.flatMap((p) => (p.id !== undefined && p.version === undefined ? [p.id] : [])),
-    );
+    try {
+      check(current);
+      await takenIds(
+        env,
+        input.flatMap((p) => (p.id !== undefined && p.version === undefined ? [p.id] : [])),
+      );
+    } catch (err) {
+      return refused(err);
+    }
 
     const now = Date.now();
     const stmts: Batchable<'owned'>[] = [];
+    let bytes = 0;
     const changes = input.map((p: PutRecord): [RecordView | null, RecordView] => {
       const prev = p.version === undefined ? null : current.get(p.id!)!;
       const next: RecordView = prev
         ? { ...prev, data: p.data, version: prev.version + 1, updated: now }
         : { id: p.id ?? crypto.randomUUID(), kind: p.kind, data: p.data, version: 1, created: now, updated: now, deleted: null };
-      stmts.push(...writeStmts(env, actor, ctx, prev ? 'record.update' : 'record.create', prev, next));
+      const write = writeStmts(env, actor, ctx, prev ? 'record.update' : 'record.create', prev, next);
+      stmts.push(...write.stmts);
+      bytes += write.bytes;
       return [prev, next];
     });
     const out = changes.map(([, next]) => next);
-    const claims = await fileClaim(env, actor.owner, ctx, out);
+    const claims = await fileClaim(env, actor.owner, ctx, out).catch(refused);
+    if (!(claims instanceof Map)) return claims;
     for (const r of out) if (claims.has(r.id)) stmts.push(...claimStmts(env, actor.owner, ctx, r, claims.get(r.id)!));
     if (key) {
       stmts.push(
@@ -466,18 +478,16 @@ export const records: RecordsCore = {
           .bind(actor.owner, appId, key, JSON.stringify({ records: out }), input.length, now),
       );
     }
-    stmts.push(...(await quotaGuards(env, actor, changes)));
+    stmts.push(...(await quotaGuards(env, actor, changes)), historyGuard(env, actor.owner, bytes, now));
     try {
       const event_ids = await commit(owned(env, actor.owner), stmts);
-      kick(env, actor, appId);
+      kick(env, actor, ctx);
       return { records: out, event_ids };
     } catch (err) {
-      // A removed owner's rows are gone: re-reading them would explain nothing.
-      if (err instanceof CoreError && err.status === 401) throw err;
-      if (key) {
-        const prior = await stored<{ records: RecordView[]; event_ids: number[] }>(env, actor.owner, appId, key);
-        if (prior) return prior;
-      }
+      // A removed owner's rows are gone, and a day's history used up is about no one record: re-reading would explain nothing.
+      if (err instanceof CoreError && (err.status === 401 || err.status === 429)) throw err;
+      const prior = await priorOf();
+      if (prior) return prior;
       check(await readRows(env, ctx, actor.owner, ids));
       // Another record claimed one of the files between the check and the batch.
       await fileClaim(env, actor.owner, ctx, out);
@@ -500,15 +510,20 @@ export const records: RecordsCore = {
     const cur = (await readRows(env, ctx, actor.owner, [id])).get(id);
     if (cur) need(actor, ctx, cur.kind, 'write'); // before any replay, so a replay is authorised like the first call
     if (actor.type === 'script') await mustBeRunning(env, actor);
+    // As in put: the key is read before the write only when a check refuses it, and after a failed batch.
     const key = idempotencyKey && idemKey(actor, 'remove', idempotencyKey);
-    if (key) {
-      const prior = await stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key);
+    const priorOf = () => (key ? stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key) : null);
+    let prev: RecordView;
+    try {
+      prev = check(cur);
+    } catch (err) {
+      const prior = await priorOf();
       if (prior) return prior;
+      throw err;
     }
-    const prev = check(cur);
     const now = Date.now();
     const next = { ...prev, version: prev.version + 1, updated: now, deleted: now };
-    const stmts = writeStmts(env, actor, ctx, 'record.delete', prev, next);
+    const { stmts, bytes } = writeStmts(env, actor, ctx, 'record.delete', prev, next);
     if (key) {
       stmts.push(
         owned(env, actor.owner)
@@ -518,16 +533,15 @@ export const records: RecordsCore = {
           .bind(actor.owner, appId, key, JSON.stringify({ record: next }), now),
       );
     }
+    stmts.push(historyGuard(env, actor.owner, bytes, now));
     try {
       const [event_id] = await commit(owned(env, actor.owner), stmts);
-      kick(env, actor, appId);
+      kick(env, actor, ctx);
       return { record: next, event_id };
     } catch (err) {
-      if (err instanceof CoreError && err.status === 401) throw err;
-      if (key) {
-        const prior = await stored<{ record: RecordView; event_id: number }>(env, actor.owner, appId, key);
-        if (prior) return prior;
-      }
+      if (err instanceof CoreError && (err.status === 401 || err.status === 429)) throw err;
+      const prior = await priorOf();
+      if (prior) return prior;
       check((await readRows(env, ctx, actor.owner, [id])).get(id));
       throw err;
     }
@@ -557,17 +571,20 @@ export const records: RecordsCore = {
     if (action === 'record.delete') next.deleted = now;
     if (action === 'record.restore') next.deleted = null;
     if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
+    const write = writeStmts(env, actor, ctx, action, prev, next, eventId);
     const stmts = [
-      ...writeStmts(env, actor, ctx, action, prev, next, eventId),
+      ...write.stmts,
       owned(env, actor.owner)
         .prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL')
         .bind(eventId, actor.owner),
       owned(env, actor.owner).prepare(GUARD),
       ...(await quotaGuards(env, actor, [[prev, next]])),
+      // The owner's own undo is counted but never refused, so the owner can always reverse what an agent wrote today.
+      historyGuard(env, actor.owner, write.bytes, now, actor.type !== 'session'),
     ];
     try {
       const [event_id] = await commit(owned(env, actor.owner), stmts);
-      kick(env, actor, appId);
+      kick(env, actor, ctx);
       return { record: next, event_id };
     } catch (error) {
       throw undoFailed(error, `record ${ev.record_id} or event ${eventId} changed during the undo`);
@@ -576,7 +593,6 @@ export const records: RecordsCore = {
 
   async undoRun(env, actor, appId, runId) {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can undo a script run');
-    await countWrite(env, actor);
     const ctx = await loadApp(env, actor, appId);
     const { results } = await owned(env, actor.owner)
       .prepare(
@@ -589,6 +605,7 @@ export const records: RecordsCore = {
     if (!results.length) throw new CoreError(404, 'not_found', `run ${runId} changed no records in this app`);
     const todo = results.filter((ev) => !ev.undone_by);
     if (!todo.length) throw new CoreError(409, 'conflict', `run ${runId} was already undone`);
+    await countWrite(env, actor, todo.length);
 
     // Newest first, each record walked back through every write the run made to it. `at` is the record as the
     // steps so far leave it: the stored row to begin with, which must still be as the run's last write left it.
@@ -597,6 +614,7 @@ export const records: RecordsCore = {
     const now = Date.now();
     const stmts: Batchable<'owned'>[] = [];
     const changes: [RecordView, RecordView][] = [];
+    let bytes = 0;
     for (const ev of todo) {
       if (!ev.after) throw new CoreError(409, 'conflict', `record ${ev.record_id} was purged, so run ${runId} cannot be undone`);
       const after = JSON.parse(ev.after) as RecordView;
@@ -609,8 +627,10 @@ export const records: RecordsCore = {
       if (action === 'record.delete') next.deleted = now;
       if (action === 'record.restore') next.deleted = null;
       if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
+      const write = writeStmts(env, actor, ctx, action, prev, next, ev.id);
+      bytes += write.bytes;
       stmts.push(
-        ...writeStmts(env, actor, ctx, action, prev, next, ev.id),
+        ...write.stmts,
         owned(env, actor.owner)
           .prepare('UPDATE events SET undone_by = last_insert_rowid() WHERE id = ? AND owner = ? AND undone_by IS NULL')
           .bind(ev.id, actor.owner),
@@ -620,10 +640,10 @@ export const records: RecordsCore = {
       at.set(ev.record_id, next);
       if (ev.before) walked.set(ev.record_id, JSON.parse(ev.before) as RecordView);
     }
-    stmts.push(...(await quotaGuards(env, actor, changes)));
+    stmts.push(...(await quotaGuards(env, actor, changes)), historyGuard(env, actor.owner, bytes, now, actor.type !== 'session'));
     try {
       const event_ids = await commit(owned(env, actor.owner), stmts);
-      kick(env, actor, appId);
+      kick(env, actor, ctx);
       return { event_ids };
     } catch (error) {
       throw undoFailed(error, `a record changed while run ${runId} was being undone; nothing was undone`);

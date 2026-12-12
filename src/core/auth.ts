@@ -40,6 +40,9 @@ export const requestOrigin = (req: Request) => originOf(new URL(req.url).host);
 
 const cookie = (req: Request, name: string) => parse(req.headers.get('cookie') ?? '', name)[name];
 
+/** The raw app token this request's cookie carries, if any. */
+export const appCookie = (req: Request) => cookie(req, APP_COOKIE);
+
 async function saveChallenge(env: Env, challenge: string, purpose: string) {
   const id = crypto.randomUUID();
   const now = Date.now();
@@ -303,16 +306,44 @@ export const sessionHash = async (req: Request) => {
  */
 export async function appTokenActor(env: Env, token: string, appId: string) {
   const hash = await sha256Hex(token);
-  const now = Date.now();
   // The token is how the owner is found, and the app it is for is an owned row: a crossing.
   const row = await crossing(env, 'auth.token')
     .prepare(
       `SELECT t.owner, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
      WHERE t.token_hash = ? AND t.app_id = ? AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
     )
-    .bind(hash, appId, now)
-    .first<{ owner: string; type: 'installed' | 'preview'; actor_id: string; actor_name: string; last_used: number | null }>();
-  if (!row) return null;
+    .bind(hash, appId, Date.now())
+    .first<AppTokenRow>();
+  return row ? usedAppToken(env, hash, appId, row) : null;
+}
+
+/** What an app token's statements read: who the token is, and when it was last used. */
+export interface AppTokenRow {
+  owner: string;
+  type: 'installed' | 'preview';
+  actor_id: string;
+  actor_name: string;
+  last_used: number | null;
+}
+
+/**
+ * The statement that finds a live token of the app at this address, for a caller that runs it in a batch with others.
+ * It is `appTokenActor`'s rule keyed by the app's slug and its owner's username instead of the app's id: the app must
+ * be the token's own and its owner's and not in the trash, and the token neither revoked nor expired. `usedAppToken`
+ * reads its first row.
+ */
+export const appTokenBySlug = (env: Env, hash: string, slug: string, username: string) =>
+  crossing(env, 'auth.token-by-slug')
+    .prepare(
+      `SELECT t.owner, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t
+     JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL JOIN users u ON u.id = a.owner
+     WHERE t.token_hash = ? AND a.slug = ? AND u.username = ? AND u.suspended IS NULL AND u.removed IS NULL AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
+    )
+    .bind(hash, slug, username, Date.now());
+
+/** The live token's row, for the app `appId`, to its actor; an installed token's use is written here, once a day. */
+export async function usedAppToken(env: Env, hash: string, appId: string, row: AppTokenRow) {
+  const now = Date.now();
   if (row.type === 'installed' && (row.last_used === null || row.last_used <= now - DAY_MS))
     // The age is checked again in the statement, so requests arriving together write once between them.
     await directory(env)
@@ -348,22 +379,31 @@ async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>
 /**
  * A preview link's `?t=` opens the draft once. The first open spends it and mints the cookie's own token, which ends
  * when the link would have; the link, which sits in logs, browser history and tool transcripts, is then worth nothing.
- * One statement spends it, so two opens racing get one cookie between them. Null if it was spent, expired or is not
- * a live preview token for this app.
+ * One statement spends it, and finds the app by the host's slug and username inside that statement, so two opens racing
+ * get one cookie between them and a bogus token costs the same one statement on every host. Null if it was spent,
+ * expired or is not a live preview token for the app at this address.
  */
-export async function exchangePreviewToken(env: Env, token: string, appId: string) {
+export async function exchangePreviewToken(env: Env, token: string, slug: string, username: string) {
   const now = Date.now();
   const spent = await crossing(env, 'auth.token')
     .prepare(
-      `UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND app_id = ? AND type = 'preview' AND revoked IS NULL AND expires > ?
-       AND EXISTS (SELECT 1 FROM apps a WHERE a.id = app_tokens.app_id AND a.deleted IS NULL)
-     RETURNING owner, actor_id, actor_name, expires`,
+      `UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND type = 'preview' AND revoked IS NULL AND expires > ?
+       AND EXISTS (SELECT 1 FROM apps a JOIN users u ON u.id = a.owner WHERE a.id = app_tokens.app_id AND a.owner = app_tokens.owner
+         AND a.slug = ? AND u.username = ? AND a.deleted IS NULL AND u.suspended IS NULL AND u.removed IS NULL)
+     RETURNING owner, app_id, actor_id, actor_name, expires`,
     )
-    .bind(now, await sha256Hex(token), appId, now)
-    .first<{ owner: string; actor_id: string; actor_name: string; expires: number }>();
+    .bind(now, await sha256Hex(token), now, slug, username)
+    .first<{ owner: string; app_id: string; actor_id: string; actor_name: string; expires: number }>();
   if (!spent) return null;
   const ttlMs = spent.expires - now;
-  const cookie = await auth.issueAppToken(env, { owner: spent.owner, appId, type: 'preview', actorId: spent.actor_id, actorName: spent.actor_name, ttlMs });
+  const cookie = await auth.issueAppToken(env, {
+    owner: spent.owner,
+    appId: spent.app_id,
+    type: 'preview',
+    actorId: spent.actor_id,
+    actorName: spent.actor_name,
+    ttlMs,
+  });
   return { token: cookie, ttlMs };
 }
 
@@ -384,7 +424,7 @@ export const auth: AuthCore = {
   },
 
   async appToken(env, req, appId) {
-    const token = cookie(req, APP_COOKIE);
+    const token = appCookie(req);
     return token ? appTokenActor(env, token, appId) : null;
   },
 

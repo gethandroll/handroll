@@ -6,7 +6,7 @@ import { requests } from '../../core/requests';
 import { secrets } from '../../core/secrets';
 import { FEEDBACK_TYPES, submitFeedback } from '../feedback';
 import { slug } from '../schemas';
-import { ADDS, READS, appOf, ok, tool } from '../tool';
+import { ADDS, CHANGES, READS, appOf, ok, tool } from '../tool';
 
 // What belongs to the owner rather than to one app's files and records: their phone, the keys they saved for other
 // services, what they asked for in Handroll's own ask boxes, and notes to the people who build Handroll.
@@ -41,8 +41,9 @@ tool({
     removed: z.number().int().describe('Devices the push services said no longer exist.'),
     message: z.string(),
   }),
-  // It reaches the user's devices through their push services, and what is sent cannot be taken back.
-  annotations: { ...ADDS, openWorldHint: true },
+  // What is sent cannot be taken back, so it is destructive. It goes only to the user's own devices, never to an address
+  // the agent names, so it stays inside the user's account even though a push service carries it.
+  annotations: CHANGES,
   run: async ({ app: appSlug, title, body, url, ttl, urgency, badge }, { env, actor }) => {
     const app = await appOf(env, actor, appSlug);
     const { devices, sent, failed, removed } = await push.notify(env, actor, app.id, { title, body, url, ttl, urgency, badge });

@@ -5,7 +5,7 @@ import { routineAsk } from '../../src/mcp/instructions';
 import { api, get, send } from './api';
 import { seedAsk, type Agents } from './apps';
 import { targetOf, useHandOff } from './ask';
-import { Back, Failed, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
+import { Back, Failed, Heading, Link, Loading, Problem, Text, Unavailable, useAction, useLoad } from './ui';
 import { cap, connectionNames, fields, firstLine, plural, requestLine, requestOutcome, scriptOf, tally, when, youCan } from './words';
 
 /** What the app's script lately asked of other services, and whether Handroll let it. */
@@ -138,7 +138,7 @@ function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => v
   );
 }
 
-/** One routine, who has it, and a way to ask that agent to do it now. */
+/** One routine, who has it, its instructions, and a way to ask that agent to do it now. */
 function Routine({ app, routine, agents }: { app: AppDetail; routine: RoutineView; agents: Agents }) {
   const { note, problem, hand } = useHandOff(app);
   const name = useId();
@@ -151,6 +151,11 @@ function Routine({ app, routine, agents }: { app: AppDetail; routine: RoutineVie
         <div class="muted">
           {cap(routine.cadence_words ?? 'when you ask')} · {holder ? `${holder.name} has it` : 'No agent has it'}
         </div>
+        {/* What the agent that holds it follows, so the owner can read what it was told. */}
+        <details>
+          <summary>Instructions</summary>
+          <Text label={holder ? `What ${holder.name} follows` : 'What the agent that takes it on follows'} text={routine.instructions} />
+        </details>
         {holder && (
           <div class="row">
             {/* Where the holder opens is known once the agents are listed; if they cannot be, the words are copied. */}

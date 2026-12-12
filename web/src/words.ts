@@ -247,6 +247,14 @@ export function routineLines(e: EventView) {
   return parts.flatMap(([did, names]) => (names.length ? [`${did} ${list(names)}`] : []));
 }
 
+/** Each routine whose instructions a change of routines reworded: the line that says so, and the text as it was and as it is. */
+export function rewordings(e: EventView) {
+  if (e.action !== 'routine.change') return [];
+  const was = (e.before as { instructions?: Record<string, string> } | null)?.instructions ?? {};
+  const now = (e.after as { instructions?: Record<string, string> }).instructions ?? {};
+  return Object.keys(now).map((name) => ({ line: `Changed the instructions of ${name}`, was: was[name] ?? '', now: now[name]! }));
+}
+
 /** One request an app's script made to another service: what it did, and where. Never the query, which is not kept. */
 export function requestLine(r: Pick<EgressLogView, 'method' | 'host' | 'path'>) {
   const did = r.method === 'GET' ? 'Read from' : r.method === 'DELETE' ? 'Asked to delete at' : 'Sent to';

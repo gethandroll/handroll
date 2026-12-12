@@ -101,6 +101,8 @@ They are kept on the Worker and nowhere else, and nobody can read them back. If 
 
 To hold the keys yourself, make a set on your computer with `node scripts/secrets.mjs`, save it, and put each of the three on the Worker with `pnpm exec wrangler secret put <NAME>` before any phone turns notifications on and before you save a key for an outside service.
 
+One secret is optional and yours to set: `OPENAI_APPS_CHALLENGE`, the token OpenAI gives when you submit your Handroll to ChatGPT's app directory. Set it with `pnpm exec wrangler secret put OPENAI_APPS_CHALLENGE`, with no deploy, and `/.well-known/openai-apps-challenge` serves it as plain text; while it is unset that address is a 404.
+
 ## What the button does not make
 
 - **DNS records.** You add [the two records](#the-two-dns-records). A route needs a proxied DNS record, and the build's access to your account cannot edit DNS. The deploy checks for them and stops when one is missing.

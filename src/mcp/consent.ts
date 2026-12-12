@@ -5,8 +5,10 @@ import { html, raw } from 'hono/html';
 import type { Context } from 'hono';
 // The package ships its browser build only as a UMD file outside its export map, hence the path.
 import webauthnBrowser from '../../node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js?raw';
+import { CoreError } from '../contract';
 import { approvals } from '../core/approvals';
 import { SESSION_COOKIE, auth, requestOrigin, sha256Hex } from '../core/auth';
+import { review } from '../core/review';
 import { GATE_LABELS, SCRIPT_ASKS } from '../headline';
 import type { AgentProps } from './grants';
 import { oauthApi } from './routes';
@@ -211,6 +213,44 @@ const SIGN_IN = `
   });
 `;
 
+// The reviewer's sign-in, a username and a code, for a directory's reviewer who holds no passkey. As on the sign-in
+// screen, its form shows once the heading is tapped five times: only a reviewer who was told of it has a use for it.
+// No role and no key handler on the heading: the taps are a door, not a control.
+const REVIEW_SIGN_IN = `
+  const review = document.getElementById('review');
+  let taps = 0;
+  document.querySelector('h1').addEventListener('click', () => {
+    if (++taps === 5) {
+      review.hidden = false;
+      review.elements.username.focus();
+    }
+  });
+  review.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const out = document.getElementById('out');
+    const button = document.getElementById('review-signin');
+    out.textContent = '';
+    button.disabled = true;
+    try {
+      const answer = await reach('/auth/review', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: review.elements.username.value.trim(), code: review.elements.code.value }),
+      });
+      // A refusal (a wrong username or code, too many tries) carries its own sentence.
+      if (!answer.ok) {
+        const reply = await answer.json().catch(() => null);
+        throw refused((reply && reply.error && reply.error.message) || 'Something went wrong. Try again.');
+      }
+      location.reload();
+    } catch (error) {
+      button.disabled = false;
+      button.focus();
+      out.textContent = say(error, 0);
+    }
+  });
+`;
+
 /** A Handroll page: the bar over `main`, with this response's own style. */
 const shell = (nonce: string, title: string, main: unknown) =>
   html`<!doctype html>
@@ -257,9 +297,15 @@ function problem(status: number, text: string) {
 
 /**
  * The consent page, or the passkey sign-in in front of it when `form` is null. `asks` is what the agent will have
- * to ask the owner first, from the owner's approval rules as they are now.
+ * to ask the owner first, from the owner's approval rules as they are now. `reviewer`: the session is the review
+ * account's, so Allow takes the review code. Signed out, `reviewing` puts the reviewer's sign-in on the page.
  */
-function page(details: ConsentDescription, headers: Headers, form: { handle: string; csrf: string; asks: string[] } | null) {
+function page(
+  details: ConsentDescription,
+  headers: Headers,
+  form: { handle: string; csrf: string; asks: string[]; reviewer: boolean } | null,
+  reviewing = false,
+) {
   const nonce = crypto.randomUUID();
   // hono/html escapes every interpolated value; the client's name and redirect host are the client's own claims.
   const who = html`<strong id="client">${details.clientName}</strong>`;
@@ -287,32 +333,68 @@ function page(details: ConsentDescription, headers: Headers, form: { handle: str
             <strong>For builders</strong>.
           </p>
         </div>
-        <form method="post" action="/oauth/authorize" id="form">
-          <input type="hidden" name="handle" value="${form.handle}" />
-          <input type="hidden" name="csrf" value="${form.csrf}" />
-          <input type="hidden" name="challenge_id" value="" />
-          <input type="hidden" name="assertion" value="" />
-          <label>Name this agent <input type="text" name="name" maxlength="60" enterkeyhint="done" value="${details.clientName}" /></label>
-          <div class="actions">
-            <button type="button" id="allow">Allow</button>
-            <button name="decision" value="deny" id="deny">Deny</button>
-          </div>
-        </form>
-        <p class="note">Allow asks for your passkey again.</p>
-        <p id="out" role="alert"></p>
-        <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
-        <script nonce="${nonce}">
-          ${raw(SAY + ALLOW)}
-        </script>`
+        ${
+          form.reviewer
+            ? // The review account holds no passkey: its second proof is the review code, and Allow submits the form
+              // itself. Enter in either field answers with Allow, the first button; Deny needs no code.
+              html`<form method="post" action="/oauth/authorize" id="form">
+                  <input type="hidden" name="handle" value="${form.handle}" />
+                  <input type="hidden" name="csrf" value="${form.csrf}" />
+                  <label>Name this agent <input type="text" name="name" maxlength="60" value="${details.clientName}" /></label>
+                  <label
+                    >Review code
+                    <input type="text" name="review_code" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
+                  /></label>
+                  <div class="actions">
+                    <button name="decision" value="allow" id="allow">Allow</button>
+                    <button name="decision" value="deny" id="deny" formnovalidate>Deny</button>
+                  </div>
+                </form>
+                <p class="note">Allow asks for the review code again.</p>`
+            : html`<form method="post" action="/oauth/authorize" id="form">
+                  <input type="hidden" name="handle" value="${form.handle}" />
+                  <input type="hidden" name="csrf" value="${form.csrf}" />
+                  <input type="hidden" name="challenge_id" value="" />
+                  <input type="hidden" name="assertion" value="" />
+                  <label>Name this agent <input type="text" name="name" maxlength="60" enterkeyhint="done" value="${details.clientName}" /></label>
+                  <div class="actions">
+                    <button type="button" id="allow">Allow</button>
+                    <button name="decision" value="deny" id="deny">Deny</button>
+                  </div>
+                </form>
+                <p class="note">Allow asks for your passkey again.</p>
+                <p id="out" role="alert"></p>
+                <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
+                <script nonce="${nonce}">
+                  ${raw(SAY + ALLOW)}
+                </script>`
+        }`
     : html`<h1>Sign in to connect ${who}</h1>
         <p>An agent is asking to connect to your Handroll. Sign in with your passkey to decide.</p>
         <div class="actions">
           <button type="button" id="signin">Sign in with passkey</button>
         </div>
+        ${
+          reviewing
+            ? html`<form id="review" hidden>
+                <p>Enter the username and code you were given for reviewing Handroll.</p>
+                <label
+                  >Username
+                  <input type="text" name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"
+                /></label>
+                <label
+                  >Code <input type="text" name="code" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
+                /></label>
+                <div class="actions">
+                  <button type="submit" id="review-signin">Reviewer sign-in</button>
+                </div>
+              </form>`
+            : ''
+        }
         <p id="out" role="alert"></p>
         <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
         <script nonce="${nonce}">
-          ${raw(SAY + SIGN_IN)}
+          ${raw(SAY + SIGN_IN + (reviewing ? REVIEW_SIGN_IN : ''))}
         </script>`;
   return respond(headers, nonce, 'Connect an agent to Handroll', body);
 }
@@ -322,12 +404,13 @@ consentRoutes.get('/oauth/authorize', async (c) => {
   const request = await api.parseAuthRequest(c.req.raw);
   const details = await api.describeConsent(request);
   const session = await auth.session(c.env, c.req.raw);
-  if (!session) return page(details, new Headers(), null);
+  if (!session) return page(details, new Headers(), null, review.enabled(c.env));
   const consent = await api.beginConsent(request);
   // What waits is the owner's own approval rules; a script gaining anything always waits, whatever they say.
   const gates = await approvals.gates(c.env, session.owner);
   const asks = [...GATE_LABELS.filter(([gate]) => gates[gate]).map(([, label]) => label), SCRIPT_ASKS];
-  return page(details, consent.headers, { handle: consent.handle, csrf: await csrfToken(c, consent.handle), asks });
+  const reviewer = review.enabled(c.env) && session.owner === c.env.REVIEW_OWNER;
+  return page(details, consent.headers, { handle: consent.handle, csrf: await csrfToken(c, consent.handle), asks, reviewer });
 });
 
 // The challenge for the passkey touch behind Allow, bound to this consent request and this session's form.
@@ -358,16 +441,30 @@ consentRoutes.post('/oauth/authorize', async (c) => {
     const denied = await api.denyConsent(c.req.raw, handle);
     return leave(denied.headers, denied.headers.get('Location')!);
   }
-  // A fresh passkey touch, for this request, by the owner whose session this is.
-  let assertion: unknown = null;
-  try {
-    assertion = JSON.parse(String(form.get('assertion') ?? 'null'));
-  } catch {}
-  const proof = await auth
-    .verifyAssertion(c.env, String(form.get('challenge_id') ?? ''), consentPurpose(handle), assertion, requestOrigin(c.req.raw))
-    .catch(() => null);
-  if (!proof) return problem(401, 'Allow needs a fresh touch of your passkey. Go back and try again.');
-  if (proof.owner !== session.owner) return problem(403, 'That passkey is not yours. Start again from the agent.');
+  const untouched = () => problem(401, 'Allow needs a fresh touch of your passkey. Go back and try again.');
+  if (form.has('review_code')) {
+    // The review account holds no passkey: the review code is its second proof, and it is that account's alone.
+    // Sent with any other session, or where the review sign-in is off, it is refused like a failed touch.
+    const confirmed = await review.confirm(c.env, session.owner, form.get('review_code')).then(
+      () => true,
+      (error) => {
+        if (error instanceof CoreError) return false;
+        throw error;
+      },
+    );
+    if (!confirmed) return untouched();
+  } else {
+    // A fresh passkey touch, for this request, by the owner whose session this is.
+    let assertion: unknown = null;
+    try {
+      assertion = JSON.parse(String(form.get('assertion') ?? 'null'));
+    } catch {}
+    const proof = await auth
+      .verifyAssertion(c.env, String(form.get('challenge_id') ?? ''), consentPurpose(handle), assertion, requestOrigin(c.req.raw))
+      .catch(() => null);
+    if (!proof) return untouched();
+    if (proof.owner !== session.owner) return problem(403, 'That passkey is not yours. Start again from the agent.');
+  }
   const approved = await api.approveConsent(c.req.raw, handle, { scope: ['mcp'] });
   const { clientName, redirectHost } = await api.describeConsent(approved.request);
   const agentName = (String(form.get('name') ?? '').trim() || clientName).slice(0, 60);

@@ -13,39 +13,40 @@ import { crossing, owned } from './db';
 //
 // A routine nobody holds is work the owner expects and no agent does, script or no script: one reason each, by name.
 //
+// Each app is read once, in `app`, with its script's row. Its reasons are then looked up from that one row: a UNION
+// ALL whose branches each began from the apps would read every app again in each branch (five times over, with the
+// same lookups in `apps`, `app_files` and `scripts`), which is what this shape avoids. The branches sit inside a
+// subquery of `app`'s row, and json_each turns what they found back into rows.
+//
 // `rank` puts the reasons in the order of `AttentionReason`, `ord` the hosts in the order of the grants, and
 // `routine` the routines in the order of their names.
 const REASONS = `
-WITH published AS (
-  SELECT a.id, a.owner, a.live_version FROM json_each(?1) i
+WITH app AS (
+  SELECT a.id, a.owner, s.app_id IS NOT NULL AS set_up, s.paused, s.grants,
+         EXISTS (SELECT 1 FROM app_files f WHERE f.app_id = a.id AND f.version = a.live_version AND f.path = 'script.js') AS live_script
+  FROM json_each(?1) i
   JOIN apps a ON a.id = i.value AND a.deleted IS NULL AND a.live_version IS NOT NULL AND (?2 IS NULL OR a.owner = ?2)
-),
-live AS (
-  SELECT p.id, p.owner FROM published p
-  JOIN app_files f ON f.app_id = p.id AND f.version = p.live_version AND f.path = 'script.js'
-),
-hosts AS (
-  SELECT l.id, CAST(h.key AS INTEGER) AS ord, h.value ->> 'secret' AS secret, h.value ->> 'host' AS host,
-         k.owner IS NULL AS missing, k.broken IS NOT NULL AS lapsed
-  FROM live l
-  JOIN scripts s ON s.app_id = l.id
-  JOIN json_each(s.grants, '$.hosts') h
-  LEFT JOIN connector_keys k ON k.owner = l.owner AND k.name = h.value ->> 'secret' AND k.host = h.value ->> 'host'
-  WHERE h.value ->> 'secret' IS NOT NULL
+  LEFT JOIN scripts s ON s.app_id = a.id
 )
-SELECT l.id, 0 AS rank, 0 AS ord, 'script_stopped' AS reason, NULL AS secret, NULL AS host, NULL AS routine
-  FROM live l JOIN scripts s ON s.app_id = l.id
-  WHERE s.paused IS NOT NULL
-    AND (SELECT e.after ->> 'reason' FROM events e WHERE e.app_id = l.id AND e.action = 'script.pause' ORDER BY e.id DESC LIMIT 1) = 'failures'
-UNION ALL
-SELECT id, 1, ord, 'script_needs_key', secret, host, NULL FROM hosts WHERE missing
-UNION ALL
-SELECT id, 2, ord, 'connection_lapsed', secret, host, NULL FROM hosts WHERE lapsed
-UNION ALL
-SELECT l.id, 3, 0, 'script_not_set_up', NULL, NULL, NULL FROM live l WHERE NOT EXISTS (SELECT 1 FROM scripts s WHERE s.app_id = l.id)
-UNION ALL
-SELECT p.id, 4, 0, 'routine_unheld', NULL, NULL, r.name FROM published p JOIN routines r ON r.app_id = p.id AND r.owner = p.owner WHERE r.agent_id IS NULL
-ORDER BY rank, ord, routine`;
+SELECT app.id, r.value ->> 'reason' AS reason, r.value ->> 'secret' AS secret, r.value ->> 'host' AS host, r.value ->> 'routine' AS routine
+FROM app, json_each((
+  SELECT json_group_array(json_object('rank', rank, 'ord', ord, 'reason', reason, 'secret', secret, 'host', host, 'routine', routine)) FROM (
+    SELECT 0 AS rank, 0 AS ord, 'script_stopped' AS reason, NULL AS secret, NULL AS host, NULL AS routine
+      WHERE app.live_script AND app.paused IS NOT NULL
+        AND (SELECT e.after ->> 'reason' FROM events e WHERE e.app_id = app.id AND e.action = 'script.pause' ORDER BY e.id DESC LIMIT 1) = 'failures'
+    UNION ALL
+    SELECT CASE WHEN k.owner IS NULL THEN 1 ELSE 2 END, CAST(h.key AS INTEGER),
+           CASE WHEN k.owner IS NULL THEN 'script_needs_key' ELSE 'connection_lapsed' END, h.value ->> 'secret', h.value ->> 'host', NULL
+      FROM json_each(app.grants, '$.hosts') h
+      LEFT JOIN connector_keys k ON k.owner = app.owner AND k.name = h.value ->> 'secret' AND k.host = h.value ->> 'host'
+      WHERE app.live_script AND h.value ->> 'secret' IS NOT NULL AND (k.owner IS NULL OR k.broken IS NOT NULL)
+    UNION ALL
+    SELECT 3, 0, 'script_not_set_up', NULL, NULL, NULL WHERE app.live_script AND NOT app.set_up
+    UNION ALL
+    SELECT 4, 0, 'routine_unheld', NULL, NULL, rt.name FROM routines rt WHERE rt.app_id = app.id AND rt.owner = app.owner AND rt.agent_id IS NULL
+  )
+)) r
+ORDER BY r.value ->> 'rank', r.value ->> 'ord', r.value ->> 'routine'`;
 
 type Row = { id: string; reason: AttentionReason['reason']; secret: string | null; host: string | null; routine: string | null };
 

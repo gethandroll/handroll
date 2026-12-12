@@ -236,6 +236,9 @@ function Facts({
         {p.app.grants.share_target && <p>It will {SHARE_SHOWS}.</p>}
         {!!p.app.shortcuts?.length && <p>Long-press its icon for: {p.app.shortcuts.map((s) => s.name).join(', ')}</p>}
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
+        {a.status === 'pending' && (
+          <p>Once {a.agent_name} has built it, its first version goes live without asking you again. Changes after that wait for you, as they do now.</p>
+        )}
         {!!p.app.routines?.length &&
           // A copy brings its source's routines with nobody to do them, whoever asked for the copy.
           (p.from ? (

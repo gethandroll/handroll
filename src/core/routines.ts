@@ -21,8 +21,18 @@ import { checkCron, cronWords } from './cron';
 // A routine is known by its name within its app. A set of routines is always given whole, and compared with what is
 // stored name by name: a new name is a new routine, so a rename is a removal and an addition.
 
-type Row = { id: string; name: string; does: string; cadence: string | null; reads: string; writes: string; needs: string; instructions: string };
-type ViewRow = Row & { agent_id: string | null; agent_name: string | null };
+type Row = {
+  id: string;
+  name: string;
+  does: string;
+  cadence: string | null;
+  reads: string;
+  writes: string;
+  needs: string;
+  instructions: string;
+  agent_id: string | null;
+};
+type ViewRow = Row & { agent_name: string | null };
 
 const invalid = (field: string, message: string) => new CoreError(422, 'invalid', message, { field });
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -119,7 +129,10 @@ export function diff(before: RoutineDef[], after: RoutineDef[]): RoutineChanges 
   return changes;
 }
 
-/** Does the change need the owner? An addition does, and so does a change to anything the owner reads. Rewording instructions and removing do not. */
+/**
+ * Does the change need the owner? An addition does, and so does a change to anything the owner reads. Rewording
+ * instructions and removing do not: only the agent that holds a routine may reword it (`planRoutineChange`).
+ */
 export const waits = (changes: RoutineChanges) => changes.added.length > 0 || changes.changed.some((c) => c.fields.some((f) => f !== 'instructions'));
 
 /** Each cadence in the words the owner reads, by routine name. */
@@ -136,9 +149,12 @@ const defOf = (r: Row): RoutineDef => ({
   instructions: r.instructions,
 });
 
-/** The app's routines as one value, read in SQL the same way when planned and when written, so a guard can compare them. */
+/**
+ * The app's routines and who holds each, as one value, read in SQL the same way when planned and when written, so a
+ * guard can compare them: a claim in between changes who may reword what.
+ */
 const PRINT =
-  '(SELECT json_group_array(json_array(name, does, cadence, reads, writes, needs, instructions)) FROM (SELECT * FROM routines WHERE app_id = ?1 ORDER BY name))';
+  '(SELECT json_group_array(json_array(name, does, cadence, reads, writes, needs, instructions, agent_id)) FROM (SELECT * FROM routines WHERE app_id = ?1 ORDER BY name))';
 
 /** The app's routines as they are stored, by name. */
 export async function storedRoutines(env: Env, owner: Owner, appId: string): Promise<RoutineDef[]> {
@@ -199,17 +215,35 @@ export const removeRoutines = (env: Env, appId: string, owner: Owner) =>
  * routine back, and nothing the owner did not see is written. A routine kept or changed keeps its holder; a new one
  * is held by `actor` when it is an agent.
  */
-export async function planRoutineChange(env: Env, actor: Author, app: { id: string; owner: string }, input: unknown, kinds: string[]) {
+export async function planRoutineChange(env: Env, actor: Author, app: { id: string; owner: string; name: string }, input: unknown, kinds: string[]) {
   const db = owned(env, app.owner);
   const [print, rows] = await db.batch<Record<string, unknown>>([
     db.prepare(`SELECT ${PRINT} AS print`).bind(app.id),
-    db.prepare('SELECT * FROM routines WHERE app_id = ? ORDER BY name').bind(app.id),
+    db
+      .prepare(
+        'SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? ORDER BY r.name',
+      )
+      .bind(app.id),
   ]);
-  const before = (rows!.results as Row[]).map(defOf);
+  const stored = rows!.results as ViewRow[];
+  const before = stored.map(defOf);
   const names = new Set(before.map((r) => r.name));
   const next = checkRoutines(input, kinds, (name) => actor.type === 'agent' && !names.has(name));
   const changes = diff(before, next);
   const nothing = !changes.added.length && !changes.changed.length && !changes.removed.length;
+  // The agent that holds a routine follows its instructions, so only that agent may reword them. The owner may.
+  const reworded = changes.changed.filter((c) => c.fields.includes('instructions'));
+  if (actor.type === 'agent')
+    for (const { name } of reworded) {
+      const row = stored.find((r) => r.name === name)!;
+      if (row.agent_id !== actor.id) throw notYours(row, app);
+    }
+  // The text before and after each rewording goes on record, so the owner can read what their agent was told.
+  const was = new Map(before.map((r) => [r.name, r.instructions]));
+  const told = {
+    before: Object.fromEntries(reworded.map((c) => [c.name, was.get(c.name)!])),
+    after: Object.fromEntries(reworded.map((c) => [c.name, c.to.instructions])),
+  };
   return {
     next,
     adds: waits(changes),
@@ -240,12 +274,29 @@ export async function planRoutineChange(env: Env, actor: Author, app: { id: stri
             ),
             ...changes.added.map((def) => insertRoutine(env, app.id, app.owner, def, actor.type === 'agent' ? actor.id : null)),
             event(env, actor, app.id, 'routine.change', {
-              after: { added: changes.added.map((r) => r.name), changed: changes.changed.map((c) => c.name), removed: changes.removed },
+              ...(reworded.length && { before: { instructions: told.before } }),
+              after: {
+                added: changes.added.map((r) => r.name),
+                changed: changes.changed.map((c) => c.name),
+                removed: changes.removed,
+                ...(reworded.length && { instructions: told.after }),
+              },
             }),
           ]),
     ],
   };
 }
+
+/** The 409 for an agent rewording a routine it does not hold: nobody's must be claimed first, another's is left to that agent. */
+const notYours = (row: ViewRow, app: { name: string }) =>
+  new CoreError(
+    409,
+    'conflict',
+    row.agent_id === null
+      ? `No agent does "${row.name}" for ${app.name} yet, so its instructions cannot be changed. Call claim_routine {app, routine: "${row.name}"} first, then change them.`
+      : `${row.agent_name ?? 'Another agent'} does "${row.name}" for ${app.name}, so only it can change the instructions. Send "${row.name}" as get_app shows it, and ask the user to tell ${row.agent_name ?? 'that agent'} what should change.`,
+    { field: 'routines' },
+  );
 
 async function one(db: Handle<'owned'>, appId: string, name: string) {
   return db

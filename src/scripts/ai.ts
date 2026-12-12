@@ -7,6 +7,7 @@ import * as Effect from 'effect/Effect';
 import { z } from 'zod';
 import { owned, type Handle } from '../core/db';
 import { runPromise } from '../core/effect';
+import { storedGrants } from '../core/scripts';
 import { AI_MODELS, CoreError, LIMITS, type AiAnswer, type AiInput, type AiModel, type ScriptActor, type ScriptGrants } from '../contract';
 
 /**
@@ -79,13 +80,15 @@ export class AiCounter extends Context.Service<AiCounter, { spend(appId: string,
 
 /** Why `ctx.ai.run` gave no answer. Each becomes one `CoreError` at the boundary (`toCoreError`). */
 export class AiForbidden extends Data.TaggedError('AiForbidden') {}
+/** A trial proposed `ai`, but the grants the owner approved do not have it. */
+export class AiUnapproved extends Data.TaggedError('AiUnapproved') {}
 export class AiBadRequest extends Data.TaggedError('AiBadRequest')<{ message: string }> {}
 /** A day's cap was reached: the app's, or with `owner` set the owner's across all their apps. */
 export class AiSpent extends Data.TaggedError('AiSpent')<{ resets: number; owner?: boolean }> {}
 export class AiTimedOut extends Data.TaggedError('AiTimedOut') {}
 /** The model failed or answered something unusable. `cause` is the provider's error, or a sentence saying what was wrong. */
 export class AiUpstream extends Data.TaggedError('AiUpstream')<{ cause: unknown }> {}
-export type AiFailure = AiForbidden | AiBadRequest | AiSpent | AiTimedOut | AiUpstream;
+export type AiFailure = AiForbidden | AiUnapproved | AiBadRequest | AiSpent | AiTimedOut | AiUpstream;
 
 /**
  * The refusal a script sees for each failure. An upstream one is logged, and its provider message is written for
@@ -95,6 +98,12 @@ export function toCoreError(failure: AiFailure, gateway: string): CoreError {
   switch (failure._tag) {
     case 'AiForbidden':
       return new CoreError(403, 'forbidden', 'this script may not use AI');
+    case 'AiUnapproved':
+      return new CoreError(
+        403,
+        'forbidden',
+        'the owner has not approved AI for this script, and a trial run uses AI only once they have: ask for it with change_script_grants',
+      );
     case 'AiBadRequest':
       return new CoreError(400, 'bad_request', failure.message);
     case 'AiSpent':
@@ -128,17 +137,24 @@ export function toCoreError(failure: AiFailure, gateway: string): CoreError {
 
 /**
  * One request, as an Effect: `request` is whatever the script passed as `{ model, input }`, untrusted, so it is
- * validated here. Fails with `AiForbidden` without the `ai` grant; `AiBadRequest` for a model outside `AI_MODELS` or
+ * validated here. Fails with `AiForbidden` without the `ai` grant; `AiUnapproved` in a trial (`actor.trial`) unless
+ * `stored`, the grants the owner approved, has `ai` too, because a proposed grant is not an approval and AI is paid for; `AiBadRequest` for a model outside `AI_MODELS` or
  * an input that is not an `AiInput` within `LIMITS`; `AiSpent` with `resets` (unix ms) once the app has made
  * `LIMITS.ai_per_day` requests this UTC day, or its owner's apps together `LIMITS.user_ai_per_day`; `AiUpstream` when the model fails or cannot meet the `response_format`;
  * `AiTimedOut` when it takes longer than `LIMITS.ai_call_ms`, which interrupts the call and so aborts its signal.
- * The request is counted before the model is asked, in a dry run and a trial too. A refused request is not counted;
+ * The request is counted before the model is asked, in a dry run and an approved trial too. A refused request is not counted;
  * one that reached the model is, whatever came back: the model was paid for either way, and a count given back on
  * failure would make a script that always fails free to retry without end.
  */
-export const ask = (actor: ScriptActor, grants: ScriptGrants, request: unknown): Effect.Effect<AiAnswer, AiFailure, AiRunner | AiCounter> =>
+export const ask = (
+  actor: ScriptActor,
+  grants: ScriptGrants,
+  request: unknown,
+  stored: ScriptGrants = {},
+): Effect.Effect<AiAnswer, AiFailure, AiRunner | AiCounter> =>
   Effect.gen(function* () {
     if (!grants.ai) return yield* new AiForbidden();
+    if (actor.trial && !stored.ai) return yield* new AiUnapproved();
     if ((request as { model?: unknown } | null)?.model !== undefined && !AI_MODELS.includes((request as { model: never }).model)) {
       return yield* new AiBadRequest({ message: `unknown model: ctx.ai.run takes one of ${AI_MODELS.join(', ')}` });
     }
@@ -170,11 +186,12 @@ export const ask = (actor: ScriptActor, grants: ScriptGrants, request: unknown):
 
 /**
  * What `Capabilities.ai` does once the run id is checked: `ask` against Workers AI and D1. Rejects with the
- * `CoreError` for each failure (`toCoreError`): 403 `forbidden`, 400 `bad_request`, 409 `conflict` with `resets` at
+ * `CoreError` for each failure (`toCoreError`): 403 `forbidden` (also for a trial whose `ai` the owner has not approved), 400 `bad_request`, 409 `conflict` with `resets` at
  * the app's cap, 409 `quota` with `limit`, `used` and `resets` at the owner's, 502 `upstream`. The caller turns it into a refusal value.
  */
-export function askAi(env: Env, actor: ScriptActor, grants: ScriptGrants, request: unknown): Promise<AiAnswer> {
-  const program = ask(actor, grants, request).pipe(
+export async function askAi(env: Env, actor: ScriptActor, grants: ScriptGrants, request: unknown): Promise<AiAnswer> {
+  const stored = actor.trial && grants.ai ? await storedGrants(env, actor.owner, actor.appId) : {};
+  const program = ask(actor, grants, request, stored).pipe(
     Effect.provideService(AiRunner, { run: (name, input, signal) => model.run(env, name, input, signal) }),
     Effect.provideService(AiCounter, { spend: (appId, day, owner) => spend(env, appId, day, owner) }),
   );

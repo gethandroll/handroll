@@ -52,7 +52,7 @@ tool({
       .enum(GUIDE_SECTIONS)
       .optional()
       .describe(
-        'One part of the guide in full: "design" (how the screens look, read and move, and the checks before publishing), "scripts" (an app\'s server-side script.js), "ai" (a script asking an AI model), "connectors" (a script reaching another service), "git" (working on an app with git). Leave it out for the core guide.',
+        'One part of the guide in full: "design" (how the screens look, read and move, and the checks before publishing), "scripts" (an app\'s server-side script.js), "ai" (a script asking an AI model), "connectors" (a script reaching another service), "git" (working on an app with git), "expo" (an app built with Expo). Leave it out for the core guide.',
       ),
   }),
   annotations: READS,
@@ -330,7 +330,7 @@ tool({
 tool({
   name: 'publish_app',
   title: 'Publish an app',
-  description: `Make the draft the live version the installed app serves, or with "version" make an earlier version live again. ${NEEDS_APPROVAL} The user is shown what changes file by file, and the request holds to those exact files: change the draft before they decide and you ask again. Commits pushed with git are not in the draft until git_sync, and publishing a draft with an unsynced push is refused.`,
+  description: `Make the draft the live version the installed app serves, or with "version" make an earlier version live again. An app's first version goes live at once: approving create_app or duplicate_app was the user's yes. Every later publish: ${NEEDS_APPROVAL} The user is shown what changes file by file, and the request holds to those exact files: change the draft before they decide and you ask again. Commits pushed with git are not in the draft until git_sync, and publishing a draft with an unsynced push is refused.`,
   input: z.strictObject({
     app: slug,
     version: z

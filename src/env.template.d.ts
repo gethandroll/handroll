@@ -28,6 +28,7 @@ interface Env {
   REVIEW_CODE?: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET?: string;
+  OPENAI_APPS_CHALLENGE?: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY: string;
   SECRETS_KEY: string;
@@ -54,6 +55,7 @@ declare namespace Cloudflare {
     REVIEW_CODE?: string;
     TURNSTILE_SITE_KEY: string;
     TURNSTILE_SECRET?: string;
+    OPENAI_APPS_CHALLENGE?: string;
     VAPID_PUBLIC_KEY: string;
     VAPID_PRIVATE_KEY: string;
     SECRETS_KEY: string;

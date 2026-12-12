@@ -39,14 +39,16 @@ export async function ownerOverMcpLimit(env: Env, req: Request, owner: Owner) {
 const PERIOD = 60;
 
 /**
- * Counts one record write against the owner's RATE_WRITE allowance, and refuses it with 429 `rate_limited` once the
- * allowance is used up. Only the callers that a loop elsewhere could drive are counted: an installed app, a preview
- * and a connected agent. A script has its own limits, and the owner's own clicks in the super app are not a flood.
- * Core does not see the request, so unlike the limits above this one holds wherever the write comes from.
+ * Counts a call's `records` against the owner's RATE_WRITE allowance, one unit each, and refuses the call with 429
+ * `rate_limited` once the allowance is used up. The binding lets through a call that starts under the limit even when
+ * its units take it past, so one call of 100 records can follow 119 others; the next is refused. Only the callers that
+ * a loop elsewhere could drive are counted: an installed app, a preview and a connected agent. A script has its own
+ * limits, and the owner's own clicks in the super app are not a flood. Core does not see the request, so unlike the
+ * limits above this one holds wherever the write comes from.
  */
-export async function countWrite(env: Env, actor: Actor) {
+export async function countWrite(env: Env, actor: Actor, records = 1) {
   if (actor.type !== 'app' && actor.type !== 'preview' && actor.type !== 'agent') return;
-  const { success } = await env.RATE_WRITE.limit({ key: `write:${actor.owner}` });
+  const { success } = await env.RATE_WRITE.limit({ key: `write:${actor.owner}`, delta: records });
   if (!success) throw new CoreError(429, 'rate_limited', 'Too many record writes for this account. Try again in a minute.', { retry_after: PERIOD });
 }
 

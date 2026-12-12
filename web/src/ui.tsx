@@ -482,3 +482,11 @@ export function AppIcon({ accent, size = 48, src }: { accent: string; size?: num
     </span>
   );
 }
+
+/** Instructions an agent follows, as the text they are, under a label; none says so. */
+export const Text = ({ label, text }: { label: string; text: string }) => (
+  <>
+    <p class="muted">{label}</p>
+    {text ? <pre tabIndex={0}>{text}</pre> : <p>None.</p>}
+  </>
+);

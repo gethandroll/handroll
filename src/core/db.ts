@@ -43,6 +43,7 @@ const OWNED = [
   'idempotency',
   'kinds',
   'record_files',
+  'record_totals',
   'records',
   'records_fts',
   'requests',
