@@ -398,6 +398,9 @@ hostingRoutes.get('*', async (c) => {
       (n) => messagePage(n, `${app.name} is not published yet`, 'Its agent is still building it. Check back once it has published a version.', app),
       404,
     );
+  // Inside the iOS app, which names itself `HandrollApp` in its user agent, the app is already where it opens and the page
+  // has no browser menu to install from: the app's start page answers instead.
+  if (path === 'install' && c.req.header('user-agent')?.includes('HandrollApp')) return c.redirect('/', 302);
   if (path === 'install') return page(c, (n) => installPage(n, app, `${new URL(c.req.url).origin}/install`));
 
   const missing = () => page(c, (n) => messagePage(n, 'Not found', `${app.name} has no page at /${path}.`, app), 404);

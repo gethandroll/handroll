@@ -523,9 +523,11 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
             <a class="button action" href={app.url}>
               Open
             </a>
-            <a class="button plain" href={installUrl(app.url)}>
-              Install
-            </a>
+            {!inApp() && (
+              <a class="button plain" href={installUrl(app.url)}>
+                Install
+              </a>
+            )}
           </div>
         ) : (
           <p class="muted apphead-links">Not live yet</p>

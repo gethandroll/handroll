@@ -22,6 +22,12 @@ An optional secret, `OPENAI_APPS_CHALLENGE`, answers OpenAI's domain check at `/
 
 If you deployed before this: there is nothing to set. The migrations run with the deploy.
 
+## No install steps inside the iOS app
+
+Inside the iOS app an app opens in a view with no browser toolbar, so the steps to add it to the home screen could not be followed there. An app's page in the super app now shows only Open inside the iOS app, and an app's `/install` sends a request whose user agent names `HandrollApp` to the app's start page instead. In a browser nothing changes.
+
+If you deployed before this: there is nothing to do.
+
 ## Fewer database calls for each request
 
 An app host now reads the app, the visitor's sign-in and what the app may reach in one database call, and a record write reads nothing before its one batch: a write or a read on an app host costs two calls instead of five to seven, and an agent's `put_app_records` and `list_apps` four. The record quotas read a running total for each account, kept by the database itself, instead of counting every record on each write.
