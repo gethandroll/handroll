@@ -1,14 +1,14 @@
 # Handroll
 
-**Roll your own apps, on demand.**<br>
-Just ask your agent.<br>
+**Software made just for you.**<br>
+Your AI makes the app. Handroll puts it on your phone, and keeps your apps and data yours.<br>
 Works with: Claude, ChatGPT, Gemini
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gethandroll/handroll)
 
 [`docs/deploy.md`](docs/deploy.md) says what to have ready and every step.
 
-Handroll is an alternative to Claude's installable apps: your AI agent builds personal web apps, that install to your home screen or dock, quick and easy. Your agent writes each app over MCP, you approve it with a passkey, and the app's data lives as typed records in a database in your own Cloudflare account.
+Your AI makes personal phone apps that install straight to your home screen or dock — easy to make, hard to break. Your agent writes each app over MCP, you approve it with a passkey, and the app's data lives as typed records in a database in your own Cloudflare account.
 
 <p align="center"><img src="docs/media/demo-play.gif" width="240" alt="Husky Hop being played on a phone: from its title screen, a husky bounces up snowy ledges past bones while the score climbs."></p>
 
@@ -52,13 +52,12 @@ What the platform does around the agent's files:
 Works, and is tested end to end:
 
 - Accounts, each with a username and passkeys. The first account is the admin and invites others with single-use links. Nobody sees another account's apps or records.
-- Android (Chrome) and desktop Chrome: install, offline use, the Android share target and notifications.
+- Android (Chrome), iPhone and desktop browsers: home-screen install, offline use and notifications, and the share target on Android.
 - Claude (incl. Duet and Code), ChatGPT (and Codex), and Gemini, each connected as a custom connector over MCP with OAuth.
 - An agent you connect can read and change everything you keep. Approvals, soft deletes and undo limit what it can do without you.
 
 Not there yet:
 
-- **iPhone.** Not supported. The install page shows the Add to Home Screen steps, but nothing has been tested on an iPhone, and Safari delivers push only to an app added to the Home Screen. On an iPad, an app installs from Safari with those steps; offline use and notifications have not been tested there.
 - **Sharing.** Each account's apps and records are its own: nothing is shared between accounts, and there is no sign-up without an invite.
 - **Other agents.** The server speaks standard MCP over Streamable HTTP with OAuth, so other clients may work too.
 - **Install UX.** Installing progressive web apps on iOS or Android's in-app browser leaves a lot to be desired.  

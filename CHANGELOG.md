@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## A README that says what is true now
+
+The README opens with Handroll's headline, "Software made just for you", and lists iPhone with Android and desktop browsers for home-screen install, offline use and notifications; the share target is Android's. The "iPhone: not supported" entry is gone.
+
+If you deployed before this: there is nothing to do.
+
 ## History kept 90 days, and app hosts that tell strangers nothing
 
 Undo, the activity feed and a script run's logs now reach back 90 days (`LIMITS.history_days`), and a cron prunes what is older; a deleted record not undone stays, so the trash can still restore it. What record writes add to the change history is capped at 100 MB an account a UTC day (`LIMITS.user_history_bytes_per_day`); past it, writes wait for midnight UTC with 429 `rate_limited`, but the owner's own undo is never refused. The migration `0015_history.sql` adds the indexes the pruning reads.

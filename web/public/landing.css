@@ -339,7 +339,7 @@ main:is(.on-list, :has(#joined:target, #joined-end:target)) :is(#joined, #joined
 .icon { width: 48px; height: 48px; border-radius: 14%; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon.app-cobalt { background: #1d39d8; color: #ffffff; }
-.icon.app-stone { background: #d8d1c2; color: #1d1b19; }
+.icon.app-lime { background: #c5f236; color: #171513; }
 .icon.app-forest { background: #1f4d3a; color: #f2ede1; }
 
 /* Ask + install */
@@ -378,7 +378,7 @@ pre { margin: 0; font: 13.6px/1.7 var(--mono); overflow-x: auto; }
 .plan-head .tag { align-self: auto; }
 .plan-list { padding-left: 20px; display: flex; flex-direction: column; gap: 10px; color: var(--text); font-size: 15.5px; }
 .plan-actions { margin-top: auto; padding-top: 8px; display: flex; flex-wrap: wrap; gap: 12px; }
-.code { padding: 12px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.code { padding: 12px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The commands' Copy button: hidden in the markup until a script finds that the browser can copy. */
 .copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .copy[hidden] { display: none; }
