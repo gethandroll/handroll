@@ -363,9 +363,9 @@ main:is(.on-list, :has(#joined:target, #joined-end:target)) :is(#joined, #joined
 
 /* Guarantees */
 .intro { max-width: 44rem; display: flex; flex-direction: column; gap: 16px; }
-.quad { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 32px; }
-.quad > div { display: flex; flex-direction: column; gap: 8px; }
-.quad svg { width: 28px; height: 28px; fill: none; stroke: var(--action); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 32px; }
+.features > div { display: flex; flex-direction: column; gap: 8px; }
+.features svg { width: 28px; height: 28px; fill: none; stroke: var(--action); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .alsolist { color: var(--muted); font-size: 15px; }
 
 /* Managed vs self-hosted */
