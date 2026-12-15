@@ -116,7 +116,14 @@ async function load(env: Env, job: ScriptJob): Promise<Entry> {
   const props: CapabilityProps = { actor, grants: job.grants, dryRun: job.dryRun };
   // Outbound requests go to `Egress` when the grants name hosts, and nowhere otherwise. Its props repeat what `props` holds, so the id covers them.
   const hosts = job.grants.hosts ?? [];
-  const egress: EgressProps = { appId: actor.appId, owner: actor.owner, hosts, dryRun: job.dryRun, trial: actor.trial !== undefined };
+  const egress: EgressProps = {
+    appId: actor.appId,
+    owner: actor.owner,
+    hosts,
+    dryRun: job.dryRun,
+    trial: actor.trial !== undefined,
+    draft: actor.draft === true,
+  };
   const worker = env.LOADER.get(`${actor.appId}:${actor.version}:${await sha256Hex(JSON.stringify([job.source, props]))}`, () => ({
     compatibilityDate: '2026-11-01',
     compatibilityFlags: ['nodejs_als'], // the wrapper's AsyncLocalStorage, nothing else of Node

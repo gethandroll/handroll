@@ -8,9 +8,21 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { parse } from 'hono/utils/cookie';
-import { CoreError, INSTALLED_TTL_MS, type Actor, type AuthCore, type DeviceView, type FreshAssertion, type Gates, type Owner } from '../contract';
+import {
+  CoreError,
+  INSTALLED_TTL_MS,
+  SECRET_PURPOSE,
+  type Actor,
+  type AuthCore,
+  type DeviceView,
+  type FreshAssertion,
+  type Gates,
+  type Owner,
+  type Platform,
+} from '../contract';
 import { rpId } from '../host';
-import { active } from './counters';
+import { openedStatement } from './app-usage';
+import { active, platformOf } from './counters';
 import { guard, quotaRefused } from './apps';
 import { asCoreError } from './errors';
 import { push } from './push';
@@ -27,6 +39,7 @@ const CHALLENGE_TTL_MS = 5 * 60_000;
 const NAME_MAX = 60; // a passkey's name
 
 // Publishing is gated too: what an agent makes live runs on the owner's phone with the owner's records.
+// Each gate is true when the owner is asked first, so turning one off is what loosens it and takes a fresh passkey touch.
 export const DEFAULT_GATES: Gates = { create_app: true, change_kinds: true, change_grants: true, publish: true };
 
 const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -251,6 +264,17 @@ export async function enrollVerify(env: Env, req: Request, body: EnrollBody) {
   return { owner, signedIn: !!session, passkeyId: passkey.id };
 }
 
+/**
+ * A fresh touch of one of `owner`'s passkeys (`SECRET_PURPOSE`), for what a stolen session cookie must not do alone:
+ * save a key, connect a service, loosen a gate, approve script grants that name a key, open sign-up. 400
+ * `bad_request` when it is missing or spent, 401 `unauthenticated` when it does not verify, 403 `forbidden` for
+ * another owner's passkey.
+ */
+export async function freshTouch(env: Env, owner: Owner, assertion: FreshAssertion | undefined) {
+  const proof = await auth.verifyAssertion(env, assertion?.challengeId ?? '', SECRET_PURPOSE, assertion?.response, assertion?.origin ?? '');
+  if (proof.owner !== owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
+}
+
 /** The `purpose` of the assertion that removing a passkey needs. */
 export const PASSKEY_PURPOSE = 'remove-passkey';
 
@@ -305,22 +329,23 @@ export const sessionHash = async (req: Request) => {
  * longer than the token's life: it covers the latest such use. A used token is refused between 90 and 91 days after its
  * last use, never sooner.
  */
-export async function appTokenActor(env: Env, token: string, appId: string) {
+export async function appTokenActor(env: Env, token: string, appId: string, platform: Platform) {
   const hash = await sha256Hex(token);
   // The token is how the owner is found, and the app it is for is an owned row: a crossing.
   const row = await crossing(env, 'auth.token')
     .prepare(
-      `SELECT t.owner, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
+      `SELECT t.owner, t.app_id, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
      WHERE t.token_hash = ? AND t.app_id = ? AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
     )
     .bind(hash, appId, Date.now())
     .first<AppTokenRow>();
-  return row ? usedAppToken(env, hash, appId, row) : null;
+  return row ? usedAppToken(env, hash, appId, row, platform) : null;
 }
 
-/** What an app token's statements read: who the token is, and when it was last used. */
+/** What an app token's statements read: who the token is, for which app, and when it was last used. */
 export interface AppTokenRow {
   owner: string;
+  app_id: string;
   type: 'installed' | 'preview';
   actor_id: string;
   actor_name: string;
@@ -336,22 +361,32 @@ export interface AppTokenRow {
 export const appTokenBySlug = (env: Env, hash: string, slug: string, username: string) =>
   crossing(env, 'auth.token-by-slug')
     .prepare(
-      `SELECT t.owner, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t
+      `SELECT t.owner, t.app_id, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t
      JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL JOIN users u ON u.id = a.owner
      WHERE t.token_hash = ? AND a.slug = ? AND u.username = ? AND u.suspended IS NULL AND u.removed IS NULL AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
     )
     .bind(hash, slug, username, Date.now());
 
-/** The live token's row, for the app `appId`, to its actor; an installed token's use is written here, once a day. */
-export async function usedAppToken(env: Env, hash: string, appId: string, row: AppTokenRow) {
+/**
+ * The live token's row, for the app `appId`, to its actor. An installed token's first use of each UTC day is written
+ * here, and in the same batch the app counts one more device opened that day (`usage` counter `opened`). `platform` is
+ * the device the request came from, for the product counters.
+ */
+export async function usedAppToken(env: Env, hash: string, appId: string, row: AppTokenRow, platform: Platform) {
   const now = Date.now();
-  if (row.type === 'installed') active(env, row.owner, now);
-  if (row.type === 'installed' && (row.last_used === null || row.last_used <= now - DAY_MS))
-    // The age is checked again in the statement, so requests arriving together write once between them.
-    await directory(env)
-      .prepare('UPDATE app_tokens SET last_used = ?1, expires = ?2 WHERE token_hash = ?3 AND (last_used IS NULL OR last_used <= ?4)')
-      .bind(now, now + INSTALLED_TTL_MS + DAY_MS, hash, now - DAY_MS)
-      .run();
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  if (row.type === 'installed') active(env, row.owner, platform, now);
+  if (row.type === 'installed' && (row.last_used === null || row.last_used < today)) {
+    // The day is checked again in the statement, so requests arriving together write and count once between them. The
+    // token is the directory's and the count the app's: a crossing.
+    const db = crossing(env, 'auth.opened');
+    await db.batch([
+      db
+        .prepare('UPDATE app_tokens SET last_used = ?1, expires = ?2 WHERE token_hash = ?3 AND (last_used IS NULL OR last_used < ?4)')
+        .bind(now, now + INSTALLED_TTL_MS + DAY_MS, hash, today),
+      openedStatement(db, appId, now),
+    ]);
+  }
   return { type: row.type === 'installed' ? ('app' as const) : ('preview' as const), owner: row.owner, id: row.actor_id, name: row.actor_name, appId };
 }
 
@@ -423,13 +458,13 @@ export const auth: AuthCore = {
     // owner has no session until the admin lifts it, and a removed one has none at all, even from a token read before
     // the removal deleted it.
     if (!row) return null;
-    active(env, row.owner);
+    active(env, row.owner, platformOf(req));
     return { type: 'session', owner: row.owner, id: row.owner, name: 'You', username: row.username ?? '' };
   },
 
   async appToken(env, req, appId) {
     const token = appCookie(req);
-    return token ? appTokenActor(env, token, appId) : null;
+    return token ? appTokenActor(env, token, appId, platformOf(req)) : null;
   },
 
   async issueAppToken(env, t) {

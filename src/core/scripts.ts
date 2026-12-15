@@ -16,6 +16,8 @@
 //   that has lapsed, is not run by its triggers: a due time is claimed and passes, pending changes are skipped like
 //   those over the allowance, and nothing is written or counted toward the pause. Saving the key is the whole fix.
 //   A paused script is left to its pause; it is asked about once resumed. A run the agent starts is never held.
+// - A run the agent starts is real only for the live script.js. A draft runs only as a dry run, and sends no key unless
+//   its script.js is the live one. Such runs share `LIMITS.manual_runs_per_day` per app.
 import { waitUntil } from 'cloudflare:workers';
 import {
   CoreError,
@@ -170,15 +172,15 @@ async function authored(env: Env, actor: Actor, ref: string, what: string) {
 async function source(env: Env, owner: Owner, appId: string, draft: boolean) {
   const entry = await apps.entry(env, owner, appId, 'script.js', draft);
   const body = entry && (await blobs.get(env, entry.blob));
-  return body ? new Response(body).text() : null;
+  return body ? { text: await new Response(body).text(), blob: entry.blob } : null;
 }
 
 /** What the triggers run: the live version's script.js. */
 async function live(env: Env, appId: string) {
   // Found by id alone, before the owner is known: the owner is read from the row.
   const app = await crossing(env, 'scripts.deliver').prepare(`${APP} WHERE id = ? AND deleted IS NULL`).bind(appId).first<AppRow>();
-  const text = app && app.live_version !== null ? await source(env, app.owner, appId, false) : null;
-  return text === null ? null : { app: app!, version: app!.live_version!, source: text };
+  const found = app && app.live_version !== null ? await source(env, app.owner, appId, false) : null;
+  return found === null ? null : { app: app!, version: app!.live_version!, source: found.text };
 }
 
 // ---- one run -------------------------------------------------------------------
@@ -226,6 +228,7 @@ async function execute(
   trigger: ScriptTrigger,
   dryRun: boolean,
   trial = false,
+  draft = false,
 ): Promise<(ScriptOutcome & { run_id: string }) | null> {
   const db = owned(env, app.owner);
   const actor: ScriptActor = {
@@ -237,6 +240,7 @@ async function execute(
     version,
     run: crypto.randomUUID(),
     ...(trial && { trial: grants }),
+    ...(draft && { draft: true as const }),
   };
   const started = Date.now();
   const job = { actor, source: text, grants, trigger, dryRun };
@@ -290,13 +294,11 @@ async function execute(
 
 // ---- the outbox ------------------------------------------------------------------
 
-/** One record-triggered run of today's allowance, or false when it is used up. */
-async function spend(db: Handle<'owned'>, appId: string) {
+/** One run of today's allowance of `counter` for the app, or false when it is used up. */
+async function spend(db: Handle<'owned'>, appId: string, counter: 'record_runs' | 'manual_runs', limit: number) {
   const taken = await db
-    .prepare(
-      "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'record_runs', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?",
-    )
-    .bind(appId, new Date().toISOString().slice(0, 10), LIMITS.record_runs_per_day)
+    .prepare('INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, ?, 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?')
+    .bind(appId, new Date().toISOString().slice(0, 10), counter, limit)
     .run();
   return taken.meta.changes > 0;
 }
@@ -341,7 +343,10 @@ async function round(env: Env, appId: string): Promise<boolean> {
   if (batch.length) {
     const script = await live(env, appId);
     // Held is asked before the allowance is spent: a change that is not run must not use up a run of the day.
-    const runs = script && !(await attention.blocked(env, [appId])).has(appId) && (await spend(owned(env, script.app.owner), appId));
+    const runs =
+      script &&
+      !(await attention.blocked(env, [appId])).has(appId) &&
+      (await spend(owned(env, script.app.owner), appId, 'record_runs', LIMITS.record_runs_per_day));
     if (runs) await execute(env, script.app, script.version, script.source, grants, { type: 'records', events: batch }, false);
     else cursor = present; // nothing to run it, held for a key, or today's runs are used up: skip what is pending
   }
@@ -378,7 +383,8 @@ async function pool<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<(R |
 export const scripts: ScriptsCore = {
   async run(env, actor, appId, input) {
     const app = await authored(env, actor, appId, 'run a script');
-    const { handler, events, draft = true, dryRun = true, grants } = input ?? ({} as typeof input);
+    const { handler, events, dryRun = true, grants } = input ?? ({} as typeof input);
+    const draft = input?.draft ?? dryRun;
     if (handler !== 'scheduled' && handler !== 'onRecord') throw new CoreError(400, 'bad_request', 'handler is "scheduled" or "onRecord"');
     if (events !== undefined && (!Array.isArray(events) || events.length > BATCH_EVENTS))
       throw new CoreError(400, 'bad_request', `events is a list of at most ${BATCH_EVENTS} record events`);
@@ -388,27 +394,49 @@ export const scripts: ScriptsCore = {
         'bad_request',
         'Proposed grants are for a dry run only. A real run uses the grants the user approved: ask for them with change_script_grants, then run with run_script.',
       );
+    // Approved grants act only through code the owner published: a draft is tried, never run for real.
+    if (draft && !dryRun)
+      throw new CoreError(
+        400,
+        'bad_request',
+        'A real run takes only the live script.js. Dry-run the draft with dry_run_script, publish it with publish_app, then run it.',
+      );
     const trial = grants === undefined ? null : await checkScriptGrants(env, actor.owner, app.id, grants);
     const version = draft ? (app.draft_version ?? app.live_version) : app.live_version;
-    const text = version === null ? null : await source(env, actor.owner, app.id, draft);
-    if (text === null) {
+    const script = version === null ? null : await source(env, actor.owner, app.id, draft);
+    if (script === null) {
       throw new CoreError(
         409,
         'conflict',
         draft
           ? 'This app has no script.js. Upload one with write_app_files, then run it.'
-          : 'The live version of this app has no script.js. Publish one, or run the draft.',
+          : 'The live version of this app has no script.js. Dry-run the draft with dry_run_script, then publish it with publish_app.',
+      );
+    }
+    // A draft whose script.js is not the live one is code the owner has not published, so it is sent no key.
+    // Decided on the bytes alone, so a draft written after the app row was read is still found out.
+    const unpublished = draft && script.blob !== (await apps.entry(env, actor.owner, app.id, 'script.js', false))?.blob;
+    // Counted before it runs, so an agent cannot spend a metered key or the owner's AI at the rate it can call.
+    if (!(await spend(owned(env, actor.owner), app.id, 'manual_runs', LIMITS.manual_runs_per_day))) {
+      const seconds = Math.max(1, Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 1000));
+      const hours = Math.ceil(seconds / 3600);
+      throw new CoreError(
+        429,
+        'rate_limited',
+        `This app has used its ${LIMITS.manual_runs_per_day} runs started by hand today, dry runs included. Nothing was run. It starts again at midnight UTC, in ${hours} ${hours === 1 ? 'hour' : 'hours'}.`,
+        { retry_after: seconds },
       );
     }
     return (await execute(
       env,
       app,
       version!,
-      text,
+      script.text,
       trial ?? (await storedGrants(env, actor.owner, app.id)),
       { type: 'manual', handler, ...(events && { events }) },
       dryRun,
       !!trial,
+      unpublished,
     ))!;
   },
 

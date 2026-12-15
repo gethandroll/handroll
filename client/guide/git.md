@@ -8,12 +8,12 @@ On a Handroll that keeps versions in git, every app has its own repo and every v
 - No `.gitignore`, no dot files, no dot directories, no `node_modules/`, no notes to yourself.
 - No symlinks and no submodules. An executable file is stored as a plain file.
 - None of the platform's paths (`api/`, `auth/`, `_handroll/`, `sw.js`, `manifest.webmanifest`, `icon.svg`, the icons).
-- The limits of `write_app_files`: 10 MB a file, 25 MB for all files together, 2,000 files.
+- Limits, as for `write_app_files`: 25 MB a file, 50 MB for all files together, 2,000 files, and 1 GB of new files an account a day (`rate_limited` past it).
 - Keep sources and build tools **outside the clone** and build into it. To keep a stray file out of git, list it in `.git/info/exclude`, which is never pushed.
 
 ## When to use it
 
-git for many or large files (one `write_app_files` call carries about 3 MB) or real tooling. Every version `write_app_files` makes is also a commit, so mix them: after `write_app_files`, `git pull` before you go on in a clone.
+git for many or large files (one `write_app_files` call carries about 3 MB) or tooling. Every version `write_app_files` makes is also a commit, so mix them: after `write_app_files`, `git pull` before you go on in a clone.
 
 ## The cycle
 
@@ -34,7 +34,7 @@ git for many or large files (one `write_app_files` call carries about 3 MB) or r
 
 ## When a push is refused
 
-`git push` succeeds for any tree. `git_sync` checks the rules: a commit that breaks one writes nothing and answers `invalid` with the file in `field`, such as `"field": "files..gitignore"` (`files` when all files together pass 25 MB). Fix it in a new commit (`git rm --cached .gitignore`, commit, push) and call `git_sync` again. Other answers:
+`git push` succeeds for any tree. `git_sync` checks the rules: a commit that breaks one writes nothing and answers `invalid` with the file in `field`, such as `"field": "files..gitignore"` (`files` when all files together pass 50 MB). Fix it in a new commit (`git rm --cached .gitignore`, commit, push) and call `git_sync` again. Other answers:
 
 - **`invalid` with `field` `files`, saying to push in smaller commits:** one sync reads at most 300 added or changed files.
 - **`upstream`:** the git service did not answer. Call again.

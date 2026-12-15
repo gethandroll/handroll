@@ -286,6 +286,7 @@ export const appDetail = z.looseObject({
   git,
   routines: z.array(routineView).describe("Agents' ongoing work: see the guide."),
   pending_approvals: z.array(approval).describe('Your requests for this app that still wait for the user.'),
+  copied_from: z.string().nullable().describe('Who gave the user this app as a copy: they wrote its code, schemas and routines.'),
   devices: z
     .looseObject({ installed: count, notifications: count })
     .describe('Devices the app is installed on, and devices with its notifications on. A notification reaches only the second.'),
@@ -303,8 +304,12 @@ export const appDetail = z.looseObject({
           }),
         )
         .describe(`The last ${LIMITS.app_errors} distinct errors its pages met, newest first.`),
+      opened: z.looseObject({ days: count, devices: count, last: z.string().nullable() }),
+      refused_writes: z.array(z.looseObject({ kind: z.string(), field: z.string(), code: z.string(), count })),
+      empty_searches: z.array(z.looseObject({ kind: z.string(), count })),
+      actions: z.record(z.string(), count),
     })
-    .describe('What its pages met: see the guide.'),
+    .describe(`What its pages met, and counts of the last ${LIMITS.usage_days} days: see the guide.`),
 });
 
 /** How many versions the brief app lists. */

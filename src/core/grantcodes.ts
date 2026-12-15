@@ -68,7 +68,7 @@ export const grantCodes: GrantCore = {
     return `${app.origin}/auth/grant/callback?${new URLSearchParams({ code })}`;
   },
 
-  async redeem(env, code, slug, username, state) {
+  async redeem(env, code, slug, username, state, platform) {
     const expired = new CoreError(400, 'bad_request', EXPIRED);
     if (typeof code !== 'string' || !code || !state) throw expired;
     // Presenting a code spends it, whatever else is wrong: one statement, so two racing get it once between them.
@@ -82,7 +82,7 @@ export const grantCodes: GrantCore = {
     if (!app || app.id !== row.app_id || app.owner !== row.owner) throw expired;
     const who = { actorId: row.actor_id, actorName: row.actor_name };
     const token = await auth.issueAppToken(env, { owner: row.owner, appId: app.id, type: 'installed', ...who, ttlMs: INSTALLED_TTL_MS });
-    count(env, 'app_installed', row.owner, app.id);
+    count(env, 'app_installed', row.owner, app.id, platform);
     return { token, path: row.path };
   },
 };

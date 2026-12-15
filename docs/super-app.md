@@ -37,6 +37,7 @@ Accounts add `/join/<code>` for an invite, `/join` while sign-up is open, `/reco
 - **Budget.** The script stays within 55 kB gzipped (`pnpm size`).
 - **Typed API.** The super app calls `/s/*` (`src/super/api.ts`) through Hono's typed client, `hc`. The API is one chain of routes so Hono can infer its type; `tsc` emits the Worker's declarations into `.types/` for `tsc -p web` to read. Sign-in (`/auth/*`) and static files use the untyped `call`.
 - **Headings and focus.** Each screen has one heading, which names the browser tab ("Recipes · Handroll", `Heading` in `web/src/ui.tsx`). Opening a screen moves focus to its heading, or to the place an address's `#` names. A button is disabled while its work runs and gets focus back if it fails. Each way back names where it goes ("← Back to Recipes").
+- **Approvals are for people who do not read code.** A consent or accept screen says in plain words what will be allowed and what could go wrong for the owner. What was approved is what the platform enforces; no step depends on the owner reading code or a diff.
 - **Badge and shares.** The home screen icon shows the number of approvals waiting. Shares to Handroll (`GET /share`) fill the ask box on Apps, after sign-in if needed.
 
 ## The ask box

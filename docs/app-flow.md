@@ -76,7 +76,7 @@ Nothing here reaches an installed app.
 
 ## 5. A script, when the app needs one
 
-The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends nothing), then asks for its grants with `change_script_grants`, unless it gave them to `create_app`. Adding a script grant always waits for the owner, who reads it as plain sentences: when it runs, what it reads and writes, whether it may notify or use AI, each host it may contact. A connector key must be saved in Settings first. Triggers run only the published script. The order is in [the scripts guide](../client/guide/scripts.md), "Testing a script".
+The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends nothing), then asks for its grants with `change_script_grants`, unless it gave them to `create_app`. Adding a script grant always waits for the owner, who reads it as plain sentences: when it runs, what it reads and writes, whether it may notify or use AI, each host it may contact. A connector key must be saved in Settings first. Triggers and `run_script` run only the published script; a draft runs only as a dry run, which sends no connector key. The order is in [the scripts guide](../client/guide/scripts.md), "Testing a script".
 
 ## 6. Publish
 

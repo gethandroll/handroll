@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { ATTACHMENT_TYPES, CoreError, type PushSubscriptionInput } from '../contract';
 import { appErrors } from '../core/app-errors';
+import { appUsage } from '../core/app-usage';
 import { apps } from '../core/apps';
 import { files, type ByteRange } from '../core/files';
 import { push } from '../core/push';
@@ -30,6 +31,20 @@ const body = (c: { req: { json<T>(): Promise<T> } }) => c.req.json<Record<string
 const key = (c: { req: { header(name: string): string | undefined } }) => c.req.header('idempotency-key') || undefined;
 const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v));
 
+/** Counts for the app's owner (src/core/app-usage.ts), after the answer: a count that fails is dropped, never the request. */
+const later = (c: Context<HostingEnv>, count: Promise<void>) => c.executionCtx.waitUntil(count.catch((error) => console.warn('usage not counted', error)));
+
+/** A record write; one the server refuses as invalid or stale is counted by kind, field and code before it is answered. */
+async function write<T>(c: Context<HostingEnv>, kind: unknown, run: () => Promise<T>) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof CoreError && (error.status === 422 || error.status === 409))
+      later(c, appUsage.refused(c.env, c.get('actor'), c.get('app').id, kind, error));
+    throw error;
+  }
+}
+
 apiRoutes.get('/me', async (c) => {
   const actor = c.get('actor');
   const app = await apps.get(c.env, actor, c.get('app').id);
@@ -52,7 +67,11 @@ apiRoutes.get('/me', async (c) => {
 apiRoutes.get('/records', async (c) => {
   const { kind, q, cursor, limit } = c.req.query();
   const appId = c.get('app').id;
-  if (q !== undefined) return c.json(await records.search(c.env, c.get('actor'), appId, { query: q, kind: kind || undefined, limit: num(limit) }));
+  if (q !== undefined) {
+    const found = await records.search(c.env, c.get('actor'), appId, { query: q, kind: kind || undefined, limit: num(limit) });
+    if (found.records.length === 0) later(c, appUsage.emptySearch(c.env, c.get('actor'), appId, kind || undefined));
+    return c.json(found);
+  }
   return c.json(await records.list(c.env, c.get('actor'), appId, { kind: kind || undefined, cursor: cursor || undefined, limit: num(limit) }));
 });
 
@@ -60,12 +79,14 @@ apiRoutes.get('/records/:id', async (c) => c.json(await records.get(c.env, c.get
 
 apiRoutes.post('/records', async (c) => {
   const { kind, data, id } = await body(c);
-  const res = await records.put(
-    c.env,
-    c.get('actor'),
-    c.get('app').id,
-    [{ kind: kind as string, data: data as Record<string, unknown>, id: id as string | undefined }],
-    key(c),
+  const res = await write(c, kind, () =>
+    records.put(
+      c.env,
+      c.get('actor'),
+      c.get('app').id,
+      [{ kind: kind as string, data: data as Record<string, unknown>, id: id as string | undefined }],
+      key(c),
+    ),
   );
   return c.json({ record: res.records[0], event_id: res.event_ids[0] }, 201);
 });
@@ -77,14 +98,14 @@ apiRoutes.put('/records/:id', async (c) => {
   const id = c.req.param('id');
   if (typeof version !== 'number') throw new CoreError(422, 'invalid', 'version is the version you read', { field: 'version' });
   const { kind } = await records.get(c.env, actor, appId, id);
-  const res = await records.put(c.env, actor, appId, [{ id, kind, data: data as Record<string, unknown>, version }], key(c));
+  const res = await write(c, kind, () => records.put(c.env, actor, appId, [{ id, kind, data: data as Record<string, unknown>, version }], key(c)));
   return c.json({ record: res.records[0], event_id: res.event_ids[0] });
 });
 
 apiRoutes.delete('/records/:id', async (c) => {
   const version = num(c.req.query('version'));
   if (version === undefined || !Number.isInteger(version)) throw new CoreError(422, 'invalid', 'version is the version you read', { field: 'version' });
-  return c.json(await records.remove(c.env, c.get('actor'), c.get('app').id, c.req.param('id'), version, key(c)));
+  return c.json(await write(c, undefined, () => records.remove(c.env, c.get('actor'), c.get('app').id, c.req.param('id'), version, key(c))));
 });
 
 apiRoutes.post('/undo', async (c) => {
@@ -96,6 +117,12 @@ apiRoutes.post('/undo', async (c) => {
 // An error the app's page met, from the data client: kept for the owner's agents (src/core/app-errors.ts).
 apiRoutes.post('/errors', async (c) => {
   await appErrors.report(c.env, c.get('actor'), c.get('app').id, (await body(c)).errors);
+  return c.body(null, 204);
+});
+
+// Uses the app's pages name with handroll.count, for the owner's agents (src/core/app-usage.ts).
+apiRoutes.post('/usage', async (c) => {
+  await appUsage.count(c.env, c.get('actor'), c.get('app').id, (await body(c)).counts);
   return c.body(null, 204);
 });
 

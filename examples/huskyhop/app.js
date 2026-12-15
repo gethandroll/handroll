@@ -42,11 +42,12 @@ function playSound(name) {
   o.start(t);
   o.stop(t + dur + 0.02);
 }
-// A browser lets a page make sound only after a tap or a key press, so the audio starts with a run.
+// A browser lets a page make sound only after a tap or a key press, so the audio starts with a run. It is woken again on
+// resume: after a switch to another app an iPhone leaves it 'interrupted', which is neither running nor suspended.
 function wakeAudio() {
   try {
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state === 'suspended') actx.resume();
+    if (actx.state !== 'running') actx.resume().catch(() => {}); // refused: the game plays silent
   } catch { /* no audio here: the game plays silent */ }
 }
 
@@ -176,7 +177,7 @@ function togglePause() {
   if (game.state === 'play') { game.pause(); paused.hidden = false; }
   else if (game.state === 'paused') resume();
 }
-function resume() { paused.hidden = true; touches.clear(); game.resume(); pushInput(); }
+function resume() { wakeAudio(); paused.hidden = true; touches.clear(); game.resume(); pushInput(); }
 $('#pause').addEventListener('click', togglePause);
 $('#resume').addEventListener('click', resume);
 // A run pauses when the app is hidden, so switching apps or taking a call does not end it.

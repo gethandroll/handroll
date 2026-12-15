@@ -5,7 +5,7 @@ import { env as workerEnv } from 'cloudflare:workers';
 import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
 import { active } from '../core/counters';
-import { overLimit, ownerOverMcpLimit, tooManyHeaders } from '../core/ratelimit';
+import { TOO_MANY, overLimit, ownerOverMcpLimit, tooManyHeaders } from '../core/ratelimit';
 import { consentRoutes } from './consent';
 import { agentActive, registerGrant, type AgentProps } from './grants';
 import { createServer } from './server';
@@ -59,7 +59,7 @@ const options: OAuthProviderOptions<Env> = {
           { status: 429, headers: tooManyHeaders },
         );
       }
-      active(env, props!.owner);
+      active(env, props!.owner, '');
       return mcp(request, env, ctx);
     },
   },
@@ -95,16 +95,103 @@ export const oauthApi = (env: Env) => getOAuthApi(options, env);
 
 const provider = new OAuthProvider<Env>(options);
 
+/**
+ * The cache the OAuth library keeps each client's metadata document in, under the document's URL, at each Cloudflare
+ * location for as long as the document's Cache-Control allows. The library does not export the name; a test fails if
+ * it changes.
+ */
+export const CIMD_CACHE = 'workers-oauth-provider:cimd:v1';
+
+/** A client id that is a metadata document's URL, which the library fetches unless it holds the document. */
+const isUrlClient = (id: string) => /^https:\/\//i.test(id);
+
+/** The client id in HTTP Basic credentials, read as the library reads them (RFC 6749 §2.3.1), or null. */
+function basicClientId(header: string | null) {
+  if (!header) return null;
+  const schemeEnd = header.search(/[ \t]/);
+  if (schemeEnd === -1 || header.slice(0, schemeEnd).toLowerCase() !== 'basic') return null;
+  const encoded = header.slice(schemeEnd).trim();
+  if (!encoded || /[ \t]/.test(encoded)) return null;
+  try {
+    const credentials = atob(encoded);
+    const colon = credentials.indexOf(':');
+    return colon === -1 ? null : decodeURIComponent(credentials.slice(0, colon).replace(/\+/g, ' '));
+  } catch {
+    return null;
+  }
+}
+
+/** A client assertion's unverified `iss`, decoded as the library decodes a JWT's claims, or null. */
+function assertionIssuer(assertion: unknown) {
+  if (typeof assertion !== 'string') return null;
+  try {
+    const base64 = (assertion.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=')), (c) => c.charCodeAt(0));
+    const claims: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return claims && typeof claims === 'object' && 'iss' in claims && typeof claims.iss === 'string' ? claims.iss : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every client id a token request names, wherever it is sent: HTTP Basic credentials, the form's `client_id`, or a
+ * client assertion's unverified `iss`, each read the way the library reads it. The library picks one of them by its
+ * own rules; counting all of them means a request cannot pick a place this check does not read.
+ */
+async function tokenClientIds(request: Request) {
+  const ids = [basicClientId(request.headers.get('authorization'))];
+  // The library reads a body only with this content type, by this test.
+  if ((request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded') {
+    const form = await request
+      .clone()
+      .formData()
+      .catch(() => null);
+    for (const id of form?.getAll('client_id') ?? []) if (typeof id === 'string') ids.push(id);
+    for (const assertion of form?.getAll('client_assertion') ?? []) ids.push(assertionIssuer(assertion));
+  }
+  return ids.filter((id): id is string => id !== null);
+}
+
+/** Whether the library would fetch `id`'s metadata document here: it is not in this location's cache. */
+async function unfamiliar(id: string) {
+  try {
+    return !(await (await caches.open(CIMD_CACHE)).match(id));
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * A token request by a client named by a URL that this location does not hold makes the Worker fetch that URL, so such
+ * requests are limited per address, like the consent page's. An agent platform's own clients are fetched once per
+ * cache lifetime at each location and are then never counted; a registered client never is. The refusal is
+ * `temporarily_unavailable`, which a client retries, never `invalid_grant`, which would make it discard its tokens: a
+ * refused refresh spends nothing.
+ */
+async function tokenLimited(request: Request, env: Env) {
+  const urls = [...new Set((await tokenClientIds(request)).filter(isUrlClient))];
+  // A request names one client, at most twice (a client_id and an assertion's iss). One naming more is counted without
+  // looking any up, so a form of many URLs cannot buy many lookups.
+  if (urls.length > 2) return overLimit(env, request, 'token');
+  for (const id of urls) if (await unfamiliar(id)) return overLimit(env, request, 'token');
+  return false;
+}
+
 // index.ts hands over Hono's view of the execution context, which is the Worker's own under a narrower type.
-// Client registration is open to anyone (RFC 7591) and each one is a KV entry, so it is limited per address here,
-// before the library sees it.
+// Client registration is open to anyone (RFC 7591) and each one is a KV entry, and a token request for an unfamiliar
+// client URL makes the Worker fetch it, so both are limited per address here, before the library sees them.
 export const mcpRoutes = {
   async fetch(request: Request, env: Env, ctx: unknown) {
-    if (request.method === 'POST' && new URL(request.url).pathname === '/oauth/register' && (await overLimit(env, request, 'signup'))) {
+    const path = request.method === 'POST' ? new URL(request.url).pathname : '';
+    if (path === '/oauth/register' && (await overLimit(env, request, 'signup'))) {
       return Response.json(
         { error: 'rate_limited', error_description: 'Too many client registrations from this address. Try again in a minute.' },
         { status: 429, headers: tooManyHeaders },
       );
+    }
+    if (path === '/oauth/token' && (await tokenLimited(request, env))) {
+      return Response.json({ error: 'temporarily_unavailable', error_description: TOO_MANY }, { status: 429, headers: tooManyHeaders });
     }
     return provider.fetch(request, env, ctx as ExecutionContext);
   },

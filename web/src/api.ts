@@ -56,8 +56,6 @@ export const get = {
   me: () => send(api.me.$get()),
   apps: () => send(api.apps.$get()).then((r) => r.apps),
   app: (ref: string) => send(api.apps[':ref'].$get({ param: { ref } })),
-  /** What making version `to` live would change. */
-  diff: (app: string, to: number) => send(api.apps[':id'].diff.$get({ param: { id: app }, query: { to: String(to) } })),
   run: (app: string, run: string) => send(api.apps[':id'].runs[':run'].$get({ param: { id: app, run } })),
   pending: () => send(api.approvals.$get({ query: { status: 'pending' } })).then((r) => r.approvals),
   approval: (id: string) => send(api.approvals[':id'].$get({ param: { id } })),

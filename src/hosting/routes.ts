@@ -5,14 +5,17 @@ import { parseHost } from '../host';
 import type { appBySlug } from '../core/apps';
 import { apps } from '../core/apps';
 import { appContext } from '../core/context';
+import { platformOf } from '../core/counters';
 import { blobs } from '../core/blobs';
 import { asCoreError } from '../core/errors';
 import { APP_COOKIE, appCookie, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
 import { grantCodes } from '../core/grantcodes';
+import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { actorOf, apiRoutes } from './api';
 import type { IconVariant } from './icons';
 import { accentVars, grantExpiredPage, installPage, messagePage } from './pages';
 import { platformFile, serviceWorker, webManifest } from './platform';
+import { appCsp, fileCsp } from './policy';
 
 // App hosts, as appHost() in src/host.ts spells them: <slug>--<user> (live) and <slug>--<user>--preview (the draft). Never the super app's assets.
 export type App = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
@@ -47,14 +50,6 @@ const csp = (nonce: string) =>
 // part in a sign-in popup (those all run on the super host), so nothing here needs an opener.
 const SECURITY = { 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'cross-origin-opener-policy': 'same-origin' };
 /**
- * An app's own page: scripts only from the app's origin, plus the app's inline scripts by the hash of their text. No
- * script nonce, because a nonce trusts whatever carries it: a `<script src>` on any host, a module an inline script
- * imports from anywhere, or a new script tag that the page's code copies the nonce onto. Styles keep the nonce.
- */
-const appCsp = (nonce: string, scriptHashes: string[]) =>
-  `default-src 'self'; img-src 'self' https: data:; script-src 'self'${scriptHashes.map((h) => ` 'sha256-${h}'`).join('')}; style-src 'self' 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
-
-/**
  * The sha-256 of each inline script in `html`, base64, as a CSP hash source. The browser hashes the text it parsed,
  * and its parser turns CRLF and lone CR into LF first, so the text is hashed that way too. A `<script src>` runs its
  * file, never its text, so it adds nothing.
@@ -84,24 +79,14 @@ async function scriptHash(text: string) {
 }
 
 /** Every HTML response: the app policy with a fresh nonce, never cached by the browser (the nonce is per response). */
-function page(c: C, render: (nonce: string) => unknown, status: 200 | 400 | 403 | 404 = 200) {
+function page(c: C, render: (nonce: string) => unknown, status: 200 | 400 | 403 | 404 | 429 = 200) {
   const nonce = nonceOf();
-  return c.html(render(nonce) as string, status, { 'content-security-policy': csp(nonce), 'cache-control': 'no-cache', ...SECURITY });
+  const extra = status === 429 ? tooManyHeaders : { 'cache-control': 'no-cache' };
+  return c.html(render(nonce) as string, status, { 'content-security-policy': csp(nonce), ...extra, ...SECURITY });
 }
 
-// A file opened on its own is a document (an SVG runs its scripts; an image, a sound or a video gets the browser's
-// viewer) and a script can be started as a worker. Neither inherits the page's policy, so each file carries one.
-// - A script may reach this origin only.
-// - A raster image, a sound or a video may load itself into the browser's viewer, and nothing else. Without this
-//   Chrome refuses to play a media file opened directly and strips the image viewer's styles.
-// - The rest gets nothing: SVG, fonts, wasm, PDF, text and unknown bytes are data that a page loads under the page's
-//   policy, and none of them needs to load anything itself.
-function fileCsp(contentType: string) {
-  if (contentType.startsWith('text/javascript')) return "default-src 'self'";
-  if (contentType.startsWith('image/') && !contentType.startsWith('image/svg')) return "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'";
-  if (/^(audio|video)\//.test(contentType)) return "default-src 'none'; media-src 'self'";
-  return "default-src 'none'";
-}
+/** The answer to a page opened once too often from one address: a sentence, as every page here gives. */
+const tooManyPage = (c: C) => page(c, (n) => messagePage(n, 'Too many tries', TOO_MANY), 429);
 
 const fileHeaders = (f: { content_type: string; blob: string }, cache = 'no-cache') => ({
   'content-type': f.content_type,
@@ -176,7 +161,7 @@ hostingRoutes.use('*', async (c, next) => {
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== requestOrigin(c.req.raw))
     throw new CoreError(403, 'forbidden', 'Cross-site request refused');
   const token = appCookie(c.req.raw);
-  const found = token ? await appContext(c.env, token, host.slug, host.user) : null;
+  const found = token ? await appContext(c.env, token, host.slug, host.user, platformOf(c.req.raw)) : null;
   if (found) c.set('app', found.app);
   // Read before the preview middleware below may set a fresh cookie; a request that does redirects and never uses it.
   c.set('held', found?.actor ?? null);
@@ -191,6 +176,8 @@ hostingRoutes.use('*', async (c, next) => {
   url.searchParams.delete('t');
   const clean = () => c.redirect(url.pathname + url.search, 302);
   const { slug, user } = c.get('address');
+  // A link nobody gave out is a guess, and each costs a statement: guesses share the sign-in allowance.
+  if (await overLimit(c.env, c.req.raw, 'auth')) return tooManyPage(c);
   const fresh = await exchangePreviewToken(c.env, t, slug, user);
   if (fresh) {
     setCookie(c, APP_COOKIE, fresh.token, {
@@ -235,12 +222,14 @@ async function startGrant(c: C) {
 /** Step 5: the code back from the super host, good only in the browser that holds the state it was issued for. */
 hostingRoutes.get('/auth/grant/callback', async (c) => {
   if (c.get('preview')) return c.json(new CoreError(404, 'not_found', 'No such path').toJSON(), 404);
+  // As with a preview link: a code is spent by a statement, guessed or not.
+  if (await overLimit(c.env, c.req.raw, 'auth')) return tooManyPage(c);
   const state = getCookie(c, GRANT_COOKIE);
   deleteCookie(c, GRANT_COOKIE, GRANT_COOKIE_OPTIONS);
   c.header('cache-control', 'no-store');
   try {
     const { slug, user } = c.get('address');
-    const { token, path } = await grantCodes.redeem(c.env, c.req.query('code'), slug, user, state);
+    const { token, path } = await grantCodes.redeem(c.env, c.req.query('code'), slug, user, state, platformOf(c.req.raw));
     setCookie(c, APP_COOKIE, token, { ...GRANT_COOKIE_OPTIONS, maxAge: INSTALLED_TTL_S });
     return c.redirect(`${requestOrigin(c.req.raw)}${path}`, 302);
   } catch (error) {

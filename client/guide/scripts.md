@@ -1,12 +1,12 @@
 # Scripts
 
-An app can have one **script**, `script.js`: code that runs on Handroll's servers while the app is closed. Use one for what must happen unwatched: a reminder at a set hour, or a record worked out from others (a count, a "next due" date), kept right whoever changes them. Not for what the open page or one `put_app_records` call can do.
+An app can have one **script**, `script.js`: code that runs on Handroll's servers while the app is closed. Use one for what must happen unwatched: a reminder at a set hour, or a record worked out from others (a count, a "next due" date), kept right whoever changes them. Not for what the page or one `put_app_records` can do.
 
 By default a script can do nothing. Everything it does is a **grant** the user approves, and it never reaches another app or the app's files.
 
 ## The file
 
-- **One plain JavaScript ES module** at the root. No `import` (not even of your other files), no npm, no timers worth waiting on. `JSON`, `Date`, `Intl`, `Math` and `crypto.randomUUID()` are there.
+- **One plain JavaScript ES module** at the root. No `import` (not even of your own files), no npm, no timers worth waiting on. `JSON`, `Date`, `Intl`, `Math` and `crypto.randomUUID()` are there.
 - **Two optional `async` exports**; export only what you use:
 
 ```js
@@ -14,11 +14,11 @@ export async function scheduled(ctx) {}         // on the schedule
 export async function onRecord(events, ctx) {}  // after records change
 ```
 
-A handler's JSON return value (up to 100,000 characters) is the run's `result`: make it a short note of what happened.
+A handler's JSON return value (up to 100,000 characters) is the run's `result`: a short note of what happened.
 
 ## `ctx`
 
-Every method takes **one object** (`ctx.ai.run` alone takes two) and returns a promise. The shapes are the MCP tools', without `app`.
+Every method takes **one object** (`ctx.ai.run` takes two) and returns a promise, shaped as the MCP tools' without `app`.
 
 | Call | Returns |
 |---|---|
@@ -35,11 +35,11 @@ Every method takes **one object** (`ctx.ai.run` alone takes two) and returns a p
 
 A record is `{id, kind, data, version, created, updated, deleted}`; times, `ctx.now` included, are unix milliseconds.
 
-- **Paging is not a snapshot.** A record changed while you page moves to the front, so a pass still running can miss it; its change brings an `onRecord` run if you listen to that kind.
-- **Keep nothing in module variables.** The module may serve many runs or be loaded afresh: constants are fine, state is not. What must last goes in a record.
+- **Paging is not a snapshot.** A record changed while you page moves to the front, so a pass can miss it; its change brings an `onRecord` run if you listen to that kind.
+- **Keep nothing in module variables.** The module may serve many runs or be loaded afresh: keep constants only. What must last goes in a record.
 - **`idempotency_key` is remembered for 90 days**, across all the app's runs: a used key writes nothing and returns the first result. Build it from what it guards (`'seen-' + event.id`), never a constant like `'summary'`, which writes once and then not again for 90 days. Else leave it out (see "At least once").
 
-**Refusals throw** a `HandrollError` with `.code`, `.message` and the MCP tools' details (`.current` on `stale`); uncaught, it fails the run. `forbidden` is a call outside the grants; `conflict` also means the day's notifications or AI requests are used up. Catch what you can live with, as the worked example does.
+**Refusals throw** a `HandrollError` with `.code`, `.message` and the tools' details (`.current` on `stale`); uncaught, it fails the run. `forbidden` is a call outside the grants; `conflict` also means the day's notifications or AI requests are used up. Catch what you can live with, as the worked example does.
 
 ## Grants
 
@@ -63,9 +63,9 @@ Schedules: `{"cron": "0 * * * *", "tz": "UTC"}` is every hour on the hour, `{"cr
   - "It can send you notifications (at most 20 a day)"
 
   Hourly reads "Recipes may run code every hour, on the hour". With `on_record` and no schedule: "Recipes may run code when recipes change"; with neither, "Recipes may run code only when you or an agent starts it". No kinds: "It cannot read or change what Recipes keeps". Then `ai`: "It can use AI (at most 50 requests a day)", and one sentence per host, like "It can contact api.open-meteo.com (read only)". Tell the user those words before you send the link.
-- A denial changes nothing; the uploaded `script.js` stays in the draft.
-- **Ask for the least that does the job:** a script asking to write every kind looks like one to refuse.
-- **Kinds come first.** `create_app`'s grants may name the kinds it makes. Later, add a new kind with `change_app_kinds` and wait for its approval before sending grants that name it. Pass the pages' access with it (`grants: {"records": {"summary": "read"}}`): the pages cannot show what the script writes without it.
+- A denial changes nothing; `script.js` stays in the draft.
+- **Ask for the least that does the job:** a script that writes every kind looks like one to refuse.
+- **Kinds come first.** `create_app`'s grants may name its kinds. Later, add a new kind with `change_app_kinds` and wait for its approval before sending grants that name it. Pass the pages' access with it (`grants: {"records": {"summary": "read"}}`): the pages cannot show what the script writes without it.
 
 **Nothing is caught up**: record changes from before the grants were approved and the script published never reach `onRecord`. So after the first publish, build what the script keeps with one `run_script`.
 
@@ -90,7 +90,8 @@ Schedules: `{"cron": "0 * * * *", "tz": "UTC"}` is every hour on the hour, `{"cr
 |---|---|
 | Calls and requests | 50 a run, all together: every `ctx` call but `ctx.log`, and every `fetch`, refused ones too. Read in pages of 200, write in batches of 100 |
 | Time | about 25 seconds a run, AI and `fetch` included, and little computing: a few reads and writes, not crunching |
-| Runs from record changes | 200 a day per app, by UTC date. Past that, changes are skipped, not queued. Scheduled and manual runs do not count |
+| Runs from record changes | 200 a day per app, by UTC date. Past that, changes are skipped, not queued |
+| Manual runs | 200 a day per app, by UTC date, dry runs included |
 | Notifications | 20 in any 24 hours per app, shared with `send_notification` |
 | AI requests | 50 a day per app, by UTC date, dry runs and approved trials included |
 | One AI request | input at most 32,000 bytes as JSON; the answer is at most 320 tokens. Handroll gives up after 20 seconds |
@@ -98,7 +99,7 @@ Schedules: `{"cron": "0 * * * *", "tz": "UTC"}` is every hour on the hour, `{"cr
 | One `fetch` request | a body of at most 1,000,000 bytes; the answer is not limited |
 | Failures | 5 failed runs in a row (a throw, an uncaught refusal, a limit cut-off) **pause** the triggers, and the user is told. Scheduled and record runs share the count and a success resets it; manual runs neither count nor reset it |
 
-A run cut off by a limit has `ok: false`, `error` naming the limit, and no logs; one that throws keeps its earlier lines.
+A run cut off by a limit has `ok: false`, `error` naming the limit, and no logs; one that throws keeps its lines.
 
 **When the app needs the user**, `list_apps` and `get_app` list why in `attention`:
 
@@ -114,12 +115,12 @@ While a key or connection is missing, the triggers are held: nothing runs, fails
 
 ## Testing a script
 
-A script that throws is a normal result with `ok: false`.
+A script that throws is a normal result with `ok: false`. `run_script` runs only the live `script.js`; a draft runs only in `dry_run_script`, where a `fetch` needing a key gets a 403.
 
-- **In a dry run** a new record in `writes` has a made-up `id`: do not keep it. `idempotency_key` is not looked up, and a later read does not see the unwritten writes. `ctx.notify` returns `devices: 0`, so the script takes its "nobody is listening" path. `ctx.ai.run` is real (see `ai`); `fetch` sends `GET` only (see `connectors`). With `script_grants`, both reach only what the user already approved.
-- **Pretend events**: `before` defaults to `null`, so give it when the script reads it. For `scheduled`, `ctx.trigger.at` is the run's time.
-- **Later**, `get_app`'s `script.last_runs` holds the last 10 runs, with the last 20 log lines of each.
-- Each run that wrote, notified or failed is a line in the app's Activity, with its logs, and the user can undo it there. Write log lines a person can read.
+- **In a dry run** a new record in `writes` has a made-up `id`. `idempotency_key` is not looked up, and a later read does not see unwritten writes. `ctx.notify` returns `devices: 0`, so the script takes its "nobody is listening" path. `ctx.ai.run` is real (see `ai`); `fetch` sends `GET` only (see `connectors`). With `script_grants`, both reach only what the user already approved.
+- **Pretend events**: `before` defaults to `null`: give it if the script reads it. For `scheduled`, `ctx.trigger.at` is the run's time.
+- **Later**, `get_app`'s `script.last_runs` has the last 10 runs, 20 log lines each.
+- A run that wrote, notified or failed is a line in Activity, with its logs, which the user can undo. Write logs a person can read.
 
 ## A worked example
 
@@ -185,6 +186,6 @@ Its grants are the set under Grants, with the user's own time zone. In order:
 1. The kinds exist, from `create_app` or `change_app_kinds`. For a new app, give `create_app` the kinds and grants in one call and skip step 3.
 2. `write_app_files {app, files: {"script.js": "…"}}`, then `dry_run_script` with `handler: "onRecord"` and the grants as `script_grants`: `writes` shows the one `summary` it would put. Then `handler: "scheduled"`, and read `notifications`.
 3. `change_script_grants {app, script_grants, reason: "To keep the recipe count current and remind you each morning."}`. Tell the user what the page will say, give them `approval.url`, and wait.
-4. `run_script {app, handler: "onRecord"}` builds the summary for the recipes already there.
-5. `publish_app`. Add a recipe and, a moment later, the summary has changed.
+4. `publish_app`; once the user approves, `run_script {app, handler: "onRecord"}` builds the summary for existing recipes.
+5. Add a recipe and, a moment later, the summary has changed.
 6. The reminder reaches only devices where the user turned notifications on: the page needs the core guide's Notifications switch.

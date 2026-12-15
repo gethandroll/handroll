@@ -45,12 +45,6 @@ const run = {
     .describe(
       'For "onRecord": the record events to hand it, as if those changes had just happened. Nothing is changed by listing them. Default: an empty list. The simplest realistic event is {"action": "record.create", "kind": "<kind>", "after": <a record copied from list_app_records>}.',
     ),
-  draft: z
-    .boolean()
-    .optional()
-    .describe(
-      "true (the default): run the draft's script.js, or the live one when there is no draft. false: run the live version's script.js, the one the triggers run.",
-    ),
 };
 
 const outcome = z.looseObject({
@@ -103,7 +97,7 @@ async function runOnce({ env, actor }: Call, { app, handler, events, draft }: Ru
     : trial
       ? 'Dry run with the grants you proposed: nothing was written or sent, and the grants were not stored. "writes" and "notifications" are what a real run would do. For a real run the user must approve this set: send it with change_script_grants.'
       : dryRun
-        ? 'Dry run: nothing was written or sent. "writes" and "notifications" are what a real run would do. To apply it, call run_script.'
+        ? 'Dry run: nothing was written or sent. "writes" and "notifications" are what a real run would do. run_script applies it once the script.js is live: publish a draft first.'
         : `Done for real: ${usage.writes} ${usage.writes === 1 ? 'record' : 'records'} written, ${usage.notifications} ${usage.notifications === 1 ? 'notification' : 'notifications'} sent. undo with run_id "${run_id}" reverses the record writes.`;
   return ok({ ok: passed, result, error, logs, writes, notifications, usage, ms, run_id, message });
 }
@@ -111,14 +105,19 @@ async function runOnce({ env, actor }: Call, { app, handler, events, draft }: Ru
 tool({
   name: 'dry_run_script',
   title: 'Dry-run a script',
-  description:
-    'Run one handler of an app\'s script.js once, as a dry run: reads are real, nothing is written or sent, and "writes" and "notifications" list what a real run would do. With "script_grants" it runs with a proposed set of grants, before the user has approved any: nothing is stored and nothing is asked of them, reads follow the proposed set, but nothing leaves Handroll beyond what the user already approved: a request goes only to a host in the approved grants, and AI works only if they already have "ai". Without it the script may do only what the user approved, and a call outside the grants throws inside the script. Outbound requests are GET only; the one POST Handroll may send itself is a trade of a key for a token at a host\'s token_path, with the approved grants only. The run is recorded in get_app\'s last runs, and an AI request counts toward the app\'s daily limit.',
+  description: `Run one handler of an app's script.js once, as a dry run: reads are real, nothing is written or sent, and "writes" and "notifications" list what a real run would do. With "script_grants" it runs with a proposed set of grants, before the user has approved any: nothing is stored and nothing is asked of them, reads follow the proposed set, but nothing leaves Handroll beyond what the user already approved: a request goes only to a host in the approved grants, and AI works only if they already have "ai". Without it the script may do only what the user approved, and a call outside the grants throws inside the script. Outbound requests are GET only; the one POST Handroll may send itself is a trade of a key for a token at a host's token_path, with the approved grants only and never for an unpublished draft. The run is recorded in get_app's last runs, and an AI request counts toward the app's daily limit. Dry and real runs share ${LIMITS.manual_runs_per_day} a day per app.`,
   input: z.strictObject({
     ...run,
+    draft: z
+      .boolean()
+      .optional()
+      .describe(
+        "true (the default): the draft's script.js, or the live one without a draft. A draft that differs from the live script.js is sent no connector key. false: the live script.js.",
+      ),
     script_grants: scriptGrants
       .optional()
       .describe(
-        'A proposed grant set to run with in place of the approved one, in the shape change_script_grants takes (the full set; kinds must exist). A proposed set reaches no host and no AI the user has not already approved, never gets a connector key, nor trades one for a token: such a request is refused inside the script, so ask for the grants with change_script_grants and test the real request in a dry run after the user has approved.',
+        'A proposed grant set to run with in place of the approved one, in the shape change_script_grants takes (the full set; kinds must exist). A proposed set reaches no host and no AI the user has not already approved, never gets a connector key, nor trades one for a token: such a request is refused inside the script, so ask for the grants with change_script_grants and test the real request in a dry run once the user has approved them and the script.js is published.',
       ),
   }),
   output: outcome,
@@ -130,7 +129,7 @@ tool({
 tool({
   name: 'run_script',
   title: 'Run a script',
-  description: `Run one handler of an app's script.js once, for real: its writes and notifications happen, within what the user has approved. The writes are attributed to the script, show in the user's Activity, and undo with the returned run_id reverses them; a notification it sends cannot be taken back, and counts toward the app's ${LIMITS.notifications_per_day} in 24 hours. Do a dry run first with dry_run_script. The triggers themselves run only the published script.js.`,
+  description: `Run one handler of the live script.js once, for real: its writes and notifications happen, within what the user has approved. A draft runs only in dry_run_script: publish it first. The writes are attributed to the script, show in the user's Activity, and undo with the returned run_id reverses them; a notification it sends cannot be taken back, and counts toward the app's ${LIMITS.notifications_per_day} in 24 hours.`,
   input: z.strictObject(run),
   output: outcome,
   annotations: { ...CHANGES, openWorldHint: true },

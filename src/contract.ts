@@ -7,6 +7,8 @@
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/server';
 
 export type Owner = string;
+/** The kind of device a request came from, for the product counters; '' where it was no person's device (an agent, a script). */
+export type Platform = 'iphone' | 'android' | 'desktop' | '';
 
 // ---- src/core/db.ts --------------------------------------------------------
 // Every statement is prepared through a handle that says whose data it is for: one person's (`owned`), the
@@ -44,8 +46,9 @@ export type Actor =
   // Limited to its own app and, by kind, to the grants stored for that app, never to anything it passes itself.
   // It writes and notifies only while `run` is in flight (src/core/scripts.ts marks it), so `run` is never a name the script chose.
   // `trial` is set only by `scripts.run` for a dry run with proposed grants: it stands in for the stored grants for
-  // reads, and an actor that has it can never write, remove or notify.
-  | { type: 'script'; owner: Owner; id: string; name: string; appId: string; version: number; run: string; trial?: ScriptGrants };
+  // reads, and an actor that has it can never write, remove or notify. `draft` is set only by `scripts.run` for a dry
+  // run of a draft script.js that differs from the published one: code the owner has not published never gets a key.
+  | { type: 'script'; owner: Owner; id: string; name: string; appId: string; version: number; run: string; trial?: ScriptGrants; draft?: true };
 
 export type ScriptActor = Extract<Actor, { type: 'script' }>;
 
@@ -166,12 +169,25 @@ export interface AppDetail extends AppSummary {
   shortcuts: AppShortcut[];
   /** What the app's pages met, for the owner and their agents; empty for an installed app or a preview. */
   usage: AppUsage;
+  /** The username of the person who gave this app (or the app it duplicates) as a copy, whose code it runs, or "(removed account)"; null for an app its owner made. */
+  copied_from: string | null;
 }
 
-/** The signal an app keeps about its own use (src/core/app-errors.ts). */
+/**
+ * The signal an app keeps about its own use: its errors (src/core/app-errors.ts) and its counts over the last
+ * `LIMITS.usage_days` UTC days, today included (src/core/app-usage.ts). Counts hold labels, never what a record holds.
+ */
 export interface AppUsage {
   /** The last `LIMITS.app_errors` distinct errors its pages met, the one seen last first. */
   errors: AppErrorView[];
+  /** The days it was opened on, its installed devices summed over those days (each device once a day), and the last. */
+  opened: { days: number; devices: number; last: string | null };
+  /** Writes its pages sent that the server refused (422 or 409): the kind and top-level field ('' when not the app's own), and code. Most first. */
+  refused_writes: { kind: string; field: string; code: string; count: number }[];
+  /** Searches its pages made that found nothing, by kind ('' for a search of every kind). Most first. */
+  empty_searches: { kind: string; count: number }[];
+  /** What its pages counted with `handroll.count(name)`, by name. */
+  actions: Record<string, number>;
 }
 
 /**
@@ -207,12 +223,15 @@ export const LIMITS = {
   about_chars: 160, // an app's sentence on what it does, on one line
   shortcuts: 4, // an app's long-press shortcuts; Chrome on Android shows three
   shortcut_name_chars: 30, // one shortcut's name
-  file_bytes: 10_000_000, // one file
-  version_bytes: 25_000_000, // all files of one version
+  file_bytes: 25_000_000, // one file
+  version_bytes: 50_000_000, // all files of one version
   version_files: 2_000, // files in one version; a pushed commit's tree with more is refused before any file is read
   // per owner, across all their apps (src/core/quota.ts)
   user_apps: 20, // apps not removed
   user_file_bytes: 250_000_000, // distinct blobs across all the owner's versions
+  // New app-file bytes one owner stores in one UTC day: files none of their apps already holds. Bytes a write replaces
+  // stay in storage for a while (src/core/blobs.ts), and this is what bounds them.
+  user_stored_bytes_per_day: 1_000_000_000,
   user_records: 20_000, // records not in the trash
   user_record_bytes: 50_000_000, // their data, as stored
   user_agents: 5, // connected agents not revoked
@@ -237,6 +256,7 @@ export const LIMITS = {
   script_wall_ms: 25_000, // the parent abandons a run that has not settled; under the 30 s a `waitUntil` has after a record write
   script_concurrency: 4, // Dynamic Workers in flight per request
   record_runs_per_day: 200, // record-triggered runs per app; scheduled runs do not count
+  manual_runs_per_day: 200, // runs started with dry_run_script or run_script, per app per UTC day (`usage` counter `manual_runs`), dry runs and trials included
   schedule_gap_minutes: 60, // the least time between two runs of one cron schedule; a schedule with two times closer is refused (src/core/cron.ts)
   notifications_per_day: 20, // per app, shared by agents and scripts (`app.notify` events)
   ai_per_day: 50, // AI requests per app per UTC day (`usage` counter `ai`); dry runs and trials count too
@@ -250,6 +270,8 @@ export const LIMITS = {
   last_runs: 10, // runs `ScriptState.last_runs` lists, newest first, dry runs included
   app_errors: 20, // distinct page errors an app keeps (src/core/app-errors.ts); the one seen longest ago goes first
   app_error_chars: 300, // one error's message, cut; its place is a file, line and column
+  usage_days: 30, // UTC days an app's counts are kept and shown (src/core/app-usage.ts); the cron deletes older ones
+  usage_counters: 50, // distinct counts of one type (refusals, empty searches, named uses) an app keeps a UTC day, and get_app lists
   // versions in git
   git_token_seconds: 3600, // how long a token from `apps.gitAccess` works: one hour, like a preview link
   commit_bytes: 8_000_000, // new file bytes one push to an app's repo carries; a larger change goes as several pushes (one file is always one push)
@@ -547,7 +569,7 @@ export interface ConnectorKeyInput {
   value: string;
 }
 
-/** A passkey assertion made for `SECRET_PURPOSE`, from `auth.assertionOptions`. */
+/** A passkey assertion made for `SECRET_PURPOSE`, from `auth.assertionOptions`: the fresh touch `freshTouch` in src/core/auth.ts checks. */
 export interface FreshAssertion {
   challengeId: string;
   response: unknown;
@@ -555,7 +577,10 @@ export interface FreshAssertion {
   origin: string;
 }
 
-/** The `purpose` of the assertion that saving a connector key, and connecting or reconnecting a service, needs. */
+/**
+ * The `purpose` of the fresh assertion that saving a connector key, connecting or reconnecting a service, turning a
+ * gate off, approving script grants that name a key, and opening sign-up need.
+ */
 export const SECRET_PURPOSE = 'connector-key';
 
 /** What `secrets.token` gives `Egress`. `trade.status` is the token address's answer, null when it gave none. */
@@ -644,6 +669,8 @@ export interface EgressProps {
    * refused, and a request is sent only when the grants stored for the app hold its host and method.
    */
   trial: boolean;
+  /** A dry run of a draft script.js the owner has not published: no connector key is added, and a host that names one is refused. */
+  draft: boolean;
 }
 
 /** A record event as a script's `onRecord(events, ctx)` receives it. */
@@ -751,8 +778,12 @@ export interface AttentionCore {
 
 export interface ScriptsCore {
   /**
-   * `dry_run_script` and `run_script`: run the draft's script.js (else live) once, now. Session or agent. The run is stored and, unless
-   * `dryRun`, its writes are real and attributed to the script. Does not count against the daily quotas.
+   * `dry_run_script` and `run_script`: run script.js once, now. Session or agent. The run is stored and, unless `dryRun`
+   * (default true), its writes are real and attributed to the script. A dry run takes the draft's script.js (else live)
+   * unless `draft` is false; a real run takes only the live one, and `draft: true` with it is a 400 `bad_request`, so
+   * approved grants act only through code the owner published. A dry run of a draft that differs from the live
+   * script.js sends no connector key. Each run counts toward `LIMITS.manual_runs_per_day` for the app, refused past it
+   * with 429 `rate_limited`, and not toward the triggers' quotas.
    * `grants` is a trial: a dry run with a proposed grant set in place of the stored one, validated like `changeScriptGrants`
    * validates one. Nothing of it is kept and no approval is made; with `dryRun: false` it is a 400 `bad_request`.
    */
@@ -782,10 +813,18 @@ export interface ScriptsCore {
 // ---- src/core/blobs.ts ------------------------------------------------------
 
 export interface BlobsCore {
-  /** Store bytes under their sha-256. Writing the same content again is a no-op. */
-  put(env: Env, bytes: Uint8Array): Promise<{ blob: string; size: number }>;
+  /** The name bytes are stored under: their sha-256, in hex. */
+  name(bytes: Uint8Array): Promise<string>;
+  /**
+   * Store bytes under their sha-256 (`named`, when the caller has it already). Writing the same content again stores
+   * nothing, but renews the blob's mark, so the sweep leaves it for another `BLOB_GRACE_MS`. May wait up to five
+   * minutes when a sweep is deleting the same bytes.
+   */
+  put(env: Env, bytes: Uint8Array, named?: string): Promise<{ blob: string; size: number }>;
   /** The bytes of a blob, or null. Callers decide who may read; a blob name is not a capability by itself. */
   get(env: Env, blob: string): Promise<ReadableStream<Uint8Array> | null>;
+  /** The cron's part: deletes the bytes of marked blobs no `app_files` row names, once their mark is older than `BLOB_GRACE_MS` before `now`. A bounded batch a tick. Never rejects. */
+  sweep(env: Env, now: number): Promise<void>;
 }
 
 export interface RecordView {
@@ -991,7 +1030,7 @@ export class CoreError extends Error {
       | 'length_required' // 411: an upload without `content-length`
       | 'too_large' // 413: an upload over `LIMITS.attachment_bytes`
       | 'range' // 416: a `Range` that starts at or past the end of the file
-      | 'rate_limited' // 429: too many requests in a minute, or the day's history bytes used up; `detail.retry_after` is the seconds to wait
+      | 'rate_limited' // 429: too many requests in a minute, or the day's history bytes or new app files used up; `detail.retry_after` is the seconds to wait
       | 'breaking_schema' // 422: change would invalidate existing records; `detail.why`
       | 'turnstile' // 403: an open sign-up whose Turnstile token is missing or did not pass
       | 'turnstile_off' // 409: the door cannot open without this deployment's Turnstile keys
@@ -1071,7 +1110,7 @@ export interface AppsCore {
   /**
    * Write draft files. Starts a draft from the live version if there is none.
    * A string is stored as UTF-8, bytes as they are; null deletes the path. Any file type;
-   * `LIMITS.file_bytes` per file, and `LIMITS.version_bytes` and `LIMITS.version_files` per version. Each blob is in R2 before the batch that names it.
+   * `LIMITS.file_bytes` per file, and `LIMITS.version_bytes` and `LIMITS.version_files` per version. The file quota is checked on the declared sizes, then each blob is in R2 before the batch that names it.
    */
   writeFiles(env: Env, actor: Actor, appId: string, files: Record<string, string | Uint8Array | null>, note?: string): Promise<AppDetail>;
   /** One file's entry in the live version, or in the draft when `draft` is set. The bytes come from `blobs.get`. */
@@ -1136,10 +1175,14 @@ export interface RoutinesCore {
 export interface ApprovalsCore {
   get(env: Env, actor: Actor, id: string): Promise<ApprovalView>;
   list(env: Env, actor: Actor, status?: ApprovalView['status']): Promise<ApprovalView[]>;
-  /** Session actors only: 403 for anyone else. Approving applies the payload and stores the result. */
-  decide(env: Env, actor: Actor, id: string, approve: boolean): Promise<ApprovalView>;
+  /**
+   * Session actors only: 403 for anyone else. Approving applies the payload and stores the result. Approving script
+   * grants that name a key (a `hosts[].secret`) also takes a fresh assertion, as `secrets.save` does.
+   */
+  decide(env: Env, actor: Actor, id: string, approve: boolean, assertion?: FreshAssertion): Promise<ApprovalView>;
   gates(env: Env, owner: Owner): Promise<Gates>;
-  setGates(env: Env, actor: Actor, gates: Gates): Promise<Gates>;
+  /** Session only. Turning any gate off takes a fresh assertion, as `secrets.save` does; turning one on does not. */
+  setGates(env: Env, actor: Actor, gates: Gates, assertion?: FreshAssertion): Promise<Gates>;
 }
 
 // ---- src/core/preferences.ts ---------------------------------------------
@@ -1221,6 +1264,26 @@ export interface AppErrorsCore {
   report(env: Env, actor: Actor, appId: string, errors: unknown): Promise<void>;
   /** The app's errors as `AppUsage.errors` lists them. Core callers only: they have already scoped `appId` to `owner`. */
   list(env: Env, owner: Owner, appId: string): Promise<AppErrorView[]>;
+}
+
+/**
+ * src/core/app-usage.ts exports `appUsage`: the counts an app keeps about its own use, in `usage`, one row per app, UTC
+ * day and count. A count never fails the request it describes: callers on a request path run it after the answer.
+ */
+export interface AppUsageCore {
+  /** A write the app's own page sent and core refused with `error` (422 or 409). Anything but the installed app's actor counts nothing. */
+  refused(env: Env, actor: Actor, appId: string, kind: unknown, error: CoreError): Promise<void>;
+  /** A search from the app's own page that found nothing. Anything but the installed app's actor counts nothing. */
+  emptySearch(env: Env, actor: Actor, appId: string, kind: string | undefined): Promise<void>;
+  /**
+   * `handroll.count` from the app's own page: `{name: n}`, 1 to 20 names of `[a-z0-9-]{1,32}`, each a whole number from
+   * 1 to 10,000, else 422 `invalid`. 403 for anything but the installed app's or its preview's actor; a preview counts nothing.
+   */
+  count(env: Env, actor: Actor, appId: string, counts: unknown): Promise<void>;
+  /** The app's `AppUsage`, errors included. Core callers only: they have already scoped `appId` to `owner`. */
+  view(env: Env, owner: Owner, appId: string, now?: number): Promise<AppUsage>;
+  /** From the cron: deletes counts older than `LIMITS.usage_days`, a bounded batch a tick. Answers how many went. */
+  prune(env: Env, now: number): Promise<number>;
 }
 
 /** `appId` null is the super app: only a session may manage it. An app actor manages its own app. */
@@ -1386,7 +1449,8 @@ export type SignupDoor = 'invite' | 'open' | 'full';
  */
 export interface SignupCore {
   state(env: Env): Promise<SignupState>;
-  set(env: Env, admin: AdminSession, input: { open?: unknown; daily_cap?: unknown }): Promise<SignupState>;
+  /** Opening the door while it is closed takes a fresh assertion, as `secrets.save` does. */
+  set(env: Env, admin: AdminSession, input: { open?: unknown; daily_cap?: unknown }, assertion?: FreshAssertion): Promise<SignupState>;
 }
 
 export interface InviteView {
@@ -1426,7 +1490,7 @@ export interface UsersCore {
    * Registration options for a new account. Checks the invite and the username, spends nothing. With no `code` it is an
    * open sign-up: while the door is closed, the same 404 `not_found` as an unknown invite; a `turnstile` token that is
    * missing or does not pass is 403 `turnstile`; at the day's cap, 409 `signup_full`. Its challenge's purpose is
-   * `open:<owner>:<username>`, an invite's `join:<owner>:<username>`. `ip` is the browser's address, sent to Turnstile
+   * `open:<owner>:<username>`, an invite's `join:<owner>:<invite id>:<username>`. `ip` is the browser's address, sent to Turnstile
    * and kept nowhere.
    */
   joinOptions(
@@ -1436,7 +1500,8 @@ export interface UsersCore {
   ): Promise<{ challenge_id: string; options: unknown }>;
   /**
    * Creates the user, settings, passkey and recovery hash and spends the invite, in one batch. `terms` must equal
-   * `TERMS_VERSION`. With no `code`, only an open challenge finishes it, and the batch writes nothing unless the door
+   * `TERMS_VERSION`. The challenge is spent before the code is read: with a `code`, only a challenge whose options
+   * were for that same invite finishes it, and any other code is 404 `not_found`. With no `code`, only an open challenge finishes it, and the batch writes nothing unless the door
    * is still open and the day's open sign-ups, this one included, are within the cap: 404 `not_found` if it closed,
    * 409 `signup_full` if it is full. The account's `joined_via` is `invite` or `open`. The sign-up is counted with `ref`,
    * the label of the link the person arrived by, as its source (src/core/counters.ts).
@@ -1506,7 +1571,7 @@ export interface GrantCore {
    * the hash of `state` (the `__Host-grant` cookie) is the stored one, 400 `bad_request` "That link expired. Open the app again."
    * Otherwise issues the phone token and answers it with the path to land on.
    */
-  redeem(env: Env, code: unknown, slug: string, username: string, state: string | undefined): Promise<{ token: string; path: string }>;
+  redeem(env: Env, code: unknown, slug: string, username: string, state: string | undefined, platform: Platform): Promise<{ token: string; path: string }>;
 }
 
 /**
@@ -1519,6 +1584,18 @@ export interface QuotaCore {
   appGuard(env: Env, owner: Owner): Promise<Statement<'owned'>[]>;
   /** The owner's file bytes (distinct blobs across all their versions) once `version` of `appId` is written. */
   bytesGuard(env: Env, owner: Owner, appId: string, version: number): Promise<Statement<'owned'>[]>;
+  /**
+   * Before any bytes reach R2: throws `bytesGuard`'s 409 `quota` when the owner's file bytes would pass the limit with
+   * `adding` (declared blobs and sizes) put in and the files of `replacing` taken out (one version of one app, those at
+   * `paths` or, with `paths` null, all of them; a null version replaces nothing). The batch's guard still decides.
+   */
+  bytesBeforeStore(
+    env: Env,
+    owner: Owner,
+    replacing: { appId: string; version: number | null; paths: string[] | null },
+    adding: { blob: string; size: number }[],
+    stores?: { blob: string; size: number }[],
+  ): Promise<void>;
   /** `n` more records for this owner. */
   recordsGuard(env: Env, owner: Owner, n: number): Promise<Statement<'owned'>[]>;
   /** One more connected agent for this owner, counted after the agents it replaces are revoked. */

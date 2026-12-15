@@ -3,7 +3,7 @@
 // the whole account. Everything is scoped by the session's owner.
 import type { AgentFeedback, AppDetail, AppGrants, EgressLogView, EventView, ExportCore, Owner, RecordView, ScriptRunView, TesterFeedback } from '../contract';
 import { apps, appOrigin, gatesOf, iconVersion } from './apps';
-import { appErrors } from './app-errors';
+import { appUsage } from './app-usage';
 import { approvals } from './approvals';
 import { crossing, directory, owned, type Handle, type Store } from './db';
 import { key } from './files';
@@ -202,7 +202,7 @@ type AppRow = {
 
 /**
  * An app in the trash as its page showed it before it was removed. `apps.get` refuses it, but its versions, files,
- * records and events are still the owner's, so they are exported. It has no pending approvals, no devices and no repository state.
+ * records and events are still the owner's, so they are exported. It has no pending approvals, no devices, no repository state and no giver.
  */
 async function removedDetail(env: Env, owner: Owner, row: AppRow, username: string): Promise<AppDetail> {
   const shown = row.draft_version ?? row.live_version;
@@ -242,7 +242,8 @@ async function removedDetail(env: Env, owner: Owner, row: AppRow, username: stri
     devices: { installed: 0, notifications: 0 },
     routines: [],
     shortcuts: JSON.parse(row.shortcuts) as AppDetail['shortcuts'],
-    usage: { errors: await appErrors.list(env, owner, row.id) },
+    usage: await appUsage.view(env, owner, row.id),
+    copied_from: null,
   };
 }
 

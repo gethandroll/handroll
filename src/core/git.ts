@@ -1,21 +1,21 @@
 // App versions as git commits in Cloudflare Artifacts: one repo per app, named app-<app id>, in the
 // namespace of the env's REPOS binding. This is the only module that touches env.REPOS or a git library.
 //
-// The Worker never clones and never fetches. A commit is built in memory (isomorphic-git on a memfs volume) and sent
-// as one pack of the objects the repo lacks to the repo's git-receive-pack; reads go through the binding, one object
-// at a time. `app_files.git` says which files the repo already holds.
+// The Worker never clones and never fetches. A commit is built from ids (a file is read from storage to be hashed, one
+// chunk at a time) and sent as one pack of the objects the repo lacks to the repo's git-receive-pack, a stream that reads
+// each file again as the request body is taken; reads go through the binding, one object at a time. `app_files.git`
+// says which files the repo already holds.
 import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Data from 'effect/Data';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
 import * as Stream from 'effect/Stream';
-import git from 'isomorphic-git';
-import { Volume, createFsFromVolume } from 'memfs';
 import { CoreError, LIMITS, type Owner, type ReposCore } from '../contract';
 import { waitUntil } from 'cloudflare:workers';
 import { blobs } from './blobs';
 import { Thrown, call, messageOf, run } from './effect';
+import { blobId, objectId, packStream, type PackObject } from './git-pack';
 
 /**
  * Is Artifacts on? The one reader of the var ARTIFACTS: "on" for local runs and tests, "off" in a deployed
@@ -35,7 +35,6 @@ export const gitOff = () =>
 /** The repo of an app: a name Artifacts accepts, and one nobody else can pick. */
 export const repoName = (appId: string) => `app-${appId}`;
 
-const DIR = '/r';
 const BRANCH = 'main'; // the name the binding resolves (see `service.head`)
 const REF = `refs/heads/${BRANCH}`; // the name a push updates
 const PUSH_TOKEN_SECONDS = 60; // the shortest life Artifacts gives a token
@@ -43,7 +42,6 @@ const TREE_READS = 8; // folders of one commit read at a time
 
 type FileRow = { path: string; blob: string; size: number; git: string | null };
 type Head = { hash: string; treeHash: string } | null;
-type Fs = ReturnType<typeof createFsFromVolume>;
 type TreeEntry = Parameters<NonNullable<Parameters<ReposCore['tree']>[4]>>[0];
 
 const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code;
@@ -86,15 +84,49 @@ export const service = {
   },
 
   /** One receive-pack request: move `main` from `old` to `commit`, with the pack that holds what the repo lacks. A compare-and-set on `old`. */
-  async push(remote: string, token: string, old: string | null, commit: string, pack: Uint8Array, signal: AbortSignal): Promise<Refusal | null> {
+  async push(
+    remote: string,
+    token: string,
+    old: string | null,
+    commit: string,
+    pack: ReadableStream<Uint8Array>,
+    signal: AbortSignal,
+  ): Promise<Refusal | null> {
     const command = pktLine(`${old ?? '0'.repeat(40)} ${commit} ${REF}\0 report-status agent=handroll\n`) + '0000';
-    const res = await fetch(`${remote}/git-receive-pack`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-git-receive-pack-request', accept: 'application/x-git-receive-pack-result' },
-      body: new Blob([command, pack as Uint8Array<ArrayBuffer>]),
-      signal,
-    });
-    return service.refusal(res.ok, res.status, new TextDecoder().decode(await res.arrayBuffer()));
+    // The request body is the command, then the pack as it is made, one chunk for each the request takes. The pack is
+    // cancelled when the push is aborted and when this call ends, however it ends, so its source is never left open
+    // behind a request that is gone. (A pipe would wait for the chunk in flight to be taken before it cancelled.)
+    const chunks = pack.getReader();
+    const stop = () => void chunks.cancel(signal.reason).catch(() => {});
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start: (controller) => controller.enqueue(new TextEncoder().encode(command)),
+        pull: async (controller) => {
+          const { done, value } = await chunks.read();
+          if (done) controller.close();
+          else controller.enqueue(value);
+        },
+        cancel: (reason) => chunks.cancel(reason),
+      },
+      { highWaterMark: 0 },
+    );
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      const res = await fetch(`${remote}/git-receive-pack`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/x-git-receive-pack-request',
+          accept: 'application/x-git-receive-pack-result',
+        },
+        body,
+        signal,
+      });
+      return service.refusal(res.ok, res.status, new TextDecoder().decode(await res.arrayBuffer()));
+    } finally {
+      signal.removeEventListener('abort', stop);
+      stop();
+    }
   },
 
   /** One blob: its size, and its bytes unless it is larger than `max`. Null when the repo has none by that id. */
@@ -215,34 +247,62 @@ const filesOf = async (env: Env, appId: string, version: number) =>
   (await env.DB.prepare('SELECT path, blob, size, git FROM app_files WHERE app_id = ? AND version = ? ORDER BY path').bind(appId, version).all<FileRow>())
     .results;
 
-/** Writes the trees of a flat file list (path → git blob id) and returns the root's id. Every tree written is added to `oids`. */
-async function writeTrees(fs: Fs, files: Map<string, string>, oids: string[]) {
+const utf8 = new TextEncoder();
+const hexBytes = (id: string) => Uint8Array.from(id.match(/../g)!, (pair) => parseInt(pair, 16));
+
+/** Git's order for tree entries: by the bytes of the name, where a folder's name ends in a slash. */
+const byGitOrder = (a: Uint8Array, b: Uint8Array) => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
+  return a.length - b.length;
+};
+
+/**
+ * The trees of a flat list of files (path → blob id): each folder's id and body, a folder before the one that holds
+ * it and the root last. Folders with the same files are one tree.
+ */
+export async function treeObjects(files: Map<string, string>) {
   type Dir = Map<string, string | Dir>;
-  const root: Dir = new Map();
-  for (const [path, oid] of files) {
+  const top: Dir = new Map();
+  for (const [path, id] of files) {
     const parts = path.split('/');
-    let dir = root;
+    let dir = top;
     for (const part of parts.slice(0, -1)) {
       let next = dir.get(part);
       if (!(next instanceof Map)) dir.set(part, (next = new Map()));
       dir = next;
     }
-    dir.set(parts.at(-1)!, oid);
+    dir.set(parts.at(-1)!, id);
   }
+  const trees = new Map<string, Uint8Array>();
   const write = async (dir: Dir): Promise<string> => {
-    const tree = [];
+    const entries: { key: Uint8Array; head: Uint8Array; id: string }[] = [];
     for (const [name, entry] of dir) {
-      tree.push(
-        typeof entry === 'string'
-          ? { mode: '100644', path: name, oid: entry, type: 'blob' as const }
-          : { mode: '040000', path: name, oid: await write(entry), type: 'tree' as const },
-      );
+      const folder = typeof entry !== 'string';
+      const id = folder ? await write(entry) : entry;
+      entries.push({ key: utf8.encode(folder ? `${name}/` : name), head: utf8.encode(`${folder ? '40000' : '100644'} ${name}\0`), id });
     }
-    const oid = await git.writeTree({ fs, dir: DIR, tree });
-    oids.push(oid);
-    return oid;
+    entries.sort((a, b) => byGitOrder(a.key, b.key));
+    const body = new Uint8Array(entries.reduce((n, e) => n + e.head.length + 20, 0));
+    let at = 0;
+    for (const { head, id } of entries) {
+      body.set(head, at);
+      body.set(hexBytes(id), at + head.length);
+      at += head.length + 20;
+    }
+    const id = await objectId('tree', body);
+    trees.set(id, body);
+    return id;
   };
-  return write(root);
+  const root = await write(top);
+  return { root, trees: [...trees].map(([id, body]) => ({ id, body })) };
+}
+
+/** A commit as the commits before it were written, so ids stay what they were: author and committer the same, at UTC, no carriage returns, and one newline closing the message. */
+export async function commitObject(c: { tree: string; parent: string | null; author: string; message: string; time: number }) {
+  const who = `${c.author} <versions@handroll.invalid> ${c.time} +0000`;
+  const message = c.message.replace(/\r/g, '').replace(/^\n+/, '').replace(/\n+$/, '') + '\n';
+  const body = utf8.encode(`tree ${c.tree}\n${c.parent ? `parent ${c.parent}\n` : ''}author ${who}\ncommitter ${who}\n\n${message}`);
+  return { id: await objectId('commit', body), body };
 }
 
 /**
@@ -269,19 +329,23 @@ const commitFiles = (env: Env, repo: ArtifactsRepo, made: boolean, appId: string
     if (!parts.length) parts.push([]);
 
     for (const [i, part] of parts.entries()) {
-      const fs = createFsFromVolume(new Volume());
-      yield* call(() => git.init({ fs, dir: DIR, defaultBranch: BRANCH }));
-      const oids: string[] = [];
       const written: { path: string; blob: string; git: string }[] = [];
+      const sources = new Map<string, FileRow>(); // each distinct git id of this part, with a file that has its bytes: files that share bytes share an object
+      const known = new Map<string, string>(); // storage blob → git id
       for (const file of part) {
-        const body = yield* call(() => blobs.get(env, file.blob));
-        if (!body) return yield* new Broken({ message: `The bytes of ${file.path} are missing from storage` });
-        const oid = yield* call(async () => git.writeBlob({ fs, dir: DIR, blob: new Uint8Array(await new Response(body).arrayBuffer()) }));
-        oids.push(oid);
+        let oid = known.get(file.blob);
+        if (!oid) {
+          // The id is made as the file streams past, so it is never held whole; the pack reads it again.
+          const body = yield* call(() => blobs.get(env, file.blob));
+          if (!body) return yield* new Broken({ message: `The bytes of ${file.path} are missing from storage` });
+          oid = yield* call(() => blobId(file.size, body));
+          known.set(file.blob, oid);
+          sources.set(oid, file);
+        }
         have.set(file.path, oid);
         written.push({ path: file.path, blob: file.blob, git: oid });
       }
-      const tree = yield* call(() => writeTrees(fs, have, oids));
+      const { root: tree, trees } = yield* call(() => treeObjects(have));
       const text = parts.length > 1 && i < parts.length - 1 ? `${message} (part ${i + 1} of ${parts.length})` : message;
       let tries = 0;
       // Until the head holds exactly these files. It already may: nothing changed, or another try at this commit got there first.
@@ -289,15 +353,28 @@ const commitFiles = (env: Env, repo: ArtifactsRepo, made: boolean, appId: string
         // A retry follows a stale push: someone pushed since the head was read, so commit on top of what is there now.
         if (tries++) head = yield* call(() => service.head(repo));
         if (head?.treeHash === tree) return;
-        const stamp = { name: author, email: 'versions@handroll.invalid', timestamp: Math.floor((yield* Clock.currentTimeMillis) / 1000), timezoneOffset: 0 };
-        const commit = yield* call(() =>
-          git.writeCommit({ fs, dir: DIR, commit: { message: text, tree, parent: head ? [head.hash] : [], author: stamp, committer: stamp } }),
-        );
-        const { packfile } = yield* call(() => git.packObjects({ fs, dir: DIR, oids: [...new Set([...oids, commit])], write: false }));
+        const time = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+        const commit = yield* call(() => commitObject({ tree, parent: head?.hash ?? null, author, message: text, time }));
         access ??= yield* call(async () => ({ remote: (await repo.info()).remote, token: (await repo.createToken('write', PUSH_TOKEN_SECONDS)).plaintext }));
-        const refusal = yield* call((signal) => service.push(access!.remote, access!.token, head?.hash ?? null, commit, packfile!, signal));
+        const refusal = yield* call((signal) => {
+          // Each try makes a new pack, which reads the files anew.
+          const objects: PackObject[] = [
+            ...[...sources.values()].map((file): PackObject => ({
+              type: 'blob',
+              size: file.size,
+              open: async () => {
+                const body = await blobs.get(env, file.blob);
+                if (!body) throw new Error(`The bytes of ${file.path} are missing from storage`);
+                return body;
+              },
+            })),
+            ...trees.map((t): PackObject => ({ type: 'tree', body: t.body })),
+            { type: 'commit', body: commit.body },
+          ];
+          return service.push(access!.remote, access!.token, head?.hash ?? null, commit.id, packStream(objects), signal);
+        });
         if (refusal) return yield* refused(refusal);
-        head = { hash: commit, treeHash: tree };
+        head = { hash: commit.id, treeHash: tree };
       }).pipe(
         Effect.retry({ times: 1, while: (error) => error._tag === 'Refused' && error.refusal.kind === 'stale' }),
         // A file this version was thought to share with the repo is not there: the next try sends every file.

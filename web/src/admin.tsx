@@ -5,12 +5,13 @@ import { FeedbackInbox } from './admin-feedback';
 import { RemovedAccounts } from './admin-removed';
 import { CAP_HINT, CAP_LABEL, DOOR_CLOSED, DOOR_LABEL, DOOR_OPEN, howJoined, inviteState, joinedToday, ofCap } from './admin-words';
 import { ApiError, api, send } from './api';
+import { touch, type Proof } from './settings';
 import { Back, Confirm, CopyBox, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
 import { fileSize, when } from './words';
 
 // The body type of this route asks for both fields; the server takes either alone, and a change to one must not
 // send the other's old value.
-const put = (change: Partial<Pick<SignupState, 'open' | 'daily_cap'>>) => send(api.admin.signup.$put({ json: change as { open: boolean; daily_cap: number } }));
+const put = (change: Partial<Pick<SignupState, 'open' | 'daily_cap'> & Proof>) => send(api.admin.signup.$put({ json: change }));
 
 /** The door: whether a stranger may join without an invite, how many a UTC day may take, and how many have today. */
 function Door() {
@@ -25,7 +26,8 @@ function Door() {
   // The switch moves at once; it moves back if the server refuses, and says why.
   const toggle = async (open: boolean) => {
     setShown({ ...state, open });
-    if (!(await act.run(async () => setShown(await put({ open }))))) setShown(state);
+    // Opening takes the passkey again, as saving a key does.
+    if (!(await act.run(async () => setShown(await put({ open, ...(open && (await touch('sign-up stayed closed'))) }))))) setShown(state);
   };
   const saveCap = (e: Event) => {
     e.preventDefault();

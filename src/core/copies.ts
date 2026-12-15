@@ -7,6 +7,7 @@ import {
   type CopyLink,
   type CopyOffer,
   type InstallInput,
+  type KindDef,
   type Owner,
 } from '../contract';
 import { isSlug, superHost } from '../host';
@@ -18,7 +19,7 @@ import { crossing, directory, owned } from './db';
 // Copy links: one person gives another a copy of one version of an app, files only. A link is single use and pinned to
 // the version that was live when it was made. What else the copy has (name, sentence, shortcuts, icon, accent, kinds, phone scope, and its
 // routines without their instructions or a holder) is read from the giver's app when the link is accepted. Records
-// and script grants are never given.
+// and script grants are never given, and the free text of the kinds' schemas is left out.
 
 const COPY_TTL_MS = 14 * 24 * 60 * 60_000;
 /** Slugs tried in turn when the receiver already has the offered one, or takes it between the check and the write. */
@@ -72,6 +73,77 @@ async function open(env: Env, code: unknown): Promise<Open> {
     .first<Open>();
   if (!row) throw noLink();
   return row;
+}
+
+/** Keywords whose value is one schema, or a list of schemas. */
+const SCHEMA = new Set([
+  'not',
+  'if',
+  'then',
+  'else',
+  'items',
+  'prefixItems',
+  'additionalItems',
+  'contains',
+  'additionalProperties',
+  'propertyNames',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+  'allOf',
+  'anyOf',
+  'oneOf',
+]);
+/** Keywords whose value maps names to schemas, or for `dependencies` to a schema or a list of names. A name is never dropped. */
+const NAMED = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies']);
+/** Keywords the validator reads whose value is data, kept as it is. */
+const DATA = new Set([
+  'type',
+  'const',
+  'enum',
+  'required',
+  'dependentRequired',
+  'format',
+  'pattern',
+  'multipleOf',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'minContains',
+  'maxContains',
+  'minProperties',
+  'maxProperties',
+  '$ref',
+  '$id',
+  '$anchor',
+  '$schema',
+  '$dynamicRef',
+  '$dynamicAnchor',
+  '$recursiveRef',
+  '$recursiveAnchor',
+]);
+
+/**
+ * A kind's schema with only the keywords that decide which records fit, at every depth: no titles, descriptions,
+ * comments, defaults, examples or keywords of the giver's own. The giver wrote it, and an agent reads a schema in
+ * `get_app` and in every refusal it gets, so text in it could pass for an instruction to the receiver's agent.
+ */
+function plainSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(plainSchema);
+  if (!node || typeof node !== 'object') return node;
+  const kept = Object.entries(node).flatMap(([key, value]): [string, unknown][] => {
+    if (DATA.has(key)) return [[key, value]];
+    if (SCHEMA.has(key)) return [[key, plainSchema(value)]];
+    if (NAMED.has(key) && value && typeof value === 'object' && !Array.isArray(value))
+      return [[key, Object.fromEntries(Object.entries(value).map(([name, v]) => [name, Array.isArray(v) ? v : plainSchema(v)]))]];
+    return [];
+  });
+  return Object.fromEntries(kept);
 }
 
 /** `slug`, or the first of `slug2`, `slug3`, ... the receiver has no app under. */
@@ -146,7 +218,7 @@ export const copyLinks: CopiesCore = {
         .all<{ name: string; schema: string; search_fields: string; file_fields: string }>();
       const kinds = results.map((k) => ({
         name: k.name,
-        schema: JSON.parse(k.schema),
+        schema: plainSchema(JSON.parse(k.schema)) as KindDef['schema'],
         search_fields: JSON.parse(k.search_fields),
         file_fields: JSON.parse(k.file_fields),
       }));
@@ -169,6 +241,7 @@ export const copyLinks: CopiesCore = {
       const now = Date.now();
       const across = crossing(env, 'copies.accept');
       const spend = [
+        across.prepare('UPDATE apps SET copied_from = ? WHERE id = ? AND owner = ?').bind(link.owner, input.id, session.owner),
         across
           .prepare('UPDATE copies SET used = ?, used_by_app = ? WHERE id = ? AND used IS NULL AND revoked IS NULL AND expires > ?')
           .bind(now, input.id, link.id, now),

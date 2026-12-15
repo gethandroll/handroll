@@ -1,10 +1,12 @@
 import { SkillsExtension, memorySkillFiles } from '@modelcontextprotocol/server/ext/skills';
 import { env as workerEnv } from 'cloudflare:workers';
 import aiSource from '../../client/guide/ai.md?raw';
+import browserSource from '../../client/guide/browser.md?raw';
 import connectorsSource from '../../client/guide/connectors.md?raw';
 import coreSource from '../../client/guide/core.md?raw';
 import designSource from '../../client/guide/design.md?raw';
 import expoSource from '../../client/guide/expo.md?raw';
+import gamesSource from '../../client/guide/games.md?raw';
 import gitSource from '../../client/guide/git.md?raw';
 import scriptsSource from '../../client/guide/scripts.md?raw';
 import { GUIDE_SKILL } from './instructions';
@@ -41,6 +43,15 @@ const PARTS = {
     source: gitSource,
     about: 'working on an app with git (clone, push, `git_sync`) instead of sending files. Read it before the first clone.',
   },
+  browser: {
+    source: browserSource,
+    about:
+      "libraries and the phone's features: charts, maps, scanning, PDF, sound, video, 3D, WebAssembly, WebGPU, camera and sensors; what is tested here and what is refused. Read it before adding a library or promising one of these.",
+  },
+  games: {
+    source: gamesSource,
+    about: 'a game: agreeing it with the user, what it cannot be, the loop, drawing, touch, sound, and testing play. Read it before proposing one.',
+  },
   expo: {
     source: expoSource,
     about:
@@ -61,6 +72,8 @@ export const GUIDE_BUDGET: Record<'core' | GuideSection, number> = {
   ai: 4_000,
   connectors: 8_000,
   git: 5_000,
+  browser: 7_000,
+  games: 7_500,
   expo: 2_500,
 };
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];

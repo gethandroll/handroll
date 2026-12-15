@@ -20,7 +20,7 @@ A **connector** is a script's way to one outside service. Without a `hosts` gran
 - `"connected": false`: the service stopped accepting it, and requests needing it are refused until the user taps "Reconnect" in Settings.
 - The token URL must answer with JSON holding `access_token` and `"token_type": "Bearer"`. A service that answers otherwise cannot be connected: say so.
 
-**A key traded for a token.** Some services take a pasted key only once: it buys a token, and every other request carries the token. The documentation says the key "is exchanged for" a token. The user saves the key as usual and the grant adds **`token_path`**: the path on the same host where the key is traded. Handroll sends the key there and nowhere else (a `POST`, no body, the key in its header as saved) and sends each of the script's requests with `Authorization: Bearer <token>` in place of any the script set. Neither you nor the script sees either. Never for a connection.
+**A key traded for a token.** Some services take a pasted key only once: it buys a token, and every other request carries the token. The documentation says the key "is exchanged for" a token. The user saves the key as usual and the grant adds **`token_path`**: the path on the same host where the key is traded. Handroll sends the key there and nowhere else (a `POST`, no body, the key in its header as saved) and sends each request with `Authorization: Bearer <token>` in place of any the script set. Neither you nor the script sees either. Never for a connection.
 
 **Garmin's Personal API** works this way. The user saves the key as `Garmin` for `personal.connectapi.garmin.com`, with the word `ApiKey` before it ("Advanced"). The grant:
 
@@ -63,14 +63,14 @@ The approval page reads the set above, after the other grants' sentences:
 
 A host that uses a connection reads "…, using the Strava connection you set up". `GET` is "read"; `POST`, `PUT` and `PATCH` are "send"; `DELETE` is "delete": "(send only)", "(read, send and delete)".
 
-**`fetch` in a script** is the standard one. A request Handroll refuses is not a throw: it is a **403** whose plain-text body starts `Handroll: ` and says what was refused. Check `response.ok`, and log `await response.text()` when it fails. With no `hosts` grant at all, `fetch` throws.
+**`fetch` in a script** is the standard one. A request Handroll refuses is not a throw: it is a **403** whose plain-text body starts `Handroll: ` and says what was refused. Check `response.ok`; log `await response.text()` if not. With no `hosts` grant at all, `fetch` throws.
 
 - A request must be `https:` with no port, to exactly a granted host, with a method that host was granted. `HEAD`, `OPTIONS` and websocket upgrades cannot be granted. A user and password in the URL are dropped: use a connector key.
 - With a `secret`, Handroll replaces any `Authorization` header (or one of the key's name) the script set.
 - **Redirects are not followed:** following a 3xx's `Location` is a new `fetch` through the same checks.
-- An unreachable host answers **502**; other answers come as the service sent them.
+- An unreachable host answers **502**; others come as the service sent them.
 - A key-for-token trade is not one of the run's 50 calls; its time counts in the 25 seconds.
-- A dry run sends `GET` only: test a write to a service in a real run, which no undo reaches.
+- A dry run sends `GET` only, and no key from a draft: test a write in a real run of the published script, which no undo reaches.
 
 **What the user sees.** Every request the script makes or tries (never its query, headers or body) is listed under Inside the app in Handroll, "What it contacted lately".
 

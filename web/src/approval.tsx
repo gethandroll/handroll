@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { AppDetail, ApprovalView, KindDef, RecordGrants, RoutineChanges, RoutineDef, ScriptGrants, VersionDiff } from '../../src/contract';
 import { approvalHeadline, grantChanges, grantSentences, grantsKept, scriptGrantsOf } from '../../src/headline';
 import { ApiError, api, send, get, type Me } from './api';
+import { touch } from './settings';
 import { AppIcon, Back, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
 import {
   PICTURES,
@@ -17,7 +18,6 @@ import {
   patchLines,
   youCan,
   plural,
-  sameFiles,
   scriptChange,
   shortRef,
 } from './words';
@@ -254,7 +254,7 @@ function Facts({
   a: ApprovalView;
   app: AppDetail | null;
   connections: string[];
-  diff: { data?: VersionDiff | null; error?: unknown };
+  diff?: VersionDiff | null;
   technical: boolean;
 }) {
   const p = a.payload;
@@ -393,16 +393,7 @@ function Facts({
   return (
     <>
       <p>{goingBack ? `${name} will go back to version ${p.version}.` : `Version ${p.version} of ${name} will become the one you use.`}</p>
-      {a.status === 'pending' &&
-        (diff.data ? (
-          <Changes diff={diff.data} name={name} open={technical} version={p.version} commit={p.commit} />
-        ) : diff.error ? (
-          <p class="muted">We could not load what this changes. Reload the page to try again.</p>
-        ) : (
-          <p class="muted" role="status">
-            Loading what this changes…
-          </p>
-        ))}
+      {a.status === 'pending' && diff && <Changes diff={diff} name={name} open={technical} version={p.version} commit={p.commit} />}
     </>
   );
 }
@@ -464,10 +455,6 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
   const keys = useLoad(() => (named ? get.keys() : Promise.resolve([])), [named]);
   const missing = missingKeys(hosts, keys.data ?? []);
   const lapsed = lapsedConnections(hosts, keys.data ?? []);
-  // A publish that waits shows what it would change. It is asked for once the approval is known, and never holds the page up.
-  const publishes =
-    loaded?.status === 'pending' && loaded.payload.type === 'publish' && loaded.app_id ? { app: loaded.app_id, version: loaded.payload.version } : null;
-  const diff = useLoad(() => (publishes ? get.diff(publishes.app, publishes.version) : Promise.resolve(null)), [publishes?.app, publishes?.version]);
   const [decided, setDecided] = useState<ApprovalView | null>(null);
   // What still waits once this one is decided, asked for afresh: another may have been decided elsewhere meanwhile.
   // `after` is the approval it was asked for after, so a list that comes late never reaches another approval's page.
@@ -483,21 +470,17 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
   const resolved = decided?.id === id ? decided : null;
   const view = resolved ?? loaded;
   const current = currentApp ?? null;
-  // Core refuses a publish whose files are no longer the ones that were asked for. When the page can already see that
-  // (the version is the draft, whose files it has), it says so before the owner taps.
+  // A publish that waits comes with what it would change, read with the approval from its pinned files. Its diff is
+  // null while the version's files differ from the pin: core would refuse it, so the page says so before the owner taps.
   const wanted = view.payload;
-  const moved =
-    view.status === 'pending' &&
-    wanted.type === 'publish' &&
-    !!wanted.files &&
-    !!current &&
-    current.draft_version === wanted.version &&
-    !sameFiles(wanted.files, current.files);
+  const moved = view.status === 'pending' && loaded.diff === null;
   const decide = (approve: boolean) =>
     act.run(async () => {
       let done: ApprovalView;
+      // Letting a script send a saved key takes the passkey again, as saving the key did.
+      const proof = approve && named && (await touch('nothing was approved'));
       try {
-        done = await send(api.approvals[':id'].decide.$post({ param: { id }, json: { approve } }));
+        done = await send(api.approvals[':id'].decide.$post({ param: { id }, json: { approve, ...proof } }));
       } catch (e) {
         // A failed approval is recorded as not allowed, so the page reads it again. A request that got no answer
         // leaves the page and its buttons as they were, with the alert above them, so it can be tapped again.
@@ -578,11 +561,7 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
     );
   }
 
-  const hideDetails =
-    view.payload.type === 'publish' &&
-    view.status === 'pending' &&
-    !diff.error &&
-    (diff.data === undefined || (diff.data !== null && diff.data.files.length > 0));
+  const hideDetails = view.status === 'pending' && !!loaded.diff?.files.length;
 
   return (
     <>
@@ -591,7 +570,7 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
       <Heading title={approvalHeadline(view.agent_name, view.payload, current?.name)} />
       {view.status === 'pending' && <p class="tag">Waiting for you</p>}
       <section class="facts" aria-label="What will happen">
-        <Facts a={view} app={current} connections={connectionNames(keys.data)} diff={diff} technical={me.approval_view === 'technical'} />
+        <Facts a={view} app={current} connections={connectionNames(keys.data)} diff={loaded.diff} technical={me.approval_view === 'technical'} />
       </section>
       {view.reason && (
         <figure class="quote">

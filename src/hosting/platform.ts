@@ -5,6 +5,7 @@ import uiJs from '../../client/dist/ui.js?raw';
 import swBody from '../../client/dist/sw.js?raw';
 import { sha256Hex } from '../core/auth';
 import { liveFiles } from '../core/apps';
+import { appCsp, fileCsp } from './policy';
 import { ATTACHMENT_TYPES, type AppShortcut, type Owner } from '../contract';
 
 const JS = 'text/javascript; charset=utf-8';
@@ -24,11 +25,19 @@ export async function platformFile(path: string) {
   return file && { content: file.body, content_type: file.type, blob: (await platformHashes())[path] };
 }
 
-/** The service worker for an app's live version: its files and the platform's, each with its hash. Not `script.js`: it runs on the server and is never served. */
+/**
+ * The service worker for an app's live version: its files and the platform's, each with its hash. Not `script.js`: it
+ * runs on the server and is never served. The service worker keeps a file with the headers it came with, and code runs
+ * under the policy among them: a page's, or a script's own when it is started as a worker. So their revisions have the
+ * policy's hash beside the file's: when the policy changes, an installed app fetches them again, and code that stayed as
+ * it was is not held to the old policy.
+ */
 export async function serviceWorker(env: Env, owner: Owner, appId: string) {
-  const hashes = await platformHashes();
+  const [hashes, page, script] = await Promise.all([platformHashes(), sha256Hex(appCsp('', [])), sha256Hex(fileCsp('text/javascript'))]);
+  const revision = (f: { path: string; blob: string }) =>
+    f.path.endsWith('.html') ? `${f.blob}-${page}` : /\.m?js$/.test(f.path) ? `${f.blob}-${script}` : f.blob;
   const manifest = [
-    ...(await liveFiles(env, owner, appId)).filter((f) => f.path !== 'script.js').map((f) => ({ url: `/${f.path}`, revision: f.blob })),
+    ...(await liveFiles(env, owner, appId)).filter((f) => f.path !== 'script.js').map((f) => ({ url: `/${f.path}`, revision: revision(f) })),
     ...Object.keys(files).map((p) => ({ url: p, revision: hashes[p] })),
   ];
   return `const MANIFEST = ${JSON.stringify(manifest)};\n${swBody}`;

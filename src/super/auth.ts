@@ -50,14 +50,8 @@ async function signIn(c: C, owner: string, passkeyId?: string) {
   });
 }
 
-/**
- * RATE_JOIN, per address, on a join with or without an invite, and on what a recovery code opens. As with `overLimit`, a request without
- * `cf-connecting-ip` never came through the edge: a local run, which is not limited.
- */
-async function joinLimited(c: C) {
-  const ip = c.req.header('cf-connecting-ip');
-  return !!ip && !(await c.env.RATE_JOIN.limit({ key: `join:${ip}` })).success;
-}
+/** RATE_JOIN, per address, on what takes a code: an invited join's start, recovery, setup and the reviewer. */
+const joinLimited = (c: C) => overLimit(c.env, c.req.raw, 'join');
 
 // Adding a passkey while signed in starts with a touch of one the owner already has.
 authRoutes.post('/enroll/step-up', async (c) => {
@@ -67,22 +61,33 @@ authRoutes.post('/enroll/step-up', async (c) => {
   return c.json({ challenge_id: challengeId, options });
 });
 
-authRoutes.post('/enroll/options', async (c) => c.json(await enrollOptions(c.env, c.req.raw, await body(c))));
+// Enrolling without a session takes the setup secret, which can be guessed at: limited like a join. A signed-in owner
+// adding a passkey is not.
+const setupLimited = async (c: C) => !(await auth.session(c.env, c.req.raw)) && (await joinLimited(c));
+
+authRoutes.post('/enroll/options', async (c) => {
+  if (await setupLimited(c)) return tooMany();
+  return c.json(await enrollOptions(c.env, c.req.raw, await body(c)));
+});
 
 authRoutes.post('/enroll/verify', async (c) => {
+  if (await setupLimited(c)) return tooMany();
   const { owner, signedIn, passkeyId } = await enrollVerify(c.env, c.req.raw, await body(c));
   if (!signedIn) await signIn(c, owner, passkeyId);
   return c.json({ ok: true });
 });
 
+// A start with a code is limited as a guess at it. An open sign-up's start, with none, is limited as a sign-in is, so
+// several people joining from one home or office in a minute are not refused.
 authRoutes.post('/join/options', async (c) => {
-  if (await joinLimited(c)) return tooMany();
   const { code, username, turnstile } = await body(c);
+  if (code === undefined ? await overLimit(c.env, c.req.raw, 'open') : await joinLimited(c)) return tooMany();
   return c.json(await users.joinOptions(c.env, c.req.raw, { code, username, turnstile, ip: c.req.header('cf-connecting-ip') }));
 });
 
+// Finishing is not limited: it spends a challenge that only a limited start issued, for this same invite or for an open
+// sign-up, before it reads a code, so it is never a way to guess one.
 authRoutes.post('/join/verify', async (c) => {
-  if (await joinLimited(c)) return tooMany();
   const { owner, recovery_code, passkeyId } = await joinVerify(c.env, c.req.raw, await body(c));
   await signIn(c, owner, passkeyId);
   return c.json({ recovery_code });

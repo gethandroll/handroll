@@ -6,7 +6,6 @@ import {
   type EgressLogView,
   type EventView,
   type FileChange,
-  type FileEntry,
   type HostGrant,
   type KindDef,
   type RecordGrants,
@@ -361,10 +360,6 @@ export function patchLines(patch: string): PatchLine[] {
   }
   return out;
 }
-
-/** Whether a version's files are still the ones a publish was asked for (`pinned`: path to blob). */
-export const sameFiles = (pinned: Record<string, string>, files: Pick<FileEntry, 'path' | 'blob'>[]) =>
-  files.length === Object.keys(pinned).length && files.every((f) => pinned[f.path] === f.blob);
 
 /** The first seven characters of a version's reference, as it is shown under details. */
 export const shortRef = (commit: string) => commit.slice(0, 7);

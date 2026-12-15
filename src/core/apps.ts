@@ -37,7 +37,7 @@ import { artifactsOn, gitOff, repos } from './git';
 import { checkCron } from './cron';
 import { appPath } from './push';
 import { nextDue, scheduleWords, scriptState } from './scripts';
-import { appErrors } from './app-errors';
+import { NO_USAGE, appUsage } from './app-usage';
 import { asCoreError } from './errors';
 import { count } from './counters';
 import { crossing, directory, owned, type Batchable, type Handle, type Store } from './db';
@@ -64,6 +64,7 @@ type AppRow = {
   grants: string; // JSON AppGrants
   live_version: number | null;
   draft_version: number | null;
+  copied_from: Owner | null; // whose copy link made it, or a duplicate of such an app
 };
 type KindRow = { name: string; schema: string; search_fields: string; file_fields: string };
 export type ApprovalRow = Omit<ApprovalView, 'payload' | 'schedule_words' | 'result' | 'url' | 'app_url'> & {
@@ -551,7 +552,10 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
       adds: true,
     },
     statements: [
-      env.DB.prepare('INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(
+      // A duplicate of a copy still runs the giver's code, so it keeps who that was.
+      env.DB.prepare(
+        'INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, created, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(
         id,
         actor.owner,
         slug,
@@ -562,6 +566,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
         accent.toLowerCase(),
         JSON.stringify(grants),
         now,
+        source ? source.copied_from : null,
       ),
       ...kinds.map((k) =>
         env.DB.prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
@@ -1144,8 +1149,16 @@ async function writeDraft(env: Env, actor: Actor, appId: string, files: Record<s
   checkCount(sizes.size);
   checkTotal([...sizes.values()].reduce((a, b) => a + b, 0));
 
-  // Every blob is in R2 before the batch that names it; if the batch fails, an orphan blob is harmless.
-  const stored = await Promise.all(written.map(async (f) => ({ ...f, ...(await blobs.put(env, f.data)) })));
+  // Every blob is in R2 before the batch that names it, and the quota is asked first, on the declared sizes. Bytes
+  // of a batch that fails all the same are deleted by the cron's sweep.
+  const named = await Promise.all(written.map(async (f) => ({ ...f, blob: await blobs.name(f.data) })));
+  await quota.bytesBeforeStore(
+    env,
+    actor.owner,
+    { appId: app.id, version: app.draft_version, paths: Object.keys(files) },
+    named.map((f) => ({ blob: f.blob, size: f.data.byteLength })),
+  );
+  const stored = await Promise.all(named.map(async (f) => ({ ...f, ...(await blobs.put(env, f.data, f.blob)) })));
 
   let version = app.draft_version;
   // The draft read above must still be the draft: not started by a concurrent upload, not published meanwhile.
@@ -1353,7 +1366,7 @@ async function syncDraft(
   checkTotal(total); // what is known already, before anything is read
   // One file at a time. Artifacts hands a file over whole and says its size only then (a tree entry has none), so
   // the most a sync holds is one file as large as a push may carry (32 MiB, refused here without being copied) or
-  // one file an app may hold, twice (20 MB): well under a Worker's 128 MB. A commit that is too large in all is
+  // one file an app may hold, twice (50 MB): well under a Worker's 128 MB. A commit that is too large in all is
   // refused at the file that takes it over, before the next is read.
   await upstream(
     repos.blobs(env, app.owner, app.id, fresh, LIMITS.file_bytes, async (id, file) => {
@@ -1361,7 +1374,11 @@ async function syncDraft(
       if (!file) throw new CoreError(502, 'upstream', `The app's git repo did not return "${paths[0]}", so nothing was changed. Try again in a moment.`);
       checkSize(paths[0]!, file.size);
       checkTotal((total += file.size * paths.length));
-      stored.set(id, await blobs.put(env, file.bytes!));
+      // The quota on what the new draft holds so far: the files not read yet can only add to it.
+      const blob = await blobs.name(file.bytes!);
+      const known = [...stored.values(), { blob, size: file.size }];
+      await quota.bytesBeforeStore(env, app.owner, { appId: app.id, version: app.draft_version, paths: null }, known, [{ blob, size: file.size }]);
+      stored.set(id, await blobs.put(env, file.bytes!, blob));
     }),
   );
 
@@ -1413,7 +1430,7 @@ async function syncDraft(
 }
 
 /** The files of version 1 of an install, as statements for its batch. Checked, and any bytes stored in R2, first. */
-async function installFiles(env: Env, appId: string, files: InstallInput['files']): Promise<D1PreparedStatement[]> {
+async function installFiles(env: Env, owner: Owner, appId: string, files: InstallInput['files']): Promise<D1PreparedStatement[]> {
   if (!isObject(files)) throw invalid('files', 'files is {"from": {"app_id", "version"}} or {"write": {"<path>": "<text or bytes>"}}');
   if ('from' in files) {
     const { app_id, version } = isObject(files.from) ? files.from : ({} as Record<string, unknown>);
@@ -1440,8 +1457,16 @@ async function installFiles(env: Env, appId: string, files: InstallInput['files'
   });
   checkCount(written.length);
   checkTotal(written.reduce((sum, f) => sum + f.data.byteLength, 0));
-  // Every blob is in R2 before the batch that names it; if the batch fails, an orphan blob is harmless.
-  const stored = await Promise.all(written.map(async (f) => ({ path: f.path, ...(await blobs.put(env, f.data)), content_type: contentTypeOf(f.path) })));
+  // Every blob is in R2 before the batch that names it, and the quota is asked first, on the declared sizes. Bytes
+  // of a batch that fails all the same are deleted by the cron's sweep.
+  const named = await Promise.all(written.map(async (f) => ({ ...f, blob: await blobs.name(f.data) })));
+  await quota.bytesBeforeStore(
+    env,
+    owner,
+    { appId, version: null, paths: null },
+    named.map((f) => ({ blob: f.blob, size: f.data.byteLength })),
+  );
+  const stored = await Promise.all(named.map(async (f) => ({ path: f.path, ...(await blobs.put(env, f.data, f.blob)), content_type: contentTypeOf(f.path) })));
   // A statement carries 500 files, so a large version stays a small batch.
   const statements: D1PreparedStatement[] = [];
   for (let i = 0; i < stored.length; i += 500) {
@@ -1484,7 +1509,7 @@ async function install(
   if (input.id !== undefined && typeof input.id !== 'string') throw invalid('id', 'id is a UUID');
   if (await ownedAppBySlug(env, session.owner, slug)) throw taken(slug);
   const id = input.id ?? crypto.randomUUID();
-  const files = await installFiles(env, id, input.files);
+  const files = await installFiles(env, session.owner, id, input.files);
 
   const now = Date.now();
   const statements = [
@@ -1541,6 +1566,10 @@ const deviceCounts = async (env: Env, owner: string, appId: string) =>
     )
     .bind(appId, owner, Date.now())
     .first<AppDetail['devices']>())!;
+
+/** The username of whoever gave the owner this app as a copy, or null for an app its owner made. */
+const copiedFrom = async (env: Env, giver: Owner | null) =>
+  giver && ((await directory(env).prepare('SELECT username FROM users WHERE id = ?').bind(giver).first<string | null>('username')) ?? '(removed account)');
 
 // ---- the core ----------------------------------------------------------------
 
@@ -1601,7 +1630,8 @@ export const apps: AppsCore = {
       devices: await deviceCounts(env, app.owner, app.id),
       shortcuts: JSON.parse(app.shortcuts) as AppShortcut[],
       // What its pages met is for the owner and their agents, as routines are.
-      usage: { errors: actor.type === 'session' || actor.type === 'agent' ? await appErrors.list(env, app.owner, app.id) : [] },
+      usage: actor.type === 'session' || actor.type === 'agent' ? await appUsage.view(env, app.owner, app.id) : NO_USAGE,
+      copied_from: await copiedFrom(env, app.copied_from),
     };
   },
 

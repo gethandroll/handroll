@@ -2,7 +2,7 @@ import { CoreError, INVITE_TTL_MS, TERMS_VERSION, type Enrolled, type InviteView
 import { RESERVED_USERNAMES, superHost } from '../host';
 import { DEFAULT_GATES, dropPasskey, originOf, passkeyAdded, registrationOptions, sessionHash, sha256Hex, takeChallenge, verifiedPasskey } from './auth';
 import { guard } from './apps';
-import { refSource, signedUp } from './counters';
+import { platformOf, refSource, signedUp } from './counters';
 import { crossing, directory, type Handle } from './db';
 import { OPEN_TODAY, signup, utcDayStart } from './signup';
 import { verifyTurnstile } from './turnstile';
@@ -69,6 +69,7 @@ const nameRace = (error: unknown) => {
 };
 
 const noInvite = () => new CoreError(404, 'not_found', 'This invite link does not work. Ask for a new one.');
+const notThisSignUp = () => new CoreError(400, 'bad_request', 'That challenge is not for this sign-up. Start again.');
 
 /** A live invite of `kind` by its code. Unknown, used, revoked and expired codes are one 404. */
 async function liveInvite(env: Env, code: unknown, kind: 'join' | 'recover') {
@@ -129,12 +130,17 @@ export async function asAdmin(env: Env, session: { owner: Owner } | null | undef
 /** Creates the user, settings, passkey and recovery hash and spends the invite, in one batch. Also answers the passkey, for the session. */
 export async function joinVerify(env: Env, req: Request, body: Parameters<UsersCore['joinVerify']>[2]): Promise<Enrolled & { passkeyId: string }> {
   if (body.terms !== TERMS_VERSION) throw new CoreError(422, 'invalid', 'Accept the terms to join.', { field: 'terms' });
-  // With no code it is an open sign-up, which only a challenge from an open joinOptions, past Turnstile, finishes.
-  const invite = body.code === undefined ? null : await liveInvite(env, body.code, 'join');
-  const username = await checkUsername(env, body.username);
+  // The challenge is spent before the code is read, and an invite's names the invite its options were for. So a verify
+  // tries a code only once, with a challenge a limited joinOptions issued for that same code, and with no code it is an
+  // open sign-up, which only a challenge from an open joinOptions, past Turnstile, finishes.
   const challenge = await takeChallenge(env, body.challenge_id);
-  const m = (invite ? /^join:([^:]+):(.+)$/ : /^open:([^:]+):(.+)$/).exec(challenge.purpose);
-  if (!m || m[2] !== username) throw new CoreError(400, 'bad_request', 'That challenge is not for this sign-up. Start again.');
+  const m = (body.code === undefined ? /^open:([^:]+):()(.+)$/ : /^join:([^:]+):([^:]+):(.+)$/).exec(challenge.purpose);
+  if (!m) throw notThisSignUp();
+  const invite = body.code === undefined ? null : await liveInvite(env, body.code, 'join');
+  // Another live invite's code is refused as an unknown one is, so the answer says nothing about it.
+  if (invite && invite.id !== m[2]) throw noInvite();
+  const username = await checkUsername(env, body.username);
+  if (m[3] !== username) throw notThisSignUp();
   const owner = m[1]!;
   const passkey = await verifiedPasskey(env, req, challenge.challenge, body.response, owner, body.name);
   const recovery_code = recoveryCode();
@@ -156,7 +162,7 @@ export async function joinVerify(env: Env, req: Request, body: Parameters<UsersC
       if (invite || !(await signup.state(env)).open) throw noInvite();
       throw signupFull();
     });
-  signedUp(env, owner, typeof body.ref === 'string' && body.ref !== '' ? refSource(body.ref) : '');
+  signedUp(env, owner, typeof body.ref === 'string' && body.ref !== '' ? refSource(body.ref) : '', platformOf(req));
   return { owner: owner, recovery_code, passkeyId: passkey.id };
 }
 
@@ -199,11 +205,12 @@ export const users: UsersCore = {
 
   async joinOptions(env, _req, input) {
     if (input.code !== undefined) {
-      await liveInvite(env, input.code, 'join');
+      const invite = await liveInvite(env, input.code, 'join');
       const username = await checkUsername(env, input.username);
       const owner = crypto.randomUUID();
-      // The owner and the name ride in the purpose, so the passkey's user handle, its name and the users row agree.
-      return registrationOptions(env, owner, username, `join:${owner}:${username}`, 'here');
+      // The owner and the name ride in the purpose, so the passkey's user handle, its name and the users row agree; the
+      // invite does, so the challenge finishes a join with this invite's code and no other.
+      return registrationOptions(env, owner, username, `join:${owner}:${invite.id}:${username}`, 'here');
     }
     // An open sign-up. A closed door looks like an unknown invite, so it tells a stranger nothing.
     const door = await signup.state(env);

@@ -10,6 +10,12 @@ import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
+ * New addresses the waitlist takes in a UTC day, across everyone, so the table cannot grow without end. It is above
+ * what one address can send in a day at the `signup` limit, so no one address can close it.
+ */
+const WAITLIST_PER_DAY = 20_000;
+
+/**
  * The asset request to answer `/` with when there is no session, or null when the super app should answer. The iOS
  * app, which names itself `HandrollApp` in its user agent, gets a redirect to sign-in instead: the landing page names
  * a price, and nothing in that app may.
@@ -36,6 +42,27 @@ landingRoutes.post('/waitlist', async (c) => {
   if (typeof form.fax_number === 'string' && form.fax_number !== '') return c.redirect(`/#joined${end}`, 303);
   const email = typeof form.email === 'string' ? form.email.trim().toLowerCase() : '';
   if (email.length > 254 || !EMAIL.test(email)) return c.redirect(`/#invalid${end}`, 303);
-  await c.env.DB.prepare('INSERT OR IGNORE INTO waitlist (email, created) VALUES (?, ?)').bind(email, Date.now()).run();
+  const day = new Date().toISOString().slice(0, 10);
+  // Only a new address counts toward the day, and none is stored once the day's count is reached.
+  const added = await c.env.DB.prepare(
+    `INSERT INTO waitlist (email, created) SELECT ?1, ?2
+     WHERE COALESCE((SELECT n FROM usage WHERE app_id = 'waitlist' AND day = ?3 AND counter = 'joins'), 0) < ?4
+       AND NOT EXISTS (SELECT 1 FROM waitlist WHERE email = ?1)
+     ON CONFLICT DO NOTHING`,
+  )
+    .bind(email, Date.now(), day, WAITLIST_PER_DAY)
+    .run();
+  const full = async () =>
+    ((await c.env.DB.prepare(`SELECT n FROM usage WHERE app_id = 'waitlist' AND day = ? AND counter = 'joins'`).bind(day).first<number>('n')) ?? 0) >=
+    WAITLIST_PER_DAY;
+  // A full day answers alike for an address already listed, so the answer never says who is on the list.
+  if (added.meta.changes === 0 && (await full()))
+    return c.text('The waitlist is full for today. Try again tomorrow.', 429, { 'Retry-After': '3600', 'Cache-Control': 'no-store' });
+  if (added.meta.changes > 0)
+    await c.env.DB.prepare(
+      `INSERT INTO usage (app_id, day, counter, n) VALUES ('waitlist', ?1, 'joins', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1`,
+    )
+      .bind(day)
+      .run();
   return c.redirect(`/#joined${end}`, 303);
 });

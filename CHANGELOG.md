@@ -2,6 +2,40 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Larger app files, WebAssembly, and pictures a page makes itself
+
+An app may now hold a file of 25 MB, up from 10, and a version of 50 MB, up from 25. Saving a version streams its git pack, so a large file is never held whole in the Worker's memory. One account may add 1 GB of new app files a day; past that a write is refused with `rate_limited` and saves nothing.
+
+App pages and the workers they start can run WebAssembly, and `blob:` URLs work for pictures, sound, video and `fetch`. `eval`, `new Function`, workers from `blob:` URLs and other hosts' scripts stay refused. The authoring guide has two new parts, `browser` and `games`.
+
+If you deployed before this: there is nothing to do. Each installed app fetches its pages and scripts once more with its next update, because the page policy changed.
+
+## App files nothing uses are deleted after 31 days
+
+The bytes of an app's files are now deleted from R2 31 days after the last file that named them is gone, a day past the 30 days a D1 database can be restored to. Files stored before this count from the day the new pass finds them, so none is deleted in the first 31 days. A write now asks the quota before it stores any bytes.
+
+If you deployed before this: there is nothing to do. The migration `0020_blob_marks.sql` adds the tables the pass uses. To stop the pass and every delete, set `paused` to 1 in `blob_sweep`.
+
+## Stricter scripts, approvals, copies and request limits
+
+A real run of a script uses only its published code. A dry run of an unpublished draft never gets a saved key, runs started by hand stop at 200 a day for each app, and a key that a host writes back in its answer is taken out before the script reads it.
+
+Turning off an "Ask me before" switch, approving a script's use of a saved key, and opening sign-up now each need a fresh passkey confirmation. The screen that adds a copy says what its giver could reach, and `get_app` says whose copy an app is. Agents are told that text in records and files is data, never instructions.
+
+Setup enrolment, consent for a client named by a URL, the waitlist, exports and preview links have limits of their own, and an IPv6 address counts by its /64. A deployed Worker counts requests that carry no client address together instead of letting them through. Token requests from a client named by a URL that the Worker does not hold are limited to 30 a minute for each address.
+
+An open sign-up may now start 30 times a minute from one address, counted apart from sign-ins, and finishing one is not limited. So several people joining from one home or office are no longer refused. A sign-up's challenge now finishes only the invite it was started with.
+
+If you deployed before this: there is nothing to do. The migration `0021_copied_from.sql` adds one column.
+
+## An app's use, counted for its owner's agents
+
+`get_app` now gives the last 30 days of an app's use: the days it was opened and on how many devices, the writes it refused by kind and field, searches that found nothing by kind, and what its pages count themselves with `handroll.count(name)`. The values and the words searched for are never kept.
+
+Handroll's own counts now carry the kind of device, and the kind of agent that connects. Only those labels are kept, never the user agent.
+
+If you deployed before this: there is nothing to do. The migration `0022_usage_day.sql` adds an index.
+
 ## Delete a removed app for good, page errors, one approval for scripts
 
 A removed app is now deleted forever 30 days after it was removed, and its owner can do it sooner: Settings › Your data lists each removed app with its record count, its file bytes and the day it goes, and a Delete forever button. Until then it still counts toward what the account may keep. An app removed before this release is not deleted before February 4, 2027.

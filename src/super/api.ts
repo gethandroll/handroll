@@ -16,7 +16,7 @@ import {
 import { apps, iconVersion } from '../core/apps';
 import { approvals } from '../core/approvals';
 import { PASSKEY_PURPOSE, SESSION_COOKIE, auth, originOf, removePasskey, renamePasskey, requestOrigin, sessionPasskey, sha256Hex } from '../core/auth';
-import { versionDiff } from '../core/diff';
+import { pinnedDiff, versionDiff } from '../core/diff';
 import { asCoreError } from '../core/errors';
 import { events } from '../core/events';
 import { redirectUrl } from '../core/oauth';
@@ -67,7 +67,7 @@ const number = (v: string | undefined) => (v === undefined || v === '' ? undefin
 /** What ties a connection being set up to this browser session: the hash of its cookie, as `sessions` holds it. */
 const sessionOf = async (c: Context<SessionEnv>) => sha256Hex(getCookie(c, SESSION_COOKIE) ?? '');
 
-/** The fresh passkey touch that saving a key, connecting a service or removing a passkey takes. */
+/** The fresh passkey touch that saving a key, connecting a service, removing a passkey, turning a gate off, approving script grants that name a key, or opening sign-up takes. */
 type Proof = { challengeId: string; response: unknown };
 const proof = (c: Context, b: { challengeId?: unknown; response?: unknown }) => ({
   challengeId: String(b.challengeId ?? ''),
@@ -279,7 +279,14 @@ export const api = new Hono<SessionEnv>()
     const status = STATUSES.find((s) => s === c.req.query('status'));
     return c.json({ approvals: await approvals.list(c.env, c.var.me, status) });
   })
-  .get('/approvals/:id', async (c) => c.json(await approvals.get(c.env, c.var.me, c.req.param('id'))))
+  // A pending publish comes with what it would make live: its pinned files against live, read with it, so the screen
+  // never shows a diff other than what approving would publish. `diff` is null while the version's files differ from the pin.
+  .get('/approvals/:id', async (c) => {
+    const view = await approvals.get(c.env, c.var.me, c.req.param('id'));
+    const p = view.payload;
+    const pinned = view.status === 'pending' && p.type === 'publish' && p.files && view.app_id;
+    return c.json({ ...view, ...(pinned && { diff: await pinnedDiff(c.env, c.var.me, view.app_id!, p.version, p.files!) }) });
+  })
   // The icon a new app or identity change proposes, for the owner to see before deciding. Served like an app's own icon.
   .get('/approvals/:id/icon.svg', async (c) => {
     const { payload } = await approvals.get(c.env, c.var.me, c.req.param('id'));
@@ -287,14 +294,18 @@ export const api = new Hono<SessionEnv>()
     if (!icon) throw new CoreError(404, 'not_found', 'This approval proposes no icon');
     return svg(icon, 'private, no-store');
   })
-  .post('/approvals/:id/decide', sends.json<{ approve: boolean }>(), async (c) => {
+  .post('/approvals/:id/decide', sends.json<{ approve: boolean } & Partial<Proof>>(), async (c) => {
     const { approve } = c.req.valid('json');
     if (typeof approve !== 'boolean') throw new CoreError(422, 'invalid', 'approve must be true or false', { field: 'approve' });
-    return c.json(await approvals.decide(c.env, c.var.me, c.req.param('id'), approve));
+    return c.json(await approvals.decide(c.env, c.var.me, c.req.param('id'), approve, proof(c, c.req.valid('json'))));
   })
 
   .get('/settings/gates', async (c) => c.json(await approvals.gates(c.env, c.var.me.owner)))
-  .put('/settings/gates', sends.json<Gates>(), async (c) => c.json(await approvals.setGates(c.env, c.var.me, c.req.valid('json') as Gates)))
+  // Turning a gate off takes the passkey again, as saving a key does: the body carries the touch beside the gates.
+  .put('/settings/gates', sends.json<Gates & Partial<Proof>>(), async (c) => {
+    const { challengeId, response, ...gates } = c.req.valid('json');
+    return c.json(await approvals.setGates(c.env, c.var.me, gates as Gates, proof(c, { challengeId, response })));
+  })
   // "How I like my apps": the owner's note that their agents read with the list of their apps.
   .get('/settings/preferences', async (c) => c.json({ preferences: await preferences.get(c.env, c.var.me) }))
   .put('/settings/preferences', sends.json<{ preferences: string }>(), async (c) =>
@@ -400,9 +411,9 @@ export const api = new Hono<SessionEnv>()
     await asAdmin(c.env, c.var.me);
     return c.json(await signup.state(c.env));
   })
-  .put('/admin/signup', sends.json<Partial<{ open: boolean; daily_cap: number }>>(), async (c) => {
-    const { open, daily_cap } = c.req.valid('json');
-    return c.json(await signup.set(c.env, c.var.me, { open, daily_cap }));
+  .put('/admin/signup', sends.json<Partial<{ open: boolean; daily_cap: number } & Proof>>(), async (c) => {
+    const b = c.req.valid('json');
+    return c.json(await signup.set(c.env, c.var.me, { open: b.open, daily_cap: b.daily_cap }, proof(c, b)));
   })
   .get('/admin/invites', async (c) => c.json({ invites: await users.invites.list(c.env, c.var.me) }))
   .post('/admin/invites', sends.json<InviteInput>(), async (c) => {

@@ -1,6 +1,7 @@
 import { CoreError, type Actor, type ApprovalsCore, type Gates } from '../contract';
+import { scriptGrantsOf } from '../headline';
 import { approvalView, apps, commit, gatesOf, guard, plan, type ApprovalRow, type Author } from './apps';
-import { DEFAULT_GATES } from './auth';
+import { DEFAULT_GATES, freshTouch } from './auth';
 import { users } from './users';
 import { owned } from './db';
 
@@ -35,9 +36,12 @@ export const approvals: ApprovalsCore = {
     return Promise.all(rows.results.map((row) => approvalView(env, row, username)));
   },
 
-  async decide(env, actor, id, approve) {
+  async decide(env, actor, id, approve, assertion) {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner, signed in with a passkey, can decide an approval');
     const row = await load(env, actor, id);
+    // Letting a script send a saved key takes a fresh touch of a passkey, not only the session.
+    if (approve && row.status === 'pending' && scriptGrantsOf(JSON.parse(row.payload))?.hosts?.some((h) => h.secret !== undefined))
+      await freshTouch(env, actor.owner, assertion);
     const decided = async () => {
       const now = await load(env, actor, id);
       return now.status === 'pending' ? null : new CoreError(409, 'conflict', `This approval was already ${now.status}`);
@@ -94,16 +98,24 @@ export const approvals: ApprovalsCore = {
 
   gates: gatesOf,
 
-  async setGates(env, actor, gates) {
+  async setGates(env, actor, gates, assertion) {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can change what needs approval');
     const next = {} as Gates;
     for (const key of Object.keys(DEFAULT_GATES) as (keyof Gates)[]) {
       if (typeof gates?.[key] !== 'boolean') throw new CoreError(422, 'invalid', `${key} must be true or false`, { field: key });
       next[key] = gates[key];
     }
-    await env.DB.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET gates = excluded.gates')
-      .bind(actor.owner, JSON.stringify(next))
+    // Turning any gate off takes a fresh touch of a passkey, not only the session. Every key of `Gates` counts.
+    const stored = await env.DB.prepare('SELECT gates FROM settings WHERE owner = ?').bind(actor.owner).first<string>('gates');
+    const now = { ...DEFAULT_GATES, ...JSON.parse(stored ?? '{}') } as Gates;
+    if ((Object.keys(next) as (keyof Gates)[]).some((key) => now[key] && !next[key])) await freshTouch(env, actor.owner, assertion);
+    // Written only over the gates just compared, so a change made meanwhile cannot be turned off without the touch.
+    const done = await env.DB.prepare(
+      'INSERT INTO settings (owner, gates) VALUES (?1, ?2) ON CONFLICT (owner) DO UPDATE SET gates = excluded.gates WHERE settings.gates IS ?3',
+    )
+      .bind(actor.owner, JSON.stringify(next), stored)
       .run();
+    if (!done.meta.changes) throw new CoreError(409, 'conflict', 'The approval rules changed just now. Look again and try once more.');
     return next;
   },
 };

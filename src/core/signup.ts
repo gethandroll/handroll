@@ -1,4 +1,5 @@
 import { CoreError, SIGNUP_CAP_MAX, type SignupCore, type SignupState } from '../contract';
+import { freshTouch } from './auth';
 import { rpId } from '../host';
 import { directory } from './db';
 import { asAdmin } from './users';
@@ -37,7 +38,7 @@ export const signup: SignupCore = {
     return { open: row?.open === 1, daily_cap: row?.daily_cap ?? 100, joined_today, turnstile: turnstileReady(env) } satisfies SignupState;
   },
 
-  async set(env, admin, input) {
+  async set(env, admin, input, assertion) {
     await asAdmin(env, admin);
     const { open, daily_cap } = input ?? {};
     if (open !== undefined && typeof open !== 'boolean') throw new CoreError(422, 'invalid', 'open must be true or false.', { field: 'open' });
@@ -49,10 +50,17 @@ export const signup: SignupCore = {
         'turnstile_off',
         'Sign-up cannot open until this Handroll has its Turnstile keys: set TURNSTILE_SITE_KEY and the secret TURNSTILE_SECRET, then try again.',
       );
-    await directory(env)
-      .prepare('UPDATE signup SET open = COALESCE(?, open), daily_cap = COALESCE(?, daily_cap), changed = ?, changed_by = ? WHERE id = 1')
-      .bind(open === undefined ? null : open ? 1 : 0, daily_cap ?? null, Date.now(), admin.owner)
+    // Opening the door takes a fresh touch of a passkey, not only the session.
+    const touched = open === true && !(await signup.state(env)).open;
+    if (touched) await freshTouch(env, admin.owner, assertion);
+    // Without a touch, opening only keeps open a door that still is: one closed meanwhile stays closed.
+    const done = await directory(env)
+      .prepare(
+        'UPDATE signup SET open = COALESCE(?1, open), daily_cap = COALESCE(?2, daily_cap), changed = ?3, changed_by = ?4 WHERE id = 1 AND (?1 IS NOT 1 OR ?5 OR open = 1)',
+      )
+      .bind(open === undefined ? null : open ? 1 : 0, daily_cap ?? null, Date.now(), admin.owner, touched ? 1 : 0)
       .run();
+    if (!done.meta.changes) throw new CoreError(409, 'conflict', 'Sign-up was closed just now. Look again and try once more.');
     return signup.state(env);
   },
 };

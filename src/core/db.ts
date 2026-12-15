@@ -33,6 +33,11 @@ const OWNED = [
   'app_repos',
   'app_versions',
   'approvals',
+  // Blobs that may be named by no app file, for the cron's sweep of R2 (src/core/blobs.ts). One blob may be shared by
+  // apps of several owners, so it has no owner column and is read and written only through a crossing.
+  'blob_marks',
+  // The one row of the sweep's pass over the bucket and its stop switch: no owner's, read and written through a crossing.
+  'blob_sweep',
   'apps',
   'connector_keys',
   'egress_log',

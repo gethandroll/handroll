@@ -1,6 +1,6 @@
 // What differs between two versions of an app, from their manifests and R2. No git: the same with Artifacts off.
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff';
-import { CoreError, LIMITS, type DiffCore, type FileChange, type FileEntry } from '../contract';
+import { CoreError, LIMITS, type Actor, type DiffCore, type FileChange, type FileEntry, type VersionDiff } from '../contract';
 import { apps, filesOf } from './apps';
 import { blobs } from './blobs';
 
@@ -26,7 +26,16 @@ async function text(env: Env, f: FileEntry | undefined) {
   }
 }
 
-export const versionDiff: DiffCore['versionDiff'] = async (env, actor, appId, q) => {
+export const versionDiff: DiffCore['versionDiff'] = (env, actor, appId, q) => compare(env, actor, appId, q) as Promise<VersionDiff>;
+
+/**
+ * What approving a pinned publish would make live: the pinned files against the live version, read in the same query
+ * that checks them, or null while the version's files are not the pinned ones (approving it then would be refused).
+ */
+export const pinnedDiff = (env: Env, actor: Actor, appId: string, version: number, pinned: Record<string, string>) =>
+  compare(env, actor, appId, { to: version }, pinned);
+
+async function compare(env: Env, actor: Actor, appId: string, q: { to: number; from?: number | null }, pinned?: Record<string, string>) {
   if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'Only the owner or an agent can compare versions');
   const app = await apps.get(env, actor, appId);
   const known = (version: number) => {
@@ -39,6 +48,7 @@ export const versionDiff: DiffCore['versionDiff'] = async (env, actor, appId, q)
   const from = base === null ? null : known(base);
 
   const [before, after] = await Promise.all([from ? filesOf(env, actor.owner, app.id, from.version) : [], filesOf(env, actor.owner, app.id, to.version)]);
+  if (pinned && (after.length !== Object.keys(pinned).length || after.some((f) => pinned[f.path] !== f.blob))) return null;
   const was = new Map(before.map((f) => [f.path, f]));
   const now = new Map(after.map((f) => [f.path, f]));
   const paths = [...new Set([...was.keys(), ...now.keys()])].sort();
@@ -81,4 +91,4 @@ export const versionDiff: DiffCore['versionDiff'] = async (env, actor, appId, q)
     files.push({ path, change: !a ? 'added' : !b ? 'removed' : 'changed', before: side(a), after: side(b), patch });
   }
   return { from, to, files, unchanged, cut };
-};
+}

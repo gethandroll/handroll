@@ -6,7 +6,9 @@ import { mcpRoutes } from './mcp/routes';
 import { auth } from './core/auth';
 import { repos } from './core/git';
 import { scripts } from './core/scripts';
+import { blobs } from './core/blobs';
 import { files } from './core/files';
+import { appUsage } from './core/app-usage';
 import { history } from './core/history';
 import { removedApps } from './core/removed-apps';
 import { SMOKE_PATH, smoke } from './scripts';
@@ -58,15 +60,17 @@ export default {
   // The handler's own promise, not a `waitUntil`: a tick can outlast one run's wall-clock limit many times over, and the
   // runtime waits for this promise for a cron invocation's full 15 minutes.
   // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off),
-  // deletes app tokens that ended long enough ago, prunes the change history past its retention, and deletes removed apps
-  // whose time is up.
+  // deletes app tokens that ended long enough ago, deletes app-file bytes no version names any more, prunes the change
+  // history and apps' counts past their retention, and deletes removed apps whose time is up.
   scheduled: async (controller, env) =>
     void (await Promise.all([
       scripts.tick(env, controller.scheduledTime),
       repos.repair(env),
       auth.purgeTokens(env, controller.scheduledTime),
       files.sweep(env, controller.scheduledTime),
+      blobs.sweep(env, controller.scheduledTime),
       history.prune(env, controller.scheduledTime),
+      appUsage.prune(env, controller.scheduledTime),
       removedApps.sweep(env, controller.scheduledTime),
     ])),
 } satisfies ExportedHandler<Env>;

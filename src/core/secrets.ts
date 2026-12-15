@@ -4,9 +4,9 @@
 // keeps sealed on the key's row and sends in its place. All SQL on `connector_keys` and `oauth_flows` lives here, but
 // for the one read of names and hosts in `checkScriptGrants` (src/core/apps.ts). A value leaves this file only through
 // `reveal` and `token`, which `Egress` calls and nothing else does.
-import { CoreError, SECRET_PURPOSE, type Actor, type ConnectorKeyView, type FreshAssertion, type Owner, type SecretsCore } from '../contract';
+import { CoreError, type Actor, type ConnectorKeyView, type Owner, type SecretsCore } from '../contract';
 import { isOutsideHost, isTokenPath } from '../host';
-import { auth, sha256Hex } from './auth';
+import { freshTouch, sha256Hex } from './auth';
 import {
   CLIENT_ID,
   CLIENT_SECRET,
@@ -132,11 +132,6 @@ const SESSION = /^[0-9a-f]{64}$/;
 function ownerSession(actor: Actor, session: unknown, doing: string): asserts actor is Session {
   if (actor.type !== 'session') throw new CoreError(403, 'forbidden', `Only the owner, signed in with a passkey, can ${doing}`);
   if (typeof session !== 'string' || !SESSION.test(session)) throw new CoreError(401, 'unauthenticated', 'Sign in first');
-}
-
-async function touched(env: Env, actor: Session, assertion: FreshAssertion) {
-  const proof = await auth.verifyAssertion(env, assertion?.challengeId, SECRET_PURPOSE, assertion?.response, assertion?.origin);
-  if (proof.owner !== actor.owner) throw new CoreError(403, 'forbidden', 'That passkey belongs to someone else');
 }
 
 /** Keep the flow and answer where to send the browser. One flow at a time for each name: starting again ends the last. */
@@ -299,7 +294,7 @@ export const secrets: SecretsCore = {
     if (typeof value !== 'string' || !VALUE.test(value)) throw invalid('value', 'The key is 1 to 4096 plain characters, with no line breaks');
 
     // Only now is the passkey spent: the challenge is single use, so a second save needs a second touch.
-    await touched(env, actor, assertion);
+    await freshTouch(env, actor.owner, assertion);
 
     const sealed = await seal(env, { owner: actor.owner, name, host }, value);
     const row = await env.DB.prepare(
@@ -411,7 +406,7 @@ export const secrets: SecretsCore = {
     if (!isClientAuth(client_auth)) throw invalid('client_auth', 'client_auth is "client_secret_post" or "client_secret_basic"');
 
     await platformKey(env); // before the touch is spent and the owner is sent to the service: nothing could be kept at the end
-    await touched(env, actor, assertion);
+    await freshTouch(env, actor.owner, assertion);
     const sealed = client_secret === undefined ? null : await sealText(env, { owner: actor.owner, name, host, field: 'client_secret' }, client_secret);
     return startFlow(env, actor, session, name, host, { authorization_url, token_url, client_id, scopes, client_auth }, sealed);
   },
@@ -423,7 +418,7 @@ export const secrets: SecretsCore = {
       .first<{ host: string; oauth: string; client_secret: string | null }>();
     if (!row) throw new CoreError(404, 'not_found', 'No such connection');
     await platformKey(env);
-    await touched(env, actor, assertion);
+    await freshTouch(env, actor.owner, assertion);
     return startFlow(env, actor, session, name, row.host, JSON.parse(row.oauth) as OAuthSettings, row.client_secret);
   },
 

@@ -52,7 +52,7 @@ tool({
       .enum(GUIDE_SECTIONS)
       .optional()
       .describe(
-        'One part of the guide in full: "design" (how the screens look, read and move, and the checks before publishing), "scripts" (an app\'s server-side script.js), "ai" (a script asking an AI model), "connectors" (a script reaching another service), "git" (working on an app with git), "expo" (an app built with Expo). Leave it out for the core guide.',
+        'One part of the guide in full: "design" (how the screens look, read and move, and the checks before publishing), "scripts" (an app\'s server-side script.js), "ai" (a script asking an AI model), "connectors" (a script reaching another service), "git" (working on an app with git), "browser" (libraries, WebAssembly, WebGPU, camera and sensors), "games" (a game), "expo" (an app built with Expo). Leave it out for the core guide.',
       ),
   }),
   annotations: READS,

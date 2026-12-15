@@ -3,6 +3,7 @@
 // The `agents` row is what Handroll trusts; the OAuth grant in KV is the library's. This file keeps the two in step.
 // It imports routes.ts and routes.ts imports it: keep everything here inside functions.
 import { auth } from '../core/auth';
+import { agentConnected, type AgentClient } from '../core/counters';
 import { oauthApi } from './routes';
 
 /** What a grant carries to every MCP call. `agentId` is added when the client redeems its code. */
@@ -13,6 +14,8 @@ export interface AgentProps {
   redirectUri?: string;
   /** The web app that opens with a first message typed, from where consent sent the browser back. */
   opens?: 'claude' | 'chatgpt' | null;
+  /** The kind of agent, for the product counters: a label of four, from where consent sent the browser back and the client's name. */
+  client: AgentClient;
   agentId?: string;
 }
 
@@ -61,6 +64,7 @@ export async function registerGrant(env: Env, props: AgentProps, clientId: strin
     opens: props.opens,
     shared: isSharedClient(clientId),
   });
+  agentConnected(env, props.owner, props.client);
   return { ...props, agentId: id };
 }
 

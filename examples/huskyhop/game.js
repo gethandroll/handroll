@@ -570,14 +570,20 @@ export function createGame(canvas, hooks) {
     for (const f of flakes) ell(ctx, f.x, f.y, f.r, f.r);
   }
 
-  // Each frame plays at most 33 ms, in two half steps, so a slow frame or a return to the app cannot carry the husky
-  // through a ledge in one step.
-  let last = 0;
+  // The game moves in steps of 1/120 s whatever the screen's rate, so a jump is as high on every phone. A frame plays the
+  // whole number of steps nearest to the time since the last one and carries the rest over. It plays at most 50 ms, so a
+  // return to the app does not leap ahead.
+  const STEP = 1 / 120;
+  let last = 0, owed = 0;
   function frame(ts) {
     requestAnimationFrame(frame);
-    const dt = last ? Math.min(0.033, (ts - last) / 1000) : 0;
+    if (last && state !== 'paused') {
+      owed += Math.min(0.05, (ts - last) / 1000);
+      const steps = Math.max(0, Math.round(owed / STEP));
+      owed -= steps * STEP;
+      for (let i = 0; i < steps; i++) update(STEP);
+    }
     last = ts;
-    if (state !== 'paused' && dt > 0) { update(dt / 2); update(dt / 2); }
     draw();
   }
 

@@ -253,6 +253,16 @@ export const handroll = {
   },
 
   /**
+   * Counts one use of something the app wants to know is used, such as a screen shown or a button pressed: `name` is up
+   * to 32 lowercase letters, digits and hyphens, else a TypeError. The counts go to the server when the page is hidden,
+   * and the owner's agents read them in get_app's `usage.actions`. A preview counts nothing.
+   */
+  count(name) {
+    if (typeof name !== 'string' || !/^[a-z0-9-]{1,32}$/.test(name)) throw new TypeError('A count name is up to 32 lowercase letters, digits and hyphens');
+    counted.set(name, (counted.get(name) ?? 0) + 1);
+  },
+
+  /**
    * The count on the app's icon. Each call resolves true once done, false where the browser shows no count or refuses
    * it. `set` takes a whole number from 0 to 9,999, and 0 clears the count; anything else rejects with a TypeError.
    */
@@ -356,12 +366,32 @@ if (location.pathname === '/share') {
   history.replaceState(null, '', '/');
 }
 
+// ---- uses the page counts, sent when it is hidden (src/core/app-usage.ts) ----
+
+const counted = new Map();
+function sendCounts() {
+  if (PREVIEW || !counted.size) return;
+  // At most 20 names a call, as the server takes them.
+  const names = [...counted].slice(0, 20);
+  for (const [name] of names) counted.delete(name);
+  fetch('/api/usage', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ counts: Object.fromEntries(names.map(([name, n]) => [name, Math.min(n, 10_000)])) }),
+    keepalive: true,
+  }).catch(() => {});
+  sendCounts();
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && sendCounts());
+addEventListener('pagehide', sendCounts);
+
 // ---- errors: what the page met, kept for the owner's agent ----
 
 // An uncaught error, a rejection nobody handled and a queued write the server refused are reported to the app's own
 // host, which keeps the last few for the owner's agent to read in get_app. Only the message, cut short, and where it
 // happened (path, line, column) are sent: never a record, a query string or the rest of the stack. A page sends each
 // error once and at most REPORTS in all, so an error in a loop costs one request.
+
 const REPORTS = 10;
 const reported = new Set();
 const version = Number(document.querySelector('meta[name="handroll-version"]')?.content) || undefined;

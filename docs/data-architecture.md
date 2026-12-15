@@ -114,13 +114,13 @@ Every table of personal data carries an `owner` or hangs off a row that does, an
 | Store | Holds |
 |---|---|
 | D1 (`DB`) | Every table below |
-| R2 (`FILES`), `blobs/<sha-256>` | App file bytes, stored once and shared by every version and app with the same content |
+| R2 (`FILES`), `blobs/<sha-256>` | App file bytes, stored once and shared by every version and app with the same content; deleted by the cron 31 days after no file names them, past the 30 days a D1 restore reaches |
 | R2 (`FILES`), `att/<owner>/<id>` | Files on records, one object each, never shared |
 | Workers KV (`OAUTH_KV`) | Agent OAuth grants and tokens |
 | Cache API | App files as served, and drawn PNG icons |
 | Cloudflare Artifacts (`REPOS`) | With `ARTIFACTS` on: one git repo per app, each version a commit on `main`. A mirror; `app_files` and R2 stay what is served. Off in a deploy from the template |
 | The device | Per app origin: the app's files, cached reads, the last 200 record files read, queued writes and uploads (IndexedDB, up to 7 days), refused writes not yet shown, a pending share, the installed-app token (cookie, 400 days) |
-| Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, and on a sign-up the `ref` label of the link it came by. Nothing an app holds |
+| Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, on a sign-up the `ref` label of the link it came by, on a count from a device its platform (`iphone`, `android`, `desktop`), and on a connected agent its kind (`claude`, `chatgpt`, `gemini`, `other`). Nothing an app holds |
 | Worker secrets | `SETUP_SECRET`, the VAPID pair, `SECRETS_KEY`, and when used `TURNSTILE_SECRET` and `REVIEW_CODE` |
 
 **What leaves Handroll:** Web Push to the push services of Google, Mozilla, Apple and Microsoft only; a script's AI request to Workers AI; a script's `fetch` to hosts the owner approved; a connection's token requests to the service connected; the read of an agent's client metadata document; Turnstile's check when open sign-up is on; and, with `ARTIFACTS` on, git pushes. Nothing else.
@@ -156,7 +156,7 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `copies` | Single-use "give a copy" link | `app_id`, `version`, `expires`, `used`, `revoked`. Copies files and kinds, never records |
 | `app_repos` | App with a git repo | `name`, `error`, `failed`, `attempts`, `retry_at` |
 
-**Versions.** A version is a row in `app_versions` and a manifest in `app_files`; bytes go to R2 before the batch that names them. `draft_version` and `live_version` are pointers: publishing and rollback move `live_version`, and no file is copied. A publish approval is pinned to its manifest and, with git on, its commit. With `ARTIFACTS` on, each version is also a commit whose tree is exactly the manifest; a failed commit is retried by the cron and never blocks the version.
+**Versions.** A version is a row in `app_versions` and a manifest in `app_files`; bytes go to R2 before the batch that names them, after the file quota is checked on their declared sizes, and bytes no version names any more are deleted 31 days later. `draft_version` and `live_version` are pointers: publishing and rollback move `live_version`, and no file is copied. A publish approval is pinned to its manifest and, with git on, its commit. With `ARTIFACTS` on, each version is also a commit whose tree is exactly the manifest; a failed commit is retried by the cron and never blocks the version.
 
 ### Records
 
@@ -167,6 +167,8 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `record_totals` | Owner with records | `records`, `bytes` of live records, kept by triggers on `records` so quota guards read one row. Derived, so not exported |
 | `record_files` | File on a record | `id`, `app_id`, `kind`, `record_id` (null until claimed), `size`, `content_type`, `sha256` and `stored` (null until in R2) |
 | `file_removals` | R2 object to delete | `key`, `at`. No owner column, so it outlasts the account |
+| `blob_marks` | App-file blob that may be named by no file | `blob`, `at`, `claimed`, `size`, `found` (1: marked by the pass over bytes stored before marks existed). No owner column: one blob can be shared by several owners. Read by the cron's sweep of `blobs/` |
+| `blob_sweep` | The sweep's one row | `cursor` and `passes` of its pass over the bucket, which starts again at the end; `paused` = 1 stops the pass and every delete |
 | `records_fts` | Searchable record (FTS5) | `record_id`, `app_id`, `kind`, `text` |
 | `idempotency` | Keyed write | `key`, `response`. Not exported |
 | `events` | Change | See Events |
@@ -179,7 +181,7 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `script_runs` | Run | `version`, `trigger` (`scheduled`, `records`, `manual`), `dry_run`, `ok`, `error`, `logs`, `usage`, `ms` |
 | `runs_in_flight` | Run writing now | `run_id`, `app_id`, `until` |
 | `app_errors` | One error an app's pages met | `version`, `message` (cut), `at` (`path:line:column`), `count`, `first`, `last`. At most `LIMITS.app_errors` an app, the one seen longest ago dropped on each report |
-| `usage` | App, UTC day, counter | `counter`, `n`. `app_id` of `owner:<id>` counts per owner: `ai`, `notify`, `history_bytes` |
+| `usage` | App, UTC day, counter | `counter`, `n`. `app_id` of `owner:<id>` counts per owner: `ai`, `notify`, `history_bytes`, `stored_bytes`, and `stored:<blob>`, a blob counted in `stored_bytes` that day, so a retry is not counted twice. An app's own use for `get_app` (`src/core/app-usage.ts`): `opened` (devices that day), `refused:<kind>:<code>:<field>`, `empty:<kind>`, `action:<name>`; at most `LIMITS.usage_counters` an app a day. The cron deletes rows older than `LIMITS.usage_days` |
 | `connector_keys` | Saved key or OAuth connection | `name`, `host`, `header`, `scheme`, sealed value; OAuth and token-exchange fields |
 | `oauth_flows` | Connection being set up | `state`, `verifier`, `expires`. Single use |
 | `egress_log` | Outbound script request | `method`, `host`, `path`, `allowed`, `status` |

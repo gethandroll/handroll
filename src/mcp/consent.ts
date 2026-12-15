@@ -8,6 +8,8 @@ import webauthnBrowser from '../../node_modules/@simplewebauthn/browser/dist/bun
 import { CoreError } from '../contract';
 import { approvals } from '../core/approvals';
 import { SESSION_COOKIE, auth, requestOrigin, sha256Hex } from '../core/auth';
+import { agentClient } from '../core/counters';
+import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { review } from '../core/review';
 import { GATE_LABELS, SCRIPT_ASKS } from '../headline';
 import type { AgentProps } from './grants';
@@ -400,6 +402,8 @@ function page(
 }
 
 consentRoutes.get('/oauth/authorize', async (c) => {
+  // A client named by a URL makes the Worker fetch that URL before anyone has signed in: limited like a registration.
+  if (/^https:\/\//i.test(c.req.query('client_id') ?? '') && (await overLimit(c.env, c.req.raw, 'signup'))) return c.text(TOO_MANY, 429, tooManyHeaders);
   const api = oauthApi(c.env);
   const request = await api.parseAuthRequest(c.req.raw);
   const details = await api.describeConsent(request);
@@ -477,7 +481,13 @@ consentRoutes.post('/oauth/authorize', async (c) => {
     userId: session.owner,
     metadata: { agentName },
     scope: ['mcp'],
-    props: { owner: session.owner, agentName, opens, redirectUri: approved.request.redirectUri } satisfies AgentProps,
+    props: {
+      owner: session.owner,
+      agentName,
+      opens,
+      client: agentClient(clientName, redirectHost),
+      redirectUri: approved.request.redirectUri,
+    } satisfies AgentProps,
   });
   return leave(approved.headers, redirectTo);
 });

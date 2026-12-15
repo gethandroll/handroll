@@ -41,9 +41,9 @@ The Worker makes these outbound requests and no other: Web Push messages; Worker
 The stores, tables and write path are in [data-architecture](data-architecture.md). What matters before touching code:
 
 - **One D1 database** for everyone, every row told apart by owner. Bindings are fixed at deploy, so a database per person would need another mechanism.
-- **R2** holds app files once each under their sha-256 (`blobs/<hash>`), and files on records one object each under `att/<owner>/<id>`, never shared, so deleting a file deletes its bytes.
+- **R2** holds app files once each under their sha-256 (`blobs/<hash>`), deleted by the cron 31 days after no version of any app names them (longer than a D1 restore reaches back), and files on records one object each under `att/<owner>/<id>`, never shared, so deleting a file deletes its bytes.
 - **Agent OAuth grants** live in Workers KV, because the OAuth library keeps them there. A revoked agent may keep working for about a minute while KV catches up. App tokens and sessions are in D1 and revoke at once.
-- **Few D1 calls per request.** D1 runs one statement at a time and charges each call a fixed overhead. An app host reads the app, the token and the app's access in one batch, and a record write is one batch with its guards. Quotas read `record_totals`, a running total kept by triggers, so a write costs the same at ten records as at twenty thousand. A test fails if a hot route gains a call, or a statement that grows with the owner's records.
+- **Few D1 calls per request.** D1 runs one statement at a time and charges each call a fixed overhead. An app host reads the app, the token and the app's access in one batch, and keeps a published app's row (or that an address has none) for 10 seconds in each Cloudflare location, so most requests read only the token and the access, which are never kept; and a record write is one batch with its guards. Quotas read `record_totals`, a running total kept by triggers, so a write costs the same at ten records as at twenty thousand. A test fails if a hot route gains a call, or a statement that grows with the owner's records.
 - **Product counters** go to Workers Analytics Engine (`src/core/counters.ts`), never awaited, so counting cannot fail a request. They are not quotas (those are `usage` rows). Without the `COUNTERS` binding nothing is counted.
 
 ## Records API
@@ -81,7 +81,7 @@ The upload is checked with the installed-app token like any record write.
 
 An app's front end is HTML, CSS and JavaScript an agent uploads, free in layout and design. The platform owns everything around those files.
 
-- **No build step.** Browser-ready files of any type, at most 10 MB a file and 25 MB and 2,000 files a version, served from R2 through the cache. **Expo web exports** are the one exception, built by the agent's toolchain and pushed with git; the host serves extensionless paths as `<path>.html` or `index.html` and caches `_expo/static/` for a year.
+- **No build step.** Browser-ready files of any type, at most 25 MB a file and 50 MB and 2,000 files a version, served from R2 through the cache. **Expo web exports** are the one exception, built by the agent's toolchain and pushed with git; the host serves extensionless paths as `<path>.html` or `index.html` and caches `_expo/static/` for a year.
 - **`script.js` at the root** is the app's script (see Scripts). It is versioned with the files and never served.
 - **Platform-served files** on every app origin: the data client (records, search, offline queue, undo, sign-in), a base stylesheet, and the component library, UI SDK's `@ui-sdk/web`, pinned to an exact version because it is a beta. Its components are plain DOM with no shadow roots and run under the app's content security policy given the `csp-nonce` meta tag the platform adds. Handroll ships its own short guide to it, because UI SDK's agent skill points at a CDN the policy forbids.
 - **Guidance, not gates.** Agents get a guide for performance and accessibility; Handroll does not enforce it.
@@ -100,6 +100,7 @@ A slug is 2 to 31 lowercase letters and digits, starting with a letter, so it ne
 ### Service worker and updates
 
 - The platform generates each app's service worker with the live version and a content hash per file, the platform's own files included, so any publish or release changes its bytes and Chrome fetches the update. Workbox refetches only changed files. The worker is served `no-cache`.
+- A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy (`src/hosting/platform.ts`), so a changed policy makes every installed app fetch them once more.
 - The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, so an app can ask its host for a live answer; nothing needed offline is fetched that way.
 - A new worker waits; the page shows "Update ready, tap to reload". An open app checks for an update each time it becomes visible, because Chrome checks only on navigation.
 - Queued writes and cached records live apart from the code cache and survive an update.
@@ -145,7 +146,7 @@ Every record tool names one app, so no call reads or changes data across apps. A
 | `submit_feedback` | Report a blocker, pitfall or idea |
 
 - **Instructions** say what Handroll is and how the tools fit, in under 4,096 characters, the least a client is sure to show its model.
-- **Authoring guide.** One file per part in `client/guide/`, each held to a byte budget (`GUIDE_BUDGET` in `src/mcp/skills.ts`: 24,000 for the core every agent reads, 67,500 in all) as the tool list is to its own, served as the skill `build-a-handroll-app` to clients that load skills (long parts as supporting files), and as `read_guide` to every other client.
+- **Authoring guide.** One file per part in `client/guide/`, each held to a byte budget (`GUIDE_BUDGET` in `src/mcp/skills.ts`: 24,000 for the core every agent reads, 82,000 in all) as the tool list is to its own, served as the skill `build-a-handroll-app` to clients that load skills (long parts as supporting files), and as `read_guide` to every other client.
 - **How you like your apps.** A note of up to 1,500 characters, written only from your passkey session (a note an agent could write would let one agent instruct every later one). It reaches agents only as `preferences` in `list_apps`, because the instructions and guide are shared and may be cached. Apps, pages and scripts never see it, and it cannot change what is gated.
 - **Results** fit a schema each tool publishes. Input is strict: an unknown argument is refused by name. A failed write returns the field and the kind's schema; a stale write returns the current record.
 - **Gated calls** leave an approval and push the owner. A client that follows tasks gets a task that completes when the owner decides; any other gets "pending" with a link. The server never asks the client a question about an approval, because waiting must not depend on anyone sitting at the agent. Details in [app-flow](app-flow.md#how-a-gated-call-is-answered).
@@ -181,7 +182,7 @@ An app can have one script, `script.js`, plain JavaScript that runs on the serve
 
 - **Sandbox.** Each run is a Dynamic Worker loaded from the published file, with one binding, `Capabilities`, for records, notifications and AI. No database, no secrets, and no network unless hosts are granted. Measured on Cloudflare: a run is cut off at about 2.2 s of CPU whatever `cpuMs` says, and the memory limit came out at 256 to 272 MB; the design assumes 128 MB.
 - **Grants.** Nothing runs until you approve, in plain sentences: when it runs, which kinds it reads and writes, notify, AI, and each host. The sandbox checks the grants and core checks them again.
-- **Triggers.** A cron schedule in your time zone, hourly or slower, and record changes of named kinds. A five-minute cron claims due scripts. `run_script` runs a handler by hand.
+- **Triggers.** A cron schedule in your time zone, hourly or slower, and record changes of named kinds. A five-minute cron claims due scripts. `run_script` runs a handler of the published script by hand; `dry_run_script` also tries the draft, without connector keys. Runs by hand are capped at 200 per app a UTC day.
 - **The outbox.** `events` is the outbox. After a write commits, the Worker hands new events to the script in the background. Each script keeps a cursor and a short lease, and the cron sweeps lagging cursors, so delivery is at least once. A script's own writes never trigger it, and changes made while its triggers are held for a missing key or lapsed connection are not delivered.
 - **Runs.** A script's writes carry the script and run id. A run that wrote, notified or failed is one line in Activity, with logs, and can be undone whole. Five failures in a row pause the triggers and tell you.
 - **Limits.** About 25 seconds and 50 calls and requests a run; 200 record-triggered runs per app a day; notifications shared with the app's agents. Local runs do not enforce the sandbox's limits, so those are checked on a deployed Worker.
@@ -197,8 +198,9 @@ Four kinds of caller: you (passkey session), a mini app (token scoped to its kin
 - **Enrollment.** A setup secret enrolls the admin's first passkey only. Everyone else joins by single-use invite or, while sign-up is open, through `/join` behind Turnstile and a daily cap (`src/core/signup.ts`). A new Handroll is invite-only, and sign-up cannot open until `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` are set. A recovery code, shown once, adds a passkey when the others are lost; the admin can also issue a recovery invite.
 - **Passkeys.** Adding or removing one needs a fresh touch of one you have. Removing ends the sessions and app tokens it issued. The last passkey cannot be removed.
 - **Tokens** are opaque and stored hashed.
+- **Loosening.** Turning an approval switch off, approving script grants that name a saved key, and opening sign-up each need a fresh passkey touch, as saving a key does, so a stolen session cookie alone cannot loosen what guards the account.
 - **Usernames.** A removed account's username is held for 90 days before the admin can release it (`src/core/users.ts`), so an app's address does not soon serve someone else's app. Nothing clears what a browser kept for the address; holding the name was chosen over clearing browsers, which no design made sound.
-- **Rate limits** (Workers Rate Limiting, per Cloudflare location, approximate; they brake a flood, the quotas are the exact caps). Per address: passkey challenges 30 a minute, OAuth client registration 10, joining, recovery and review sign-in 5. Per owner: 600 MCP requests a minute (`RATE_MCP`) and 120 record writes a minute (`RATE_WRITE`).
+- **Rate limits** (Workers Rate Limiting, per Cloudflare location, approximate; they brake a flood, the quotas are the exact caps). Per address, an IPv6 address counted by its /64: passkey challenges, and on app hosts preview links and grant codes, 30 a minute, and token requests for a client URL the location has not cached 30 more, OAuth client registration and the consent page for a client named by a URL 10, joining, recovery, review sign-in and passkey enrolment without a session 5. Per owner: 600 MCP requests a minute (`RATE_MCP`), 120 record writes a minute (`RATE_WRITE`) and one export every 5 minutes. In all: 20,000 new waitlist entries a day.
 - **Consent.** Allow on the OAuth page needs a fresh passkey touch bound to that request; a session alone cannot connect an agent. The exception is the review account for directory reviewers (`REVIEW_OWNER` and `REVIEW_CODE`, off unless both are set), whose review code stands in for the passkey.
 - **Undo and history.** Every write stores the record before and after, and can be undone for 90 days; the trash can always be restored. Each owner may add 100 MB of history a UTC day, then writes get a 429 until midnight UTC. Your own undo is counted but never refused.
 - **Scripts** act only during a run in flight, for their own app, within their grants. They cannot approve, publish, upload files or see another app.
@@ -208,8 +210,10 @@ Accepted risks:
 
 - A connected agent can read everything you store, and saved web content can try to steer it. Owner-only approvals, soft deletes and undo keep the damage reversible.
 - A manipulated agent could publish app code that leaks that app's records through image URLs or a redirect. Acceptable for bookmarks and recipes; revisit before more sensitive kinds exist.
+- A copy given by link runs the giver's code, live once accepted, so its pages could leak what the receiver keeps in it the same way. The accept screen says so; `get_app` names the giver in `copied_from`, kept on the app and on any duplicate of it, and the copy's schemas keep only the keywords that decide which records fit, since an agent reads schemas.
 - Hotlinked images show your IP address to their hosts.
-- A service that echoes request headers shows the connector key to the script.
+- Any script code an agent publishes uses the approved script grants: any request they allow, to the hosts they name, with the key, and the app's records sent there.
+- A service that writes a connector key back changed in a way `Egress` does not look for (`src/scripts/scrub.ts`), or a piece at a time, shows it to the script.
 - On a browser two people share, once a released username's new holder makes an app with a slug the first holder used: answers the first app's service worker cached can be shown at the address, and a write the first app queued offline late in the hold, still within its 7 days, can be sent with the new holder's session into the new app.
 
 ## Super app
@@ -226,7 +230,7 @@ A Preact single-page app on `example.com`, with three tabs (Apps, Explore, Setti
 | Database | D1 with plain SQL and Wrangler migrations, no ORM |
 | App files | R2, content-addressed, served through the Cache API |
 | Files on records | R2, one object a file, streamed by `src/core/files.ts` |
-| Versions in git | Cloudflare Artifacts, one repo per app, via `isomorphic-git`; off unless the var `ARTIFACTS` is "on" with a `REPOS` binding |
+| Versions in git | Cloudflare Artifacts, one repo per app; a version is saved as a pack streamed to the repo as the request body, its object ids made from a stream, so no file is held whole (`src/core/git-pack.ts`); off unless the var `ARTIFACTS` is "on" with a `REPOS` binding |
 | Scripts | Dynamic Workers (`worker_loaders`), a five-minute cron, Workers AI through AI Gateway |
 | Validation | `@cfworker/json-schema` for kinds, Zod for requests |
 | Effect | `effect` 4, pinned, inside `src/core` and `src/scripts` only, with Promises at the boundary; `src/core/effect.ts` is the one place an Effect is run, mapping typed failures to `CoreError`. Lint enforces both. Import by module (`effect/Effect`), never the barrel, which crashes the Workers test pool |

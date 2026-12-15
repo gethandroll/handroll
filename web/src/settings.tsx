@@ -22,7 +22,9 @@ function AskBefore() {
   // The switch moves at once; it moves back if the change could not be saved.
   const toggle = async (key: keyof Gates, on: boolean) => {
     setShown({ ...gates, [key]: on });
-    if (!(await act.run(() => send(api.settings.gates.$put({ json: { ...gates, [key]: on } }))))) setShown(gates);
+    // Turning one off takes the passkey again, as saving a key does.
+    const put = async () => send(api.settings.gates.$put({ json: { ...gates, [key]: on, ...(!on && (await touch('nothing was changed'))) } }));
+    if (!(await act.run(put))) setShown(gates);
   };
   return (
     <fieldset>
@@ -310,7 +312,7 @@ function PasskeyList() {
   );
 }
 
-type Proof = { challengeId: string; response: unknown };
+export type Proof = { challengeId: string; response: unknown };
 
 /**
  * The server's assertion options as they arrive. Its type allows binary extension inputs that JSON cannot carry, so
@@ -318,8 +320,8 @@ type Proof = { challengeId: string; response: unknown };
  */
 const requestOptions = (options: unknown) => options as PublicKeyCredentialRequestOptionsJSON;
 
-/** The passkey touch that saving a key, and connecting a service, each take. `what` finishes "…, so …". */
-async function touch(what: string): Promise<Proof> {
+/** The passkey touch that saving a key, connecting a service, and loosening what needs approval each take. `what` finishes "…, so …". */
+export async function touch(what: string): Promise<Proof> {
   const { challengeId, options } = await send(api.secrets.options.$post());
   try {
     return { challengeId, response: await startAuthentication({ optionsJSON: requestOptions(options) }) };

@@ -16,7 +16,7 @@ export const Data = () => (
     <Heading title="Your data" />
     <p class="muted">One file with your apps and their files, records, activity and settings. It leaves out every key, token and secret.</p>
     <p>
-      <a class="button" href="/s/export" download>
+      <a class="button" href="/s/export">
         Export my data
       </a>
     </p>

@@ -15,7 +15,7 @@ import { repos } from './git';
 // The git repo goes first, as in removing an account: a failure stops there with nothing else changed, and trying
 // again completes. Then one batch deletes every row of the app, in an order the foreign keys allow, and leaves a
 // `file_removals` row for each of its records' files, whose bytes the cron deletes. App files in R2 are shared by hash
-// with other versions and apps, and stay.
+// with other versions and apps: the cron deletes those no app names any more (src/core/blobs.ts).
 
 /** Tables with an owner column that hold rows of one app, deleted by both. `records` before `kinds`, which it names. */
 const OWNED_BY_APP = [

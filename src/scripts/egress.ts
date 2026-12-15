@@ -7,6 +7,7 @@ import { LIMITS, type EgressProps, type HostMethod } from '../contract';
 import { owned } from '../core/db';
 import { storedGrants } from '../core/scripts';
 import { secrets } from '../core/secrets';
+import { scrubResponse } from './scrub';
 import { isOutsideHost, isTokenPath } from '../host';
 
 const MAX_PATH_CHARS = 500;
@@ -69,27 +70,31 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
    * Refuse with 403 and a plain-text reason unless the request is https on the default port, to a host in
    * `props.hosts`, with a method that host allows (GET only in a dry run) and a body within
    * `LIMITS.egress_body_bytes`. A host that names a `secret` gets the key from `secrets.reveal`, in place of any
-   * header of that name and any `authorization` the script set; in a trial, or once the key is gone, it is refused.
+   * header of that name and any `authorization` the script set; in a trial, in a dry run of an unpublished draft, or
+   * once the key is gone, it is refused.
    * In a trial a request is sent only when the grants stored for the app already approve its host and method.
    * A host whose grant also has a `token_path` gets `authorization: Bearer <token>` from `secrets.token` instead, and
    * a 401 to a token that was kept is answered by one more trade and one more try. Sent with `redirect: 'manual'`.
    * Every request, refused or not, writes one `egress_log` row in `waitUntil`, and so does every trade.
+   * The key's value as sent, and any token, is taken out of the answer's headers and body (`scrub.ts`).
    */
   async fetch(request: Request): Promise<Response> {
     let url: URL | null = null;
     let decision: Decision;
+    // The key's value, and any token it was traded for, as sent: taken out of the answer the script reads.
+    const sent: string[] = [];
     try {
       url = new URL(request.url);
-      decision = await this.decide(request, url);
+      decision = await this.decide(request, url, sent);
     } catch {
       decision = refuse('the request could not be checked, so it was not sent');
     }
     this.log(request.method, url?.hostname, url?.pathname, decision.allowed, decision.status);
-    return decision.allowed ? decision.response : plain(decision.status, decision.say);
+    return decision.allowed ? scrubResponse(decision.response, sent) : plain(decision.status, decision.say);
   }
 
-  private async decide(request: Request, url: URL): Promise<Decision> {
-    const { hosts, dryRun, trial, owner, appId } = this.ctx.props;
+  private async decide(request: Request, url: URL, sent: string[]): Promise<Decision> {
+    const { hosts, dryRun, trial, draft, owner, appId } = this.ctx.props;
     // The URL parser has already lowercased the name and turned any non-ASCII label into punycode, so a look-alike
     // is a different name, and so is one with a trailing dot.
     const host = url.hostname;
@@ -126,18 +131,23 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     };
 
-    // 5. The key: never in a trial, and never a request without it.
+    // 5. The key: never in a trial or for code the owner has not published, and never a request without it.
     if (entry.secret !== undefined) {
       const key = `the key "${entry.secret.slice(0, 40)}"`;
       if (trial) return refuse(`${named} needs ${key}, and a trial run with grants the owner has not approved never uses a key`);
+      if (draft)
+        return refuse(
+          `${named} needs ${key}, and a draft script.js the owner has not published never uses a key. Publish it with publish_app, then dry-run the live version`,
+        );
       if (entry.token_path !== undefined)
-        return this.withToken(entry.secret, entry.token_path, key, named, { method, host: entry.host, path: url.pathname, headers }, send);
+        return this.withToken(entry.secret, entry.token_path, key, named, { method, host: entry.host, path: url.pathname, headers }, send, sent);
       const found = await secrets.reveal(this.env, owner, entry.secret, entry.host).catch(() => null);
       if (!found) return refuse(`${key} for ${named} is not saved any more, or its connection could not be renewed, so the request was not sent`);
       headers.delete('authorization');
       headers.delete(found.header);
       try {
         headers.set(found.header, found.value);
+        sent.push(found.value);
       } catch {
         return refuse(`${key} for ${named} cannot be sent as a header, so the request was not sent`);
       }
@@ -169,6 +179,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     named: string,
     request: { method: string; host: string; path: string; headers: Headers },
     send: () => Promise<Decision>,
+    sent: string[],
   ): Promise<Decision> {
     const { host, headers } = request;
     if (!isTokenPath(path, host)) return refuse(`the address where ${key} is traded for a token is not a path on ${named}, so the request was not sent`);
@@ -191,6 +202,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         );
       }
       headers.set('authorization', got.value);
+      sent.push(got.value);
       return { kept: got.trade === null, value: got.value };
     };
     const first = await token();

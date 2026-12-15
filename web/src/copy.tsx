@@ -28,8 +28,12 @@ export function AcceptCopy({ code }: { code: string }) {
         <AppIcon accent={offer.accent} src={offer.icon_url} />
       </p>
       <p>
-        {offer.from_username} is giving you a copy of {offer.name}. It starts with the same pages and code, and with none of their saved things
+        {offer.from_username} is giving you a copy of {offer.name}. It starts with none of their saved things
         {offer.kinds.length > 0 && <>; it keeps {list(offer.kinds)}</>}.
+      </p>
+      <p>
+        <strong>What you put in it could reach {offer.from_username}.</strong> They made it, and it can send what you keep in it to them or to other sites. Add
+        it only if you trust {offer.from_username}.
       </p>
       <p class="muted">The link works once and expires {new Date(offer.expires).toLocaleDateString()}.</p>
       <p>
