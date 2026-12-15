@@ -37,14 +37,14 @@ export interface Client {
 }
 
 /**
- * The clients docs/connect-your-agent.md has a section for, in its order. A test holds the page, the
- * connect card and every other place that names clients to this list.
+ * The clients docs/connect-your-agent.md has a section for, in its order. A test holds the page and
+ * every other place that names clients to this list, but the connect card, whose button names Claude apart.
  */
 export const CLIENTS: Client[] = [
-  { name: 'Gemini', hosts: ['gemini.google.com', 'support.google.com'], tested: null },
+  { name: 'Claude', hosts: ['claude.ai', 'claude.com', 'support.claude.com', 'code.claude.com'], tested: { on: 'Dec 3, 2026', reach: 'installed', fails: '' } },
+  { name: 'ChatGPT', hosts: ['chatgpt.com', 'help.openai.com', 'developers.openai.com'], tested: { on: 'Dec 3, 2026', reach: 'installed', fails: '' } },
+  { name: 'Gemini', hosts: ['gemini.google.com', 'support.google.com'], tested: { on: 'Dec 3, 2026', reach: 'installed', fails: '' } },
   { name: 'Gemini CLI', hosts: ['geminicli.com', 'github.com'], tested: null },
-  { name: 'Claude', hosts: ['claude.ai', 'claude.com', 'support.claude.com', 'code.claude.com'], tested: null },
-  { name: 'ChatGPT', hosts: ['chatgpt.com', 'help.openai.com', 'developers.openai.com'], tested: null },
   { name: 'Muse', hosts: ['meta.com'], tested: null },
   { name: 'Grok Bot', hosts: ['grok.com', 'docs.grok.com'], tested: null },
 ];

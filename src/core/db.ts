@@ -28,6 +28,7 @@ const DIRECTORY = [
 ] as const;
 const OWNED = [
   'agents',
+  'app_errors',
   'app_files',
   'app_repos',
   'app_versions',

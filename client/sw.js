@@ -17,6 +17,15 @@ const tell = async (msg) => {
   for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage({ handroll: msg.type, ...msg });
 };
 
+// A request made with `cache: 'no-store'` asks the server itself, so the worker leaves it alone and it goes to the
+// network, as it would with no worker: a speed test, or a check for something newer than the offline copy. The browser
+// never loads a page or a file that way, and the data client never asks that way, so opening the app offline and its
+// cached reads and queued writes work as before. This listener is added before Workbox's, so stopping the event here
+// keeps the precache, which matches every query string, from answering it.
+self.addEventListener('fetch', (event) => {
+  if (event.request.cache === 'no-store') event.stopImmediatePropagation();
+});
+
 precacheAndRoute(MANIFEST, { ignoreURLParametersMatching: [/.*/] });
 
 // A path with no extension that no file has (an Expo Router deep link) is the app's start page, as on the server. The

@@ -1,11 +1,11 @@
 /// <reference types="vite/client" />
 // Ready-made apps: examples/<name>/app.json (create_app's arguments, "about" among them) and the app's files beside it.
-// Bundled at build time. An agent reads them over MCP, and the super app's gallery installs them for the owner.
+// Bundled at build time. An agent reads them over MCP, and an idea's page on Explore adds one as it is for the owner.
 import type { CreateAppInput } from './contract';
 
 export interface Example {
   name: string;
-  /** The app's sentence on what it does, as `app.about` holds it: the gallery and `get_example` show it. */
+  /** The app's sentence on what it does, as `app.about` holds it: `get_example` shows it. */
   about: string;
   app: CreateAppInput;
   files: Record<string, string>;

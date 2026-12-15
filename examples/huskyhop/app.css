@@ -1,0 +1,262 @@
+/* The screens laid over the game are flex boxes, which would otherwise show while hidden. */
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+/* A finger held on the screen steers, so the page does not scroll, zoom, select text or open a menu under it. */
+html, body {
+  margin: 0;
+  height: 100%;
+  height: 100dvh;
+  background: #0a142c;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body {
+  font-family: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #f4f9ff;
+}
+#stage {
+  position: relative;
+  height: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+}
+canvas { display: block; width: 100%; height: 100%; }
+
+/* The score, the bones and the pause button, along the top during a run */
+#hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(env(safe-area-inset-top) + 10px) 12px 0 14px;
+  font-weight: 800;
+  pointer-events: none;
+}
+#score {
+  font-size: 28px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(10, 22, 48, 0.56);
+  border: 1.5px solid rgba(132, 232, 255, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  text-shadow: 0 2px 0 rgba(5, 14, 34, 0.55);
+  margin-right: auto;
+}
+#treats {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 18px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(10, 22, 48, 0.56);
+  border: 1.5px solid rgba(255, 210, 74, 0.35);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+#pause {
+  pointer-events: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(10, 22, 48, 0.62);
+  border: 1.5px solid rgba(132, 232, 255, 0.32);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 3px 0 rgba(5, 12, 28, 0.45);
+}
+#pause .bar { width: 4px; height: 14px; border-radius: 2px; background: #f4f9ff; }
+.bone { width: 18px; height: 7px; background: #fff3d6; border-radius: 4px; position: relative; display: inline-block; }
+.bone::before, .bone::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff3d6;
+  box-shadow: 0 6px 0 #fff3d6;
+}
+.bone::before { left: -4px; }
+.bone::after { right: -4px; }
+
+/* The menu, game-over and pause screens, laid over the game */
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: calc(env(safe-area-inset-top) + 24px) 22px calc(env(safe-area-inset-bottom) + 24px);
+  text-align: center;
+  background: radial-gradient(circle at 50% 18%, rgba(72, 226, 200, 0.16), rgba(9, 19, 44, 0.72) 65%);
+}
+#menu {
+  justify-content: flex-start;
+  padding-top: calc(env(safe-area-inset-top) + 8vh);
+}
+/* As wide as its longest word, so the name sits one word to a line. */
+h1 {
+  width: min-content;
+  font-size: clamp(54px, 16vw, 72px);
+  line-height: 0.88;
+  margin: 0;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  text-shadow: 0 4px 0 #1b658f, 0 0 28px rgba(102, 228, 220, 0.42);
+}
+h2 {
+  margin: 0;
+  font-size: 30px;
+  letter-spacing: -0.02em;
+  text-shadow: 0 3px 0 rgba(7, 18, 42, 0.55);
+}
+.tag {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #cdeeff;
+  text-shadow: 0 1px 3px rgba(5, 14, 34, 0.6);
+}
+.help {
+  margin: 0;
+  font-size: 13.5px;
+  max-width: 280px;
+  color: rgba(226, 242, 255, 0.84);
+  line-height: 1.45;
+  text-shadow: 0 1px 2px rgba(5, 14, 34, 0.6);
+}
+.row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.final {
+  font-size: 74px;
+  font-weight: 900;
+  margin: 0;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 4px 0 #1b658f, 0 0 24px rgba(102, 228, 220, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+.badge {
+  margin: 0;
+  background: linear-gradient(180deg, #ffe273, #f3be34);
+  color: #2c1e00;
+  border: 1.5px solid #fff2b2;
+  font-weight: 900;
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 5px 15px;
+  border-radius: 999px;
+  box-shadow: 0 3px 0 #9f720d;
+}
+
+/* Buttons, which sink a little when pressed */
+button {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  color: #eef8ff;
+  background: rgba(14, 31, 66, 0.74);
+  border: 1.5px solid rgba(132, 232, 255, 0.36);
+  border-radius: 14px;
+  padding: 10px 18px;
+  min-height: 44px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 0 rgba(5, 12, 28, 0.55);
+  transition: transform 100ms ease, box-shadow 100ms ease;
+}
+button:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 rgba(5, 12, 28, 0.55);
+}
+button.big {
+  font-size: 24px;
+  letter-spacing: 0.01em;
+  padding: 13px 54px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #ffe378, #f2bc30);
+  color: #291c00;
+  border: 2px solid #fff3b8;
+  box-shadow: 0 5px 0 #a8780f, 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+button.big:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #a8780f;
+}
+button:focus-visible { outline: 3px solid #ffe273; outline-offset: 3px; }
+
+/* The best climbs on the menu, or "No climbs yet" before the first run is kept */
+#board {
+  width: min(290px, 100%);
+  background: rgba(9, 21, 48, 0.68);
+  border: 1.5px solid rgba(132, 232, 255, 0.28);
+  border-radius: 18px;
+  padding: 13px 18px;
+  margin-top: auto;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(4, 10, 26, 0.45);
+}
+#board h2 {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: #8ee6dd;
+  text-shadow: none;
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(132, 232, 255, 0.18);
+}
+#board ol {
+  margin: 0;
+  padding-left: 22px;
+  text-align: left;
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  gap: 4px;
+}
+#board li:first-child { color: #ffe273; }
+#board li span {
+  opacity: 0.72;
+  font-weight: 600;
+  font-size: 12.5px;
+  margin-left: 8px;
+}
+
+#update {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
+  margin: 0;
+  text-align: center;
+}
+#update button {
+  background: rgba(14, 31, 66, 0.88);
+  border-color: #ffe273;
+  color: #ffe273;
+}

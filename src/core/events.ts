@@ -11,7 +11,7 @@ export const events: EventsCore = {
     if (actor.type === 'script') throw new CoreError(403, 'forbidden', 'a script cannot read events');
     let appId = q.appId;
     if (actor.type === 'app' || actor.type === 'preview') {
-      if (appId && appId !== actor.appId) throw new CoreError(403, 'forbidden', 'this token covers another app');
+      if (appId && appId !== actor.appId) throw new CoreError(404, 'not_found', `no app ${appId}`);
       appId = actor.appId;
     }
     const kinds = appId ? readableKinds(actor, await loadApp(env, actor, appId)) : null;

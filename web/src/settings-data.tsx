@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { FEEDBACK_DEVICES } from '../../src/contract';
 import { call, get } from './api';
 import { RemoveAccount } from './settings-remove';
+import { RemovedApps } from './settings-removed-apps';
 import { Back, Heading, Problem, useAction, useLoad } from './ui';
 
 // The device this browser most likely is, which the person can change.
@@ -19,6 +20,7 @@ export const Data = () => (
         Export my data
       </a>
     </p>
+    <RemovedApps />
     <RemoveAccount />
   </>
 );

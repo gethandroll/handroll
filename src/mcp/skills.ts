@@ -49,6 +49,20 @@ const PARTS = {
 } as const;
 
 export type GuideSection = keyof typeof PARTS;
+
+/**
+ * The most bytes each file of the guide may hold. The core is read by every agent before it proposes an app, and each
+ * part whole when the work calls for it, so every byte costs context. A budget is raised only in a change of its own.
+ */
+export const GUIDE_BUDGET: Record<'core' | GuideSection, number> = {
+  core: 24_000,
+  design: 10_000,
+  scripts: 14_000,
+  ai: 4_000,
+  connectors: 8_000,
+  git: 5_000,
+  expo: 2_500,
+};
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];
 
 const ABOUT =

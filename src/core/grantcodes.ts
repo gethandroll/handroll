@@ -1,6 +1,7 @@
 import { CoreError, GRANT_CODE_TTL_MS, INSTALLED_TTL_MS, type GrantCore, type Owner } from '../contract';
 import { USERNAME, appHost, isSlug, superHost } from '../host';
 import { auth, originOf, sha256Hex } from './auth';
+import { count } from './counters';
 import { crossing, directory } from './db';
 
 // The grant as a redirect: `GrantCore` in src/contract.ts says what each step does.
@@ -81,6 +82,7 @@ export const grantCodes: GrantCore = {
     if (!app || app.id !== row.app_id || app.owner !== row.owner) throw expired;
     const who = { actorId: row.actor_id, actorName: row.actor_name };
     const token = await auth.issueAppToken(env, { owner: row.owner, appId: app.id, type: 'installed', ...who, ttlMs: INSTALLED_TTL_MS });
+    count(env, 'app_installed', row.owner, app.id);
     return { token, path: row.path };
   },
 };

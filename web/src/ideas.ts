@@ -7,14 +7,13 @@
  */
 export const PITCH = {
   title: 'Made to order',
-  line: 'From a quiz for one evening to the budget you keep for years. Your agent builds any of these for you alone, and you keep it for as long as it is useful.',
+  line: 'From the budget app you pay for every month to the solitaire that stops for adverts. Your agent builds any of these for you alone, and you keep it for as long as it is useful.',
 };
 
 /** The shelves Explore sorts its ideas onto, in the order shown: the staples and the games first, then by how long an app is for. */
 export const SHELVES = [
   { id: 'daily', label: 'For every day', line: 'The staples, with no adverts, changed whenever you ask.' },
   { id: 'fun', label: 'For fun', line: 'Games with nothing to sell you.' },
-  { id: 'day', label: 'For a day', line: 'Used once, and worth it.' },
   { id: 'season', label: 'For a season', line: 'There while you need it, then gone.' },
   { id: 'keeps', label: 'For keeps', line: 'Yours for good, and nobody else’s.' },
 ] as const;
@@ -28,4 +27,6 @@ export interface Idea {
   about: string;
   gets: string[];
   ask: string;
+  /** The folder of `examples/` that holds this idea already built, which its page adds as it is. */
+  example?: string;
 }

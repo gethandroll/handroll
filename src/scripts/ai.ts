@@ -5,6 +5,7 @@ import * as Context from 'effect/Context';
 import * as Data from 'effect/Data';
 import * as Effect from 'effect/Effect';
 import { z } from 'zod';
+import { count } from '../core/counters';
 import { owned, type Handle } from '../core/db';
 import { runPromise } from '../core/effect';
 import { storedGrants } from '../core/scripts';
@@ -58,6 +59,7 @@ async function spend(env: Env, appId: string, day: string, owner: string): Promi
       db.prepare(COUNT).bind(`owner:${owner}`, day, LIMITS.user_ai_per_day),
       took(db, 'owner'),
     ]);
+    count(env, 'ai_call', owner, appId);
     return true;
   } catch (error) {
     const whose = /spent:(app|owner)/.exec(String(error))?.[1];

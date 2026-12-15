@@ -79,6 +79,7 @@ export const ATTENTION_SHORT: Record<AttentionReason['reason'], string> = {
   connection_lapsed: 'a connection needs reconnecting',
   script_not_set_up: 'its script is not set up',
   routine_unheld: 'a routine has no agent',
+  notify_reaches_no_device: 'reminders reach none of your devices',
 };
 
 /**
@@ -122,6 +123,11 @@ export function attentionWords(
       return {
         lead: `${r.routine} has no agent.`,
         rest: 'No agent will do it until you give it to one.',
+      };
+    case 'notify_reaches_no_device':
+      return {
+        lead: `Reminders from ${app.name} reach none of your devices.`,
+        rest: `Open ${app.name} on your phone and turn them on.`,
       };
   }
 }
@@ -214,7 +220,8 @@ export function sentence(e: EventView, appName: string, by?: string) {
     case 'kind.change':
       return `${w} changed what ${appName} keeps`;
     case 'app.notify':
-      return `${w} sent a notification from ${appName}${(e.after as { title?: string } | null)?.title ? `: “${(e.after as { title: string }).title}”` : ''}`;
+    case 'app.notify_unreached':
+      return `${w} sent a notification from ${appName}${e.action === 'app.notify' ? '' : ' that reached none of your devices'}${(e.after as { title?: string } | null)?.title ? `: “${(e.after as { title: string }).title}”` : ''}`;
     case 'grants.change':
       return `${w} changed what you can do in ${appName}`;
     case 'script.change':

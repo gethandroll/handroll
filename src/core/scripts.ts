@@ -36,6 +36,7 @@ import { runtime } from '../scripts';
 import { apps, checkScriptGrants } from './apps';
 import { attention } from './attention';
 import { blobs } from './blobs';
+import { count } from './counters';
 import { cronWords, nextTime } from './cron';
 import { crossing, owned, type Batchable, type Handle } from './db';
 import { push } from './push';
@@ -279,6 +280,7 @@ async function execute(
     statements.push(event(db, app, actor, 'script.run', { trigger: trigger.type, ok: outcome.ok, error: outcome.error, ...did }, actor.run));
   }
   await db.batch(statements);
+  if (!dryRun) count(env, 'script_run', app.owner, app.id);
 
   // A manual run is the agent trying something, often a draft: it neither pauses the triggers nor clears their failures.
   if (triggered && outcome.ok) await db.prepare('UPDATE scripts SET failures = 0 WHERE app_id = ? AND failures != 0').bind(app.id).run();

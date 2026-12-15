@@ -16,6 +16,10 @@ export const GATE_LABELS: [keyof Gates, string][] = [
 /** The approval no switch turns off: anything an agent's change adds to what a script may do. */
 export const SCRIPT_ASKS = 'Letting an app’s script do something new on its own';
 
+/** What a request would let a script do: a change of script grants, or a new app that comes with them. */
+export const scriptGrantsOf = (p: ApprovalPayload) =>
+  p.type === 'change_script_grants' ? p.grants : p.type === 'create_app' ? p.app.script_grants : undefined;
+
 /** `appName` is the app the change is for; a request to create an app names it itself. */
 export function approvalHeadline(agentName: string, payload: ApprovalPayload, appName = 'an app') {
   switch (payload.type) {

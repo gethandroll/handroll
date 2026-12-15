@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Husky Hop</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="stage">
+    <canvas id="game" aria-label="Husky Hop game"></canvas>
+
+    <div id="hud" hidden>
+      <span id="score">0</span>
+      <span id="treats"><span class="bone" aria-hidden="true"></span><span id="treat-count">0</span></span>
+      <button id="pause" type="button" aria-label="Pause"><span class="bar"></span><span class="bar"></span></button>
+    </div>
+
+    <section id="menu" class="overlay">
+      <h1>Husky Hop</h1>
+      <p class="tag">How high can Juno climb?</p>
+      <button id="play" class="big" type="button">Play</button>
+      <div class="row">
+        <button id="controls" type="button">Steer: Tilt</button>
+        <button id="sound" type="button">Sound: On</button>
+      </div>
+      <div id="board" hidden>
+        <h2>Best climbs</h2>
+        <ol id="best-list"></ol>
+        <p id="empty" class="tag" hidden>No climbs yet.</p>
+      </div>
+      <p class="help" id="help"></p>
+    </section>
+
+    <section id="over" class="overlay" hidden>
+      <h2 id="over-title">Wipeout!</h2>
+      <p class="final" id="final-score">0</p>
+      <p id="new-best" class="badge" hidden>New best!</p>
+      <p id="final-detail" class="tag"></p>
+      <button id="again" class="big" type="button">Again</button>
+      <button id="home" type="button">Menu</button>
+      <p id="saved" class="help" role="status"></p>
+    </section>
+
+    <section id="paused" class="overlay" hidden>
+      <h2>Paused</h2>
+      <button id="resume" class="big" type="button">Resume</button>
+      <button id="quit" type="button">Quit run</button>
+    </section>
+
+    <p id="update" hidden><button id="reload" type="button">Update ready, tap to reload</button></p>
+  </main>
+</body>
+</html>

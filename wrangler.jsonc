@@ -7,7 +7,9 @@
   // global_fetch_strictly_public: a fetch to this zone goes through the front door like anyone's. The OAuth provider
   // needs it to read an agent's client metadata document safely (src/mcp/routes.ts).
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-  "observability": { "enabled": true },
+  // Workers Logs for every request, and Issues, which groups exceptions and 5xx answers in the dashboard. Both stay
+  // in your Cloudflare account. Add "traces": { "enabled": true } for traces; they count against the same log volume.
+  "observability": { "enabled": true, "issues": { "enabled": true } },
   // The Worker sees every request first and routes by Host, so app hosts never get the super app's files.
   "assets": {
     "directory": "web/dist/client",

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CoreError, LIMITS, type Owner } from '../../contract';
+import { CoreError, LIMITS, type Owner, type ScriptGrants } from '../../contract';
 import { apps } from '../../core/apps';
 import { approvals } from '../../core/approvals';
 import { auth, originOf } from '../../core/auth';
@@ -89,7 +89,7 @@ tool({
   name: 'get_app',
   title: 'Get an app',
   description:
-    "Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, its git state, and your requests for it that still wait for the user.",
+    "Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, its git state, the errors its pages met, and your requests for it that still wait for the user.",
   input: z.strictObject({ app: slug }),
   output: appDetail,
   annotations: READS,
@@ -306,7 +306,7 @@ tool({
 tool({
   name: 'create_app',
   title: 'Create an app',
-  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants) and its routines. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
+  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants), its routines and, when the app has a script, what that script may do (script_grants). Give script_grants here rather than with change_script_grants afterwards: the user approves the whole app on one page. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
   input: z.strictObject({
     slug: z
       .string()
@@ -319,12 +319,26 @@ tool({
     kinds: z.array(kindDef).describe('The kinds of record this app stores. At least one.'),
     grants: appGrants,
     routines: routinesInput.optional(),
+    // Its fields are documented once, on change_script_grants: the list of tools has a budget, and core checks the set.
+    script_grants: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe(
+        "What the app's script.js may do, exactly as change_script_grants's script_grants: approved with the app, on the same page. Leave it out when the app has no script.",
+      ),
     reason,
   }),
   output: gatedOutput,
   annotations: ADDS,
-  run: async ({ reason, routines, ...input }, call) =>
-    gated(call, () => apps.create(call.env, call.actor, { ...input, ...(routines && { routines }) }, reason)),
+  run: async ({ reason, routines, script_grants, ...input }, call) =>
+    gated(call, () =>
+      apps.create(
+        call.env,
+        call.actor,
+        { ...input, ...(routines && { routines }), ...(script_grants && { script_grants: script_grants as ScriptGrants }) },
+        reason,
+      ),
+    ),
 });
 
 tool({

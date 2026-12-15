@@ -356,12 +356,63 @@ if (location.pathname === '/share') {
   history.replaceState(null, '', '/');
 }
 
+// ---- errors: what the page met, kept for the owner's agent ----
+
+// An uncaught error, a rejection nobody handled and a queued write the server refused are reported to the app's own
+// host, which keeps the last few for the owner's agent to read in get_app. Only the message, cut short, and where it
+// happened (path, line, column) are sent: never a record, a query string or the rest of the stack. A page sends each
+// error once and at most REPORTS in all, so an error in a loop costs one request.
+const REPORTS = 10;
+const reported = new Set();
+const version = Number(document.querySelector('meta[name="handroll-version"]')?.content) || undefined;
+
+/** `<path>:<line>:<column>` of the first stack frame on this origin, or ''. */
+function placeOf(stack) {
+  for (const line of String(stack ?? '').split('\n')) {
+    const m = line.match(/(https?:\/\/[^\s)]+):(\d+):(\d+)/);
+    if (!m) continue;
+    try {
+      const url = new URL(m[1]);
+      if (url.origin === location.origin) return `${url.pathname}:${m[2]}:${m[3]}`;
+    } catch {}
+  }
+  return '';
+}
+
+function report(message, at) {
+  message = String(message).slice(0, 300); // LIMITS.app_error_chars: the server cuts it there too
+  const key = `${message}\n${at}`;
+  if (reported.has(key) || reported.size >= REPORTS) return;
+  reported.add(key);
+  fetch('/api/errors', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ errors: [{ message, at, version }] }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+const describe = (e) => (e instanceof Error ? `${e.name}: ${e.message}` : typeof e === 'string' ? e : 'Non-Error thrown');
+
+addEventListener('error', (e) => {
+  // A resource that failed to load is an event on its element, not a script error: it carries no `error` and no message.
+  if (!e.message && !e.error) return;
+  const place = placeOf(e.error?.stack) || (e.filename ? placeOf(`${e.filename}:${e.lineno}:${e.colno}`) : '');
+  report(e.error ? describe(e.error) : e.message, place);
+});
+addEventListener('unhandledrejection', (e) => report(`Unhandled rejection: ${describe(e.reason)}`, placeOf(e.reason?.stack)));
+
 // ---- service worker: queue flushes, updates, refused writes ----
 
 const flush = (why) => registration?.active?.postMessage({ type: 'FLUSH', why });
 
 async function collectRejected() {
-  for (const r of await ask('REJECTED', [])) emit('write-failed', new HandrollError(r.status, r.body, r.request));
+  for (const r of await ask('REJECTED', [])) {
+    const error = new HandrollError(r.status, r.body, r.request);
+    // The code and field say what the server refused; the record's value stays out.
+    report(`Queued write refused: ${error.status} ${error.code}${error.field ? ` on ${error.field}` : ''}`, '');
+    emit('write-failed', error);
+  }
 }
 
 if (sw) {

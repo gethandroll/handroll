@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Scout — Local &amp; Travel Picks</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1 class="brand-title">Scout</h1>
+        <span class="brand-sub">Curated Field Guide</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="notify-btn" type="button" class="btn btn-sm" hidden>Enable Alerts</button>
+        <button id="add-btn" type="button" class="btn btn-primary btn-sm">+ Add Pick</button>
+      </div>
+    </header>
+
+    <div id="update-banner" class="update-banner" hidden>
+      <span>A new version of Scout is ready.</span>
+      <button id="reload-btn" type="button" class="btn btn-primary btn-sm">Reload</button>
+    </div>
+
+    <section class="controls" aria-label="Filters">
+      <div class="city-row">
+        <div id="city-pills" class="pill-group" role="group" aria-label="Location filter"></div>
+        <div class="search-wrap">
+          <label for="search" class="visually-hidden">Search picks</label>
+          <input id="search" class="search-input" type="search" placeholder="Search music, markets, food, places…">
+        </div>
+      </div>
+      <div id="category-pills" class="pill-group" role="group" aria-label="Category filter"></div>
+    </section>
+
+    <main>
+      <div class="meta-bar">
+        <span id="count-label" aria-live="polite">Loading…</span>
+        <span>Tap any card to expand</span>
+      </div>
+
+      <div id="empty" class="empty-state" hidden>
+        <h2 class="empty-title">No picks yet</h2>
+        <p>Scout keeps things worth doing, near you or on a trip, as ticket stubs: gigs, markets, food, art and days out. Filter them by city and category, star the ones you mean to go to, and add any of them to your calendar.</p>
+        <p>Tap + Add Pick to add one, or share a page to Scout from another app.</p>
+      </div>
+
+      <div id="gallery" class="gallery"></div>
+    </main>
+
+    <footer class="app-footer">
+      <span id="synced-for" hidden></span>
+      <a href="/install">Install / Device Status</a>
+    </footer>
+  </div>
+
+  <div id="detail-backdrop" class="detail-backdrop" hidden>
+    <article id="detail-card" class="detail-card" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+      <div class="detail-hero">
+        <img id="detail-img" class="detail-img" alt="">
+        <button id="detail-close" class="detail-close" type="button" aria-label="Close detail view">×</button>
+      </div>
+      <div class="detail-content">
+        <div class="detail-badges">
+          <span id="detail-city" class="detail-pill detail-pill-accent"></span>
+          <span id="detail-category" class="detail-pill"></span>
+          <span id="detail-price" class="detail-pill" hidden></span>
+        </div>
+        <h2 id="detail-title" class="detail-title"></h2>
+        <div class="detail-facts">
+          <div class="detail-fact-row">
+            <span class="detail-fact-label">When</span>
+            <span id="detail-date"></span>
+          </div>
+          <div class="detail-fact-row">
+            <span class="detail-fact-label">Where</span>
+            <span id="detail-location"></span>
+          </div>
+        </div>
+        <p id="detail-desc" class="detail-desc"></p>
+        <div id="detail-tags" class="detail-tags" hidden></div>
+        <div class="detail-actions">
+          <a id="btn-gcal" class="btn btn-primary" target="_blank" rel="noopener noreferrer">Add to Google Cal</a>
+          <button id="btn-ics" type="button" class="btn">Download .ics</button>
+          <button id="btn-share" type="button" class="btn">Share</button>
+          <button id="btn-save" type="button" class="btn">☆ Save Pick</button>
+          <a id="btn-visit" class="btn" target="_blank" rel="noopener noreferrer" hidden>Official Site</a>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <ui-dialog id="add-dialog">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content hidden>
+      <ui-dialog-title>Add a Pick</ui-dialog-title>
+      <form id="add-form" method="dialog" class="form-grid">
+        <div class="form-row">
+          <label for="f-title">Title</label>
+          <input id="f-title" name="title" required placeholder="e.g. Corner Record Shop">
+        </div>
+        <div class="form-row">
+          <label for="f-city">City</label>
+          <input id="f-city" name="city" required autocomplete="off" list="city-options" placeholder="e.g. Springfield">
+          <datalist id="city-options"></datalist>
+        </div>
+        <div class="form-row">
+          <label for="f-category">Category</label>
+          <select id="f-category" name="category">
+            <option value="Live Music">Live Music</option>
+            <option value="Festival & Market">Festival &amp; Market</option>
+            <option value="Food & Drink">Food &amp; Drink</option>
+            <option value="Art & Culture">Art &amp; Culture</option>
+            <option value="Shop & Local">Shop &amp; Local</option>
+            <option value="Outdoors & Family">Outdoors &amp; Family</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="f-neighborhood">Neighborhood</label>
+          <input id="f-neighborhood" name="neighborhood" placeholder="e.g. Downtown, Old Town, Waterfront">
+        </div>
+        <div class="form-row">
+          <label for="f-date">Date / Hours</label>
+          <input id="f-date" name="date_display" required placeholder="e.g. Fri, Dec 4 · 5:00–9:00 PM">
+        </div>
+        <div class="form-row">
+          <label for="f-location">Location</label>
+          <input id="f-location" name="location" required placeholder="Venue &amp; street address">
+        </div>
+        <div class="form-row">
+          <label for="f-desc">Description</label>
+          <textarea id="f-desc" name="description" rows="3" required placeholder="Why it's worth checking out"></textarea>
+        </div>
+        <div class="form-row">
+          <label for="f-url">Official URL</label>
+          <input id="f-url" name="url" type="url" placeholder="https://...">
+        </div>
+        <div class="dialog-footer">
+          <ui-dialog-close><button type="button" class="btn">Cancel</button></ui-dialog-close>
+          <button type="submit" value="save" class="btn btn-primary">Add Pick</button>
+        </div>
+      </form>
+    </ui-dialog-content>
+  </ui-dialog>
+
+  <ui-toast-region>
+    <template>
+      <ui-toast>
+        <ui-toast-title></ui-toast-title>
+        <ui-toast-action><button type="button"></button></ui-toast-action>
+      </ui-toast>
+    </template>
+  </ui-toast-region>
+</body>
+</html>

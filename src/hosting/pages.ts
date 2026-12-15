@@ -64,6 +64,11 @@ export const grantExpiredPage = (nonce: string, text: string) =>
 // Each is a copy of what the browser shows, with the one thing to tap marked `hit`.
 const SHARE_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ADD_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8.5v7M8.5 12h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+// The round buttons of the iOS share sheet, above its list.
+const COPY_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V5a2 2 0 0 1 2-2h5l4 4v9a2 2 0 0 1-2 2h-2M6 7h5l4 4v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+const BOOKMARK_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18l-5-4-5 4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+const READ_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 13h4M1.5 12H3M21 12h1.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const MORE_ICON = html`<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 // The arrow that points at the browser's own menu button, outside the page.
 const ARROW = html`<div id="point" class="point" aria-hidden="true" hidden><svg viewBox="0 0 48 64"><path d="M24 60V10M6 28 24 8l18 20" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
 
@@ -80,8 +85,11 @@ const ANDROID_STEPS = html`<ol id="android-steps" class="steps" data-os="android
 const IOS_STEPS = html`<ol class="steps" data-os="ios">
 <li><p>Tap <strong>Share</strong> in Safari’s toolbar. If it is not there, tap <strong>⋯</strong> first.</p>
 <div class="pic bar" aria-hidden="true"><span>‹</span><span>›</span><span class="hit">${SHARE_ICON}</span><span>⋯</span></div></li>
-<li><p>Scroll down and tap <strong>Add to Home Screen</strong>.</p>
-<div class="pic menu" aria-hidden="true"><span>Copy</span><span>Add Bookmark</span><span class="hit">Add to Home Screen${ADD_ICON}</span><span>Find on Page</span></div></li>
+<li><p>Tap <strong>View More</strong>, the last of the round buttons.</p>
+<div class="pic round" aria-hidden="true"><span><i>${COPY_ICON}</i>Copy</span><span><i>${BOOKMARK_ICON}</i>Add to Bookmarks</span><span><i>${READ_ICON}</i>Add to Reading List</span><span class="hit"><i>${MORE_ICON}</i>View More</span></div>
+<p class="hint muted">An older iOS has no <strong>View More</strong>: scroll down the list instead.</p></li>
+<li><p>Tap <strong>Add to Home Screen</strong>.</p>
+<div class="pic menu" aria-hidden="true"><span>Add Bookmark to…</span><span>Add to Favorites</span><span>Find on Page</span><span class="hit">Add to Home Screen${ADD_ICON}</span></div></li>
 <li><p>Tap <strong>Add</strong>.</p></li>
 </ol>`;
 
@@ -125,6 +133,11 @@ ${ARROW}`,
 .pic.bar:not(:has(.grow)) { justify-content: space-around; }
 .pic.menu { display: grid; padding: 0.5rem; }
 .pic.menu > span { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.7rem 0.9rem; }
+.pic.round { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.25rem; padding: 0.75rem 0.25rem; font-size: 0.8rem; text-align: center; }
+.pic.round > span { display: grid; justify-items: center; align-content: start; gap: 0.35rem; line-height: 1.2; }
+.pic.round i { width: 3rem; height: 3rem; border-radius: 50%; background: var(--line); color: var(--fg); display: grid; place-items: center; }
+.pic.round > .hit { background: none; color: var(--fg); outline: none; }
+.pic.round > .hit i { background: var(--accent); color: var(--on-accent); outline: 3px solid var(--fg); outline-offset: 2px; }
 .pic > .hit { background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: 10px; outline: 3px solid var(--fg); outline-offset: 2px; }
 .pic.bar > .hit { border-radius: 50%; }
 .qr { width: 12rem; margin: 0.5rem auto 1rem; }

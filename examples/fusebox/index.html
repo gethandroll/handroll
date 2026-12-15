@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Fusebox</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <p id="update" class="update" hidden><button id="reload" type="button">New version ready. Tap to reload.</button></p>
+
+  <main id="main">
+    <!-- HOME: the jobs, and the load they put on the house -->
+    <section id="view-home" class="view" data-view="home">
+      <header class="hero">
+        <h1 class="wordmark">Fusebox</h1>
+        <p class="hero-line"><span class="hero-num" id="score">--</span><span class="hero-unit">%</span></p>
+        <p class="hero-sub" id="score-sub">Checking the circuits.</p>
+      </header>
+      <div class="toolbar">
+        <div class="chips" id="area-chips" role="group" aria-label="Filter by area"></div>
+        <button type="button" class="btn-add" id="add-job">+ Job</button>
+      </div>
+      <ol class="jobs" id="jobs"></ol>
+      <div id="empty" class="empty" hidden>
+        <p>No jobs yet. Add the one you always forget, or start from the jobs most homes need and delete any that don’t fit.</p>
+        <button type="button" class="btn-line" id="add-starters">Add starter jobs</button>
+      </div>
+    </section>
+
+    <!-- YEAR -->
+    <section id="view-year" class="view" data-view="year" hidden>
+      <header class="head"><h1 class="title">Year</h1><p class="kicker" id="year-kicker">Rolling 12 months</p></header>
+      <div class="place" id="year-place" hidden></div>
+      <ol class="months" id="months"></ol>
+    </section>
+
+    <!-- DIRT -->
+    <section id="view-dirt" class="view" data-view="dirt" hidden>
+      <header class="head"><h1 class="title">Dirt</h1><p class="kicker" id="frost-kicker"></p></header>
+      <div class="frost" id="frost"></div>
+      <div class="place" id="dirt-place"></div>
+      <div id="clock">
+        <h2 class="sub">Frost clock</h2>
+        <p class="fine">Typical timing, counted in weeks from your frost dates. The seed packet wins.</p>
+        <ol class="crops" id="crops"></ol>
+      </div>
+      <div class="toolbar"><h2 class="sub">In the ground</h2><button type="button" class="btn-add" id="add-planting">+ Plant</button></div>
+      <div id="plantings"></div>
+    </section>
+
+    <!-- STUFF -->
+    <section id="view-stuff" class="view" data-view="stuff" hidden>
+      <header class="head"><h1 class="title">Stuff</h1><p class="kicker">The machines that keep the house alive</p></header>
+      <div class="toolbar">
+        <label class="visually-hidden" for="stuff-search">Search stuff</label>
+        <input id="stuff-search" type="search" placeholder="Search model, filter size, room">
+        <button type="button" class="btn-add" id="add-thing">+ Thing</button>
+      </div>
+      <div id="things"></div>
+    </section>
+
+    <!-- PLANS -->
+    <section id="view-plans" class="view" data-view="plans" hidden>
+      <header class="head"><h1 class="title">Plans</h1><p class="kicker">One-off jobs, builds and fixes</p></header>
+      <div class="toolbar"><span></span><button type="button" class="btn-add" id="add-project">+ Plan</button></div>
+      <ol class="projects" id="projects"></ol>
+    </section>
+
+    <!-- LOG -->
+    <section id="view-log" class="view" data-view="log" hidden>
+      <header class="head"><h1 class="title">Log</h1><p class="kicker" id="log-kicker"></p></header>
+      <div class="toolbar"><span></span><button type="button" class="btn-add" id="add-deed">+ Entry</button></div>
+      <div id="deeds"></div>
+    </section>
+  </main>
+
+  <nav class="tabs" aria-label="Sections">
+    <button type="button" data-tab="home">Fusebox</button>
+    <button type="button" data-tab="year">Year</button>
+    <button type="button" data-tab="dirt">Dirt</button>
+    <button type="button" data-tab="stuff">Stuff</button>
+    <button type="button" data-tab="plans">Plans</button>
+    <button type="button" data-tab="log">Log</button>
+  </nav>
+
+  <!-- The place: the town, and the frost dates the garden calendar counts from -->
+  <dialog id="home-dialog" class="sheet" aria-labelledby="home-dialog-title">
+    <form method="dialog" id="home-form">
+      <h2 id="home-dialog-title" class="sheet-title">Where is home?</h2>
+      <p class="fine">The garden calendar counts from your town’s average frost dates. A local gardening guide lists them.</p>
+      <label for="home-town">Town</label>
+      <input id="home-town" name="town" autocomplete="address-level2">
+      <label for="home-last">Average last spring frost</label>
+      <input id="home-last" name="last_frost" type="date">
+      <label for="home-first">Average first autumn frost</label>
+      <input id="home-first" name="first_frost" type="date">
+      <p class="fine">Any year will do: only the month and day are kept.</p>
+      <div class="sheet-actions">
+        <button value="cancel" formnovalidate class="ghost" id="home-cancel">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Job editor -->
+  <dialog id="job-dialog" class="sheet" aria-labelledby="job-dialog-title">
+    <form method="dialog" id="job-form">
+      <h2 id="job-dialog-title" class="sheet-title">Job</h2>
+      <label for="job-title">What</label>
+      <input id="job-title" name="title" required>
+      <label for="job-area">Where</label>
+      <select id="job-area" name="area"></select>
+      <fieldset class="row-2">
+        <legend>Repeats</legend>
+        <label class="radio"><input type="radio" name="mode" value="interval" checked> Every…</label>
+        <label class="radio"><input type="radio" name="mode" value="months"> In certain months</label>
+      </fieldset>
+      <div class="row-2" id="interval-fields">
+        <div><label for="job-n">Every</label><input id="job-n" name="every_n" type="number" min="1" inputmode="numeric" value="3"></div>
+        <div><label for="job-unit">Unit</label>
+          <select id="job-unit" name="every_unit"><option value="days">days</option><option value="weeks">weeks</option><option value="months" selected>months</option><option value="years">years</option></select></div>
+      </div>
+      <fieldset id="month-fields" class="month-grid" hidden><legend>Months</legend></fieldset>
+      <label for="job-last">Last done</label>
+      <input id="job-last" name="last_done" type="date">
+      <label for="job-who">Who does it</label>
+      <input id="job-who" name="who" placeholder="Me, or the pro's name">
+      <label for="job-thing">Machine</label>
+      <select id="job-thing" name="thing_id"></select>
+      <label for="job-how">How</label>
+      <textarea id="job-how" name="how" rows="3"></textarea>
+      <label for="job-parts">Parts, one per line</label>
+      <textarea id="job-parts" name="parts" rows="2"></textarea>
+      <label class="check"><input type="checkbox" name="paused"> Paused (doesn't count toward the load)</label>
+      <div class="history" id="job-history"></div>
+      <div class="sheet-actions">
+        <button type="button" class="ghost danger" id="job-delete">Delete</button>
+        <button type="button" class="ghost" id="job-snooze">Snooze 1 wk</button>
+        <button value="cancel" formnovalidate class="ghost">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Done -->
+  <dialog id="done-dialog" class="sheet" aria-labelledby="done-dialog-title">
+    <form method="dialog" id="done-form">
+      <h2 id="done-dialog-title" class="sheet-title">Done</h2>
+      <p class="fine" id="done-job"></p>
+      <label for="done-date">When</label>
+      <input id="done-date" name="date" type="date" required>
+      <label for="done-who">Who</label>
+      <input id="done-who" name="who" placeholder="Me">
+      <label for="done-cost">Cost ($)</label>
+      <input id="done-cost" name="cost" type="number" min="0" step="0.01" inputmode="decimal">
+      <label for="done-notes">Notes</label>
+      <textarea id="done-notes" name="notes" rows="2" placeholder="Filter size, what you found, what to do next time"></textarea>
+      <div class="sheet-actions">
+        <button value="cancel" formnovalidate class="ghost">Cancel</button>
+        <button value="save" class="primary">Mark done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Log entry -->
+  <dialog id="deed-dialog" class="sheet" aria-labelledby="deed-dialog-title">
+    <form method="dialog" id="deed-form">
+      <h2 id="deed-dialog-title" class="sheet-title">Log entry</h2>
+      <label for="deed-title">What got done</label>
+      <input id="deed-title" name="title" required>
+      <label for="deed-date">When</label>
+      <input id="deed-date" name="date" type="date" required>
+      <label for="deed-area">Where</label>
+      <select id="deed-area" name="area"></select>
+      <label for="deed-who">Who</label>
+      <input id="deed-who" name="who">
+      <label for="deed-cost">Cost ($)</label>
+      <input id="deed-cost" name="cost" type="number" min="0" step="0.01" inputmode="decimal">
+      <label for="deed-notes">Notes</label>
+      <textarea id="deed-notes" name="notes" rows="2"></textarea>
+      <div class="sheet-actions">
+        <button type="button" class="ghost danger" id="deed-delete">Delete</button>
+        <button value="cancel" formnovalidate class="ghost">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Thing -->
+  <dialog id="thing-dialog" class="sheet" aria-labelledby="thing-dialog-title">
+    <form method="dialog" id="thing-form">
+      <h2 id="thing-dialog-title" class="sheet-title">Thing</h2>
+      <label for="thing-name">Name</label>
+      <input id="thing-name" name="name" required placeholder="Furnace">
+      <div class="row-2">
+        <div><label for="thing-category">Type</label><input id="thing-category" name="category" list="thing-cats" placeholder="HVAC"></div>
+        <div><label for="thing-location">Where</label><input id="thing-location" name="location" placeholder="Basement"></div>
+      </div>
+      <datalist id="thing-cats"><option value="HVAC"><option value="Water"><option value="Kitchen"><option value="Laundry"><option value="Electrical"><option value="Yard"><option value="Tools"><option value="Safety"></datalist>
+      <div class="row-2">
+        <div><label for="thing-make">Make</label><input id="thing-make" name="make"></div>
+        <div><label for="thing-model">Model</label><input id="thing-model" name="model"></div>
+      </div>
+      <label for="thing-serial">Serial</label>
+      <input id="thing-serial" name="serial">
+      <label for="thing-specs">Specs (filter size, bulb, belt…)</label>
+      <input id="thing-specs" name="specs" placeholder="16x25x1 MERV 11">
+      <label for="thing-manual">Manual link</label>
+      <input id="thing-manual" name="manual_url" type="url" placeholder="https://">
+      <div class="row-2">
+        <div><label for="thing-installed">Installed</label><input id="thing-installed" name="installed" type="date"></div>
+        <div><label for="thing-warranty">Warranty until</label><input id="thing-warranty" name="warranty_until" type="date"></div>
+      </div>
+      <label for="thing-who">Service pro</label>
+      <input id="thing-who" name="who">
+      <label for="thing-notes">Notes</label>
+      <textarea id="thing-notes" name="notes" rows="2"></textarea>
+      <div class="history" id="thing-jobs"></div>
+      <div class="sheet-actions">
+        <button type="button" class="ghost danger" id="thing-delete">Delete</button>
+        <button value="cancel" formnovalidate class="ghost">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Planting -->
+  <dialog id="planting-dialog" class="sheet" aria-labelledby="planting-dialog-title">
+    <form method="dialog" id="planting-form">
+      <h2 id="planting-dialog-title" class="sheet-title">Planting</h2>
+      <div class="row-2">
+        <div><label for="pl-plant">Plant</label><input id="pl-plant" name="plant" required placeholder="Tomato"></div>
+        <div><label for="pl-variety">Variety</label><input id="pl-variety" name="variety" placeholder="Sungold"></div>
+      </div>
+      <div class="row-2">
+        <div><label for="pl-bed">Bed</label><input id="pl-bed" name="bed" list="beds" placeholder="Raised bed 1"></div>
+        <div><label for="pl-year">Season</label><input id="pl-year" name="year" type="number" inputmode="numeric"></div>
+      </div>
+      <datalist id="beds"></datalist>
+      <label for="pl-method">How</label>
+      <select id="pl-method" name="method"><option value="">—</option><option>Seed indoors</option><option>Direct sow</option><option>Transplant</option><option>Perennial</option><option>Bulb</option></select>
+      <label for="pl-status">Status</label>
+      <select id="pl-status" name="status"><option value="planned">Planned</option><option value="growing">Growing</option><option value="harvested">Harvested</option><option value="died">Died</option><option value="removed">Pulled</option></select>
+      <div class="row-2">
+        <div><label for="pl-started">Started</label><input id="pl-started" name="started" type="date"></div>
+        <div><label for="pl-out">Planted out</label><input id="pl-out" name="transplanted" type="date"></div>
+      </div>
+      <label for="pl-harvest">Harvest from</label>
+      <input id="pl-harvest" name="harvest_from" type="date">
+      <label for="pl-notes">Notes</label>
+      <textarea id="pl-notes" name="notes" rows="2"></textarea>
+      <div class="sheet-actions">
+        <button type="button" class="ghost danger" id="planting-delete">Delete</button>
+        <button value="cancel" formnovalidate class="ghost">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Project -->
+  <dialog id="project-dialog" class="sheet" aria-labelledby="project-dialog-title">
+    <form method="dialog" id="project-form">
+      <h2 id="project-dialog-title" class="sheet-title">Plan</h2>
+      <label for="pr-title">What</label>
+      <input id="pr-title" name="title" required>
+      <div class="row-2">
+        <div><label for="pr-status">Status</label>
+          <select id="pr-status" name="status"><option value="idea">Idea</option><option value="planned">Planned</option><option value="doing">Doing</option><option value="done">Done</option></select></div>
+        <div><label for="pr-area">Where</label><select id="pr-area" name="area"></select></div>
+      </div>
+      <div class="row-2">
+        <div><label for="pr-budget">Budget ($)</label><input id="pr-budget" name="budget" type="number" min="0" step="1" inputmode="decimal"></div>
+        <div><label for="pr-target">Target date</label><input id="pr-target" name="target" type="date"></div>
+      </div>
+      <fieldset class="steps"><legend>Steps</legend><ol id="pr-steps"></ol>
+        <button type="button" class="ghost" id="pr-add-step">+ Step</button></fieldset>
+      <label for="pr-parts">Parts and materials, one per line</label>
+      <textarea id="pr-parts" name="parts" rows="3"></textarea>
+      <label for="pr-notes">Notes</label>
+      <textarea id="pr-notes" name="notes" rows="3"></textarea>
+      <div class="sheet-actions">
+        <button type="button" class="ghost danger" id="project-delete">Delete</button>
+        <button value="cancel" formnovalidate class="ghost">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <ui-toast-region>
+    <template>
+      <ui-toast>
+        <ui-toast-title></ui-toast-title>
+        <ui-toast-action><button type="button"></button></ui-toast-action>
+      </ui-toast>
+    </template>
+  </ui-toast-region>
+</body>
+</html>

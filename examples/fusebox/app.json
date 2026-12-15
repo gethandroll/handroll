@@ -1,0 +1,343 @@
+{
+  "about": "Keeps the jobs your home needs and how to do them, the things in it, your projects and a garden calendar, and logs what got done and what it cost.",
+  "slug": "fusebox",
+  "name": "Fusebox",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"fb\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#ffffff\"/><stop offset=\"100%\" stop-color=\"#e3e8f8\"/></linearGradient></defs><ellipse cx=\"60\" cy=\"110\" rx=\"40\" ry=\"5\" fill=\"#0b1566\" opacity=\"0.26\"/><g transform=\"rotate(-3 60 60)\"><path d=\"M26 12h68a12 12 0 0 1 12 12v66a12 12 0 0 1-12 12H26a12 12 0 0 1-12-12V24a12 12 0 0 1 12-12zM62 18L51 34h8l-2 12 12-17h-8l2-11zM25 52h7a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4h-7a4 4 0 0 1-4-4V56a4 4 0 0 1 4-4zM46 52h7a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4h-7a4 4 0 0 1-4-4V56a4 4 0 0 1 4-4zM67 52h7a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4h-7a4 4 0 0 1-4-4V56a4 4 0 0 1 4-4zM88 52h7a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4h-7a4 4 0 0 1-4-4V56a4 4 0 0 1 4-4z\" fill=\"url(#fb)\" fill-rule=\"evenodd\"/><rect x=\"24\" y=\"55\" width=\"9\" height=\"15\" rx=\"3\" fill=\"url(#fb)\"/><rect x=\"45\" y=\"55\" width=\"9\" height=\"15\" rx=\"3\" fill=\"url(#fb)\"/><rect x=\"66\" y=\"72\" width=\"9\" height=\"15\" rx=\"3\" fill=\"#ff5a3c\"/><rect x=\"87\" y=\"55\" width=\"9\" height=\"15\" rx=\"3\" fill=\"url(#fb)\"/></g></svg>",
+  "accent": "#2340ff",
+  "kinds": [
+    {
+      "name": "deed",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "cost": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "date": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "thing_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "date"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "title",
+        "area",
+        "who",
+        "notes"
+      ]
+    },
+    {
+      "name": "home",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "first_frost": {
+            "description": "Average first autumn frost, as MM-DD",
+            "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type": "string"
+          },
+          "last_frost": {
+            "description": "Average last spring frost, as MM-DD",
+            "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type": "string"
+          },
+          "town": {
+            "description": "The town the frost dates are for",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "search_fields": [
+        "town"
+      ]
+    },
+    {
+      "name": "job",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "every_n": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "every_unit": {
+            "enum": [
+              "days",
+              "weeks",
+              "months",
+              "years"
+            ],
+            "type": "string"
+          },
+          "how": {
+            "type": "string"
+          },
+          "last_done": {
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "maximum": 12,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "snooze_until": {
+            "type": "string"
+          },
+          "starter": {
+            "type": "boolean"
+          },
+          "thing_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "title",
+        "area",
+        "how",
+        "parts",
+        "who"
+      ]
+    },
+    {
+      "name": "planting",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "bed": {
+            "type": "string"
+          },
+          "harvest_from": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "plant": {
+            "type": "string"
+          },
+          "started": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "growing",
+              "harvested",
+              "died",
+              "removed"
+            ],
+            "type": "string"
+          },
+          "transplanted": {
+            "type": "string"
+          },
+          "variety": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plant"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "plant",
+        "variety",
+        "bed",
+        "method",
+        "notes"
+      ]
+    },
+    {
+      "name": "project",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "budget": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "idea",
+              "planned",
+              "doing",
+              "done"
+            ],
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "done": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "title",
+        "area",
+        "parts",
+        "notes"
+      ]
+    },
+    {
+      "name": "thing",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "make": {
+            "type": "string"
+          },
+          "manual_url": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "specs": {
+            "type": "string"
+          },
+          "warranty_until": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "name",
+        "category",
+        "location",
+        "make",
+        "model",
+        "specs",
+        "who",
+        "notes"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "deed": "write",
+      "home": "write",
+      "job": "write",
+      "planting": "write",
+      "project": "write",
+      "thing": "write"
+    }
+  }
+}

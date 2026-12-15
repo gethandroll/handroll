@@ -134,7 +134,8 @@ export type AttentionReason =
   | { reason: 'script_needs_key'; secret: string; host: string } // no key of that name is saved for that host
   | { reason: 'connection_lapsed'; secret: string; host: string } // the service has stopped accepting the connection
   | { reason: 'script_not_set_up' } // a live script.js that was never given what it may do
-  | { reason: 'routine_unheld'; routine: string }; // a routine no agent holds, by its name: one for each
+  | { reason: 'routine_unheld'; routine: string } // a routine no agent holds, by its name: one for each
+  | { reason: 'notify_reaches_no_device' }; // the app's last notification found no device with notifications on, and none has turned them on since
 
 /** One app as `apps.list` returns it. */
 export interface AppListItem extends AppSummary {
@@ -157,10 +158,34 @@ export interface AppDetail extends AppSummary {
   /** Null when this Handroll does not keep versions in git (`ARTIFACTS` is off), and for an installed-app actor. */
   git: GitState | null;
   pending_approvals: ApprovalView[];
+  /** Counts, never names: devices the app is installed and signed in on, and devices with its notifications on. */
+  devices: { installed: number; notifications: number };
   /** What agents keep doing for the app, by name. */
   routines: RoutineView[];
   /** What a long-press on the installed app's icon offers, in order; [] when none. */
   shortcuts: AppShortcut[];
+  /** What the app's pages met, for the owner and their agents; empty for an installed app or a preview. */
+  usage: AppUsage;
+}
+
+/** The signal an app keeps about its own use (src/core/app-errors.ts). */
+export interface AppUsage {
+  /** The last `LIMITS.app_errors` distinct errors its pages met, the one seen last first. */
+  errors: AppErrorView[];
+}
+
+/**
+ * One error an app's page met, as the data client reported it. `message` is text the page made, at most
+ * `LIMITS.app_error_chars`: data, never an instruction. `at` is `<path>:<line>:<column>` on the app's host, '' when the
+ * page gave no place. `version` is the app version that page was. `count` is how often it came, `first` and `last` when.
+ */
+export interface AppErrorView {
+  message: string;
+  at: string;
+  version: number;
+  count: number;
+  first: number;
+  last: number;
 }
 
 /** One entry of an installed app's long-press menu. `url` is a path on the app's own host. */
@@ -199,6 +224,8 @@ export const LIMITS = {
   // How long the cron keeps record events, script runs, the egress log and idempotency keys: what undo, the activity
   // feed, a replayed write and a run's logs can reach back to. A delete not undone stays, so the trash can restore.
   history_days: 90,
+  // How long a removed app keeps what was saved in it before the cron deletes it for good (src/core/removed-apps.ts).
+  removed_app_days: 30,
   // files on records (src/core/files.ts)
   attachment_bytes: 10_000_000, // one file on a record
   record_file_ids: 20, // file ids one record may name across its file fields
@@ -214,13 +241,15 @@ export const LIMITS = {
   notifications_per_day: 20, // per app, shared by agents and scripts (`app.notify` events)
   ai_per_day: 50, // AI requests per app per UTC day (`usage` counter `ai`); dry runs and trials count too
   ai_input_bytes: 32_000, // one AI request's input, as UTF-8 JSON
-  ai_max_tokens: 400, // the most an answer may be asked to hold: about 16 s of JSON at the slowest speed measured; left out, the model's default (256) applies
+  ai_max_tokens: 320, // the most an answer may be asked to hold: about 15 s of JSON at the slowest speed measured, inside `ai_call_ms`; left out, the model's default (256) applies
   ai_call_ms: 20_000, // one AI request; a slower model is an `upstream` refusal the script can catch. Under `script_wall_ms`
   script_hosts: 10, // hosts in one grant set
   egress_body_bytes: 1_000_000, // the body of one outbound request
   token_path_chars: 200, // a host's `token_path`
   failures_to_pause: 5, // failed runs in a row
   last_runs: 10, // runs `ScriptState.last_runs` lists, newest first, dry runs included
+  app_errors: 20, // distinct page errors an app keeps (src/core/app-errors.ts); the one seen longest ago goes first
+  app_error_chars: 300, // one error's message, cut; its place is a file, line and column
   // versions in git
   git_token_seconds: 3600, // how long a token from `apps.gitAccess` works: one hour, like a preview link
   commit_bytes: 8_000_000, // new file bytes one push to an app's repo carries; a larger change goes as several pushes (one file is always one push)
@@ -706,7 +735,7 @@ export interface ScriptRuntime {
 
 // ---- src/core/attention.ts -------------------------------------------------
 
-/** Nothing is stored: each answer is read from what the scripts, keys and files tables hold, in a fixed number of statements however many apps are asked about. */
+/** Nothing is stored: each answer is read from what the scripts, keys, files, events and push subscriptions tables hold, in a fixed number of statements however many apps are asked about. */
 export interface AttentionCore {
   /**
    * The reasons each of these apps of `owner` needs its owner, in the order of `AttentionReason`; a key or connection
@@ -783,6 +812,7 @@ export type EventAction =
   | 'kind.change'
   | 'grants.change'
   | 'app.notify' // an agent or a script sent a notification from an app; `after` is `{title}`
+  | 'app.notify_unreached' // a notification found no device to go to; `after` is `{title}`. Not written again until one is sent
   | 'script.change' // the grants changed; `before` and `after` are ScriptGrants
   | 'script.run' // one per run that wrote, notified or failed; `after` is `{trigger, ok, error, changes, notifications}`
   | 'script.pause' // `after` is `{reason: 'owner' | 'failures'}`
@@ -823,7 +853,7 @@ export interface Gates {
  * A change of identity has no gate of its own: `create_app`, which approved the name and look in the first place, decides.
  * A change of routines has none either, for the same reason: `create_app` approved the routines an app was made with.
  * `change_script_grants` has none and cannot be switched off: an agent's change that adds anything to a script's
- * grants always waits for the owner. A change of either kind of grants that only removes never waits.
+ * grants always waits for the owner, and so does an agent's `create_app` that carries script grants. A change of either kind of grants that only removes never waits.
  */
 export type ApprovalType = keyof Gates | 'change_identity' | 'change_script_grants' | 'change_routines';
 
@@ -850,6 +880,11 @@ export interface CreateAppInput {
   grants: Omit<AppGrants, 'share_target'> & { share_target?: boolean };
   /** What the agent will keep doing for the app; none when left out. */
   routines?: RoutineDef[];
+  /**
+   * What the app's script may do, checked as `changeScriptGrants` checks them and approved with the app. None when
+   * left out. An agent's `create_app` that carries any waits for the owner even with the `create_app` gate off.
+   */
+  script_grants?: ScriptGrants;
 }
 
 /**
@@ -891,7 +926,7 @@ export interface RoutineChanges {
  * `from` copies the rows of a version that exists, whoever owns it, sharing its blobs; the caller has decided the
  * session may have them. `write` stores the bytes first, under every rule of `writeFiles`.
  */
-export interface InstallInput extends CreateAppInput {
+export interface InstallInput extends Omit<CreateAppInput, 'script_grants'> {
   /** A fresh UUID of the caller's making, so a statement it passes in `also` can name the app. A new one when left out. */
   id?: string;
   files: { from: { app_id: string; version: number } } | { write: Record<string, string | Uint8Array> };
@@ -919,7 +954,7 @@ export interface ApprovalView {
   agent_id: string;
   agent_name: string;
   payload: ApprovalPayload;
-  /** `change_script_grants`, whatever its status: the schedule its grants ask for, in the words the owner reads; absent without one. */
+  /** `change_script_grants`, or a `create_app` with script grants, whatever its status: the schedule those grants ask for, in the words the owner reads; absent without one. */
   schedule_words?: string;
   /** A payload that carries routines (`create_app`, `change_routines`): each cadence in the words the owner reads, by routine name. */
   routine_words?: Record<string, string>;
@@ -1175,6 +1210,19 @@ export interface NotificationInput {
 /** A notification as checked: every field filled in but `badge`, which is present only when the sender gave one. */
 export type CheckedNotification = Required<Omit<NotificationInput, 'badge'>> & { badge?: number };
 
+/** src/core/app-errors.ts exports `appErrors`: the errors an app's pages report, kept for its owner's agents. */
+export interface AppErrorsCore {
+  /**
+   * From the app's own pages: the installed app's or its preview's token for `appId`, else 404 `not_found` (403 for
+   * any other actor). `errors` is `[{message, at, version}]`, at most 10 a call: a message is cut, an `at` that is not a
+   * path, line and column is dropped, and a version the app does not have becomes its live (or draft) one. A repeat
+   * adds to its count. The app then keeps its `LIMITS.app_errors` errors seen last.
+   */
+  report(env: Env, actor: Actor, appId: string, errors: unknown): Promise<void>;
+  /** The app's errors as `AppUsage.errors` lists them. Core callers only: they have already scoped `appId` to `owner`. */
+  list(env: Env, owner: Owner, appId: string): Promise<AppErrorView[]>;
+}
+
 /** `appId` null is the super app: only a session may manage it. An app actor manages its own app. */
 export interface PushCore {
   /** Upsert by endpoint. At most 10 devices per app; 409 `conflict` beyond that. */
@@ -1284,7 +1332,7 @@ export interface ReviewCore {
 // ---- accounts ------------------------------------------------------------------------------------------------
 
 /** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
-export const TERMS_VERSION = '2026-12-11';
+export const TERMS_VERSION = '2026-12-13';
 
 /** How long an invite lasts unless the admin sets another expiry. */
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
@@ -1390,12 +1438,13 @@ export interface UsersCore {
    * Creates the user, settings, passkey and recovery hash and spends the invite, in one batch. `terms` must equal
    * `TERMS_VERSION`. With no `code`, only an open challenge finishes it, and the batch writes nothing unless the door
    * is still open and the day's open sign-ups, this one included, are within the cap: 404 `not_found` if it closed,
-   * 409 `signup_full` if it is full. The account's `joined_via` is `invite` or `open`.
+   * 409 `signup_full` if it is full. The account's `joined_via` is `invite` or `open`. The sign-up is counted with `ref`,
+   * the label of the link the person arrived by, as its source (src/core/counters.ts).
    */
   joinVerify(
     env: Env,
     req: Request,
-    body: { challenge_id?: unknown; response?: unknown; code?: unknown; username?: unknown; terms?: unknown; name?: unknown },
+    body: { challenge_id?: unknown; response?: unknown; code?: unknown; username?: unknown; terms?: unknown; name?: unknown; ref?: unknown },
   ): Promise<Enrolled>;
   /** Registration options for one more passkey: `{username, code}` with a recovery code, or `{invite}` with a recovery invite. A wrong pair is 404. */
   recoverOptions(env: Env, req: Request, input: { username?: unknown; code?: unknown; invite?: unknown }): Promise<{ challenge_id: string; options: unknown }>;
@@ -1476,13 +1525,6 @@ export interface QuotaCore {
   agentGuard(env: Env, owner: Owner): Promise<Statement<'owned'>[]>;
   /** The owner's records' files, counted after the row the batch adds: every app, removed ones too, and trashed records. */
   attachmentsGuard(env: Env, owner: Owner): Promise<Statement<'owned'>[]>;
-}
-
-/** One example in the gallery and in `get_example` without a name. */
-export interface ExampleView {
-  name: string;
-  title: string;
-  about: string;
 }
 
 /** What `/copy/<code>` shows before the receiver accepts: nothing but what the giver chose to give. */
@@ -1624,4 +1666,33 @@ export interface RemovalCore {
    * included, and keeps the `users` row with `removed` set, so the username stays taken until the admin releases it.
    */
   remove(env: Env, session: AdminSession, input: { assert_challenge_id: unknown; assertion: unknown; username: unknown; origin: string }): Promise<void>;
+}
+
+/** An app the owner removed, with what it still holds against their quotas. */
+export interface RemovedApp {
+  id: string;
+  slug: string;
+  name: string;
+  removed: number; // when it was removed
+  delete_on: number; // when the cron deletes it for good, unless the owner does first
+  records: number; // its records, in the trash or not
+  file_bytes: number; // the bytes of its records' files
+}
+
+/** src/core/removed-apps.ts exports `removedApps`: an owner deletes a removed app for good. Session only, both. */
+export interface RemovedAppsCore {
+  /** The owner's removed apps, the most recently removed first. */
+  list(env: Env, session: AdminSession): Promise<RemovedApp[]>;
+  /**
+   * Deletes a removed app for good, so nothing of it counts against the owner's quotas: its git repo (502 `upstream`
+   * when that fails, with nothing else changed), then in one batch every row any table holds for it, the `apps` row
+   * last. Each of its records' files leaves a `file_removals` row, and the cron deletes the bytes. Its app files in R2
+   * are shared by hash and stay. 404 for an app the owner does not have; 409 `conflict` for one that is not removed.
+   */
+  erase(env: Env, session: AdminSession, appId: string): Promise<void>;
+  /**
+   * The cron's part: deletes for good, as `erase` does, each removed app whose `delete_on` has come, a bounded batch a
+   * tick, the longest-due first. One that fails is logged and tried again on a later tick.
+   */
+  sweep(env: Env, now: number): Promise<void>;
 }

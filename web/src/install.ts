@@ -34,6 +34,20 @@ export function androidApp() {
   }
 }
 
+/**
+ * Where a link to an app's install page points. Inside the Android app, other sites open in an in-app browser, which
+ * never offers an install, and Chrome will not hand a link to itself, so the app's own activity opens the page in the
+ * person's default browser instead. Chrome launches that activity only from a tap on the link itself: a page that sets
+ * `location` to it after waiting on a request gets the fallback, the same page in the in-app browser. An older app
+ * without the activity gets the fallback too.
+ */
+export function installLink(page: string) {
+  const app = androidApp();
+  return app
+    ? `intent://open?url=${encodeURIComponent(page)}#Intent;scheme=handroll;package=${app};S.browser_fallback_url=${encodeURIComponent(page)};end`
+    : page;
+}
+
 let installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://') || inside('twa') || inside('ios');
 // The manifest names the Android app, so Chrome can say whether it is on this phone already.
 (navigator as any).getInstalledRelatedApps?.().then(

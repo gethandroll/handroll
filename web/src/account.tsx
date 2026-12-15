@@ -16,7 +16,7 @@ import {
   WAITLIST_BUTTON,
 } from './account-words';
 import { api, ApiError, send } from './api';
-import { addPasskey, register, Screen, usePasskey, UsernameField } from './signin';
+import { addPasskey, arrivedBy, register, Screen, usePasskey, UsernameField } from './signin';
 import { copyText, Heading, Link, Problem, useAction } from './ui';
 
 const BAD_INVITE = 'This invite does not work. Ask the person who sent it for a new one.';
@@ -161,7 +161,7 @@ export function Join({
         const joined = await register<{ recovery_code: string }>(
           'join',
           { code: invite, username },
-          { options: { turnstile: token }, verify: { terms: TERMS_VERSION } },
+          { options: { turnstile: token }, verify: { terms: TERMS_VERSION, ref: arrivedBy() ?? undefined } },
         );
         setCode(joined.recovery_code);
       } catch (e) {

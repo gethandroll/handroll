@@ -10,7 +10,7 @@ patchedDependencies:
   'miniflare@5.20261123.1-beta': patches/miniflare@5.20261123.1-beta.patch
   # The same patch for the miniflare that wrangler and @cloudflare/vitest-plugin resolve; the entry above is the one
   # @cloudflare/vite-plugin still pins. Drop whichever the lockfile no longer names.
-  'miniflare@5.20261127.1-beta': patches/miniflare@5.20261127.1-beta.patch
+  'miniflare@5.20261201.0-beta': patches/miniflare@5.20261201.0-beta.patch
 
 # cross-spawn 7.1.2 fixes GHSA-ghv9-86vm-4v8m (command injection through Windows batch files) and was published
 # 2026-11-29. Its diff against 7.0.6 was read before it was let through. Remove this entry once it is a week old.

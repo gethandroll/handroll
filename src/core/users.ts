@@ -2,6 +2,7 @@ import { CoreError, INVITE_TTL_MS, TERMS_VERSION, type Enrolled, type InviteView
 import { RESERVED_USERNAMES, superHost } from '../host';
 import { DEFAULT_GATES, dropPasskey, originOf, passkeyAdded, registrationOptions, sessionHash, sha256Hex, takeChallenge, verifiedPasskey } from './auth';
 import { guard } from './apps';
+import { refSource, signedUp } from './counters';
 import { crossing, directory, type Handle } from './db';
 import { OPEN_TODAY, signup, utcDayStart } from './signup';
 import { verifyTurnstile } from './turnstile';
@@ -155,6 +156,7 @@ export async function joinVerify(env: Env, req: Request, body: Parameters<UsersC
       if (invite || !(await signup.state(env)).open) throw noInvite();
       throw signupFull();
     });
+  signedUp(env, owner, typeof body.ref === 'string' && body.ref !== '' ? refSource(body.ref) : '');
   return { owner: owner, recovery_code, passkeyId: passkey.id };
 }
 

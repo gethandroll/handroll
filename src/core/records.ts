@@ -48,10 +48,10 @@ export interface AppCtx {
   grants: ScriptGrants;
 }
 
-/** Load an app the actor may address: 403 outside an app, preview or script actor's own app, 404 if missing or another owner's. */
+/** Load an app the actor may address: 404 if missing, another owner's, or not the app, preview or script actor's own, so
+ * an app's token cannot tell whether another app exists. */
 export async function loadApp(env: Env, actor: Actor, appId: string): Promise<AppCtx> {
-  if ('appId' in actor && actor.appId !== appId)
-    throw new CoreError(403, 'forbidden', actor.type === 'script' ? 'a script reaches only its own app' : 'this token covers another app');
+  if ('appId' in actor && actor.appId !== appId) throw new CoreError(404, 'not_found', `no app ${appId}`);
   // An actor that carries its access was read with its token, so it is not older than the request.
   const access =
     (actor.type === 'app' || actor.type === 'preview') && actor.appId === appId && actor.access ? actor.access : await readAccess(env, actor.owner, appId);

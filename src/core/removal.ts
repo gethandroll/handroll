@@ -45,6 +45,7 @@ const OWNED = [
   'requests',
   'scripts',
   'script_runs',
+  'app_errors',
   'connector_keys',
   'egress_log',
   'oauth_flows',

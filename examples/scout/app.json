@@ -1,0 +1,96 @@
+{
+  "about": "Keeps things worth doing near you as ticket stubs, filtered by city and category, with a calendar button and a star for the ones you mean to go to.",
+  "slug": "scout",
+  "name": "Scout",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"tk\" x1=\"0\" y1=\"0\" x2=\"0.3\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#fffbf0\"/><stop offset=\"100%\" stop-color=\"#e8dcc0\"/></linearGradient><linearGradient id=\"st\" x1=\"0\" y1=\"0\" x2=\"0.4\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#f7e29c\"/><stop offset=\"100%\" stop-color=\"#e3c062\"/></linearGradient></defs><ellipse cx=\"62\" cy=\"107\" rx=\"44\" ry=\"5.5\" fill=\"#4f120b\" opacity=\"0.3\"/><g transform=\"rotate(-6 60 58)\"><path d=\"M10 34a8 8 0 0 1 8-8h84a8 8 0 0 1 8 8v15a10 10 0 0 0 0 20v15a8 8 0 0 1-8 8H18a8 8 0 0 1-8-8V69a10 10 0 0 0 0-20z\" fill=\"url(#tk)\"/><path d=\"M84 26h18a8 8 0 0 1 8 8v15a10 10 0 0 0 0 20v15a8 8 0 0 1-8 8H84z\" fill=\"url(#st)\"/><path d=\"M84 31v56\" stroke=\"#1b1917\" stroke-width=\"3\" stroke-dasharray=\"5 5\" stroke-linecap=\"round\" opacity=\"0.55\"/><circle cx=\"48\" cy=\"59\" r=\"23\" fill=\"none\" stroke=\"#1b1917\" stroke-width=\"5\"/><polygon points=\"48,39 55,59 48,79 41,59\" fill=\"#1b1917\"/><polygon points=\"48,39 55,59 48,59\" fill=\"#c23a2b\"/><circle cx=\"48\" cy=\"59\" r=\"4\" fill=\"#fffbf0\"/></g></svg>",
+  "accent": "#c23a2b",
+  "kinds": [
+    {
+      "name": "pick",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "accent_color": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "date_display": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "end_iso": {
+            "type": "string"
+          },
+          "image_alt": {
+            "type": "string"
+          },
+          "image_url": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "neighborhood": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "start_iso": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "category",
+          "city",
+          "description",
+          "image_url",
+          "date_display",
+          "location"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "title",
+        "category",
+        "city",
+        "neighborhood",
+        "description",
+        "location",
+        "tags"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "pick": "write"
+    },
+    "share_target": true
+  }
+}

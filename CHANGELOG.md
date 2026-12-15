@@ -2,6 +2,42 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Delete a removed app for good, page errors, one approval for scripts
+
+A removed app is now deleted forever 30 days after it was removed, and its owner can do it sooner: Settings › Your data lists each removed app with its record count, its file bytes and the day it goes, and a Delete forever button. Until then it still counts toward what the account may keep. An app removed before this release is not deleted before February 4, 2027.
+
+An app keeps the last 20 errors its pages met, and the owner's agent reads them in `get_app` under `usage.errors`. The data client reports the message, cut to 300 characters, and the place as a file, line and column; it sends no record, no query string and no stack.
+
+`create_app` takes `script_grants`, so a new app with a script is approved once, not twice: the approval page for the app lists what its script may do.
+
+A notification that reaches no device now says so. The app shows the reason `notify_reaches_no_device` on its page, in `list_apps` and in `get_app`, until a notification is sent or a device turns notifications on, and `get_app` gains `devices` with two counts, `installed` and `notifications`.
+
+A sign-up opened from a link with `?ref=<label>` is counted under that label in the `COUNTERS` dataset. The label rides in the address from the landing page to the sign-up and is not stored in the browser or on the account.
+
+An app's token that names another app of the same owner now gets `404 not_found`, the same answer as for an app that does not exist. An AI answer's cap is 320 tokens, down from 400, so a JSON answer that runs to the cap finishes inside the 20 seconds a request is given.
+
+The guide an agent reads when it builds an app is cut by about half, each part held to a byte budget that a test enforces. No tool, route or rule of the platform changed with it.
+
+The template now carries five more documents: `docs/architecture.md` (what Handroll is and how it works, from the data to the security model), `docs/data-architecture.md` (records, the write path and every table), `docs/app-flow.md` (from an ask to an installed app, step by step), `docs/connect-your-agent.md` (connecting each agent, client by client) and `docs/super-app.md` (the super app's screens, offline behaviour and the phone apps). They name your domain as `example.com`. The README, contributing guide and security policy are shorter.
+
+The template now typechecks without a `COUNTERS` binding: `env.template.d.ts` declares it as optional, so a Handroll that counts nothing builds as before. Underneath: wrangler 4.171.0, agents 0.35.0, and patch updates to effect, preact, isomorphic-git and @cfworker/json-schema.
+
+If you deployed before this: your next deploy applies two migrations, `0016_app_errors.sql` (a new table) and `0019_notify_reach.sql` (one index). There is nothing else to do.
+
+## Explore replaces the gallery, product counters, and traces with Issues
+
+Explore replaces the gallery. Its catalogue holds 28 ideas on four shelves, each naming the kind of paid or ad-filled app it replaces, and eight of them are example apps anyone can add as they are: Morsel, Scout, Pawnroll, Husky Hop, Nines, Bars, Check It and Fusebox. A new account's first screen lists the eight. Inside the Android app, "Add it as it is" ends on a link that opens the install page in the default browser.
+
+Inside the iOS app, Install on an app's page opens the app's `/install` in Safari, which can add it to the home screen, and the steps include tapping View More in the share sheet.
+
+An installed app can ask its own host for a live answer with `fetch(path, { cache: 'no-store' })`; its service worker no longer answers that request from its cache.
+
+The Worker counts sign-ups, apps built, published and installed, and return visits in Workers Analytics Engine, through the new binding `COUNTERS`. Each data point holds the event, the app's id and the owner's id, and nothing about a person's device or where they are. The privacy note and terms say so, and `TERMS_VERSION` is now `2026-12-13`.
+
+Workers Observability now logs and traces every request and turns on Workers Issues.
+
+If you deployed before this: there is nothing to do. Without a `COUNTERS` binding nothing is counted; to count, add an `analytics_engine_datasets` entry named `COUNTERS` to your `wrangler.jsonc`, and the dataset is made by its first write. The template's `wrangler.jsonc` now turns Issues on.
+
 ## A README that says what is true now
 
 The README opens with Handroll's headline, "Software made just for you", and lists iPhone with Android and desktop browsers for home-screen install, offline use and notifications; the share target is Android's. The "iPhone: not supported" entry is gone.

@@ -1,12 +1,12 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import type { AppDetail, ApprovalView, AttentionReason } from '../../src/contract';
+import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason } from '../../src/contract';
 import { approvalHeadline } from '../../src/headline';
 import { routineAsk } from '../../src/mcp/instructions';
-import { Gallery } from './gallery';
+import { Examples } from './explore';
 import { api, send, get, removeRoutine, type Agent, type Me } from './api';
 import { Ask, CHANGE, NEW_APP, choices, useHandOff } from './ask';
-import { androidApp } from './install';
+import { installLink } from './install';
 import { appsChanged, inApp } from './native';
 import { usePush } from './push';
 import {
@@ -28,19 +28,6 @@ import {
   useLoad,
 } from './ui';
 import { ATTENTION_SHORT, attentionWords, cap, firstLine, insideHint, list, recordTitle, scriptOf, when, singular } from './words';
-
-/**
- * Inside the Android app, other sites open in an in-app browser, which never offers an install, and Chrome will not
- * hand a link to itself. The app's own activity opens the install page in the person's default browser instead. An
- * older app without that activity sends Chrome to the fallback, the same page in the in-app browser.
- */
-const installUrl = (appUrl: string) => {
-  const page = `${appUrl}/install`;
-  const app = androidApp();
-  return app
-    ? `intent://open?url=${encodeURIComponent(page)}#Intent;scheme=handroll;package=${app};S.browser_fallback_url=${encodeURIComponent(page)};end`
-    : page;
-};
 
 function Waiting({ pending, name }: { pending: ApprovalView[]; name: (id: string | null) => string | undefined }) {
   if (!pending.length) return null;
@@ -65,7 +52,7 @@ const scrollFocus = (id: string) => {
   el.focus({ preventScroll: true });
 };
 
-/** The first run's steps once an agent is connected; before that, the first run leads with apps to add in one tap. */
+/** The first run's steps once an agent is connected; before that, the first run leads with apps to add as they are. */
 const STEPS = [
   ['Ask.', 'Say it in your own words.'],
   ['Approve.', 'One tap when it’s ready.'],
@@ -73,7 +60,7 @@ const STEPS = [
 ];
 
 /**
- * No apps yet. Before an agent is connected: an app to add in one tap comes first, so a person has one on their phone
+ * No apps yet. Before an agent is connected: apps to add as they are come first, so a person has one on their phone
  * before they meet connectors, and connecting the agent follows as the way to change it. Once one is connected: the
  * three steps and the first ask, with the examples after. What waits for the owner comes under the heading, as on the
  * list of apps, so it is read next once the heading has focus (go()).
@@ -102,7 +89,7 @@ function FirstRun({
       <p class="lede">
         {connected
           ? 'Say what you wish existed. Your agent builds it, and it lands right here.'
-          : 'Start with an app: one tap and it’s on your home screen. Then connect your agent to change it, or to make one of your own.'}
+          : 'Start with an app as it is, and it’s on your home screen in a minute. Then connect your agent to change it, or to make one of your own.'}
       </p>
       {waiting}
       {connected ? (
@@ -124,11 +111,11 @@ function FirstRun({
           <p class="center-link">
             <Link to="/explore">Not sure yet? Browse ideas</Link>
           </p>
-          <Gallery />
+          <Examples title="Or start from an example" />
         </>
       ) : (
         <>
-          <Gallery title="Start with an app" />
+          <Examples title="Start with an app" />
           <p class="muted" role="status">
             {joined}
           </p>
@@ -523,11 +510,9 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
             <a class="button action" href={app.url}>
               Open
             </a>
-            {!inApp() && (
-              <a class="button plain" href={installUrl(app.url)}>
-                Install
-              </a>
-            )}
+            <a class="button plain" href={installLink(`${app.url}/install`)}>
+              Install
+            </a>
           </div>
         ) : (
           <p class="muted apphead-links">Not live yet</p>
@@ -571,7 +556,10 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
 
       <section>
         <h2>Remove</h2>
-        <p>Removing hides {app.name} from your phone. What you saved in it is kept.</p>
+        <p>
+          Removing hides {app.name} from your phone. What you saved in it is kept for at least {LIMITS.removed_app_days} days, then deleted forever.{' '}
+          <Link to="/settings/data">Your data</Link> shows the day, and can delete it sooner.
+        </p>
         <button class="danger" onClick={() => setRemoving(true)}>
           Remove {app.name}
         </button>
@@ -599,7 +587,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
           }}
           onNo={() => setRemoving(false)}
         >
-          It will disappear from your apps and stop opening on your phone.
+          It will disappear from your apps and stop opening on your phone. What you saved in it is deleted forever after {LIMITS.removed_app_days} days.
         </Confirm>
       )}
     </>

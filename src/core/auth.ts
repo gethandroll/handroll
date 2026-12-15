@@ -10,6 +10,7 @@ import {
 import { parse } from 'hono/utils/cookie';
 import { CoreError, INSTALLED_TTL_MS, type Actor, type AuthCore, type DeviceView, type FreshAssertion, type Gates, type Owner } from '../contract';
 import { rpId } from '../host';
+import { active } from './counters';
 import { guard, quotaRefused } from './apps';
 import { asCoreError } from './errors';
 import { push } from './push';
@@ -344,6 +345,7 @@ export const appTokenBySlug = (env: Env, hash: string, slug: string, username: s
 /** The live token's row, for the app `appId`, to its actor; an installed token's use is written here, once a day. */
 export async function usedAppToken(env: Env, hash: string, appId: string, row: AppTokenRow) {
   const now = Date.now();
+  if (row.type === 'installed') active(env, row.owner, now);
   if (row.type === 'installed' && (row.last_used === null || row.last_used <= now - DAY_MS))
     // The age is checked again in the statement, so requests arriving together write once between them.
     await directory(env)
@@ -420,7 +422,9 @@ export const auth: AuthCore = {
     // One owner, one person: events read "You", and the id is the owner so it survives signing in again. A suspended
     // owner has no session until the admin lifts it, and a removed one has none at all, even from a token read before
     // the removal deleted it.
-    return row ? { type: 'session', owner: row.owner, id: row.owner, name: 'You', username: row.username ?? '' } : null;
+    if (!row) return null;
+    active(env, row.owner);
+    return { type: 'session', owner: row.owner, id: row.owner, name: 'You', username: row.username ?? '' };
   },
 
   async appToken(env, req, appId) {

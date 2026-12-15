@@ -3,14 +3,22 @@ import { deleteCookie } from 'hono/cookie';
 import type { Actor } from '../contract';
 import { SESSION_COOKIE, requestOrigin } from '../core/auth';
 import { removal } from '../core/removal';
+import { removedApps } from '../core/removed-apps';
 import { users } from '../core/users';
 import { revokeAllGrants } from '../mcp/grants';
 
 // Removing an account: `POST /s/account/remove/options`, `POST /s/account/remove`, and the admin's
-// `GET /s/admin/users/removed` and `POST /s/admin/users/:id/release-username`.
+// `GET /s/admin/users/removed` and `POST /s/admin/users/:id/release-username`. Deleting a removed app for good:
+// `GET /s/removed-apps` and `DELETE /s/removed-apps/:id`.
 // Mounted at /s by src/super/api.ts, after its session check and its admin check: `c.var.me` is the signed-in
 // session, and only the admin reaches `/admin/*`. Paths here are written in full.
 export const account = new Hono<{ Bindings: Env; Variables: { me: Extract<Actor, { type: 'session' }> } }>()
+  .get('/removed-apps', async (c) => c.json({ apps: await removedApps.list(c.env, c.var.me) }))
+  .delete('/removed-apps/:id', async (c) => {
+    await removedApps.erase(c.env, c.var.me, c.req.param('id'));
+    return c.json({ ok: true });
+  })
+
   .post('/account/remove/options', async (c) => c.json(await removal.options(c.env, c.var.me)))
 
   // The body is read as `unknown` field by field: core checks each.

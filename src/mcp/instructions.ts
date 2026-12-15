@@ -77,7 +77,7 @@ Approval: create_app, publish_app (except an app's first version, which goes liv
 
 Records: list_app_records, search_app_records, get_app_record, put_app_records (create or edit, up to 100 a call, all or nothing), delete_app_record (to the trash) and undo. Every record tool names one app by its slug, and data never crosses apps. A refusal comes back as JSON: "invalid" names the failing field and the kind's schema; "stale" carries the current record.
 
-Scripts: an app may have one server-side script, script.js, that runs on a schedule or after record changes. Upload it with write_app_files, ask for what it may do with change_script_grants, try it with dry_run_script, run it once with run_script, then publish: the triggers run only the published script. A script reaches another service only through a "hosts" grant, with a key or connection the user saves in Handroll's settings; list_connector_keys shows those by name, never a key.
+Scripts: an app may have one server-side script, script.js, that runs on a schedule or after record changes. Upload it with write_app_files, ask for what it may do (for a new app, with create_app, so the user approves once; later, with change_script_grants), try it with dry_run_script, run it once with run_script, then publish: the triggers run only the published script. A script reaches another service only through a "hosts" grant, with a key or connection the user saves in Handroll's settings; list_connector_keys shows those by name, never a key.
 
 Routines: work you keep doing for an app. Declare them with create_app or change_app_routines (adding one waits for the user), and claim_routine takes on one no agent does yet.
 

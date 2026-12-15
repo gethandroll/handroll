@@ -1,9 +1,9 @@
-import { useState } from 'preact/hooks';
-import { call, type Me } from './api';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { api, call, send, type Me } from './api';
 import { Ask } from './ask';
-import { Gallery } from './gallery';
 import { PITCH, SHELVES, type Idea, type Shelf } from './ideas';
-import { AgentsUnknown, Back, ConnectCard, Failed, Heading, Link, Loading, NotFound, useAgents, useLoad } from './ui';
+import { androidApp, installLink } from './install';
+import { AgentsUnknown, Back, ConnectCard, Failed, Heading, Link, Loading, NotFound, Problem, useAction, useAgents, useLoad } from './ui';
 
 let loaded: Promise<Idea[]> | undefined;
 
@@ -17,6 +17,75 @@ function ideas(): Promise<Idea[]> {
 
 // Each idea has its own logo, drawn as an app's icon is: a square SVG, which the page rounds like an app's.
 const Logo = ({ slug, size }: { slug: string; size: number }) => <img class="logo" src={`/ideas/${slug}.svg`} alt="" width={size} height={size} />;
+
+/** Ideas as links to their pages, each with its logo, its name and what it is. */
+const IdeaList = ({ list }: { list: Idea[] }) => (
+  <ul class="ideas">
+    {list.map((i) => (
+      <li key={i.slug}>
+        <Link to={`/explore/${i.slug}`}>
+          <Logo slug={i.slug} size={56} />
+          <span>
+            <strong>{i.name}</strong>
+            <span class="muted">{i.about}</span>
+          </span>
+        </Link>
+      </li>
+    ))}
+  </ul>
+);
+
+/** The ideas that are examples, in Explore's order: each links to its page, where it is added as it is. */
+export function Examples({ title }: { title: string }) {
+  const all = useLoad(ideas);
+  if (all.error) return <Failed error={all.error} />;
+  if (!all.data) return <Loading />;
+  const list = all.data;
+  return (
+    <section aria-labelledby="examples">
+      <h2 id="examples">{title}</h2>
+      <IdeaList list={SHELVES.flatMap((s) => list.filter((i) => i.example && i.shelf === s.id))} />
+    </section>
+  );
+}
+
+/**
+ * An idea's example, added as it is: made and published in the owner's account, then opened on its install page. Inside
+ * the Android app the page cannot go there by itself (see installLink), so the card offers the install as a link.
+ */
+function AsItIs({ example, name }: { example: string; name: string }) {
+  const add = useAction();
+  const [page, setPage] = useState<string | null>(null);
+  const link = useRef<HTMLAnchorElement>(null);
+  useEffect(() => link.current?.focus(), [page]);
+  const install = () =>
+    add.run(async () => {
+      const { install_url } = await send(api.examples[':name'].install.$post({ param: { name: example } }));
+      if (androidApp()) setPage(install_url);
+      else location.assign(install_url);
+    });
+  return (
+    <section class="card" aria-labelledby="as-it-is">
+      <h2 id="as-it-is">Use it as it is</h2>
+      {page ? (
+        <>
+          <p role="status">{name} is in your apps. Install it from your browser.</p>
+          <a class="button" href={installLink(page)} ref={link}>
+            Install {name}
+          </a>
+        </>
+      ) : (
+        <>
+          <p class="muted">It goes on your home screen in a minute, and you can ask for changes any time after.</p>
+          <button type="button" disabled={add.busy} onClick={install}>
+            Add it as it is
+          </button>
+        </>
+      )}
+      <Problem>{add.error}</Problem>
+    </section>
+  );
+}
 
 // Signed out there are no agents to look up: the pages show the way to sign in instead. Signed in with none, they show
 // the Connect card in place, and the ask box once one is connected (useAgents).
@@ -94,25 +163,10 @@ export function Explore({ me }: { me: Me | null }) {
               <h3 id={`shelf-${s.id}`}>{s.label}</h3>
               <p class="muted">{s.line}</p>
             </div>
-            <ul class="ideas">
-              {shown
-                .filter((i) => i.shelf === s.id)
-                .map((i) => (
-                  <li key={i.slug}>
-                    <Link to={`/explore/${i.slug}`}>
-                      <Logo slug={i.slug} size={56} />
-                      <span>
-                        <strong>{i.name}</strong>
-                        <span class="muted">{i.about}</span>
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-            </ul>
+            <IdeaList list={shown.filter((i) => i.shelf === s.id)} />
           </section>
         ))
       )}
-      {me && <Gallery />}
     </>
   );
 }
@@ -152,6 +206,7 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
           ))}
         </ul>
       </section>
+      {me && idea.example && <AsItIs example={idea.example} name={idea.name} />}
       <p class="muted" role="status">
         {joined}
       </p>

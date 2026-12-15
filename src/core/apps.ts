@@ -37,8 +37,10 @@ import { artifactsOn, gitOff, repos } from './git';
 import { checkCron } from './cron';
 import { appPath } from './push';
 import { nextDue, scheduleWords, scriptState } from './scripts';
+import { appErrors } from './app-errors';
 import { asCoreError } from './errors';
-import { crossing, owned, type Batchable, type Handle, type Store } from './db';
+import { count } from './counters';
+import { crossing, directory, owned, type Batchable, type Handle, type Store } from './db';
 import { attention } from './attention';
 import { quota } from './quota';
 import { checkRoutines, diff, insertRoutine, planRoutineChange, removeRoutines, routineViews, routineWords, storedRoutines } from './routines';
@@ -210,13 +212,14 @@ const summary = async (env: Env, row: AppRow, username: string): Promise<AppSumm
   draft_version: row.draft_version,
 });
 
-/** The owner's app by id or slug, not in the trash; 404 for anything else, 403 for an app token of another app. */
+/** The owner's app by id or slug, not in the trash; 404 for anything else, an app token's other apps included: to the
+ * token they do not exist. */
 export async function loadApp(env: Env, actor: Actor, ref: string) {
   const row = await env.DB.prepare('SELECT * FROM apps WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL')
     .bind(actor.owner, ref, ref)
     .first<AppRow>();
   if (!row) throw new CoreError(404, 'not_found', `No app "${ref}"`);
-  if ('appId' in actor && actor.appId !== row.id) throw new CoreError(403, 'forbidden', 'This token is for another app');
+  if ('appId' in actor && actor.appId !== row.id) throw new CoreError(404, 'not_found', `No app "${ref}"`);
   return row;
 }
 
@@ -276,7 +279,8 @@ export const gatesOf = async (env: Env, owner: Owner): Promise<Gates> => ({
  */
 export const approvalView = async (env: Env, row: ApprovalRow, username: string): Promise<ApprovalView> => {
   const payload = JSON.parse(row.payload) as ApprovalPayload;
-  const schedule_words = payload.type === 'change_script_grants' ? scheduleWords(payload.grants.schedule) : undefined;
+  const scripted = payload.type === 'change_script_grants' ? payload.grants : payload.type === 'create_app' ? payload.app.script_grants : undefined;
+  const schedule_words = scripted && scheduleWords(scripted.schedule);
   const carried = payload.type === 'create_app' ? payload.app.routines : payload.type === 'change_routines' ? payload.routines : undefined;
   const routine_changes =
     payload.type === 'change_routines' && row.status === 'pending' && row.app_id !== null
@@ -515,6 +519,17 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     kinds.map((k) => k.name),
     () => declared,
   );
+  // Checked as `change_script_grants` checks them, so a new app's script starts where that tool would have taken it.
+  const checked =
+    input.script_grants === undefined
+      ? {}
+      : checkGrants(
+          input.script_grants,
+          kinds.map((k) => k.name),
+          env,
+          await savedKeys(env, actor.owner),
+        );
+  const script_grants = Object.keys(checked).length ? checked : undefined;
   if (await ownedAppBySlug(env, actor.owner, slug)) throw taken(slug);
   // A copy: the source must still be there, with the version that was shown.
   const source = from && (await loadApp(env, actor, from.app_id));
@@ -526,10 +541,15 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   const note = from && `Copy of ${from.name}, version ${from.version}`.slice(0, 200);
   return {
     appId: id,
-    // An approval carries the routines as checked, not as sent: the owner reads what approving it stores.
-    ...(input.routines !== undefined && {
-      grants: { payload: { type: 'create_app', app: { ...input, routines }, ...(from && { from }) }, adds: true },
-    }),
+    // An approval carries the routines and script grants as checked, not as sent: the owner reads what approving it stores.
+    grants: {
+      payload: {
+        type: 'create_app',
+        app: { ...input, ...(input.routines !== undefined && { routines }), script_grants },
+        ...(from && { from }),
+      },
+      adds: true,
+    },
     statements: [
       env.DB.prepare('INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(
         id,
@@ -557,6 +577,18 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
       ),
       ...routines.map((r) => insertRoutine(env, id, actor.owner, r, declared ? actor.id : null)),
       event(env, actor, id, 'app.create', { after: { slug, name: name.trim(), accent, kinds, grants, ...(from && { from }) } }),
+      ...(script_grants
+        ? [
+            event(env, actor, id, 'script.change', { before: {}, after: script_grants }),
+            // As `change_script_grants` starts a script: its cursor at the newest event, so it never replays history.
+            env.DB.prepare('INSERT INTO scripts (app_id, owner, grants, cursor, next_run) VALUES (?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM events), ?)').bind(
+              id,
+              actor.owner,
+              JSON.stringify(script_grants),
+              nextDue(script_grants.schedule, now),
+            ),
+          ]
+        : []),
       ...(await quota.appGuard(env, actor.owner)),
       // Version 1 of a copy is a draft with the source version's files. The blobs are shared: nothing is copied in R2.
       ...(source
@@ -571,7 +603,10 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     ],
     // The git side of a copy, as soon as it is made: a plain repo, with version 1 as its first commit.
     // A failure is left on the copy's app_repos row and repaired like any other commit that failed.
-    ...(source && { after: async () => void (await caughtUp(env, actor.owner, id).catch(() => null)) }),
+    after: async () => {
+      count(env, 'app_created', actor.owner, id);
+      if (source) await caughtUp(env, actor.owner, id).catch(() => null);
+    },
   };
 }
 
@@ -862,19 +897,17 @@ export function addsGrants(before: ScriptGrants, after: ScriptGrants) {
   );
 }
 
+// Read here, not through `secrets`: only the names and hosts are needed, to hold a grant's `secret` to the host its key was saved for.
+const savedKeys = async (env: Env, owner: Owner) =>
+  (await env.DB.prepare('SELECT name, host, broken, oauth IS NOT NULL AS connection FROM connector_keys WHERE owner = ?').bind(owner).all<SavedKey>()).results;
+
 /** A proposed grant set, checked against the app's kinds exactly as a change of grants is. */
 export async function checkScriptGrants(env: Env, owner: Owner, appId: string, input: unknown) {
-  // Read here, not through `secrets`: only the names and hosts are needed, to hold a grant's `secret` to the host its key was saved for.
-  const keys = await env.DB.prepare(
-    'SELECT name, host, broken, oauth IS NOT NULL AS connection FROM connector_keys WHERE owner = (SELECT owner FROM apps WHERE id = ?)',
-  )
-    .bind(appId)
-    .all<SavedKey>();
   return checkGrants(
     input,
     (await loadKinds(env, appId)).map((k) => k.name),
     env,
-    keys.results,
+    await savedKeys(env, owner),
   );
 }
 
@@ -974,6 +1007,7 @@ async function planPublish(env: Env, actor: Author, appId: string, version: numb
       env.DB.prepare('UPDATE app_versions SET published = COALESCE(published, ?) WHERE app_id = ? AND version = ?').bind(now, app.id, version),
       event(env, actor, app.id, 'app.publish', { before: { live_version: app.live_version }, after: { live_version: version } }),
     ],
+    after: async () => count(env, 'app_published', actor.owner, app.id),
   };
 }
 
@@ -1010,7 +1044,9 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
   // live meanwhile is caught by the guard in `applyFirst`.
   const first = payload.type === 'publish' && (await loadApp(env, actor, change.appId)).live_version === null;
   const gate = first ? null : payload.type === 'change_identity' || payload.type === 'change_routines' ? 'create_app' : payload.type;
-  if (actor.type === 'agent' && adds && gate && (gate === 'change_script_grants' || (await gatesOf(env, actor.owner))[gate])) {
+  // What a script may do waits for the owner whatever the gates say, whether it comes with a new app or on its own.
+  const scripted = gate === 'change_script_grants' || (change.grants?.payload.type === 'create_app' && !!change.grants.payload.app.script_grants);
+  if (actor.type === 'agent' && adds && gate && (scripted || (await gatesOf(env, actor.owner))[gate])) {
     if (change.grants) payload = change.grants.payload;
     if (payload.type === 'publish')
       payload = { ...payload, files: await fileBlobs(env, change.appId, payload.version), commit: await commitOf(env, change.appId, payload.version) };
@@ -1486,6 +1522,7 @@ async function install(
   // One batch either way: with `also`, on the crossing that made its statements.
   if (also) await commit(also.on, [...statements, ...also.statements, ...guards]);
   else await commit(owned(env, session.owner), [...statements, ...guards]);
+  count(env, 'app_created', session.owner, id);
   // The repo's first commit is this version, as for any version written. It never rejects.
   if (artifactsOn(env)) await mirrorVersion(env, session.owner, id, { version: 1, note: null, commit: null });
   return apps.get(env, session, id);
@@ -1494,6 +1531,16 @@ async function install(
 /** Why each app needs its owner. An installed app and a preview are told none: neither can settle one. */
 const reasons = async (env: Env, actor: Actor, appIds: string[]) =>
   actor.type === 'app' || actor.type === 'preview' ? new Map<string, AttentionReason[]>() : attention.forApps(env, actor.owner, appIds);
+
+/** How many devices the app is installed on (installed tokens that still work) and how many have its notifications on. */
+const deviceCounts = async (env: Env, owner: string, appId: string) =>
+  (await directory(env)
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM app_tokens WHERE app_id = ?1 AND owner = ?2 AND type = 'installed' AND revoked IS NULL AND (expires IS NULL OR expires > ?3)) AS installed,
+              (SELECT COUNT(*) FROM push_subscriptions WHERE app_id = ?1 AND owner = ?2) AS notifications`,
+    )
+    .bind(appId, owner, Date.now())
+    .first<AppDetail['devices']>())!;
 
 // ---- the core ----------------------------------------------------------------
 
@@ -1551,7 +1598,10 @@ export const apps: AppsCore = {
       pending_approvals: await Promise.all((pending.results as ApprovalRow[]).map((row) => approvalView(env, row, username))),
       // An agent's instructions are for the owner and their agents, not for the app's own pages.
       routines: actor.type === 'session' || actor.type === 'agent' ? await routineViews(env, app.owner, app.id) : [],
+      devices: await deviceCounts(env, app.owner, app.id),
       shortcuts: JSON.parse(app.shortcuts) as AppShortcut[],
+      // What its pages met is for the owner and their agents, as routines are.
+      usage: { errors: actor.type === 'session' || actor.type === 'agent' ? await appErrors.list(env, app.owner, app.id) : [] },
     };
   },
 

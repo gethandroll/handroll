@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121110">
+  <title>Nines</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <div id="update-banner" class="banner" hidden>
+      <span>Update ready</span>
+      <button id="reload-btn" type="button">Reload</button>
+    </div>
+
+    <div id="auth-banner" class="banner" hidden>
+      <span>Sign in to sync saves</span>
+      <button id="signin-btn" type="button">Sign in</button>
+    </div>
+
+    <div id="save-status" class="banner" role="status" hidden></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <h1 class="brand-title">Nines</h1>
+        <span id="level-badge" class="level-badge">Gentle</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="timer-btn" class="timer-btn" type="button">
+          <span id="timer-icon" role="img" aria-label="Pause">❚❚</span>
+          <span id="timer-text">00:00</span>
+        </button>
+        <button id="stats-btn" class="icon-btn" type="button">Stats</button>
+        <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings">⚙</button>
+      </div>
+    </header>
+
+    <section id="hint-box" class="hint-box" aria-label="Hint" hidden>
+      <div>
+        <strong id="hint-title">Logical Step</strong>
+        <span id="hint-text"></span>
+      </div>
+      <div class="hint-actions">
+        <button id="hint-apply-btn" class="hint-apply-btn" type="button">Apply</button>
+        <button id="hint-close-btn" class="hint-close-btn" type="button">Dismiss</button>
+      </div>
+    </section>
+
+    <main class="board-wrap">
+      <div id="board" class="board" role="group" aria-label="Sudoku grid"></div>
+      <div id="pause-overlay" class="pause-overlay" hidden>
+        <p>Game Paused</p>
+        <button id="resume-btn" class="primary-btn" type="button">Resume</button>
+      </div>
+      <div id="empty" class="empty-state" hidden>
+        <p>No Puzzle in Progress</p>
+        <button id="start-btn" class="primary-btn" type="button">Start a Gentle Puzzle</button>
+      </div>
+    </main>
+
+    <section id="tools" class="tools" aria-label="Board tools">
+      <button id="undo-btn" class="tool-btn" type="button" aria-label="Undo">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+        <span>Undo</span>
+      </button>
+      <button id="erase-btn" class="tool-btn" type="button" aria-label="Erase cell">
+        <svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+        <span>Erase</span>
+      </button>
+      <button id="pencil-btn" class="tool-btn" type="button" aria-pressed="false">
+        <span id="pencil-pill" class="badge-pill" aria-hidden="true">OFF</span>
+        <svg viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        <span>Pencil</span>
+      </button>
+      <button id="check-btn" class="tool-btn" type="button" aria-label="Check mistakes">
+        <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+        <span>Check</span>
+      </button>
+      <button id="hint-btn" class="tool-btn" type="button" aria-label="Logical hint">
+        <svg viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+        <span>Hint</span>
+      </button>
+    </section>
+
+    <section id="numpad" class="numpad" aria-label="Number pad"></section>
+
+    <footer class="bottom-strip">
+      <button id="new-game-btn" class="strip-btn" type="button">New Puzzle</button>
+      <button id="daily-btn" class="strip-btn daily-btn" type="button">Daily Puzzle</button>
+    </footer>
+  </div>
+
+  <!-- New Game Dialog -->
+  <dialog id="new-dialog">
+    <div class="dialog-head">
+      <h2>New Puzzle</h2>
+      <button type="button" class="close-x" data-close="new-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="level-list">
+      <button type="button" class="level-option" data-level="gentle">
+        <div>
+          <span class="level-name">Gentle</span>
+          <span class="level-desc">Naked &amp; hidden singles</span>
+        </div>
+        <span class="level-tag">Tier 1</span>
+      </button>
+      <button type="button" class="level-option" data-level="steady">
+        <div>
+          <span class="level-name">Steady</span>
+          <span class="level-desc">Pointing pairs &amp; box-line reductions</span>
+        </div>
+        <span class="level-tag">Tier 2</span>
+      </button>
+      <button type="button" class="level-option" data-level="hard">
+        <div>
+          <span class="level-name">Hard</span>
+          <span class="level-desc">Naked &amp; hidden pairs/triples</span>
+        </div>
+        <span class="level-tag">Tier 3</span>
+      </button>
+      <button type="button" class="level-option" data-level="fiendish">
+        <div>
+          <span class="level-name">Fiendish</span>
+          <span class="level-desc">X-Wing, Swordfish &amp; XY-Wing chains</span>
+        </div>
+        <span class="level-tag">Tier 4</span>
+      </button>
+    </div>
+  </dialog>
+
+  <!-- Settings Dialog -->
+  <dialog id="settings-dialog">
+    <div class="dialog-head">
+      <h2>Settings</h2>
+      <button type="button" class="close-x" data-close="settings-dialog" aria-label="Close">✕</button>
+    </div>
+    <div>
+      <div class="setting-row">
+        <div>
+          <span class="setting-label">Flag Mistakes Live</span>
+          <span class="setting-sub">Highlight incorrect entries automatically</span>
+        </div>
+        <button id="auto-mistake-toggle" class="toggle-pill" type="button" aria-pressed="false">OFF</button>
+      </div>
+      <div class="setting-row">
+        <div>
+          <span class="setting-label">Auto-Fill Notes</span>
+          <span class="setting-sub">Populate valid candidates in empty cells</span>
+        </div>
+        <button id="auto-notes-btn" class="toggle-pill" type="button">Fill</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Stats Dialog -->
+  <dialog id="stats-dialog">
+    <div class="dialog-head">
+      <h2>Statistics</h2>
+      <button type="button" class="close-x" data-close="stats-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="streak-card">
+      <div>
+        <span class="setting-label">Daily Puzzle Run</span>
+        <span id="daily-sub" class="setting-sub">Consecutive days solved</span>
+      </div>
+      <span id="daily-streak-val" class="streak-num">0</span>
+    </div>
+    <table class="stats-table">
+      <thead>
+        <tr>
+          <th>Level</th>
+          <th>Solved</th>
+          <th>Best</th>
+          <th>Average</th>
+        </tr>
+      </thead>
+      <tbody id="stats-tbody"></tbody>
+    </table>
+  </dialog>
+
+  <!-- Win Dialog -->
+  <dialog id="win-dialog">
+    <div class="dialog-head">
+      <h2 id="win-title">Solved!</h2>
+      <button type="button" class="close-x" data-close="win-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="win-summary">
+      <div>
+        <span id="win-level" class="win-stat-val">—</span>
+        <span class="win-stat-lbl">Level</span>
+      </div>
+      <div>
+        <span id="win-time" class="win-stat-val">00:00</span>
+        <span class="win-stat-lbl">Time</span>
+      </div>
+      <div>
+        <span id="win-hints" class="win-stat-val">0</span>
+        <span class="win-stat-lbl">Hints</span>
+      </div>
+    </div>
+    <button id="win-new-btn" class="primary-btn" type="button">Play Another</button>
+  </dialog>
+
+  <div id="generating-overlay" class="generating-overlay" hidden>
+    <div class="spinner"></div>
+    <span id="generating-msg">Crafting logical puzzle…</span>
+  </div>
+</body>
+</html>

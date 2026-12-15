@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bars</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1 id="title">Bars</h1>
+    <p id="queue" class="muted small" role="status"></p>
+  </header>
+  <p id="update" hidden><button id="reload" type="button">Update ready, tap to reload</button></p>
+
+  <main>
+    <section id="view-test" class="view" aria-labelledby="title">
+      <div class="group">
+        <h2 class="label">Where are you?</h2>
+        <p id="empty" class="muted" hidden>No tests yet. Add the room you’re standing in, then run a test there.</p>
+        <div id="room-chips" class="chips"></div>
+        <form id="new-room" class="inline">
+          <label for="room-name" class="sr">New room</label>
+          <input id="room-name" placeholder="Kitchen" enterkeyhint="done" autocomplete="off" maxlength="40">
+          <button type="submit">Add room</button>
+        </form>
+      </div>
+
+      <div class="setup-row">
+        <span class="muted">Setup</span>
+        <button id="setup-btn" type="button" class="ghost">Current</button>
+      </div>
+
+      <button id="run" type="button" class="primary big">Run test</button>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <p id="run-status" class="muted center" role="status"></p>
+      <div id="result" class="card" hidden></div>
+
+      <p class="muted small">Each test takes about 20 seconds and measures latency, jitter, loss, upload, download and how much lag rises under load, from this phone to Handroll’s servers. Your internet line is the same in every room, so the difference between rooms is your wifi. Test each room from the spot you actually use.</p>
+    </section>
+
+    <section id="view-rooms" class="view" hidden aria-labelledby="title">
+      <div id="rooms-list"></div>
+    </section>
+
+    <section id="view-fix" class="view" hidden aria-labelledby="title">
+      <div id="insights"></div>
+      <div id="findings"></div>
+      <h2>Playbook</h2>
+      <div id="playbook" class="stack"></div>
+    </section>
+  </main>
+
+  <nav class="tabs" aria-label="Sections">
+    <button type="button" data-view="test" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 10.5a11 11 0 0 1 15 0M7.5 13.5a7 7 0 0 1 9 0M10.5 16.5a3 3 0 0 1 3 0"/><circle cx="12" cy="19.5" r="1" class="dot"/></svg>
+      <span>Test</span>
+    </button>
+    <button type="button" data-view="rooms">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8.5a.5.5 0 0 1-.5.5H15v-6H9v6H4.5a.5.5 0 0 1-.5-.5Z"/></svg>
+      <span>Rooms</span>
+    </button>
+    <button type="button" data-view="fix">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5a4 4 0 0 0 4.9 5L20 11l-8.5 8.5a2 2 0 0 1-3-3L17 8l.5.6a4 4 0 0 1-3-3.1Z"/></svg>
+      <span>Fix</span>
+    </button>
+  </nav>
+
+  <ui-dialog id="setup-dialog">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content hidden>
+      <ui-dialog-title>What’s the setup right now?</ui-dialog-title>
+      <p class="muted small">Name it whenever you change something, like moving the router or adding a mesh node. Bars compares each room before and after.</p>
+      <form id="setup-form" method="dialog">
+        <label for="setup-input">Setup</label>
+        <input id="setup-input" name="setup" placeholder="Router moved higher" maxlength="60" enterkeyhint="done" autocomplete="off">
+        <div id="setup-known" class="chips"></div>
+        <div class="actions">
+          <ui-dialog-close><button type="button" class="ghost">Cancel</button></ui-dialog-close>
+          <button type="submit" value="save" class="primary">Save setup</button>
+        </div>
+      </form>
+    </ui-dialog-content>
+  </ui-dialog>
+
+  <ui-dialog id="room-dialog">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content hidden>
+      <ui-dialog-title id="room-dialog-title">Room</ui-dialog-title>
+      <ul id="room-history" class="history"></ul>
+      <div class="actions">
+        <ui-dialog-close><button type="button" class="ghost">Close</button></ui-dialog-close>
+      </div>
+    </ui-dialog-content>
+  </ui-dialog>
+
+  <ui-toast-region>
+    <template>
+      <ui-toast>
+        <ui-toast-title></ui-toast-title>
+        <ui-toast-action><button type="button"></button></ui-toast-action>
+      </ui-toast>
+    </template>
+  </ui-toast-region>
+</body>
+</html>

@@ -3,10 +3,10 @@ import { quotaGuard } from './apps';
 import { owned } from './db';
 
 // Per-owner quotas. Each guard is a statement for the caller's batch that counts after the writes before it, so two
-// writes racing at a limit cannot both pass it: D1 runs one batch at a time. An app in the trash, its files and a
-// record in the trash hold no place, so removing one is how an owner makes room. A record's files are the exception:
-// they stay until the record is purged, so undo always finds them, and a removed app keeps its records and so its
-// files. They count until the record is purged or the account is removed.
+// writes racing at a limit cannot both pass it: D1 runs one batch at a time. A removed app's place and its app files,
+// and a record in the trash, hold no place, so removing one is how an owner makes room. A record's files are the
+// exception: they stay until the record is purged, so undo always finds them. A removed app keeps its records and
+// their files, and they count until the app is deleted for good (src/core/removed-apps.ts) or the account is removed.
 //
 // The owner's live records and their bytes are not counted over the records: `record_totals` holds them, kept by
 // triggers on `records` in the transaction of each write (migrations/0014_record_totals.sql), so a guard reads one row.

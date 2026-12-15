@@ -67,8 +67,10 @@ const join = (...parts: Bytes[]) => {
 
 // ---- scope -------------------------------------------------------------------
 
-/** The session manages the super app (`appId` null); an installed app manages itself. Another owner's app does not exist. */
+/** The session manages the super app (`appId` null); an installed app manages itself. Another owner's app does not exist,
+ * and to an installed app nor does any app but its own. */
 async function scoped(env: Env, actor: Actor, appId: string | null) {
+  if (appId !== null && actor.type !== 'session' && 'appId' in actor && actor.appId !== appId) throw new CoreError(404, 'not_found', 'No such app');
   if (appId !== null && !(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
     throw new CoreError(404, 'not_found', 'No such app');
   const ok = actor.type === 'session' ? appId === null : actor.type === 'app' && actor.appId === appId;
@@ -284,16 +286,28 @@ export const push: PushCore = {
     if (actor.type !== 'agent' && actor.type !== 'script')
       throw new CoreError(403, 'forbidden', "Only a connected agent or the app's script sends notifications from an app");
     // A script speaks for its own app only, and only if the owner granted it: the stored grants decide, not the caller.
-    if (actor.type === 'script' && (actor.appId !== appId || !(await storedGrants(env, actor.owner, appId)).notify))
+    // To a script, any app but its own does not exist.
+    if (actor.type === 'script' && actor.appId !== appId) throw new CoreError(404, 'not_found', 'No such app');
+    if (actor.type === 'script' && !(await storedGrants(env, actor.owner, appId)).notify)
       throw new CoreError(403, 'forbidden', 'this script may not send notifications');
     const { title, body, url, ttl, urgency, badge } = checkNotification(input);
     if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
       throw new CoreError(404, 'not_found', 'No such app');
     if (actor.type === 'script') await mustBeRunning(env, actor);
 
-    // Nobody subscribed: nothing to send, so nothing is counted either.
-    if (!(await env.DB.prepare('SELECT 1 FROM push_subscriptions WHERE owner = ? AND app_id = ?').bind(actor.owner, appId).first()))
+    // Nobody subscribed: nothing to send, so nothing is counted either. That it reached nobody is noted once, until a
+    // notification is sent again, so the app's attention can tell its owner and agents (src/core/attention.ts).
+    if (!(await env.DB.prepare('SELECT 1 FROM push_subscriptions WHERE owner = ? AND app_id = ?').bind(actor.owner, appId).first())) {
+      await env.DB.prepare(
+        `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, 'app.notify_unreached', ?6, ?7, NULL
+         WHERE (SELECT action FROM events WHERE app_id = ?2 AND action IN ('app.notify', 'app.notify_unreached') ORDER BY id DESC LIMIT 1)
+           IS NOT 'app.notify_unreached'`,
+      )
+        .bind(actor.owner, appId, actor.type, actor.id, actor.name, JSON.stringify({ title }), Date.now())
+        .run();
       return { devices: 0, sent: 0, failed: 0, removed: 0 };
+    }
 
     // Each limit is checked and counted in one statement, and both in one batch: two calls at once cannot both take
     // the last place, and a notification one limit refuses takes nothing from the other. The app's limit is the

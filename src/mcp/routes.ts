@@ -4,6 +4,7 @@ import { createMcpHandler } from 'agents/mcp/server';
 import { env as workerEnv } from 'cloudflare:workers';
 import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
+import { active } from '../core/counters';
 import { overLimit, ownerOverMcpLimit, tooManyHeaders } from '../core/ratelimit';
 import { consentRoutes } from './consent';
 import { agentActive, registerGrant, type AgentProps } from './grants';
@@ -58,6 +59,7 @@ const options: OAuthProviderOptions<Env> = {
           { status: 429, headers: tooManyHeaders },
         );
       }
+      active(env, props!.owner);
       return mcp(request, env, ctx);
     },
   },

@@ -1,5 +1,5 @@
 import type { AttentionCore, AttentionReason } from '../contract';
-import { crossing, owned } from './db';
+import { crossing, directory, owned } from './db';
 
 // Why an app needs its owner, read from what the tables already hold: nothing about it is stored.
 //
@@ -12,6 +12,10 @@ import { crossing, owned } from './db';
 // so one owner's keys never raise or clear another's reasons.
 //
 // A routine nobody holds is work the owner expects and no agent does, script or no script: one reason each, by name.
+//
+// A notification that reached no device (a script's or an agent's) holds until one is sent, or until a device turns the
+// app's notifications on. Those devices are the directory's rows, so a second statement drops the reason for any app
+// that has one now.
 //
 // Each app is read once, in `app`, with its script's row. Its reasons are then looked up from that one row: a UNION
 // ALL whose branches each began from the apps would read every app again in each branch (five times over, with the
@@ -44,6 +48,10 @@ FROM app, json_each((
     SELECT 3, 0, 'script_not_set_up', NULL, NULL, NULL WHERE app.live_script AND NOT app.set_up
     UNION ALL
     SELECT 4, 0, 'routine_unheld', NULL, NULL, rt.name FROM routines rt WHERE rt.app_id = app.id AND rt.owner = app.owner AND rt.agent_id IS NULL
+    UNION ALL
+    SELECT 5, 0, 'notify_reaches_no_device', NULL, NULL, NULL
+      WHERE (SELECT e.action FROM events e WHERE e.app_id = app.id AND e.action IN ('app.notify', 'app.notify_unreached') ORDER BY e.id DESC LIMIT 1)
+        = 'app.notify_unreached'
   )
 )) r
 ORDER BY r.value ->> 'rank', r.value ->> 'ord', r.value ->> 'routine'`;
@@ -54,10 +62,25 @@ type Row = { id: string; reason: AttentionReason['reason']; secret: string | nul
 const read = async (env: Env, owner: string | null, appIds: string[]) =>
   (await (owner === null ? crossing(env, 'attention.blocked') : owned(env, owner)).prepare(REASONS).bind(JSON.stringify(appIds), owner).all<Row>()).results;
 
+/** Which of these apps have a device with notifications on. */
+const reachable = async (env: Env, owner: string, appIds: string[]) =>
+  new Set(
+    (
+      await directory(env)
+        .prepare('SELECT DISTINCT app_id FROM push_subscriptions WHERE owner = ?2 AND app_id IN (SELECT value FROM json_each(?1))')
+        .bind(JSON.stringify(appIds), owner)
+        .all<{ app_id: string }>()
+    ).results.map((r) => r.app_id),
+  );
+
 export const attention: AttentionCore = {
   async forApps(env, owner, appIds) {
     const out = new Map<string, AttentionReason[]>();
-    for (const { id, reason, secret, host, routine } of await read(env, owner, appIds)) {
+    const rows = await read(env, owner, appIds);
+    const unreached = rows.filter((r) => r.reason === 'notify_reaches_no_device').map((r) => r.id);
+    const reached = unreached.length ? await reachable(env, owner, unreached) : new Set<string>();
+    for (const { id, reason, secret, host, routine } of rows) {
+      if (reason === 'notify_reaches_no_device' && reached.has(id)) continue;
       const entry = (
         reason === 'script_needs_key' || reason === 'connection_lapsed'
           ? { reason, secret, host }

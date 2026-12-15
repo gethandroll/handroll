@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { ATTACHMENT_TYPES, CoreError, type PushSubscriptionInput } from '../contract';
+import { appErrors } from '../core/app-errors';
 import { apps } from '../core/apps';
 import { files, type ByteRange } from '../core/files';
 import { push } from '../core/push';
@@ -90,6 +91,12 @@ apiRoutes.post('/undo', async (c) => {
   const { event_id } = await body(c);
   if (typeof event_id !== 'number') throw new CoreError(422, 'invalid', 'event_id is the number a write returned', { field: 'event_id' });
   return c.json(await records.undo(c.env, c.get('actor'), c.get('app').id, event_id));
+});
+
+// An error the app's page met, from the data client: kept for the owner's agents (src/core/app-errors.ts).
+apiRoutes.post('/errors', async (c) => {
+  await appErrors.report(c.env, c.get('actor'), c.get('app').id, (await body(c)).errors);
+  return c.body(null, 204);
 });
 
 // Notifications for this app on this device. The installed-app token only: a preview has no service worker, so core refuses it.

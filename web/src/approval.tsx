@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { AppDetail, ApprovalView, KindDef, RecordGrants, RoutineChanges, RoutineDef, VersionDiff } from '../../src/contract';
-import { approvalHeadline, grantChanges, grantSentences, grantsKept } from '../../src/headline';
+import type { AppDetail, ApprovalView, KindDef, RecordGrants, RoutineChanges, RoutineDef, ScriptGrants, VersionDiff } from '../../src/contract';
+import { approvalHeadline, grantChanges, grantSentences, grantsKept, scriptGrantsOf } from '../../src/headline';
 import { ApiError, api, send, get, type Me } from './api';
 import { AppIcon, Back, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
 import {
@@ -196,6 +196,52 @@ function Changes({ diff, name, open, version, commit }: { diff: VersionDiff; nam
   );
 }
 
+/**
+ * What a script would be allowed to do. A request carries the whole set, not only what it adds. When it adds to
+ * grants already given (`before`), what is new comes first and what was already allowed follows, each said once.
+ */
+function Script({
+  a,
+  grants,
+  name,
+  connections,
+  before,
+}: {
+  a: ApprovalView;
+  grants: ScriptGrants;
+  name: string;
+  connections: string[];
+  before?: ScriptGrants | null;
+}) {
+  const more = before ? grantChanges(before, grants, name, connections, a.schedule_words) : [];
+  const kept = more.length ? grantsKept(before!, grants, name, connections, a.schedule_words) : [];
+  const list = (title: string, lines: string[]) =>
+    lines[0] && (
+      <>
+        <h2>{title}</h2>
+        <ul class="plainlist">
+          {lines.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+        </ul>
+      </>
+    );
+  return (
+    <>
+      {more.length ? list('What is new', more) : list(`What ${name} will be allowed to do`, grantSentences(grants, name, connections, a.schedule_words))}
+      {list('Already allowed', kept)}
+      {!!grants.hosts?.length && (
+        <p>
+          It can contact only the {grants.hosts.length === 1 ? 'address' : 'addresses'} listed here
+          {grants.hosts.some((h) => h.secret) ? ', and it never sees your key: Handroll adds it on the way out' : ''}. Everything it sends is listed on the
+          app’s Inside screen.
+        </p>
+      )}
+      <p>It runs with nobody watching. You can pause it from the app’s Inside screen, and undo what a run changed from its History.</p>
+    </>
+  );
+}
+
 const SHARE_SHOWS = 'show up when you share a page, a photo or a file from your phone';
 
 function Facts({
@@ -251,6 +297,7 @@ function Facts({
           ) : (
             <Routines a={a} title={`What ${a.agent_name} will keep doing`} routines={p.app.routines} />
           ))}
+        {p.app.script_grants && <Script a={a} grants={p.app.script_grants} name={p.app.name} connections={connections} />}
       </>
     );
   }
@@ -331,52 +378,8 @@ function Facts({
     );
   }
   if (p.type === 'change_script_grants') {
-    // The request carries everything the script would be allowed, not only what it adds. When it adds to grants
-    // already given, what is new comes first and what was already allowed follows, each said once.
     const before = app?.script && a.status === 'pending' && Object.keys(app.script.grants).length ? app.script.grants : null;
-    const more = before ? grantChanges(before, p.grants, name, connections, a.schedule_words) : [];
-    const kept = before && more.length ? grantsKept(before, p.grants, name, connections, a.schedule_words) : [];
-    return (
-      <>
-        {more.length > 0 ? (
-          <>
-            <h2>What is new</h2>
-            <ul class="plainlist">
-              {more.map((m) => (
-                <li key={m}>{m}</li>
-              ))}
-            </ul>
-            {kept.length > 0 && (
-              <>
-                <h2>Already allowed</h2>
-                <ul class="plainlist">
-                  {kept.map((s) => (
-                    <li key={s}>{s}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <h2>What {name} will be allowed to do</h2>
-            <ul class="plainlist">
-              {grantSentences(p.grants, name, connections, a.schedule_words).map((s) => (
-                <li key={s}>{s}</li>
-              ))}
-            </ul>
-          </>
-        )}
-        {!!p.grants.hosts?.length && (
-          <p>
-            It can contact only the {p.grants.hosts.length === 1 ? 'address' : 'addresses'} listed here
-            {p.grants.hosts.some((h) => h.secret !== undefined) ? ', and it never sees your key: Handroll adds it on the way out' : ''}. Everything it sends is
-            listed on the app’s Inside screen.
-          </p>
-        )}
-        <p>It runs with nobody watching. You can pause it from the app’s Inside screen, and undo what a run changed from its History.</p>
-      </>
-    );
+    return <Script a={a} grants={p.grants} name={name} connections={connections} before={before} />;
   }
   if (p.type === 'change_routines') {
     // The comparison is made only while the request waits. Once decided, the page lists what was asked for.
@@ -407,6 +410,7 @@ function Facts({
 function Technical({ a }: { a: ApprovalView }) {
   const p = a.payload;
   const routines = p.type === 'create_app' ? (p.app.routines ?? []) : p.type === 'change_routines' ? p.routines : [];
+  const script = scriptGrantsOf(p);
   return (
     <>
       {p.type === 'create_app' && <ScopeTable scope={p.app.grants.records} />}
@@ -424,10 +428,10 @@ function Technical({ a }: { a: ApprovalView }) {
           {p.commit ? `, commit ${shortRef(p.commit)}` : ''}.
         </p>
       )}
-      {p.type === 'change_script_grants' && (
+      {script && (
         <section>
           <h3>Script grants</h3>
-          <pre tabIndex={0}>{JSON.stringify(p.grants, null, 2)}</pre>
+          <pre tabIndex={0}>{JSON.stringify(script, null, 2)}</pre>
         </section>
       )}
       {routines.map((r) => (
@@ -453,7 +457,7 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
   const app = useLoad(() => (loaded?.app_id ? get.app(loaded.app_id) : Promise.resolve(null)), [loaded?.app_id]);
   // A key the request counts on may have been removed since it was asked: approving would only fail, so say so first.
   // The saved names also say which of them are connections, so each service is worded as what it is.
-  const asked = loaded?.payload.type === 'change_script_grants' ? loaded.payload.grants.hosts : undefined;
+  const asked = loaded && scriptGrantsOf(loaded.payload)?.hosts;
   const hosts = loaded?.status === 'pending' ? asked : undefined;
   const needsKeys = !!hosts?.some((h) => h.secret !== undefined);
   const named = !!asked?.some((h) => h.secret !== undefined);

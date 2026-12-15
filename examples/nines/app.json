@@ -1,0 +1,132 @@
+{
+  "about": "A sudoku with four levels and a daily puzzle that saves your game as you play, gives hints that explain the next step, and keeps stats on every solve.",
+  "slug": "nines",
+  "name": "Nines",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"sl\" x1=\"0\" y1=\"0\" x2=\"0.4\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#2c2e34\"/><stop offset=\"100%\" stop-color=\"#15161a\"/></linearGradient><linearGradient id=\"br\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#f2d699\"/><stop offset=\"100%\" stop-color=\"#cfa352\"/></linearGradient></defs><ellipse cx=\"62\" cy=\"110\" rx=\"42\" ry=\"5\" fill=\"#40372b\" opacity=\"0.26\"/><g transform=\"rotate(-4 60 58)\"><rect x=\"14\" y=\"12\" width=\"92\" height=\"92\" rx=\"14\" fill=\"url(#sl)\"/><path d=\"M45 14v88M75 14v88M16 43h88M16 73h88\" stroke=\"#6f6759\" stroke-width=\"3.2\"/><rect x=\"46.5\" y=\"44.5\" width=\"27\" height=\"27\" rx=\"4\" fill=\"url(#br)\"/><path d=\"M65.5 55.2a5.8 5.8 0 1 0-11.2 1.8c0 3.2 2.4 5.2 5.7 5.2 1.8 0 3.5-.7 4.7-2-.4 4.2-2.6 6.6-6.2 6.6-1.4 0-2.6-.3-3.5-.8\" fill=\"none\" stroke=\"#161513\" stroke-width=\"4.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"30\" cy=\"28\" r=\"3.5\" fill=\"#9e9589\"/><circle cx=\"90\" cy=\"88\" r=\"3.5\" fill=\"#9e9589\"/></g></svg>",
+  "accent": "#cdbfa8",
+  "kinds": [
+    {
+      "name": "completed_game",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "completed_at": {
+            "type": "string"
+          },
+          "daily_date": {
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "type": "integer"
+          },
+          "hints_used": {
+            "type": "integer"
+          },
+          "is_daily": {
+            "type": "boolean"
+          },
+          "level": {
+            "enum": [
+              "gentle",
+              "steady",
+              "hard",
+              "fiendish"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "is_daily",
+          "daily_date",
+          "elapsed_ms",
+          "hints_used",
+          "completed_at"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "level",
+        "daily_date"
+      ]
+    },
+    {
+      "name": "game_save",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "daily_date": {
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "type": "integer"
+          },
+          "given": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "hints_used": {
+            "type": "integer"
+          },
+          "is_daily": {
+            "type": "boolean"
+          },
+          "level": {
+            "enum": [
+              "gentle",
+              "steady",
+              "hard",
+              "fiendish"
+            ],
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "solution": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "level",
+          "is_daily",
+          "daily_date",
+          "given",
+          "solution",
+          "board",
+          "notes",
+          "elapsed_ms",
+          "hints_used"
+        ],
+        "type": "object"
+      },
+      "search_fields": [
+        "level",
+        "daily_date"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "completed_game": "write",
+      "game_save": "write"
+    }
+  }
+}

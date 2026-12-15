@@ -8,6 +8,7 @@ import { repos } from './core/git';
 import { scripts } from './core/scripts';
 import { files } from './core/files';
 import { history } from './core/history';
+import { removedApps } from './core/removed-apps';
 import { SMOKE_PATH, smoke } from './scripts';
 
 // Entrypoints the Worker binds to itself through `ctx.exports`: a script's one binding, and the door its outbound requests go through.
@@ -57,7 +58,8 @@ export default {
   // The handler's own promise, not a `waitUntil`: a tick can outlast one run's wall-clock limit many times over, and the
   // runtime waits for this promise for a cron invocation's full 15 minutes.
   // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off),
-  // deletes app tokens that ended long enough ago, and prunes the change history past its retention.
+  // deletes app tokens that ended long enough ago, prunes the change history past its retention, and deletes removed apps
+  // whose time is up.
   scheduled: async (controller, env) =>
     void (await Promise.all([
       scripts.tick(env, controller.scheduledTime),
@@ -65,5 +67,6 @@ export default {
       auth.purgeTokens(env, controller.scheduledTime),
       files.sweep(env, controller.scheduledTime),
       history.prune(env, controller.scheduledTime),
+      removedApps.sweep(env, controller.scheduledTime),
     ])),
 } satisfies ExportedHandler<Env>;

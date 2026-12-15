@@ -2,7 +2,7 @@ import type { FunctionComponent } from 'preact';
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ClientAuth, Gates } from '../../src/contract';
-import { GATE_LABELS } from '../../src/headline';
+import { GATE_LABELS, scriptGrantsOf } from '../../src/headline';
 import { api, call, get, send, type Agent, type Me, type Passkey, type SavedKey } from './api';
 import { useInstall } from './install';
 import { BLOCKED, usePush } from './push';
@@ -374,7 +374,7 @@ function arrival() {
 
 /**
  * What the visit is for, read from the server: an app that has a script, or an approval that still waits on a change
- * to a script. Either gives what the script reaches, or would, and the app's name; anything else is no visit.
+ * to a script or on a new app with one. Either gives what the script reaches, or would, and the app's name; anything else is no visit.
  */
 async function visitTo(returnTo: string) {
   const [, kind, ref] = returnTo.split('/');
@@ -383,8 +383,11 @@ async function visitTo(returnTo: string) {
     return app.script && { hosts: app.script.grants.hosts ?? [], appName: app.name, approval: false };
   }
   const a = await get.approval(ref);
-  if (a.status !== 'pending' || a.payload.type !== 'change_script_grants' || !a.app_id) return null;
-  return { hosts: a.payload.grants.hosts ?? [], appName: (await get.app(a.app_id)).name, approval: true };
+  const grants = scriptGrantsOf(a.payload);
+  if (a.status !== 'pending' || !grants) return null;
+  // A new app has no page yet: its name is the one it asks for.
+  const appName = a.payload.type === 'create_app' ? a.payload.app.name : (await get.app(a.app_id!)).name;
+  return { hosts: grants.hosts ?? [], appName, approval: true };
 }
 
 /**

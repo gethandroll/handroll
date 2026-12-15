@@ -7,8 +7,13 @@
 //
 // And for three secrets: the top level requires SETUP_SECRET alone, and the deploy gives a Worker the others
 // (scripts/deploy.mjs).
+//
+// COUNTERS, the product counters' Analytics Engine dataset (src/core/counters.ts), is not in this wrangler.jsonc, so
+// this Handroll counts nothing. It is declared optional so the code that counts still type-checks; add the binding to
+// turn counting on.
 interface Env {
   REPOS: Artifacts;
+  COUNTERS?: AnalyticsEngineDataset;
   SUPER_HOST: string;
   ENV_SUFFIX: string;
   RP_ID: string;
@@ -36,6 +41,7 @@ interface Env {
 declare namespace Cloudflare {
   interface Env {
     REPOS: Artifacts;
+    COUNTERS?: AnalyticsEngineDataset;
     SUPER_HOST: string;
     ENV_SUFFIX: string;
     RP_ID: string;
