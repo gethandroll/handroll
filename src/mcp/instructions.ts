@@ -81,6 +81,6 @@ Scripts: an app may have one server-side script, script.js, that runs on a sched
 
 Routines: work you keep doing for an app. Declare them with create_app or change_app_routines (adding one waits for the user), and claim_routine takes on one no agent does yet.
 
-Git: when get_app shows "git" (not null), every version is also a commit. git_token gives the clone and push commands, and git_sync makes a push the draft. duplicate_app starts a new app from a copy of another.
+Git needs a shell on a machine that reaches Handroll. An agent without one, as in a chat app, sends files with write_app_files and never calls git_token or git_sync, which may not be offered. With a shell: when get_app shows "git" (not null), every version is also a commit; git_token gives the clone and push commands, and git_sync makes a push the draft. duplicate_app starts a new app from a copy of another.
 
 Also: send_notification pushes to the devices where the user turned notifications on in that app. list_user_requests returns what the user typed into Handroll's "ask" boxes; a message from them that starts "In Handroll" came from one. If it names a saved request, find that id in list_user_requests. submit_feedback sends a note about Handroll itself to the people who build it. get_example gives working apps to start from: list them, get one by name to see its files, and read the files you need one at a time. The resources handroll://examples/{name} hold each one whole.`;

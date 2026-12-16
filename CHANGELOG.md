@@ -2,6 +2,34 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Apps ask before using the camera, the microphone or the location
+
+An app now needs a grant before its pages may ask for the camera, the microphone or the location. An agent asks for `camera`, `microphone` or `location` in `create_app` or `change_app_grants`, the approval page names each one, and the owner can take it away at any time. Without the grant the browser refuses the request, or the platform's own script does where the browser does not (Safari and Firefox). The browser still asks the person the first time.
+
+A fifth "Ask me before" switch covers these three and anything that adds to what an app's script may do. It is on for every account. A copy link and the screen that adds a copy say which of the three the app can ask for.
+
+There are limits. An app written on purpose to get round the grant still can, for example from a window it opens, and the browser's own question is then the protection. Taking a grant away does not take back the browser's permission: clear that in the browser's settings. `docs/architecture.md` says more.
+
+An app's own service worker is no longer served: the platform's is the only one on an app's host, and an old one removes itself.
+
+If you deployed before this: an app that uses the camera, the microphone or the location stops being able to until you give it the grant. Ask your agent to request it. There is no migration.
+
+## Daily Links, and examples that use a library
+
+Explore has a new example: Daily Links, a daily round of miniature golf in three dimensions.
+
+An example can now use a library that is not text. Its `vendor.json` names the package, and `pnpm build:examples`, which `pnpm build` runs, makes the file with its licences. The files are served as static files, never held in the Worker, and each one's size and hash are checked when the example is added. `get_example` lists them under `vendor` with the package and version each came from.
+
+If you deployed before this: there is nothing to do.
+
+## Switches save one at a time, and chat agents leave git alone
+
+Changing two "Ask me before" switches quickly no longer loses the second change: the others wait while one is being saved.
+
+The server's instructions and the guide now say that git needs a shell on a machine that reaches Handroll. An agent in a chat app uses `write_app_files` instead.
+
+If you deployed before this: there is nothing to do.
+
 ## Larger app files, WebAssembly, and pictures a page makes itself
 
 An app may now hold a file of 25 MB, up from 10, and a version of 50 MB, up from 25. Saving a version streams its git pack, so a large file is never held whole in the Worker's memory. One account may add 1 GB of new app files a day; past that a write is refused with `rate_limited` and saves nothing.

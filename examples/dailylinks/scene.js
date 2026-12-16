@@ -1,0 +1,1191 @@
+// Daily Links' table: draws one hole, the ball and the moving parts with three.js. It reads the world only through
+// `shapeOf(part)` and the `state()` of a round, so what is drawn is what the ball can hit. Space is the core's: the floor is
+// the x-z plane in metres, y is up, and the camera looks along -z, so north is up the screen and east is to the right.
+import { shapeOf } from './core.js';
+
+const BALL_R = 0.25;
+const CUP_R = 0.4;
+// The walls are drawn a little lower than the core's: the ball never rises above their top, and a lower rail hides less.
+const WALL_H = 0.65;
+const WALL_T = 0.2;
+const FOV = 30;
+const SHARPNESS = [1, 0.75, 0.5]; // how much of the screen's pixel density the table is drawn at, from the sharpest
+const FOLLOW_PITCH = 58; // degrees above the table
+const OVERVIEW_PITCH = 64;
+const NEAR = 2.4; // metres kept in view on every side of the ball
+
+/** The colours of a scheme: the light of an evening, and the same table a few hours later. */
+const SCHEMES = {
+  light: {
+    table: 0x6b4a30,
+    sun: 0xffb877,
+    sunPower: 3.1,
+    sunAt: [-0.62, 0.5, 0.6],
+    sky: 0xbcc9ea,
+    ground: 0x7b5a40,
+    skyPower: 1.25,
+    lamp: 0,
+    exposure: 1.05,
+  },
+  dark: {
+    table: 0x3a2a22,
+    sun: 0xffa57a,
+    sunPower: 2.0,
+    sunAt: [-0.8, 0.34, 0.5],
+    sky: 0x8296dc,
+    ground: 0x44332c,
+    skyPower: 1.55,
+    lamp: 1.6,
+    exposure: 1.2,
+  },
+};
+
+/** A small stream of numbers in [0, 1) so that every texture comes out the same each time. */
+function stream(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function paint(w, h, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  draw(ctx, w, h);
+  return canvas;
+}
+
+
+export function createScene(THREE, canvas, { dark = false, reduced = false } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 400);
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.03;
+  const skyLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+  // A warm lamp over the cup that comes on in the dark scheme. It casts no shadow: the sun is the one shadow light.
+  const lamp = new THREE.PointLight(0xffb36b, 0, 16, 1.6);
+  scene.add(sun, sun.target, skyLight, lamp);
+
+  // ---- materials and textures that every hole shares -----------------------------------------------------------------
+  const grain = (base, seed, lines) =>
+    new THREE.CanvasTexture(
+      paint(512, 512, (ctx, w, h) => {
+        const r = stream(seed);
+        ctx.fillStyle = base;
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < lines; i++) {
+          const y = r() * h;
+          const dark = r() < 0.6;
+          ctx.strokeStyle = dark ? `rgba(30,12,0,${0.04 + r() * 0.1})` : `rgba(255,225,180,${0.03 + r() * 0.07})`;
+          ctx.lineWidth = 0.6 + r() * 2.4;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          for (let x = 0; x <= w; x += 64) ctx.lineTo(x, y + Math.sin(x * 0.02 + i) * (1 + r() * 3));
+          ctx.stroke();
+        }
+        for (let k = 0; k < 3; k++) {
+          const x = r() * w;
+          const y = r() * h;
+          for (let ring = 1; ring < 6; ring++) {
+            ctx.strokeStyle = `rgba(30,12,0,${0.1 - ring * 0.012})`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.ellipse(x, y, ring * 9, ring * 3.2, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }),
+    );
+  const tableMap = grain('#7a5636', 11, 260);
+  const boardMap = grain('#d9bc8a', 12, 150);
+  for (const t of [tableMap, boardMap]) {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
+    t.anisotropy = 4;
+  }
+
+  const feltTile = new THREE.CanvasTexture(
+    paint(256, 256, (ctx, w, h) => {
+      const r = stream(5);
+      ctx.fillStyle = '#5aa874';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 9000; i++) {
+        ctx.fillStyle = r() < 0.5 ? `rgba(20,60,36,${0.05 + r() * 0.12})` : `rgba(190,235,200,${0.04 + r() * 0.1})`;
+        ctx.fillRect(r() * w, r() * h, 1 + r() * 1.6, 1 + r() * 1.6);
+      }
+    }),
+  );
+
+  const ballMap = new THREE.CanvasTexture(
+    paint(256, 128, (ctx, w, h) => {
+      const r = stream(9);
+      ctx.fillStyle = '#fffaf0';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 260; i++) {
+        const x = r() * w;
+        const y = r() * h;
+        ctx.fillStyle = 'rgba(120,100,80,0.18)';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5 + r() * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.beginPath();
+        ctx.arc(x - 0.8, y - 0.8, 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // A coral band round the middle, so that the ball can be seen to roll.
+      ctx.fillStyle = '#ff7a59';
+      ctx.fillRect(0, h * 0.44, w, h * 0.12);
+      ctx.beginPath();
+      ctx.arc(w * 0.25, h * 0.5, h * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }),
+  );
+  ballMap.colorSpace = THREE.SRGBColorSpace;
+
+  const stripes = (a, b, diagonal) => {
+    const t = new THREE.CanvasTexture(
+      paint(256, 64, (ctx, w, h) => {
+        ctx.fillStyle = a;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = b;
+        if (diagonal) {
+          for (let x = -h; x < w + h; x += 32) {
+            ctx.beginPath();
+            ctx.moveTo(x, h);
+            ctx.lineTo(x + 16, h);
+            ctx.lineTo(x + 16 + h, 0);
+            ctx.lineTo(x + h, 0);
+            ctx.fill();
+          }
+        } else {
+          for (const at of [0.12, 0.38, 0.62, 0.88]) ctx.fillRect(at * w - 7, 0, 14, h);
+        }
+      }),
+    );
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    return t;
+  };
+  const rampMap = stripes('#ff7a59', '#fbf3e2', false);
+  const gateMap = stripes('#fbf3e2', '#ff7a59', true);
+  gateMap.repeat.set(2, 1);
+
+  // The inside of the cup as it is seen from above and in front: a pale liner lit on the far wall, falling into the dark.
+  // The texture's top is the far side; the cup is turned so that it faces away from the camera.
+  const wellMap = new THREE.CanvasTexture(
+    paint(256, 256, (ctx, w) => {
+      const r = w / 2;
+      ctx.beginPath();
+      ctx.arc(r, r, r, 0, Math.PI * 2);
+      ctx.clip();
+      const wall = ctx.createLinearGradient(0, 0, 0, w * 0.7);
+      wall.addColorStop(0, '#d8d6cc');
+      wall.addColorStop(0.35, '#8c8d86');
+      wall.addColorStop(1, '#1a1c19');
+      ctx.fillStyle = wall;
+      ctx.fillRect(0, 0, w, w);
+      // The bottom of the cup, lower and further from the eye, shows as a smaller circle toward the near side.
+      const floor = ctx.createRadialGradient(r, r * 1.3, r * 0.1, r, r * 1.3, r * 0.95);
+      floor.addColorStop(0, '#020302');
+      floor.addColorStop(0.75, '#070908');
+      floor.addColorStop(1, '#151714');
+      ctx.fillStyle = floor;
+      ctx.beginPath();
+      ctx.arc(r, r * 1.3, r * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+      // The near lip throws the near wall into shade.
+      const lip = ctx.createLinearGradient(0, w, 0, w * 0.75);
+      lip.addColorStop(0, 'rgba(0,0,0,0.85)');
+      lip.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = lip;
+      ctx.fillRect(0, w * 0.75, w, w * 0.25);
+    }),
+  );
+  wellMap.colorSpace = THREE.SRGBColorSpace;
+
+  const std = (color, rough = 0.6, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0, ...extra });
+  const mats = {
+    table: std(0xffffff, 0.8, { map: tableMap }),
+    board: std(0xffffff, 0.7, { map: boardMap }),
+    boardEdge: std(0xc9a06a, 0.6),
+    wall: std(0xf6ead2, 0.55),
+    cap: std(0xb06f3e, 0.5),
+    ball: std(0xffffff, 0.28, { map: ballMap }),
+    coral: std(0xff7a59, 0.45),
+    cream: std(0xfbf3e2, 0.5),
+    ramp: std(0xffffff, 0.5, { map: rampMap }),
+    gate: std(0xffffff, 0.5, { map: gateMap }),
+    hub: std(0x7a4a2a, 0.5),
+    steel: new THREE.MeshStandardMaterial({ color: 0xc9ced4, roughness: 0.3, metalness: 0.8 }),
+    cupWell: new THREE.MeshBasicMaterial({ map: wellMap }),
+    pole: std(0xf2ece0, 0.4),
+    flag: std(0xff7a59, 0.6, { side: THREE.DoubleSide }),
+    slot: new THREE.MeshBasicMaterial({ color: 0x14231a, transparent: true, opacity: 0.35 }),
+    aim: new THREE.MeshBasicMaterial({ color: 0xff7a59, transparent: true, depthTest: false }),
+    putterHead: std(0xd9a441, 0.3, { metalness: 0.4 }),
+    putterShaft: std(0xcfd3d8, 0.25, { metalness: 0.8 }),
+    putterGrip: std(0x2b2f33, 0.8),
+  };
+  // `felt` is made again for each hole, with the shape of the hole painted on it.
+  const shared = new Set([...Object.values(mats), wellMap, tableMap, boardMap, feltTile, ballMap, rampMap, gateMap]);
+
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  const cylinder = new THREE.CylinderGeometry(1, 1, 1, 28);
+  const bits = [box, cylinder];
+
+  // ---- the table and the ball, which stay for every hole ---------------------------------------------------------------
+  const table = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), mats.table);
+  table.rotation.x = -Math.PI / 2;
+  table.position.y = -0.62;
+  table.receiveShadow = true;
+  tableMap.repeat.set(36, 36);
+  scene.add(table);
+  bits.push(table.geometry);
+
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 40, 24), mats.ball);
+  ball.castShadow = true;
+  scene.add(ball);
+  bits.push(ball.geometry);
+
+  // The aim: dots on the felt from the ball along the heading, and a putter drawn back behind it.
+  const DOTS = 24;
+  const dotGeometry = new THREE.CircleGeometry(0.085, 14);
+  dotGeometry.rotateX(-Math.PI / 2);
+  bits.push(dotGeometry);
+  const aimDots = new THREE.InstancedMesh(dotGeometry, mats.aim, DOTS);
+  aimDots.frustumCulled = false;
+  aimDots.renderOrder = 5;
+  aimDots.count = 0;
+  scene.add(aimDots);
+  const arrowGeometry = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0.42), new THREE.Vector2(-0.3, -0.18), new THREE.Vector2(0.3, -0.18)]));
+  arrowGeometry.rotateX(-Math.PI / 2);
+  bits.push(arrowGeometry);
+  const arrow = new THREE.Mesh(arrowGeometry, mats.aim);
+  arrow.renderOrder = 5;
+  arrow.visible = false;
+  scene.add(arrow);
+
+  const putter = new THREE.Group();
+  {
+    const head = new THREE.Mesh(box, mats.putterHead);
+    head.scale.set(0.16, 0.14, 0.62);
+    head.position.set(0, 0.07, 0);
+    head.castShadow = true;
+    const shaft = new THREE.Mesh(cylinder, mats.putterShaft);
+    shaft.scale.set(0.022, 3, 0.022);
+    shaft.position.set(-1.05, 1.45, 0);
+    shaft.rotation.z = -0.62;
+    shaft.castShadow = true;
+    const grip = new THREE.Mesh(cylinder, mats.putterGrip);
+    grip.scale.set(0.034, 0.75, 0.034);
+    grip.position.set(-1.78, 2.35, 0);
+    grip.rotation.z = -0.62;
+    putter.add(head, shaft, grip);
+  }
+  putter.visible = false;
+  scene.add(putter);
+
+  // ---- one hole ----------------------------------------------------------------------------------------------------
+  let hole = null;
+  let group = null;
+  let parts = [];
+  let cupAt = [0, 0];
+  let walls = []; // [ax, az, bx, bz] for the camera's line of sight
+  let bounds = { x0: -5, x1: 5, z0: -5, z1: 5 };
+  let feltMaterial = null;
+  let cupTurn = null; // turns the inside of the cup to face away from the camera
+  const timed = []; // what moves by itself: the flag
+
+  function boundsOf(h) {
+    const xs = [h.tee[0], h.cup[0]];
+    const zs = [h.tee[1], h.cup[1]];
+    for (const wall of h.walls) {
+      for (let k = 0; k < wall.length; k += 2) {
+        xs.push(wall[k]);
+        zs.push(wall[k + 1]);
+      }
+    }
+    return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+  }
+
+  function segmentsOf(h) {
+    const out = [];
+    for (const wall of h.walls) for (let k = 0; k + 3 < wall.length; k += 2) out.push([wall[k], wall[k + 1], wall[k + 2], wall[k + 3]]);
+    return out;
+  }
+
+  /** The felt, as the cells of a grid that the tee can reach without crossing a wall: a hole made by an agent has no `floor`. */
+  function reachable(h, b, cell) {
+    const nx = Math.ceil((b.x1 - b.x0) / cell) + 2;
+    const nz = Math.ceil((b.z1 - b.z0) / cell) + 2;
+    const blocked = new Uint8Array(nx * nz);
+    const ox = b.x0 - cell;
+    const oz = b.z0 - cell;
+    for (const [ax, az, bx, bz] of walls) {
+      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - WALL_T / 2 - ox) / cell));
+      const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + WALL_T / 2 - ox) / cell));
+      const j0 = Math.max(0, Math.floor((Math.min(az, bz) - WALL_T / 2 - oz) / cell));
+      const j1 = Math.min(nz - 1, Math.ceil((Math.max(az, bz) + WALL_T / 2 - oz) / cell));
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len2 = dx * dx + dz * dz || 1;
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const px = ox + (i + 0.5) * cell;
+          const pz = oz + (j + 0.5) * cell;
+          const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2));
+          if (Math.hypot(px - (ax + t * dx), pz - (az + t * dz)) < WALL_T / 2 + cell * 0.2) blocked[j * nx + i] = 1;
+        }
+      }
+    }
+    const seen = new Uint8Array(nx * nz);
+    const queue = new Int32Array(nx * nz);
+    let head = 0;
+    let tail = 0;
+    const start = Math.floor((h.tee[1] - oz) / cell) * nx + Math.floor((h.tee[0] - ox) / cell);
+    seen[start] = 1;
+    queue[tail++] = start;
+    while (head < tail) {
+      const c = queue[head++];
+      const i = c % nx;
+      const j = (c - i) / nx;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= nx || nj >= nz) continue;
+        const n = nj * nx + ni;
+        if (!seen[n] && !blocked[n]) {
+          seen[n] = 1;
+          queue[tail++] = n;
+        }
+      }
+    }
+    return { seen, nx, nz, ox, oz };
+  }
+
+  /** The hole's felt as one texture: the felt itself, the soft shade along the walls, the tee pad, and the cup cut out. */
+  function feltTexture(h, b) {
+    const pad = 0.6;
+    const w = b.x1 - b.x0 + 2 * pad;
+    const d = b.z1 - b.z0 + 2 * pad;
+    const ppm = Math.min(64, 2048 / Math.max(w, d));
+    const x0 = b.x0 - pad;
+    const z0 = b.z0 - pad;
+    const X = (x) => (x - x0) * ppm;
+    const Z = (z) => (z - z0) * ppm;
+    const c = paint(Math.ceil(w * ppm), Math.ceil(d * ppm), (ctx) => {
+      ctx.fillStyle = '#fff';
+      if (h.floor) {
+        for (const [ax, az, bx, bz] of h.floor) ctx.fillRect(X(ax) - 1, Z(az) - 1, (bx - ax) * ppm + 2, (bz - az) * ppm + 2);
+      } else {
+        const cell = Math.max(0.05, Math.sqrt((w * d) / 1.2e6));
+        const { seen, nx, nz, ox, oz } = reachable(h, b, cell);
+        for (let j = 0; j < nz; j++) {
+          for (let i = 0; i < nx; ) {
+            if (!seen[j * nx + i]) {
+              i++;
+              continue;
+            }
+            let k = i;
+            while (k + 1 < nx && seen[j * nx + k + 1]) k++;
+            ctx.fillRect(X(ox + i * cell) - 0.5, Z(oz + j * cell) - 0.5, (k - i + 1) * cell * ppm + 1, cell * ppm + 1);
+            i = k + 1;
+          }
+        }
+      }
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = ctx.createPattern(feltTile.image, 'repeat');
+      ctx.save();
+      ctx.scale(ppm / 128, ppm / 128);
+      ctx.fillRect(0, 0, c0(w, ppm), c0(d, ppm));
+      ctx.restore();
+      ctx.globalCompositeOperation = 'source-atop';
+      // A soft shade where the felt meets a wall, as the corner of a room is a little dim.
+      ctx.save();
+      ctx.filter = `blur(${0.35 * ppm}px)`;
+      ctx.strokeStyle = 'rgba(8,40,20,0.38)';
+      ctx.lineWidth = 0.7 * ppm;
+      ctx.lineCap = 'square';
+      for (const [ax, az, bx, bz] of walls) {
+        ctx.beginPath();
+        ctx.moveTo(X(ax), Z(az));
+        ctx.lineTo(X(bx), Z(bz));
+        ctx.stroke();
+      }
+      ctx.restore();
+      // The tee pad: a lighter disc with a ring.
+      ctx.fillStyle = 'rgba(255,255,230,0.13)';
+      ctx.beginPath();
+      ctx.arc(X(h.tee[0]), Z(h.tee[1]), 0.62 * ppm, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(251,243,226,0.55)';
+      ctx.lineWidth = 0.05 * ppm;
+      ctx.beginPath();
+      ctx.arc(X(h.tee[0]), Z(h.tee[1]), 0.62 * ppm, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.arc(X(h.cup[0]), Z(h.cup[1]), CUP_R * ppm, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    const texture = new THREE.CanvasTexture(c);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    return { texture, x0, z0, w, d };
+  }
+  const c0 = (m, ppm) => Math.ceil(m * ppm * (128 / ppm)) + 128;
+
+  function rampGeometry(s) {
+    const L = s.length;
+    const W = s.size;
+    const H = s.rise;
+    const T = s.top;
+    const prof = [[-L / 2, 0], [-T / 2, H], [T / 2, H], [L / 2, 0]];
+    const pos = [];
+    const uv = [];
+    const quad = (a, b, c, d) => {
+      // a, b, c, d are [x, y, z] in order round the face; two triangles.
+      for (const p of [a, b, c, a, c, d]) {
+        pos.push(...p);
+        uv.push((p[0] + L / 2) / L, p[2] / W + 0.5);
+      }
+    };
+    for (let k = 0; k < 3; k++) {
+      const [x0, y0] = prof[k];
+      const [x1, y1] = prof[k + 1];
+      quad([x0, y0, W / 2], [x1, y1, W / 2], [x1, y1, -W / 2], [x0, y0, -W / 2]);
+    }
+    for (const sz of [1, -1]) {
+      const z = (sz * W) / 2;
+      const p = prof.map(([x, y]) => [x, y, z]);
+      const lo = (q) => [q[0], 0, q[2]];
+      if (sz > 0) {
+        quad(lo(p[0]), lo(p[3]), p[3], p[0]);
+        quad(p[0], p[3], p[2], p[1]);
+      } else {
+        quad(lo(p[3]), lo(p[0]), p[0], p[3]);
+        quad(p[3], p[0], p[1], p[2]);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    return g;
+  }
+
+  function buildPart(part) {
+    const s = shapeOf(part);
+    const node = new THREE.Group();
+    const add = (mesh, x = 0, y = 0, z = 0) => {
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      node.add(mesh);
+      return mesh;
+    };
+    const solid = (geometry, material, sx, sy, sz) => {
+      const m = new THREE.Mesh(geometry, material);
+      m.scale.set(sx, sy, sz);
+      return m;
+    };
+    if (s.type === 'ramp') {
+      const g = rampGeometry(s);
+      group.userData.own.push(g);
+      add(new THREE.Mesh(g, mats.ramp));
+    } else if (s.type === 'bumper') {
+      add(solid(cylinder, mats.coral, s.radius, s.height, s.radius), 0, s.height / 2, 0);
+      add(solid(cylinder, mats.cream, s.radius * 1.04, 0.07, s.radius * 1.04), 0, s.height * 0.62, 0);
+      add(solid(cylinder, mats.cream, s.radius * 0.8, 0.05, s.radius * 0.8), 0, s.height + 0.02, 0);
+    } else if (s.type === 'windmill') {
+      add(solid(cylinder, mats.hub, s.hub, s.height, s.hub), 0, s.height / 2, 0);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(s.hub * 1.5, 0.4, 20), mats.coral);
+      group.userData.own.push(cone.geometry);
+      add(cone, 0, s.height + 0.2, 0);
+      const arms = [mats.coral, mats.cream, mats.coral, mats.cream];
+      arms.forEach((m, k) => {
+        const a = (k * Math.PI) / 2;
+        const len = s.radius;
+        const arm = solid(box, m, k % 2 ? s.sail : len, s.height, k % 2 ? len : s.sail);
+        add(arm, Math.cos(a) * (len / 2 + s.hub * 0.4), s.height / 2, Math.sin(a) * (len / 2 + s.hub * 0.4));
+      });
+    } else {
+      add(solid(box, mats.gate, s.span, s.height, s.thick), 0, s.height / 2, 0);
+      add(solid(box, mats.cap, s.span + 0.06, 0.07, s.thick + 0.06), 0, s.height + 0.035, 0);
+    }
+    return { node, shape: s };
+  }
+
+  function setHole(next, lit) {
+    clearHole();
+    hole = next;
+    bounds = boundsOf(next);
+    walls = segmentsOf(next);
+    outline = outlineOf(next);
+    path = pathOf(next);
+    cupAt = next.cup;
+    group = new THREE.Group();
+    group.userData.own = [];
+    scene.add(group);
+
+    const { texture, x0, z0, w, d } = feltTexture(next, bounds);
+    feltMaterial = std(0xffffff, 1, { map: texture, alphaTest: 0.5 });
+    const felt = new THREE.Mesh(new THREE.PlaneGeometry(w, d), feltMaterial);
+    felt.rotation.x = -Math.PI / 2;
+    felt.position.set(x0 + w / 2, 0, z0 + d / 2);
+    felt.receiveShadow = true;
+    group.add(felt);
+    group.userData.own.push(felt.geometry, feltMaterial, texture);
+
+    // The board the course stands on, thicker than the felt.
+    const margin = 1;
+    const bw = bounds.x1 - bounds.x0 + 2 * margin;
+    const bd = bounds.z1 - bounds.z0 + 2 * margin;
+    const board = new THREE.Mesh(box, [mats.boardEdge, mats.boardEdge, mats.board, mats.boardEdge, mats.boardEdge, mats.boardEdge]);
+    board.scale.set(bw, 0.6, bd);
+    board.position.set((bounds.x0 + bounds.x1) / 2, -0.32, (bounds.z0 + bounds.z1) / 2);
+    board.receiveShadow = true;
+    board.castShadow = true;
+    group.add(board);
+    boardMap.repeat.set(bw / 6, bd / 6);
+
+    // Walls, as two instanced boxes: the painted rail and the wooden cap that sits on it.
+    const rails = new THREE.InstancedMesh(box, mats.wall, Math.max(1, walls.length));
+    const caps = new THREE.InstancedMesh(box, mats.cap, Math.max(1, walls.length));
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    walls.forEach(([ax, az, bx, bz], k) => {
+      const len = Math.hypot(bx - ax, bz - az) + WALL_T;
+      q.setFromAxisAngle(up, -Math.atan2(bz - az, bx - ax));
+      m.compose(new THREE.Vector3((ax + bx) / 2, WALL_H / 2, (az + bz) / 2), q, new THREE.Vector3(len, WALL_H, WALL_T));
+      rails.setMatrixAt(k, m);
+      m.compose(new THREE.Vector3((ax + bx) / 2, WALL_H + 0.035, (az + bz) / 2), q, new THREE.Vector3(len + 0.05, 0.07, WALL_T + 0.08));
+      caps.setMatrixAt(k, m);
+    });
+    rails.count = caps.count = walls.length;
+    for (const mesh of [rails, caps]) {
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+    }
+    group.userData.own.push(rails, caps);
+
+    // The cup: a steel ring, a dark well under the felt, and a flag beside it.
+    const cup = new THREE.Group();
+    cup.position.set(next.cup[0], 0, next.cup[1]);
+    const well = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), mats.cupWell);
+    well.rotation.x = -Math.PI / 2;
+    well.position.y = -0.012;
+    cupTurn = new THREE.Group();
+    cupTurn.add(well);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(CUP_R + 0.012, 0.03, 10, 40), mats.steel);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.012;
+    const pole = new THREE.Mesh(cylinder, mats.pole);
+    pole.scale.set(0.022, 1.9, 0.022);
+    pole.position.set(0, 0.95, -0.64);
+    pole.castShadow = true;
+    const flagShape = new THREE.PlaneGeometry(0.7, 0.42, 6, 1);
+    const flag = new THREE.Mesh(flagShape, mats.flag);
+    flag.position.set(0.37, 1.68, -0.64);
+    flag.castShadow = true;
+    const base = flagShape.attributes.position.array.slice();
+    timed.push((t) => {
+      const p = flagShape.attributes.position;
+      for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(base[i * 3] * 5 - t * 4) * 0.05 * (base[i * 3] + 0.35));
+      p.needsUpdate = true;
+    });
+    cup.add(cupTurn, ring, pole, flag);
+    group.add(cup);
+    group.userData.own.push(well.geometry, ring.geometry, flagShape);
+    lamp.position.set(next.cup[0], 1.6, next.cup[1] + 0.8);
+
+    // The moving and the fixed parts, placed from the state of the round.
+    parts = next.parts.map((part) => {
+      const p = buildPart(part);
+      group.add(p.node);
+      if (p.shape.type === 'gate') {
+        // The groove the bar slides in.
+        const slot = new THREE.Mesh(box, mats.slot);
+        slot.scale.set(0.12, 0.004, p.shape.travel * 2 + p.shape.thick);
+        slot.position.set(p.shape.x, 0.004, p.shape.z);
+        slot.rotation.y = -p.shape.turn;
+        slot.rotation.order = 'YXZ';
+        group.add(slot);
+      }
+      return p;
+    });
+
+    // The shadow and the light fit the hole.
+    const radius = Math.hypot(bw, bd) / 2 + 2;
+    const cx = (bounds.x0 + bounds.x1) / 2;
+    const cz = (bounds.z0 + bounds.z1) / 2;
+    sun.target.position.set(cx, 0, cz);
+    sun.shadow.camera.left = -radius;
+    sun.shadow.camera.right = radius;
+    sun.shadow.camera.top = radius;
+    sun.shadow.camera.bottom = -radius;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = radius * 6;
+    sun.shadow.camera.updateProjectionMatrix();
+    applyScheme(lit);
+    placeSun(cx, cz, radius);
+    ball.visible = true;
+    ball.scale.setScalar(1);
+    ball.position.set(next.tee[0], BALL_R, next.tee[1]);
+    chooseYaw();
+    ball.quaternion.identity();
+    aimDots.count = 0;
+    arrow.visible = false;
+    putter.visible = false;
+  }
+
+  function clearHole() {
+    if (!group) return;
+    scene.remove(group);
+    for (const item of group.userData.own) {
+      if (item.isMesh || item.isInstancedMesh) item.dispose?.();
+      else item.dispose?.();
+    }
+    group.traverse((o) => {
+      if (o.geometry && !bits.includes(o.geometry)) o.geometry.dispose?.();
+    });
+    group = null;
+    cupTurn = null;
+    parts = [];
+    timed.length = 0;
+    hole = null;
+  }
+
+  let scheme = dark ? SCHEMES.dark : SCHEMES.light;
+  function applyScheme() {
+    scene.background = new THREE.Color(scheme.table);
+    sun.color.set(scheme.sun);
+    sun.intensity = scheme.sunPower;
+    skyLight.color.set(scheme.sky);
+    skyLight.groundColor.set(scheme.ground);
+    skyLight.intensity = scheme.skyPower;
+    lamp.intensity = scheme.lamp * 14;
+    renderer.toneMappingExposure = scheme.exposure;
+  }
+  /** `sunAt` is where the sun stands for a camera with north up the screen; it turns with the camera, so the light falls
+   * the same way across the screen whichever way the hole runs. */
+  function placeSun(cx, cz, radius) {
+    const [ax, uy, az] = scheme.sunAt;
+    const t = yaw + Math.PI / 2;
+    const ux = ax * Math.cos(t) - az * Math.sin(t);
+    const uz = ax * Math.sin(t) + az * Math.cos(t);
+    const n = Math.hypot(ux, uy, uz);
+    sun.position.set(cx + (ux / n) * radius * 3, (uy / n) * radius * 3, cz + (uz / n) * radius * 3);
+  }
+  function setScheme(isDark) {
+    scheme = isDark ? SCHEMES.dark : SCHEMES.light;
+    applyScheme();
+    if (hole) {
+      const radius = sun.shadow.camera.right;
+      placeSun(sun.target.position.x, sun.target.position.z, radius);
+    }
+  }
+  applyScheme();
+
+  // ---- the camera ----------------------------------------------------------------------------------------------------
+  // The camera looks down at the table from behind a point, along `yaw`: the heading, in the core's angle, that points up
+  // the screen. Each hole picks the yaw that shows it largest on this screen, the cup toward the top where that is a tie, so
+  // a long hole runs up a phone held upright and across one held sideways. The yaw stays while the hole is played.
+  let width = 1;
+  let height = 1;
+  let insets = { top: 0, bottom: 0 };
+  let sharp = 0; // the step of SHARPNESS the table is drawn at
+  const view = { x: 0, z: 0, dist: 30, pitch: OVERVIEW_PITCH, yaw: -Math.PI / 2 };
+  const goal = { ...view };
+  let mode = 'overview'; // 'overview' shows the whole hole; 'follow' keeps the ball and the way ahead in view
+  let yaw = -Math.PI / 2;
+  let whole = { x: 0, z: 0, dist: 30 }; // the overview at `yaw`
+  let aimTip = null; // [x, z] where the aim ends, while there is one
+
+  function place(v) {
+    const p = (v.pitch * Math.PI) / 180;
+    const back = Math.cos(p) * v.dist;
+    camera.position.set(v.x - Math.cos(v.yaw) * back, Math.sin(p) * v.dist, v.z - Math.sin(v.yaw) * back);
+    camera.lookAt(v.x, 0, v.z);
+    camera.updateMatrixWorld();
+    // The lit inner wall of the cup is drawn on its far side, which is the top of the screen.
+    if (cupTurn) cupTurn.rotation.y = Math.atan2(-Math.cos(v.yaw), -Math.sin(v.yaw));
+  }
+
+  function resize(w, h, top = 0, bottom = 0) {
+    width = Math.max(1, w);
+    height = Math.max(1, h);
+    insets = { top, bottom };
+    const ratio = Math.min(window.devicePixelRatio || 1, 2) * SHARPNESS[sharp];
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(width, height, false);
+    // The shadow map has about as many points as the screen has: no more is seen.
+    const side = Math.min(2048, Math.max(512, 2 ** Math.ceil(Math.log2(Math.max(width, height) * ratio))));
+    if (sun.shadow.mapSize.x !== side) {
+      sun.shadow.mapSize.set(side, side);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    camera.aspect = width / height;
+    // The view is moved so that what the camera aims at sits in the middle of the free band between the bars.
+    camera.setViewOffset(width, height, 0, (bottom - top) / 2, width, height);
+    camera.updateProjectionMatrix();
+    if (hole) chooseYaw();
+    aim(ball.position.x, ball.position.z);
+    place(view);
+  }
+
+  /** The points that must be seen to see the whole hole: the felt's corners, the walls to their tops, and the flag. */
+  function outlineOf(h) {
+    const out = [];
+    const near = (x, z, y, m) => {
+      for (const dx of [-m, m]) for (const dz of [-m, m]) out.push([x + dx, y, z + dz]);
+    };
+    for (const [x0, z0, x1, z1] of h.floor ?? [])
+      for (const [x, z] of [
+        [x0, z0],
+        [x1, z0],
+        [x0, z1],
+        [x1, z1],
+      ])
+        near(x, z, 0, 0.45);
+    for (const wall of h.walls) {
+      for (let k = 0; k < wall.length; k += 2) {
+        near(wall[k], wall[k + 1], 0, 0.45);
+        near(wall[k], wall[k + 1], WALL_H, 0.2);
+      }
+    }
+    out.push([h.cup[0], 1.9, h.cup[1] - 0.64], [h.tee[0], 0, h.tee[1]]);
+    return out;
+  }
+  let outline = [];
+
+  /** The way to the cup over the felt: for each cell of a grid, how many cells it is from the cup without crossing a wall. */
+  function pathOf(h) {
+    const cell = 0.5;
+    let grid;
+    if (h.floor) {
+      const nx = Math.ceil((bounds.x1 - bounds.x0) / cell) + 2;
+      const nz = Math.ceil((bounds.z1 - bounds.z0) / cell) + 2;
+      const ox = bounds.x0 - cell;
+      const oz = bounds.z0 - cell;
+      const seen = new Uint8Array(nx * nz);
+      for (let j = 0; j < nz; j++) {
+        for (let i = 0; i < nx; i++) {
+          const x = ox + (i + 0.5) * cell;
+          const z = oz + (j + 0.5) * cell;
+          if (h.floor.some(([a, b, c, d]) => x > a && x < c && z > b && z < d)) seen[j * nx + i] = 1;
+        }
+      }
+      grid = { seen, nx, nz, ox, oz };
+    } else grid = reachable(h, bounds, cell);
+    const { seen, nx, nz, ox, oz } = grid;
+    const at = (x, z) => {
+      const i = Math.floor((x - ox) / cell);
+      const j = Math.floor((z - oz) / cell);
+      return i < 0 || j < 0 || i >= nx || j >= nz ? -1 : j * nx + i;
+    };
+    const far = new Int32Array(nx * nz).fill(-1);
+    const start = at(h.cup[0], h.cup[1]);
+    const queue = [];
+    if (start >= 0) {
+      far[start] = 0;
+      queue.push(start);
+    }
+    for (let k = 0; k < queue.length; k++) {
+      const c = queue[k];
+      const i = c % nx;
+      for (const n of [i + 1 < nx ? c + 1 : -1, i > 0 ? c - 1 : -1, c + nx < nx * nz ? c + nx : -1, c - nx]) {
+        if (n >= 0 && seen[n] && far[n] < 0) {
+          far[n] = far[c] + 1;
+          queue.push(n);
+        }
+      }
+    }
+    return { far, nx, ox, oz, cell, at };
+  }
+  let path = null;
+
+  /** Whether the straight line from (`ax`, `az`) to (`bx`, `bz`) passes clear of every wall. */
+  function clear(ax, az, bx, bz) {
+    const room = WALL_T / 2 + 0.05;
+    const toSegment = (px, pz, qx, qz, rx, rz) => {
+      const dx = rx - qx;
+      const dz = rz - qz;
+      const t = Math.max(0, Math.min(1, ((px - qx) * dx + (pz - qz) * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(px - (qx + t * dx), pz - (qz + t * dz));
+    };
+    const side = (px, pz, qx, qz, rx, rz) => Math.sign((qx - px) * (rz - pz) - (qz - pz) * (rx - px));
+    for (const [cx, cz, dx, dz] of walls) {
+      if (side(ax, az, bx, bz, cx, cz) * side(ax, az, bx, bz, dx, dz) < 0 && side(cx, cz, dx, dz, ax, az) * side(cx, cz, dx, dz, bx, bz) < 0) return false;
+      const gap = Math.min(toSegment(ax, az, cx, cz, dx, dz), toSegment(bx, bz, cx, cz, dx, dz), toSegment(cx, cz, ax, az, bx, bz), toSegment(dx, dz, ax, az, bx, bz));
+      if (gap < room) return false;
+    }
+    return true;
+  }
+
+  /**
+   * What the player needs to see from the ball at (`x`, `z`): the cup when nothing stands between them, or else the furthest
+   * point of the way to the cup that can be seen from the ball, which is the next stretch of felt round the bend.
+   */
+  function sight(x, z) {
+    if (clear(x, z, cupAt[0], cupAt[1])) return cupAt;
+    const { far, nx, ox, oz, cell, at } = path;
+    let c = at(x, z);
+    if (c < 0 || far[c] < 0) return cupAt;
+    let seen = [x, z];
+    while (far[c] > 0) {
+      const i = c % nx;
+      let best = c;
+      for (const m of [i + 1 < nx ? c + 1 : -1, i > 0 ? c - 1 : -1, c + nx, c - nx]) {
+        if (m >= 0 && m < far.length && far[m] >= 0 && far[m] < far[best]) best = m;
+      }
+      c = best;
+      const p = [ox + ((c % nx) + 0.5) * cell, oz + (Math.floor(c / nx) + 0.5) * cell];
+      if (!clear(x, z, p[0], p[1])) break;
+      seen = p;
+    }
+    return seen;
+  }
+
+  const ndc = new THREE.Vector3();
+  const caster = new THREE.Raycaster();
+  const centreOf = () => (insets.bottom - insets.top) / height;
+  const bandOf = () => (height - insets.top - insets.bottom) / height;
+
+  /** Where on the screen the points fall from a view: the box round them, in the camera's -1 to 1 units. */
+  function spread(points, v) {
+    place(v);
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const [x, y, z] of points) {
+      ndc.set(x, y, z).project(camera);
+      if (ndc.z > 1 || ndc.z < -1) return null;
+      x0 = Math.min(x0, ndc.x);
+      x1 = Math.max(x1, ndc.x);
+      y0 = Math.min(y0, ndc.y);
+      y1 = Math.max(y1, ndc.y);
+    }
+    return { x0, x1, y0, y1 };
+  }
+
+  /** The place on the table at ball height under a point of the screen, in the camera's units, from the view last placed. */
+  function under(sx, sy) {
+    caster.setFromCamera(pointer.set(sx, sy), camera);
+    return caster.ray.intersectPlane(plane, hit) ? [hit.x, hit.z] : null;
+  }
+
+  /** The nearest view at `pitch` and `yaw` that shows all the points inside the free band, with them in its middle. */
+  function frameOf(points, pitch, yaw) {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let z0 = Infinity;
+    let z1 = -Infinity;
+    for (const [x, , z] of points) {
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      z0 = Math.min(z0, z);
+      z1 = Math.max(z1, z);
+    }
+    const v = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, dist: 30, pitch, yaw };
+    const band = bandOf() * 2 - 0.08;
+    const fits = (dist) => {
+      const s = spread(points, { ...v, dist });
+      return s !== null && s.x1 - s.x0 <= 1.84 && s.y1 - s.y0 <= band;
+    };
+    for (let round = 0; round < 3; round++) {
+      let lo = 2;
+      let hi = 400;
+      for (let i = 0; i < 22; i++) {
+        const mid = (lo + hi) / 2;
+        if (fits(mid)) hi = mid;
+        else lo = mid;
+      }
+      v.dist = hi;
+      // Perspective makes the near side of the box larger than the far: move the view so that the box's middle on the
+      // screen is the band's middle.
+      const s = spread(points, v);
+      const have = s && under((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2);
+      const want = under(0, centreOf());
+      if (!have || !want) break;
+      v.x += have[0] - want[0];
+      v.z += have[1] - want[1];
+    }
+    return v;
+  }
+
+  /** Picks the yaw that shows the hole largest; between two that nearly tie, the one with the cup higher on the screen. */
+  function chooseYaw() {
+    const [tx, tz] = hole.tee;
+    const [cx, cz] = hole.cup;
+    let best = null;
+    for (let k = 0; k < 4; k++) {
+      const turn = -Math.PI / 2 + (k * Math.PI) / 2;
+      const v = frameOf(outline, OVERVIEW_PITCH, turn);
+      const up = (cx - tx) * Math.cos(turn) + (cz - tz) * Math.sin(turn);
+      const right = (cx - tx) * Math.cos(turn + Math.PI / 2) + (cz - tz) * Math.sin(turn + Math.PI / 2);
+      const score = v.dist * (1 - 0.04 * Math.sign(up) - 0.01 * Math.sign(right));
+      if (!best || score < best.score) best = { score, v, turn };
+    }
+    yaw = best.turn;
+    whole = best.v;
+    placeSun(sun.target.position.x, sun.target.position.z, sun.shadow.camera.right);
+    place(view);
+  }
+
+  /** Whether a line from the camera to the ball crosses a wall: the ball is behind it. */
+  function hidden(v, bx, bz) {
+    const p = (v.pitch * Math.PI) / 180;
+    const back = Math.cos(p) * v.dist;
+    const cx = v.x - Math.cos(v.yaw) * back;
+    const cy = Math.sin(p) * v.dist;
+    const cz = v.z - Math.sin(v.yaw) * back;
+    for (let k = 1; k <= 28; k++) {
+      const t = k / 28;
+      const x = cx + (bx - cx) * t;
+      const y = cy + (BALL_R - cy) * t;
+      const z = cz + (bz - cz) * t;
+      if (y > WALL_H + 0.1) continue;
+      for (const [ax, az, qx, qz] of walls) {
+        const dx = qx - ax;
+        const dz = qz - az;
+        const len2 = dx * dx + dz * dz || 1;
+        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2));
+        if (Math.hypot(x - (ax + u * dx), z - (az + u * dz)) < WALL_T / 2 + 0.12 && Math.hypot(x - bx, z - bz) > 0.45) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Sets the goal of the camera for the ball at `x`, `z`. */
+  function aim(x, z) {
+    if (!hole) return;
+    if (mode === 'overview') {
+      Object.assign(goal, whole, { pitch: OVERVIEW_PITCH, yaw });
+      place(view);
+      return;
+    }
+    // The ball with room round it, what it can see of the way to the cup, and the end of the aim while there is one.
+    const ahead = sight(x, z);
+    const box = bounds;
+    const clamp = (px, pz) => [Math.max(box.x0 - 0.5, Math.min(box.x1 + 0.5, px)), Math.max(box.z0 - 0.5, Math.min(box.z1 + 0.5, pz))];
+    const points = [];
+    for (const [px, pz, m] of [[x, z, NEAR], [ahead[0], ahead[1], 1], ...(aimTip ? [[aimTip[0], aimTip[1], 1]] : [])]) {
+      for (const dx of [-m, m]) {
+        for (const dz of [-m, m]) {
+          const [qx, qz] = clamp(px + dx, pz + dz);
+          points.push([qx, 0, qz]);
+        }
+      }
+    }
+    if (ahead === cupAt) points.push([cupAt[0], 1.9, cupAt[1] - 0.64]); // the top of the flag
+    let v = frameOf(points, FOLLOW_PITCH, yaw);
+    // Never further than the whole hole: then the whole hole is shown.
+    if (v.dist >= whole.dist) v = { ...whole };
+    let pitch = FOLLOW_PITCH;
+    while (pitch < 84 && hidden({ ...v, pitch, yaw }, x, z)) pitch += 6;
+    Object.assign(goal, v, { pitch, yaw });
+    place(view);
+  }
+
+  /** `how` is 'overview' or 'follow'; the camera flies to it, or cuts when asked to or when motion is reduced. */
+  function look(how, cut = false) {
+    mode = how;
+    aim(ball.position.x, ball.position.z);
+    if (cut || reduced) Object.assign(view, goal);
+    place(view);
+  }
+
+  let last = 0;
+  /** Moves the camera toward its goal, and answers whether it still moves. */
+  function fly(now) {
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+    last = now;
+    if (mode === 'follow') aim(ball.position.x, ball.position.z);
+    if (reduced) {
+      Object.assign(view, goal);
+      place(view);
+      return false;
+    }
+    const rate = mode === 'follow' ? 5 : 3.2;
+    const k = 1 - Math.exp(-dt * rate);
+    let moving = false;
+    for (const key of ['x', 'z', 'dist', 'pitch', 'yaw']) {
+      let gap = goal[key] - view[key];
+      if (key === 'yaw') gap = Math.atan2(Math.sin(gap), Math.cos(gap));
+      if (Math.abs(gap) > (key === 'pitch' ? 0.05 : key === 'yaw' ? 0.001 : 0.004)) {
+        view[key] += gap * k;
+        moving = true;
+      } else view[key] = goal[key];
+    }
+    place(view);
+    return moving;
+  }
+
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALL_R);
+  const pointer = new THREE.Vector2();
+  const hit = new THREE.Vector3();
+
+  /**
+   * The heading, in the core's angle, opposite on the screen to a pull of `dx`, `dy` pixels, as it looks at the ball: a
+   * pull straight down the screen sends the ball straight up it, wherever on the screen the pull was made.
+   */
+  function pullHeading(dx, dy) {
+    const len = Math.hypot(dx, dy);
+    if (!len) return null;
+    const r = canvas.getBoundingClientRect();
+    ndc.copy(ball.position).project(camera);
+    // A short step from the ball on the screen, so that the point stays on the table even for a pull toward the horizon.
+    const k = 40 / len;
+    const to = under(ndc.x - ((dx * k) / r.width) * 2, ndc.y + ((dy * k) / r.height) * 2);
+    return to && Math.atan2(to[1] - ball.position.z, to[0] - ball.position.x);
+  }
+
+  // ---- each frame ------------------------------------------------------------------------------------------------------
+  const qa = new THREE.Quaternion();
+  const qb = new THREE.Quaternion();
+  const pa = new THREE.Vector3();
+  const pb = new THREE.Vector3();
+
+  function blend(object, a, b, t) {
+    pa.set(...a.p);
+    pb.set(...b.p);
+    object.position.lerpVectors(pa, pb, t);
+    qa.set(...a.q);
+    qb.set(...b.q);
+    object.quaternion.copy(qa).slerp(qb, t);
+  }
+
+  /** Places the ball and the parts a share `t` of the way from the state `a` to the state `b`. */
+  function pose(a, b, t) {
+    blend(ball, a.ball, b.ball, t);
+    parts.forEach((p, k) => blend(p.node, a.parts[k], b.parts[k], t));
+  }
+
+  /** The aim: `heading` in the core's angle, `power` from 0 to 1. Both hidden with `power` of 0. */
+  function setAim(heading, power) {
+    const on = power > 0;
+    if (!on) {
+      aimTip = null;
+      aimDots.count = 0;
+      arrow.visible = false;
+      putter.visible = false;
+      return;
+    }
+    const reach = 1.2 + power * 12;
+    const n = Math.min(DOTS, Math.floor((reach - 0.6) / 0.62));
+    const m = new THREE.Matrix4();
+    const cos = Math.cos(heading);
+    const sin = Math.sin(heading);
+    for (let i = 0; i < n; i++) {
+      const d = 0.6 + i * 0.62;
+      const s = 0.8 + (i / DOTS) * 0.9;
+      m.compose(new THREE.Vector3(ball.position.x + cos * d, 0.03, ball.position.z + sin * d), new THREE.Quaternion(), new THREE.Vector3(s, 1, s));
+      aimDots.setMatrixAt(i, m);
+    }
+    aimDots.count = n;
+    aimDots.instanceMatrix.needsUpdate = true;
+    const tip = 0.6 + n * 0.62 + 0.15;
+    aimTip = [ball.position.x + cos * tip, ball.position.z + sin * tip];
+    arrow.visible = true;
+    arrow.position.set(ball.position.x + cos * tip, 0.031, ball.position.z + sin * tip);
+    arrow.rotation.y = -heading - Math.PI / 2;
+    // The putter stands behind the ball, drawn back by the power.
+    const back = 0.42 + power * 1.5;
+    putter.visible = true;
+    putter.position.set(ball.position.x - cos * back, 0, ball.position.z - sin * back);
+    putter.rotation.y = -heading;
+    mats.aim.opacity = 0.55 + power * 0.4;
+  }
+
+  /** The putter's head, `t` from 0 (drawn back) to 1 (touching the ball), for the swing. */
+  function swing(heading, power, t) {
+    const back = 0.42 + power * 1.5;
+    const d = back * (1 - t);
+    putter.visible = true;
+    putter.position.set(ball.position.x - Math.cos(heading) * (d + 0.02), 0, ball.position.z - Math.sin(heading) * (d + 0.02));
+    putter.rotation.y = -heading;
+  }
+
+  /** The ball settles into the cup. `t` from 0 to 1. */
+  function sink(t) {
+    ball.scale.setScalar(1 - 0.15 * t);
+    ball.position.y -= 0.32 * t;
+  }
+
+  // The cost of a frame is in its pixels. A screen that cannot keep up draws the table with fewer of them, a step at a time,
+  // so that a slow phone still moves smoothly: below about 20 frames a second it draws a softer picture.
+  let drawnAt = 0;
+  let gaps = [];
+  function pace(now) {
+    const gap = now - drawnAt;
+    drawnAt = now;
+    // A gap of more than a quarter of a second is a pause, as when nothing moved, not a slow screen.
+    if (gap <= 0 || gap > 250) return;
+    gaps.push(gap);
+    if (gaps.length < 30) return;
+    const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+    gaps = [];
+    if (mean > 50 && sharp < SHARPNESS.length - 1) {
+      sharp++;
+      resize(width, height, insets.top, insets.bottom);
+    }
+  }
+
+  function render(now = 0) {
+    pace(now);
+    for (const f of timed) f(now / 1000);
+    renderer.render(scene, camera);
+  }
+
+  function dispose() {
+    clearHole();
+    for (const g of bits) g.dispose();
+    for (const o of shared) o.dispose?.();
+    renderer.dispose();
+  }
+
+  return {
+    setHole,
+    clearHole,
+    setScheme,
+    resize,
+    look,
+    fly,
+    pose,
+    setAim,
+    swing,
+    sink,
+    pullHeading,
+    render,
+    dispose,
+    get mode() {
+      return mode;
+    },
+    get lost() {
+      return renderer.getContext().isContextLost();
+    },
+  };
+}

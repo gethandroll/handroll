@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Daily Links</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="app">
+    <div id="stage" tabindex="0" role="application" aria-label="Golf table. Left and right turn the aim, up and down set the strength, space hits the ball.">
+      <canvas id="table" aria-hidden="true"></canvas>
+    </div>
+
+    <header id="hud" hidden>
+      <div class="where">
+        <p class="hole-no" id="hole-no">Hole 1 of 9</p>
+        <h1 id="hole-name">Daily Links</h1>
+      </div>
+      <dl class="score">
+        <div><dt>Par</dt><dd id="par">3</dd></div>
+        <div><dt>Strokes</dt><dd id="strokes">0</dd></div>
+      </dl>
+      <button id="menu-open" class="round" type="button" aria-label="Menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+      </button>
+    </header>
+
+    <footer id="foot" hidden>
+      <p id="hint" class="hint">Pull back anywhere and let go.</p>
+      <p id="power" class="power" hidden><span id="power-bar"></span><span id="power-text">0%</span></p>
+    </footer>
+
+    <p id="banner" class="banner" hidden></p>
+    <p id="live" class="sr" role="status"></p>
+
+    <section id="intro" class="panel">
+      <h1 class="brand">Daily Links</h1>
+      <p class="date" id="today"></p>
+      <p class="lede" id="empty">Nine holes of miniature golf, a new round every day.</p>
+      <p id="loading" class="note" role="status">Setting up the course</p>
+      <p id="failed" class="note problem" role="alert" hidden></p>
+      <div class="actions">
+        <button id="play" class="primary" type="button" disabled>Play today's round</button>
+        <button id="open-holes" class="plain" type="button">Holes by others</button>
+      </div>
+      <p id="kept" class="note" hidden></p>
+      <section id="agent" class="card" hidden aria-labelledby="agent-title">
+        <h2 id="agent-title">Better with an agent</h2>
+        <p>Your agent can design holes for you. Give it these words.</p>
+        <textarea id="agent-words" readonly rows="4" aria-label="Words to give your agent"></textarea>
+        <div class="row">
+          <button id="agent-copy" class="plain" type="button">Copy words</button>
+          <button id="agent-done" class="plain" type="button">Got it</button>
+        </div>
+      </section>
+      <button id="sound-intro" class="quiet" type="button" aria-pressed="true">Sound on</button>
+    </section>
+
+    <dialog id="menu" aria-labelledby="menu-title">
+      <h2 id="menu-title">Menu</h2>
+      <div class="stack">
+        <button id="sound" class="plain" type="button" aria-pressed="true">Sound on</button>
+        <button id="menu-holes" class="plain" type="button">Holes by others</button>
+        <button id="menu-leave" class="plain" type="button">Leave this round</button>
+        <button id="menu-close" class="primary" type="button">Back to the table</button>
+      </div>
+    </dialog>
+
+    <dialog id="holes" aria-labelledby="holes-title">
+      <h2 id="holes-title">Holes by others</h2>
+      <p id="holes-empty" class="note" hidden>No holes from others yet. Ask your agent to design one.</p>
+      <p id="holes-state" class="note" role="status"></p>
+      <ul id="holes-list" class="holes"></ul>
+      <div class="stack">
+        <button id="holes-close" class="plain" type="button">Close</button>
+      </div>
+    </dialog>
+
+    <dialog id="card" aria-labelledby="card-title">
+      <div class="card-head">
+        <h2 id="card-title">Round complete</h2>
+        <p class="date" id="card-date"></p>
+        <p class="total"><span id="card-total">0</span> <span class="unit">strokes</span></p>
+        <p id="card-vs" class="vs"></p>
+      </div>
+      <ol id="card-holes" class="scores" aria-label="Strokes by hole"></ol>
+      <p id="card-saved" class="note" role="status"></p>
+      <div class="stack">
+        <button id="share-picture" class="primary" type="button">Share picture</button>
+        <button id="share-text" class="plain" type="button">Copy text</button>
+        <button id="practice" class="plain" type="button">Practice round</button>
+        <button id="card-close" class="quiet" type="button">Close</button>
+      </div>
+      <p id="share-note" class="note" role="status"></p>
+    </dialog>
+
+    <dialog id="done" aria-labelledby="done-title">
+      <h2 id="done-title">Hole finished</h2>
+      <p id="done-text" class="note"></p>
+      <div class="stack">
+        <button id="done-again" class="primary" type="button">Play it again</button>
+        <button id="done-close" class="plain" type="button">Back to the holes</button>
+      </div>
+    </dialog>
+
+    <section id="nogl" class="panel" hidden>
+      <h1 class="brand">Daily Links</h1>
+      <p id="nogl-text" class="lede"></p>
+    </section>
+
+    <p id="update" class="banner" hidden><button id="reload" type="button">Update ready, tap to reload</button></p>
+  </main>
+</body>
+</html>

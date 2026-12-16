@@ -9,6 +9,7 @@
       "A cooking view with one step at a time, and its timers",
       "The week’s meals planned, and the shopping list made from them"
     ],
+    "devices": [],
     "ask": "A recipe book for my kitchen. Each recipe has its ingredients, steps, servings, cooking time, a picture if it has one, a rating out of five and notes. I can search and sort them, star favourites, and see what I cooked lately. Any recipe scales to the servings I need and switches between metric and cups, and pressing an ingredient offers a swap. A cooking view shows one step at a time in large type, keeps the screen on, starts a timer from any time a step names, and marks the recipe cooked at the end. I plan meals for a day, or for no day yet, and the meals I plan become a shopping list grouped by aisle, where I mark what I already have, add extras, and share the list as text. A link or text shared from my phone starts a new recipe, and a recipe I paste is split into ingredients and steps. If I give you an export from the recipe manager I use now, read it, work out what its fields mean rather than assuming them, and add my recipes as records before anything else. It must work with no signal. Ask me first whether I cook in grams or in cups. Call it Morsel. Accent #9b3a24. Icon: a golden biscuit with a bite out of it and two crumbs, on rust red. Start from the example morsel: read it with get_example.",
     "example": "morsel"
   },
@@ -22,6 +23,7 @@
       "Filtered by city and kind, with a calendar button and a star",
       "Fresh picks each morning, at home and wherever you travel"
     ],
+    "devices": [],
     "ask": "A guide to things worth doing near me: gigs, exhibitions, markets, talks, films, food and days out. Each pick is a ticket stub with its title, kind, city and neighbourhood, date and time, place, price, a picture, a short description and a link. Picks are listed by date and filtered by city and by kind. Each has a button that adds it to my calendar, a button to share it, and a star for the ones I mean to go to; a Saved filter shows only the starred ones. I can add a pick myself, or share a page into the app from another app. Set up a routine: each morning, look up what is on in my town, and wherever I am travelling, which you find from my calendar and email if I allow it; add the best picks, with no repeats; and clear away past picks I have not starred. Choose for what I like, not for what is promoted. Ask me first for my town, what I like doing, and whether you may read my calendar and email for my travels. Call it Scout. Accent #c23a2b. Icon: a cream ticket stub with a compass on it, on brick red. Start from the example scout: read it with get_example.",
     "example": "scout"
   },
@@ -35,6 +37,7 @@
       "A budget for each category, and what is left in it",
       "This month against the last six, category by category"
     ],
+    "devices": [],
     "ask": "A spending tracker that I will use every day. Logging a purchase must take two taps: the app opens on a number pad, I type the amount and tap a category, and it is saved with today's date. A note, and a different date, are optional. Start me with groceries, eating out, transport, bills, home, fun and other; let me add, rename and reorder categories and give each a colour. I give each category a monthly budget. The home screen shows what is left to spend this month, in total and for each category, as bars that fill, with the days left in the month. A second screen lists every purchase by day, with search, and I can edit or delete one, with undo. A third compares this month with each of the last six, category by category. Costs that repeat every month, such as rent or a phone contract, I enter once with their day, and the app adds them on that day. Keep every amount as a whole number of the smallest unit of my currency, so that the sums are exact. It must work with no signal, because I will use it at the till. If I give you an export from the budgeting app I use now, read it, work out what its columns mean rather than assuming them, match its categories to mine, and add my past spending as records before anything else. Ask me first for my currency, the day of the month my month starts, and a budget for each category. Call it Tuppence. Accent #ffe08a. Icon: two copper coins, the front one showing a 2, on pale yellow."
   },
   {
@@ -47,6 +50,7 @@
       "Last time’s weight and reps beside every set",
       "A rest timer, and a chart of every lift over time"
     ],
+    "devices": [],
     "ask": "A strength training log for the gym. I build routines (push, pull, legs, or my own), each a list of exercises with a target number of sets and reps. Starting a workout opens the first exercise with a row for each set. Each row shows what I lifted last time; logging a set is one tap to repeat it, or two to change the weight or the reps with large plus and minus buttons. Logging a set starts a rest timer on the screen, with a sound and a vibration at the end; let me set the rest for each exercise. I can swap, add or skip an exercise mid-workout, and the screen stays on while a workout runs. Finishing saves the workout with its date, how long it took and the total weight moved. A history screen lists past workouts. Each exercise has a chart of its best set over time and my records: heaviest weight, most reps, best estimated one-rep maximum. Start me with a library of 40 common barbell, dumbbell, machine and bodyweight exercises grouped by muscle, and let me add my own. It must work with no signal, because gyms are in basements. If I give you an export from the gym log I use now, read it, work out what its columns mean rather than assuming them, match its exercises to mine, and add my past workouts as records before anything else. Ask me first whether I lift in kilograms or pounds, and which routine I follow. Call it Iron. Accent #39424e. Icon: a cream dumbbell with orange collars, tilted, on gunmetal grey."
   },
   {
@@ -59,6 +63,7 @@
       "Your current run and your longest, for every habit",
       "The whole year as a grid of days, and a nudge in the evening"
     ],
+    "devices": [],
     "ask": "A habit tracker. I keep a handful of habits. Each has a name, a colour, and how often it is due: every day, on certain weekdays, or so many times a week. The first screen is today: each habit due today is a large button that I tap to mark done, and tap again to undo; a habit that counts, such as glasses of water, takes one tap for each, up to its target. Beside each is its current run. A habit's own page shows the current and the longest run, the share of due days I kept in the last 30, and the whole year as a grid of days, darker where it was done. A day I was ill or away can be marked as skipped, which does not break a run. I can fill in yesterday if I forgot, but nothing older than a week. Each evening at 8 a script sends my phone one notification listing the habits still not done today, and sends nothing when all are done; so the app needs a switch for notifications. It must work with no signal. If I give you an export from the habit tracker I use now, read it, work out what its columns mean rather than assuming them, and add my history as records before anything else. Ask me first which habits I want to start with, and my time zone. Call it Notch. Accent #b9a6ff. Icon: a tally of four black strokes with a red one across them, on lilac."
   },
   {
@@ -71,6 +76,7 @@
       "Calories and protein against your targets, and the week as bars",
       "Every estimate yours to change, and favourites for meals you repeat"
     ],
+    "devices": [],
     "ask": "A calorie counter that takes plain words. To log a meal I type what I ate, such as \"two eggs on toast and a flat white\", and it is saved with the time. A script listens for new meals and asks the AI model for the calories and grams of protein in each, then writes them onto the meal within seconds; until then the meal says it is being counted. When several meals arrive at once, ask about them all in one request, and skip any meal that already has its numbers. Any estimate can be changed by hand, and the script leaves a number I changed alone. The first screen is today: each meal with its numbers, and the day's totals against my targets. A second screen shows this week as bars, one for each day, against the target. A meal I eat often can be starred as a favourite and logged again with one tap, numbers and all. If I give you an export from the food diary I use now, read it, work out what its columns mean rather than assuming them, and add my past meals as records, with their numbers, before anything else. Logging must work with no signal; a meal logged offline is counted once the phone is back online. Ask me first for my daily targets for calories and protein. Call it Plate. Accent #8bc34a. Icon: a cream plate with an orange wedge, between a fork and a knife, on green."
   },
   {
@@ -83,6 +89,7 @@
       "Layers mixed with a slider each, and saved as named mixes",
       "A sleep timer that fades out, and a focus timer with a soft chime"
     ],
+    "devices": [],
     "ask": "A sound machine for sleep and focus. It makes every sound on the phone itself, with no sound files: rain, waves, wind, a crackling fire, and white, pink and brown noise. Each sound is a layer with its own volume slider, so I can lay rain over brown noise, and save a mix under a name to play again with one tap. A sleep timer of 15, 30 or 60 minutes, or my own, fades the sound out over its last minutes and stops. A focus timer runs 25 minutes of work and 5 of rest, both changeable, with a soft chime at each change, and counts the rounds. The sound must keep playing with the screen locked and the phone face down: if Web Audio alone stops when the screen locks, render the mix to a looping buffer and play it through an audio element. Play and stop is one large button, on a dark screen that is easy on the eyes at night. It needs no signal. Call it Hush. Accent #1c3557. Icon: a cream rain cloud with pale blue rain, on midnight blue."
   },
   {
@@ -95,6 +102,7 @@
       "Taken or skipped in one tap, and every dose kept",
       "Pills counted down, and a nudge when a week is left"
     ],
+    "devices": [],
     "ask": "A medication reminder. Each medicine has its name, its dose (such as one 20 mg tablet), the times of day it is due, and how many I have in hand. A script runs every hour on the hour and sends my phone one notification listing everything due that hour, and nothing when nothing is due; so the app needs a switch for notifications. The first screen is today: each dose in order of time, which I tap as taken or skipped, with anything overdue at the top. Taking a dose counts it off what I have in hand; when a week is left at my doses, the next notification says so, and the medicine is flagged until I add a new pack. A history screen shows every dose taken, skipped or missed, day by day, and each medicine's last 30 days, to show a doctor. A medicine can be paused or stopped and keeps its history. It must work with no signal. It reminds and records; it gives no medical advice. Ask me first for my medicines, their doses and times, how many of each I have, and my time zone. Call it Pillbox. Accent #ffc2cf. Icon: a cream pill box of four, one compartment open with a capsule and a yellow tablet in it, on pink."
   },
   {
@@ -107,6 +115,7 @@
       "Gold to spend on new pieces and tactics between rounds",
       "Bosses at rounds four and eight, and your best runs kept"
     ],
+    "devices": [],
     "ask": "A chess roguelike for one player. A run is eight rounds on a board of six by six squares. In each round I must capture every enemy piece before a clock of turns runs out, moving by the ordinary rules of chess, and the enemy moves after me. My commander and my three strongest pieces start on the board and the rest wait in reserve; bringing one on uses my move. A warning marks any piece of mine that can be captured. A round cleared early pays more gold; if the clock runs out, the enemy takes one of my pieces for each of theirs still standing, and if my commander is captured the run is over. Between rounds a shop sells new pieces, and tactics that bend the rules, such as a commander that moves two squares. Rounds four and eight have a boss that changes the board. The run in progress survives closing the app, and each finished run is kept as a record with the rounds cleared, whether I won, the captures and the gold earned; a screen shows my best runs. Draw the board and pieces yourself, with no image files, large enough for a thumb. It needs no signal. Call it Pawnroll. Accent #e0a84a. Icon: an ivory knight on a dark shield trimmed in gold, on amber. Start from the example pawnroll: read it with get_example.",
     "example": "pawnroll"
   },
@@ -120,6 +129,7 @@
       "Treats to eat, squirrels to dodge, and a jetpack to catch",
       "Tilt or touch to steer, and your best climbs kept"
     ],
+    "devices": [],
     "ask": "An endless climbing game. A husky bounds up a mountain from ledge to ledge, and springs send it higher. Some ledges slide from side to side and some crumble under its paws. On the way it eats treats for points and dodges squirrels, and now and then catches a jetpack that carries it up fast, knocking squirrels aside. Behind it the night sky is full of stars, with the northern lights. I steer by tilting the phone, or by touching either side of the screen. A run ends when the husky falls off the bottom of the screen or runs into a squirrel, and is kept as a record with its height, score and treats; a screen shows my best climbs. Draw everything yourself, with no image files, and keep it smooth on a phone. It needs no signal. Ask me my dog's name and markings, and make the hero my dog. Call it Husky Hop. Accent #3fa9dc. Icon: a grey and white husky's face with blue eyes and its tongue out, on sky blue. Start from the example huskyhop: read it with get_example.",
     "example": "huskyhop"
   },
@@ -133,8 +143,23 @@
       "Pencil marks, undo, and a hint that explains itself",
       "A daily puzzle, your best times and your run of days"
     ],
+    "devices": [],
     "ask": "A sudoku game for one. It makes its own puzzles on the phone, at four levels: gentle, steady, hard and fiendish. Every puzzle must have exactly one solution, and it must be solvable by logic alone; grade it by the hardest technique a logical solver needs, not only by how many numbers are given. There is also one daily puzzle, the same all day, made from the date. To play, I tap a cell and then a number on a pad at the bottom, or a number and then the cells. A pencil mode puts small candidate numbers in a cell, and placing a number clears that candidate from its row, column and box. Tapping a number highlights every cell that holds it, and the pad dims a number once all nine are placed. There is undo without limit, an eraser, and a hint that explains the next logical step instead of only filling it in. Mistakes are not flagged unless I turn that on; a check button shows them when I ask. A timer runs, and pauses when I leave. The game in progress is saved as a record, so I can close the app and carry on later. Finished games are kept with their level, time and hints used; a stats screen shows my best and average time at each level and my run of daily puzzles. Large numbers, strong contrast, a dark theme, and no signal needed. Call it Nines. Accent #cdbfa8. Icon: a black 9 in the gold middle cell of a dark grid, on stone. Start from the example nines: read it with get_example.",
     "example": "nines"
+  },
+  {
+    "slug": "dailylinks",
+    "name": "Daily Links",
+    "shelf": "fun",
+    "about": "Nine holes of miniature golf a day, the same nine for everyone, with no adverts.",
+    "gets": [
+      "A new round every day, in three dimensions",
+      "Ramps, windmills and moving walls that act on the ball",
+      "A card to share at the end, and holes your agent builds"
+    ],
+    "ask": "A miniature golf game in three dimensions. Every day has its own nine holes, made from the date, so anyone who plays that day plays the same course, and every hole can be finished. I pull back from the ball and let go to hit it. Ramps, windmills, bumpers and moving walls act on the ball as they would on a table, and the camera follows it. It can be played with the keyboard too. At the end there is a card with my strokes to share as a picture or as text, and each round is kept. It looks like a small painted model in evening light. Design extra holes for me as records when I ask: walls, ramps, windmills, a tee and a cup. It works with no signal. Ask me first for a theme for my first extra hole. Call it Daily Links. Accent #3f7d58. Icon: an orange flag and a white ball on a green, on deeper green. Start from the example dailylinks: read it with get_example.",
+    "example": "dailylinks",
+    "devices": []
   },
   {
     "slug": "patience",
@@ -146,6 +171,7 @@
       "Draw one or draw three, undo, and a hint when you are stuck",
       "Your wins, your best time and your longest winning run"
     ],
+    "devices": [],
     "ask": "Klondike solitaire, also called patience, for one player with a standard pack of 52 cards: seven columns, a stock and a waste pile, and four foundations built up by suit from the ace. Let me choose between drawing one card and drawing three. Every deal has a number, so that I can play the same deal again. To move, I tap a card and it goes to the best legal place; I can also drag a card or a run of cards, and a double tap sends a card to its foundation. When every card is face up, offer to finish the game for me. There is undo without limit, a hint that shows a legal move or says there is none, and a new deal button that asks before it throws a game away. Draw the cards yourself, with no image files: large corner numbers and suit symbols that can be read at arm's length, in red and black, with an option for four-colour suits. Cards should slide to their place quickly, and a win deserves a small celebration. The game in progress is saved as a record, so it survives closing the app. Every finished game is kept with whether I won, the time and the number of moves; a stats screen shows games played, the share won, my best time and my longest winning run, separately for draw one and draw three. It must fit a phone held upright and work with no signal. Call it Patience. Accent #0e5a63. Icon: a column of three playing cards, the top one the ace of spades, on dark teal."
   },
   {
@@ -158,6 +184,7 @@
       "Letters circled, underlined or struck through as you close in",
       "Your runs and your spread of guesses, shared without the letters"
     ],
+    "devices": [],
     "ask": "A daily word game in the look of a detective's notebook. Each day has one hidden five-letter word, the same all day, chosen from the date. I have six guesses, each a real word, written in ink on lined paper. After each guess every letter is marked: circled in red if it is in the right place, underlined in blue if it is in the word but elsewhere, and struck through in grey if it is not in the word. The marks differ in shape as well as colour, so they can be read without colour, and the page never looks like a grid of coloured squares. An on-screen keyboard shows what I know about each letter with the same marks. A stats screen shows games played, games won, my current and best run of days, and how many guesses my wins took, as bars. I can share the result as text: one row of symbols for each guess and no letters, with ● for the right place, ○ for in the word and · for not in it. Keep the word lists, the answers and the words allowed as guesses, in a file of the app, and keep the game in progress and every finished game as records. It needs no signal. Call it Hunch. Accent #c4325e. Icon: a magnifying glass over a red question mark, on raspberry."
   },
   {
@@ -170,6 +197,7 @@
       "“One away” when three are right, and four mistakes allowed",
       "Puzzles your agent writes from what you are into"
     ],
+    "devices": [],
     "ask": "A daily word puzzle in the look of a post room. Sixteen words, each on a cream envelope, are to be sorted into four groups of four that share something, such as kinds of pasta, words before \"house\" or rivers of Europe. I choose four and submit them. If all four belong together they go into a pigeonhole labelled with what links them; if three of them do, it says \"one away\". Four mistakes end the game, and the groups still unsolved are then filed for me. Groups run from easiest to hardest, marked with one to four stamps rather than colours, and solved groups line up in that order. I can shuffle the envelopes and clear my choice. The puzzles are records that you write: when I ask, write a week of them from what I like, one for each day, each with one group of every difficulty and a few words that seem to fit two groups but only one answer. The app shows one puzzle a day, in order, and keeps each game as a record; a stats screen shows games played, puzzles solved, my run of days and the mistakes I made. When the puzzles run out, it says to ask you for more. It needs no signal. Ask me first what I am into. Call it Sorted. Accent #2f7a50. Icon: a cream rack of four pigeonholes holding envelopes, one of them yellow, on green."
   },
   {
@@ -182,6 +210,7 @@
       "Full rows and columns clear, and several at once score more",
       "Your best score and your last games kept"
     ],
+    "devices": [],
     "ask": "A block puzzle in the look of offcuts of wood on a workbench. The board is 8 by 8 squares, marked out on a sheet of pale plywood. Three pieces are offered at a time, each a shape of a few squares cut from a different wood, and I drag each one onto the board, where a shadow shows where it will land before I let go. Pieces cannot be turned. When all three are placed, three more are offered. A full row or column clears with a burst of sawdust and scores; clearing several at once scores more. The game ends when none of the pieces left fits anywhere, and shows the score against my best. The game in progress is saved as a record, so it survives closing the app, and my best score and last 20 games are kept, with the score and the lines cleared. Draw everything yourself, with no image files, and make dragging feel solid under a thumb, with the piece held a little above my finger so I can see where it goes. It needs no signal. Call it Offcuts. Accent #6e4428. Icon: three pieces of pale wood, an L, a square and a bar, on walnut brown."
   },
   {
@@ -194,6 +223,7 @@
       "Readings grouped by setup, so you see whether a change helped",
       "A Fix tab where your agent says what is wrong and what to try next"
     ],
+    "devices": [],
     "ask": "A wifi tester for my home. I name my rooms, stand in one, and run a test of about 20 seconds that measures latency, jitter, packet loss, upload, download and latency under load. Each test is kept as a reading with its room, time and setup. A setup is how the network was at the time, such as \"router in the hall\" or \"new mesh point\", so readings group by setup and show whether a change helped. A Rooms tab shows each room's latest numbers, graded, and marks the dead zones. A Fix tab lists what the numbers show, a playbook of common fixes, and your findings: when I ask you to review my wifi, read my readings, then write each finding with the room it is about, how serious it is, what is wrong in plain words, and the next fix to try. Ask me first for my rooms and how my network is set up now. Call it Bars. Accent #0f6e7a. Icon: a cream router with wifi arcs above it and an orange light, on dark teal. Start from the example bars: read it with get_example.",
     "example": "bars"
   },
@@ -207,6 +237,7 @@
       "Every booking and its confirmation number, even with no signal",
       "A packing list for each traveller, ticked off as you go"
     ],
+    "devices": [],
     "ask": "An app for one trip, and only that trip. It keeps three things. First, the days: each day of the trip in order, with what is planned, at what time and where. Second, the bookings: flights, trains, places to stay, cars and tables, each with its dates and times, address, confirmation number and cost. I will paste my confirmations to you and you add them as records; I can also add and edit them myself. Third, a packing list for each traveller, ticked off as we pack. The app opens on today: what happens next, where it is, and the booking that goes with it. Any address can be shown full-screen in large type, to hold up to a taxi driver. Let me share a link from my phone into the app as an idea for the trip (somewhere to eat, something to see) and move ideas onto a day later. Everything must work with no signal, because I will be abroad. When the trip is over, show what it all cost. Ask me first where and when I am going, and who with. Call it Jaunt. Accent #0aa39a. Icon: a cream luggage tag on turquoise."
   },
   {
@@ -219,6 +250,7 @@
       "How long since the last feed, and on which side",
       "The last week on one page, for the midwife or health visitor"
     ],
+    "devices": [],
     "ask": "A log for a newborn's first twelve weeks, made to be used with one thumb at 3am. The first screen has three large buttons: feed, nappy, sleep. A feed is breast (left or right, with a timer I start and stop) or bottle (how much). A nappy is wet, dirty or both. Sleep is a timer I start and stop. One tap records it with the time, and I can correct the time or the details afterwards. Above the buttons it always shows how long since the last feed and on which side, how long since the last nappy, and whether the baby is asleep and for how long. A second screen shows each day as a timeline with its totals: feeds, wet and dirty nappies, hours of sleep. A third makes one page for the last seven days, to show a midwife or health visitor. Use a dark screen with dim, warm colours, no bright white, and very large touch targets. It must work with no signal. It records and shows; it gives no medical advice. If I give you an export from the baby tracker I use now, read it, work out what its columns mean rather than assuming them, and add the baby's history as records before anything else. Ask me first for the baby's name and date of birth, and show the age in days and weeks. Call it Small Hours. Accent #2e2a86. Icon: a pale yellow crescent moon and one star on indigo."
   },
   {
@@ -231,6 +263,7 @@
       "Cards that come back just before you forget them",
       "The days left, and whether you are on pace"
     ],
+    "devices": [],
     "ask": "An app to learn one thing by one date: enough Portuguese for a week in Lisbon, the Highway Code before my test, the names of everyone at my new job. Before you build, ask me what I want to learn, by when, how many minutes a day I have, and what I already know. Then write the course yourself, as records: short lessons in order, and for each lesson a set of cards with a prompt on the front and the answer on the back. Size the course to fit the days I have. Each day the app shows today's lesson and then tests me on cards, old and new. I say whether I knew each one; cards I get wrong come back sooner and cards I know come back later (spaced repetition, with each card's next date kept on its record). The first screen shows the days left, today's session, and whether I am ahead or behind. It must work with no signal. Once a week I will ask you to read my results and rewrite the lessons still to come around what I keep getting wrong. Call it Swot. Accent #f0287c. Icon: three flashcards fanned out, on hot pink."
   },
   {
@@ -243,6 +276,7 @@
       "Each step called aloud, and the screen kept on",
       "Every run logged, and the plan adjusted each week"
     ],
+    "devices": [],
     "ask": "A training plan for one race. My goal is a distance, a date and a target time. Write the plan yourself, as records, from how fit I am now: a session for each day up to the race, each an easy run, intervals, a tempo run, a long run or rest, broken into steps with a time or distance and a pace, such as 6 times 400 m at 5:00 per km with 90 seconds' rest. The first screen shows today's session, one tap from starting, and the weeks to go. During a session a timer calls each step aloud with the phone's voice and vibrates at each change, shows the step, its pace and what comes next in large type, and keeps the screen on. Afterwards I log the run: the distance, the time, and how it felt from 1 to 5, with a note; the app works out my pace. A plan screen shows each week, ticked off as I go. Each week I will ask you to read my log and adjust the plan still to come. If I give you an export from the running app I use now, read it, work out what its columns mean rather than assuming them, and add my past runs as records before anything else; then use them to set my paces. It must work with no signal. Ask me first for my goal, which days I can run, how much I run now, and whether I run in kilometres or miles. Call it Pace. Accent #cde83c. Icon: a cream running shoe with orange laces and a black sole, on lime."
   },
   {
@@ -255,6 +289,7 @@
       "Any currency at a rate you enter, and balances at a glance",
       "Settled in the fewest payments, and a summary to send as text"
     ],
+    "devices": [],
     "ask": "An app for sharing costs, kept on my phone. Each tab is a trip or a household, with its people and its currency. An expense has what it was, who paid, how much, the date, and how it is split: equally among some or all of us, by shares (such as 2 to 1), or by exact amounts. An expense in another currency is converted at a rate I enter. Balances show who is owed and who owes, and a settle-up screen works out the fewest payments that clear every debt; I mark each payment made when it happens. A summary of the tab can be shared as text, to send to the others. One person keeps the tab: the others need nothing. Keep every amount as a whole number of the smallest unit of its currency, so the sums are exact, and give any penny left over from a split to someone rather than lose it. If I give you an export from the shared-expenses app I use now, read it, work out what its columns mean rather than assuming them, and add its groups, people and expenses as records before anything else. It must work with no signal. Ask me first for my first tab: who is in it, and its currency. Call it Tab. Accent #4d6cd8. Icon: a cream receipt torn in two, on blue."
   },
   {
@@ -267,6 +302,7 @@
       "Large, calm type, or read aloud in the phone’s voice",
       "Every story kept, and the favourites starred"
     ],
+    "devices": [],
     "ask": "A bedtime story app for my child. Each evening at six a script asks the AI model for tonight's story, about 250 words long, with a title, starring my child by name, suited to their age, and drawing on their favourite things (a teddy, an animal, a place, a friend) and on anything I noted about their day, such as a first swim or a wobbly tooth. Then it sends me a notification that the story is ready, so the app needs a switch for notifications. I can note the day in a line or two at any time before six. The stories are gentle and end in sleep: no peril, nothing frightening. Each story is kept as a record. The story screen shows it in large, calm type on a dark, warm background, and can read it aloud with the phone's voice if I want. Past stories are listed by date, and I can star favourites to read again. I can change my child's details and favourite things at any time. Ask me first for my child's name and age, their favourite things, and my time zone. Call it Once. Accent #ef8354. Icon: an open storybook with a yellow star above it, on coral."
   },
   {
@@ -279,6 +315,7 @@
       "An idea or a link saved in a second, and one picked at random",
       "Research from your agent, with its sources and the date checked"
     ],
+    "devices": [],
     "ask": "A binder of things I want to check out. It has tabs for TV, books, travel and restaurants, and I can add my own. Saving something takes a second: I type an idea or paste a link, or share a link from my phone into the app, and it goes on the tab its site suggests, which I can change. Each thing is marked want to or done, with a note. A Pick button chooses one at random from a tab when I cannot decide. When I ask you to look into something, write a research note on it, saying what it is, why I might like it and where to find it, with your sources and the date you checked; the app shows it under the thing. If I give you an export from the watchlist or reading-list app I use now, read it, work out what its columns mean rather than assuming them, and add my lists as records before anything else, on the right tabs and marked want to or done. It must work with no signal. Ask me first which tabs I want. Call it Check It. Accent #61449d. Icon: a smiling lime star trailing a chequered flag, with a mint sparkle, on purple. Start from the example checkit: read it with get_example.",
     "example": "checkit"
   },
@@ -292,6 +329,7 @@
       "The things in the house, with manuals and warranties",
       "A garden calendar from your frost dates, and a log of every cost"
     ],
+    "devices": [],
     "ask": "A manual for my home. It keeps six things. Jobs that come round, such as servicing the boiler, clearing the gutters or testing the smoke alarms, each with how often it is due, how to do it or who to call, and the parts it needs. A year, month by month, showing what falls due when. The things in the house, each with its make, model, serial number, manual and warranty, searchable by model, filter size or room. Projects, each with its steps, parts, budget and target date. A garden calendar of when to start seeds, sow and plant out, worked out from the frost dates where I live, and what is in the ground. And a log of everything done, with the date and what it cost. The first screen shows every job by how close it is to due, an overdue one tripped like a switch in a fuse box; marking a job done adds it to the log and starts it again, and a job can be snoozed or paused. It must work with no signal. Ask me my town, for the frost dates, and about my home (house or flat, owned or rented, the heating, a garden or not), and fill in a starter list of jobs that suit it, for me to prune. Call it Fusebox. Accent #2340ff. Icon: a white fuse box with four switches, one tripped in red-orange, on cobalt. Start from the example fusebox: read it with get_example.",
     "example": "fusebox"
   },
@@ -305,6 +343,7 @@
       "The same date in earlier years, right beneath it",
       "A nudge at nine if today is still blank"
     ],
+    "devices": [],
     "ask": "A journal of one line a day. The app opens on today with the cursor ready: I write a sentence or two, up to about 300 characters with a quiet counter, and pick a mood from five faces if I want to. It saves as I type. Directly underneath it shows what I wrote on this same date in every earlier year, newest first; that is the point of the app. I can go to any day from a calendar that marks the days I wrote on, and fill in or edit a day I missed. A search finds any word I have ever written. A year view shows the twelve months as rows of days, coloured by mood, with the number of days written. Let me set one question to show as the placeholder, such as \"What will you remember about today?\". Each evening at 9 a script sends my phone one notification if today is still blank, and nothing otherwise; so the app needs a switch for notifications. Once a year I will ask you to read the year back and tell me what you notice. It must work with no signal. If I give you an export from the journal I use now, read it, work out what its fields mean rather than assuming them, and add my past entries as records, one for each day, before anything else; keep a long entry whole. Ask me first for my time zone, and whether I want the mood faces. Call it Hindsight. Accent #5a3422. Icon: a cream notebook held shut by a black band, with a red ribbon hanging out, on dark brown."
   },
   {
@@ -317,6 +356,7 @@
       "A notification three days before each renewal",
       "Missing ones found in your email, and a list to cancel"
     ],
+    "devices": [],
     "ask": "A tracker for my subscriptions. Each has its name, price and currency, how often it renews (weekly, monthly, yearly or every so many months), the next renewal date, how I pay for it, and a note. The first screen lists them by next renewal, with what they cost a month and a year in total, and each renewal date moves on once it passes. A script sends me a notification three days before each renewal, so the app needs a switch for notifications. When I mark one to cancel, it goes on a list with its cancellation link, until I mark it cancelled. When I ask, and once a month as a routine, search my email for receipts and renewal notices, add any subscription that is missing, update a price that has changed, and tell me what you changed. If I give you my bank's CSV, read it, work out what its columns mean rather than assuming them, find the charges that repeat, and add them as subscriptions before anything else, for me to confirm. It must work with no signal. Ask me first for my currency and my time zone. Call it Drip. Accent #f05d3b. Icon: a cream tap dripping a copper coin, on orange-red."
   },
   {
@@ -329,6 +369,7 @@
       "Found in your email each morning, and kept up to date",
       "Arriving today, this week, and delivered, with a nudge on the day"
     ],
+    "devices": [],
     "ask": "A tracker for the parcels I am waiting for. Each parcel has what it is, the shop, the carrier, the tracking number, the day it is expected, and its status: ordered, shipped, out for delivery, delivered, or a problem. The first screen groups them into arriving today, this week, later, and delivered. Tapping a tracking number opens the carrier's own tracking page for it. Each morning, as a routine, search my email for order confirmations and shipping notices, and add new parcels or update the ones I have, with the day the email expects. A script sends me one notification on the morning a parcel is due, listing what is coming, so the app needs a switch for notifications. I can add or edit a parcel myself. It must work with no signal. Ask me first which carriers I use most, and my time zone. Call it Inbound. Accent #f4c13d. Icon: a cream parcel with a black arrow coming down into it, on amber."
   },
   {
@@ -341,6 +382,7 @@
       "A “buy again” list, and search by any of it",
       "Send your agent a label, and it fills in the rest"
     ],
+    "devices": [],
     "ask": "A log of the wines I try. Each bottle has its name, producer, vintage, region, grape, colour (red, white, rosé, orange or sparkling), where I bought it, the price, my rating out of five, my notes, and a photo of the label taken in the app and kept as a file on the record. The first screen lists every bottle, newest first, with search and filters by colour, region, grape, rating and price, and a \"buy again\" list holds the ones I marked to buy again. A bottle can be saved with only its label photo, marked to fill in. When I send you a photo of a label, find the bottle waiting for it and fill in its name, producer, vintage, region, grape and colour, leaving my rating and notes to me. If I give you an export from the wine app I use now, read it, work out what its columns mean rather than assuming them, and add my bottles as records before anything else. It must work with no signal, because wine shops and cellars rarely have any. Ask me first which currency I pay in. Call it Cellar. Accent #7a1f3d. Icon: a cream wine bottle with a yellow label, beside a glass of red, on deep wine red."
   }
 ]

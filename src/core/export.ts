@@ -1,8 +1,8 @@
 // An owner's whole account as one JSON file (`AccountExport`), written as it is read: rows a page at a time, and each
 // file, and each file on a record, from R2 one at a time, its bytes passed on as base64 as they arrive, so the Worker never holds a whole body or
 // the whole account. Everything is scoped by the session's owner.
-import type { AgentFeedback, AppDetail, AppGrants, EgressLogView, EventView, ExportCore, Owner, RecordView, ScriptRunView, TesterFeedback } from '../contract';
-import { apps, appOrigin, gatesOf, iconVersion } from './apps';
+import type { AgentFeedback, AppDetail, EgressLogView, EventView, ExportCore, Owner, RecordView, ScriptRunView, TesterFeedback } from '../contract';
+import { appGrantsOf, apps, appOrigin, gatesOf, iconVersion } from './apps';
 import { appUsage } from './app-usage';
 import { approvals } from './approvals';
 import { crossing, directory, owned, type Handle, type Store } from './db';
@@ -233,7 +233,7 @@ async function removedDetail(env: Env, owner: Owner, row: AppRow, username: stri
       file_fields: JSON.parse(k.file_fields),
       record_count: count.get(k.name) ?? 0,
     })),
-    grants: JSON.parse(row.grants) as AppGrants,
+    grants: appGrantsOf(row.grants),
     versions: versions!.results as AppDetail['versions'],
     files: files!.results as AppDetail['files'],
     script: await scriptState(env, owner, row),

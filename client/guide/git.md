@@ -1,6 +1,8 @@
 # Working with git
 
-On a Handroll that keeps versions in git, every app has its own repo and every version is a commit on its `main` branch. `get_app` shows `"git"`: `{head, error}` when this Handroll keeps git, `null` when it does not.
+**Git needs a shell** on a machine that reaches Handroll. Without one, as in a chat app or where `git_token` is not offered, use `write_app_files`.
+
+With git kept, every app has its own repo and every version is a commit on `main`. `get_app` shows `"git"`: `{head, error}`, or `null` when this Handroll keeps no git.
 
 **The repo holds the app's files and nothing else.** Read this before you clone:
 
@@ -13,7 +15,7 @@ On a Handroll that keeps versions in git, every app has its own repo and every v
 
 ## When to use it
 
-git for many or large files (one `write_app_files` call carries about 3 MB) or tooling. Every version `write_app_files` makes is also a commit, so mix them: after `write_app_files`, `git pull` before you go on in a clone.
+For many or large files (one `write_app_files` call carries about 3 MB) or tooling. `write_app_files` makes commits too: after one, `git pull` in a clone.
 
 ## The cycle
 
@@ -45,7 +47,7 @@ If `write_app_files` writes while a pushed commit is unsynced, `main` goes back 
 
 ## What `get_app` shows
 
-Each of `versions` has `commit`, the commit that holds exactly that version's files. A draft's `commit` moves with each write to it; a published version's never changes. `null` means none yet: the version predates git here, its commit failed (`git.error` says so; the version still works and Handroll retries) or is still being made, which shows within minutes.
+Each of `versions` has `commit`, the commit that holds exactly that version's files. A draft's `commit` moves with each write to it; a published version's never changes. `null` means none yet: the version predates git here, its commit failed (`git.error` says why; the version works and Handroll retries) or is still being made.
 
 ## When this Handroll keeps no git
 

@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { AppDetail, ApprovalView, KindDef, RecordGrants, RoutineChanges, RoutineDef, ScriptGrants, VersionDiff } from '../../src/contract';
+import {
+  DEVICES,
+  type AppDetail,
+  type AppGrants,
+  type ApprovalView,
+  type KindDef,
+  type RecordGrants,
+  type RoutineChanges,
+  type RoutineDef,
+  type ScriptGrants,
+  type VersionDiff,
+} from '../../src/contract';
 import { approvalHeadline, grantChanges, grantSentences, grantsKept, scriptGrantsOf } from '../../src/headline';
 import { ApiError, api, send, get, type Me } from './api';
+import { devicesSaid } from './device-line';
 import { touch } from './settings';
 import { AppIcon, Back, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
 import {
@@ -244,6 +256,22 @@ function Script({
 
 const SHARE_SHOWS = 'show up when you share a page, a photo or a file from your phone';
 
+/** What a change of grants adds and takes away of the camera, microphone and location, worked out from the app as it is. */
+function DeviceMoves({ after, app, name }: { after: Partial<AppGrants>; app: AppDetail | null; name: string }) {
+  const gained = DEVICES.filter((d) => after[d] && !app?.grants[d]);
+  const gone = DEVICES.filter((d) => !after[d] && app?.grants[d]);
+  return (
+    <>
+      {gained.length > 0 && <p>It will be able to ask for {devicesSaid(gained)}.</p>}
+      {gone.length > 0 && (
+        <p>
+          {name} gives up its {gone.join(' and ')} permission.
+        </p>
+      )}
+    </>
+  );
+}
+
 function Facts({
   a,
   app,
@@ -280,6 +308,7 @@ function Facts({
         {keeps(p.app.kinds)}
         <p>{youCan(p.app.grants.records, true)}.</p>
         {p.app.grants.share_target && <p>It will {SHARE_SHOWS}.</p>}
+        <DeviceMoves after={p.app.grants} app={null} name={p.app.name} />
         {!!p.app.shortcuts?.length && <p>Long-press its icon for: {p.app.shortcuts.map((s) => s.name).join(', ')}</p>}
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
         {a.status === 'pending' && (
@@ -333,6 +362,7 @@ function Facts({
         ) : (
           app?.grants.share_target && a.status === 'pending' && <p>{name} will no longer show up when you share a page, a photo or a file.</p>
         )}
+        <DeviceMoves after={p.grants} app={a.status === 'pending' ? app : null} name={name} />
       </>
     );
   }

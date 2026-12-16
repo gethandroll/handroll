@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { Device } from '../../src/contract';
 import { api, call, send, type Me } from './api';
+import { DeviceLine } from './device-line';
 import { Ask } from './ask';
 import { PITCH, SHELVES, type Idea, type Shelf } from './ideas';
 import { androidApp, installLink } from './install';
@@ -53,7 +55,7 @@ export function Examples({ title }: { title: string }) {
  * An idea's example, added as it is: made and published in the owner's account, then opened on its install page. Inside
  * the Android app the page cannot go there by itself (see installLink), so the card offers the install as a link.
  */
-function AsItIs({ example, name }: { example: string; name: string }) {
+function AsItIs({ example, name, devices }: { example: string; name: string; devices: Device[] }) {
   const add = useAction();
   const [page, setPage] = useState<string | null>(null);
   const link = useRef<HTMLAnchorElement>(null);
@@ -77,6 +79,7 @@ function AsItIs({ example, name }: { example: string; name: string }) {
       ) : (
         <>
           <p class="muted">It goes on your home screen in a minute, and you can ask for changes any time after.</p>
+          <DeviceLine devices={devices} />
           <button type="button" disabled={add.busy} onClick={install}>
             Add it as it is
           </button>
@@ -206,7 +209,7 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
           ))}
         </ul>
       </section>
-      {me && idea.example && <AsItIs example={idea.example} name={idea.name} />}
+      {me && idea.example && <AsItIs example={idea.example} name={idea.name} devices={idea.devices} />}
       <p class="muted" role="status">
         {joined}
       </p>

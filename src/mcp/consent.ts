@@ -11,7 +11,7 @@ import { SESSION_COOKIE, auth, requestOrigin, sha256Hex } from '../core/auth';
 import { agentClient } from '../core/counters';
 import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { review } from '../core/review';
-import { GATE_LABELS, SCRIPT_ASKS } from '../headline';
+import { GATE_LABELS } from '../headline';
 import type { AgentProps } from './grants';
 import { oauthApi } from './routes';
 
@@ -326,10 +326,14 @@ function page(
         }
         <div class="facts">
           <p><strong>It can</strong> read and change everything you keep in Handroll, and build apps.</p>
-          <p><strong>It asks you first before:</strong></p>
-          <ul id="asks">
-            ${form.asks.map((ask) => html`<li>${ask}</li>`)}
-          </ul>
+          ${
+            form.asks.length
+              ? html`<p><strong>It asks you first before:</strong></p>
+                  <ul id="asks">
+                    ${form.asks.map((ask) => html`<li>${ask}</li>`)}
+                  </ul>`
+              : html`<p><strong>It does not ask you first</strong>, because you turned off every approval.</p>`
+          }
           <p>
             You can revoke its access anytime in Settings, under <strong>Who builds your apps</strong>. You choose what it asks about in Settings, under
             <strong>For builders</strong>.
@@ -410,9 +414,9 @@ consentRoutes.get('/oauth/authorize', async (c) => {
   const session = await auth.session(c.env, c.req.raw);
   if (!session) return page(details, new Headers(), null, review.enabled(c.env));
   const consent = await api.beginConsent(request);
-  // What waits is the owner's own approval rules; a script gaining anything always waits, whatever they say.
+  // What waits is the owner's own approval rules.
   const gates = await approvals.gates(c.env, session.owner);
-  const asks = [...GATE_LABELS.filter(([gate]) => gates[gate]).map(([, label]) => label), SCRIPT_ASKS];
+  const asks = GATE_LABELS.filter(([gate]) => gates[gate]).map(([, label]) => label);
   const reviewer = review.enabled(c.env) && session.owner === c.env.REVIEW_OWNER;
   return page(details, consent.headers, { handle: consent.handle, csrf: await csrfToken(c, consent.handle), asks, reviewer });
 });

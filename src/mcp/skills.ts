@@ -41,7 +41,7 @@ const PARTS = {
   },
   git: {
     source: gitSource,
-    about: 'working on an app with git (clone, push, `git_sync`) instead of sending files. Read it before the first clone.',
+    about: 'working on an app with git (clone, push, `git_sync`) instead of sending files, for an agent with a shell. Read it before the first clone.',
   },
   browser: {
     source: browserSource,
@@ -55,7 +55,7 @@ const PARTS = {
   expo: {
     source: expoSource,
     about:
-      'an app built with Expo, for a user who already has an Expo project or wants iOS and Android builds from the same code. Read it before choosing Expo.',
+      'an app built with Expo, for a user who already has an Expo project or wants iOS and Android builds from the same code; it needs a shell. Read it before choosing Expo.',
   },
 } as const;
 

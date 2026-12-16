@@ -88,6 +88,7 @@ An app's front end is HTML, CSS and JavaScript an agent uploads, free in layout 
 - **Draft and live.** `write_app_files` writes a draft. `publish_app` waits for the owner's approval by default, pinned to the reviewed files, except an app's first version. Every version is kept; rollback publishes an earlier one. See [publishing](app-flow.md#6-publish).
 - **Preview.** A draft is served on `<slug>--<username>--preview.example.com`, a separate origin with no service worker, so it cannot disturb the installed app's cache or queue. The preview token lasts an hour, covers one app and acts as the agent that asked: real records, real, undoable writes.
 - **Platform-owned paths:** the web manifest, the service worker, `/install`, `/api`, `/share`, the icons and `/.well-known/assetlinks.json` (a 404).
+- **Camera, microphone and location.** An app holds each only if its `grants` say so ([approvals](#approvals)). Each page's `Permissions-Policy` names only those. Safari and Firefox ignore it, so a guard script refuses. What escapes both: a window the page opens, a `blob:` page in its tab, a page written into its offline copy, in those two any frame. Removing a grant leaves the browser's own permission. An installed app changes with its next update.
 - **Share target.** An app opts in with the `share_target` grant. Shares arrive as a multipart `POST /share`, which the service worker keeps (one at a time) and hands to the data client, which emits `'shared'`. With no worker in front the server redirects to `GET /share` with the text and without the files. `GET /share?title=&text=&url=` serves the iOS app's share extension.
 - **Shortcuts.** Up to four `{name, url}` shortcuts on the long-pressed icon, part of the app's identity and approved like a new name.
 - **Phone APIs.** The data client wraps `handroll.wakeLock`, `handroll.badge` and `handroll.queue` (pending writes and a `'queue'` event). Where a browser lacks one, the call answers `false` or 0 and nothing throws.
@@ -99,7 +100,7 @@ A slug is 2 to 31 lowercase letters and digits, starting with a letter, so it ne
 
 ### Service worker and updates
 
-- The platform generates each app's service worker with the live version and a content hash per file, the platform's own files included, so any publish or release changes its bytes and Chrome fetches the update. Workbox refetches only changed files. The worker is served `no-cache`.
+- The platform generates each app's service worker with the live version and a content hash per file, the platform's own files included, so any publish or release changes its bytes and Chrome fetches what changed. The worker is served `no-cache`.
 - A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy (`src/hosting/platform.ts`), so a changed policy makes every installed app fetch them once more.
 - The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, so an app can ask its host for a live answer; nothing needed offline is fetched that way.
 - A new worker waits; the page shows "Update ready, tap to reload". An open app checks for an update each time it becomes visible, because Chrome checks only on navigation.
@@ -160,7 +161,7 @@ Every record tool names one app, so no call reads or changes data across apps. A
 What waits for a yes, tool by tool, is in [app-flow](app-flow.md#what-waits-for-the-owner). In short: creating an app, its name, icon, accent and shortcuts, a kind's schema, added grants, added routines and publishing. A change that only removes grants applies at once. Everything else applies at once and lands in `events`. The slug never changes, because an installed copy and its sign-in belong to its address.
 
 - **Who approves:** only your passkey session on the super app. No agent, app token or script can.
-- **What is gated** is your setting, changeable only from your passkey session. Script grants that add anything are always gated, also when they come with a new app; that app and its script are then approved on one page.
+- **What is gated** is your setting, changeable only from your passkey session. One switch, `sensitive_grants`, on by default, holds whatever gives an app the camera, microphone or location, or adds to its script's grants, also when that request's own switch is off. A new app and its script are approved on one page.
 - **Presentation** is the var `APPROVAL_VIEW`: `simple` (default) is a consent screen written by the platform from the actual change ("Claude wants to: create an app called Recipes; store title, ingredients, steps"); `technical` adds the schema diff and scopes. The agent's reason is shown as a quote, apart from the platform's facts.
 - **Finding out:** the agent relays the link, your phone gets a push, and the super app shows a banner and a badge.
 

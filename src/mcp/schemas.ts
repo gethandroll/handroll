@@ -44,6 +44,9 @@ export const appGrants = z
       `What the app's own pages may do with each kind. ${recordGrants.description} Give every kind the pages use. Agents are not limited by it, and the app's script has script_grants of its own.`,
     ),
     share_target: shareTarget.optional().describe(`${shareTarget.description} False when left out.`),
+    camera: z.boolean().optional().describe('Whether the app may ask for the camera. The browser asks too. False when left out.'),
+    microphone: z.boolean().optional().describe('The same for the microphone, speech recognition included.'),
+    location: z.boolean().optional().describe('The same for the location.'),
   })
   .describe("What the installed app (the app's own pages, on any device the user opens it on) may do. Always the whole set: what you leave out is removed.");
 
@@ -184,7 +187,13 @@ const git = z
   );
 
 const appGrantsOut = z
-  .looseObject({ records: z.record(z.string(), z.enum(['read', 'write'])), share_target: z.boolean() })
+  .looseObject({
+    records: z.record(z.string(), z.enum(['read', 'write'])),
+    share_target: z.boolean(),
+    camera: z.boolean(),
+    microphone: z.boolean(),
+    location: z.boolean(),
+  })
   .describe('What the installed app may do, in the shape change_app_grants takes.');
 
 const grantsOut = z.record(z.string(), z.unknown()).describe("What the user has approved for the app's script, in the shape change_script_grants takes.");

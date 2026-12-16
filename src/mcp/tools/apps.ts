@@ -306,7 +306,7 @@ tool({
 tool({
   name: 'create_app',
   title: 'Create an app',
-  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants), its routines and, when the app has a script, what that script may do (script_grants). Give script_grants here rather than with change_script_grants afterwards: the user approves the whole app on one page. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. ${NEEDS_APPROVAL}`,
+  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants), its routines and, when the app has a script, what that script may do (script_grants). Give script_grants here rather than with change_script_grants afterwards: the user approves the whole app on one page. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. In grants, camera, microphone and location are false unless given; the user approves them under a switch of their own, and the browser asks as well. Safari on iPhone and the Handroll iPhone app have limits: read the guide's part browser before you promise one. ${NEEDS_APPROVAL}`,
   input: z.strictObject({
     slug: z
       .string()
@@ -385,7 +385,7 @@ tool({
   name: 'change_app_grants',
   title: 'Change what the installed app may do',
   description:
-    'Set what the installed app (the app\'s own pages) may do: its access to each kind of record, and whether it appears in the device\'s share sheet. The set is whole: a kind you leave out loses its access, and share_target left out is false, so start from the "grants" get_app returns. Adding anything (access to a kind, "write" where it had "read", share_target) needs the user\'s approval by default: until they approve, the result is "pending" and nothing has changed. A change that only removes applies at once.',
+    'Set what the installed app (the app\'s own pages) may do: its access to each kind of record, whether it appears in the device\'s share sheet, and whether it may ask for the camera, the microphone or the location. The set is whole: a kind you leave out loses its access, and share_target, camera, microphone and location left out are false, so start from the "grants" get_app returns. Adding anything (access to a kind, "write" where it had "read", share_target, camera, microphone, location) needs the user\'s approval by default: until they approve, the result is "pending" and nothing has changed. Camera, microphone and location have a switch of their own, so they can wait when nothing else does, and the browser asks as well. Safari on iPhone and the Handroll iPhone app have limits: read the guide\'s part browser before you promise one. A change that only removes applies at once.',
   input: z.strictObject({ app: slug, grants: appGrants, reason }),
   output: gatedOutput,
   annotations: CHANGES,

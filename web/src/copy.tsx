@@ -1,5 +1,6 @@
 import type { CopyOffer } from '../../src/contract';
 import { call } from './api';
+import { DeviceLine } from './device-line';
 import { AppIcon, Back, Heading, Loading, NotFound, Problem, Unavailable, go, useAction, useLoad } from './ui';
 import { list } from './words';
 
@@ -36,6 +37,7 @@ export function AcceptCopy({ code }: { code: string }) {
         it only if you trust {offer.from_username}.
       </p>
       <p class="muted">The link works once and expires {new Date(offer.expires).toLocaleDateString()}.</p>
+      <DeviceLine devices={offer.devices} />
       <p>
         <button type="button" disabled={act.busy} onClick={add}>
           Add to my Handroll

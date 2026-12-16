@@ -1,8 +1,8 @@
 # Expo apps
 
-Choose Expo when the user's app already is an Expo project, or the same code should also build for iOS and Android. Otherwise plain files are faster. Build on your own machine and upload what the build writes.
+Choose Expo when the user's app already is an Expo project, or the same code should also build for iOS and Android. Otherwise plain files are faster. It needs a shell to build; without one, as in a chat app, use plain files.
 
-- **Export one page.** Set `"web": { "output": "single" }` in `app.json`, then `npx expo export --platform web`. `static` output writes styles into `style="…"` attributes, which the content security policy blocks, so the layout falls apart. `server` needs a server.
+- **Export one page.** Set `"web": { "output": "single" }` in `app.json`, then `npx expo export --platform web`. `static` output writes styles into `style="…"` attributes, which the content security policy blocks, so the layout falls apart.
 - **Push `dist/` with git** (read Working with git first). Keep the Expo project outside the clone, export, copy `dist/` over the clone, then commit, push and `git_sync`:
 
   ```sh

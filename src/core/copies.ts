@@ -1,17 +1,17 @@
 import {
   CoreError,
   type AppDetail,
-  type AppGrants,
   type AppShortcut,
   type CopiesCore,
   type CopyLink,
   type CopyOffer,
+  DEVICES,
   type InstallInput,
   type KindDef,
   type Owner,
 } from '../contract';
 import { isSlug, superHost } from '../host';
-import { apps, guard } from './apps';
+import { appGrantsOf, apps, guard } from './apps';
 import { originOf, sha256Hex } from './auth';
 import { storedRoutines } from './routines';
 import { crossing, directory, owned } from './db';
@@ -193,6 +193,7 @@ export const copyLinks: CopiesCore = {
 
   async peek(env, code): Promise<CopyOffer> {
     const link = await open(env, code);
+    const grants = appGrantsOf(link.grants);
     const { results } = await owned(env, link.owner).prepare('SELECT name FROM kinds WHERE app_id = ? ORDER BY name').bind(link.app_id).all<{ name: string }>();
     return {
       name: link.name,
@@ -200,6 +201,7 @@ export const copyLinks: CopiesCore = {
       icon_url: `/s/copies/${code}/icon.svg`,
       accent: link.accent,
       kinds: results.map((k) => k.name),
+      devices: DEVICES.filter((device) => grants[device]),
       from_username: link.from_username,
       expires: link.expires,
     };
@@ -231,7 +233,7 @@ export const copyLinks: CopiesCore = {
         icon: link.icon,
         accent: link.accent,
         kinds,
-        grants: JSON.parse(link.grants) as AppGrants,
+        grants: appGrantsOf(link.grants),
         // What an agent keeps doing for the app, and not how: instructions an agent wrote for one person stay theirs.
         routines: (await storedRoutines(env, link.owner, link.app_id)).map((r) => ({ ...r, instructions: '' })),
         files: { from: { app_id: link.app_id, version: link.version } },

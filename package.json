@@ -5,9 +5,10 @@
   "type": "module",
   "packageManager": "pnpm@10.20.0",
   "scripts": {
-    "dev": "pnpm build:client && CLOUDFLARE_ENV=dev vite dev",
-    "build": "pnpm build:client && vite build",
+    "dev": "pnpm build:client && pnpm build:examples && CLOUDFLARE_ENV=dev vite dev",
+    "build": "pnpm build:client && pnpm build:examples && vite build",
     "build:client": "node client/build.mjs",
+    "build:examples": "node scripts/build-examples.mjs",
     "typecheck": "wrangler types src/env.d.ts --strict-vars false && tsc && tsc -p web",
     "migrate:local": "wrangler d1 migrations apply DB --local --env dev",
     "deploy": "node scripts/deploy.mjs",
@@ -78,10 +79,12 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.70.2",
+    "@dimforge/rapier3d-compat": "0.21.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@preact/preset-vite": "2.10.6",
     "esbuild": "0.28.2",
     "playwright": "1.65.2",
+    "three": "0.187.0",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "wrangler": "4.171.0"

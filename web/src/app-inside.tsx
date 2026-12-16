@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import { LIMITS, type AppDetail, type RoutineView, type ScriptRunView } from '../../src/contract';
+import { DEVICES, LIMITS, type AppDetail, type RoutineView, type ScriptRunView } from '../../src/contract';
 import { grantSentences } from '../../src/headline';
 import { routineAsk } from '../../src/mcp/instructions';
 import { api, get, send } from './api';
 import { seedAsk, type Agents } from './apps';
 import { targetOf, useHandOff } from './ask';
+import { devicesSaid } from './device-line';
 import { Back, Failed, Heading, Link, Loading, Problem, Text, Unavailable, useAction, useLoad } from './ui';
 import { cap, connectionNames, fields, firstLine, plural, requestLine, requestOutcome, scriptOf, tally, when, youCan } from './words';
 
@@ -195,6 +196,12 @@ function Routines({ app, agents }: { app: AppDetail; agents: Agents }) {
   );
 }
 
+/** What the app can ask for, and that a change of it reaches an installed app only with its next update. */
+function Devices({ app }: { app: AppDetail }) {
+  const held = DEVICES.filter((d) => app.grants[d]);
+  return held.length > 0 ? <p>It can ask for {devicesSaid(held)}. A change to this reaches an installed app with its next update.</p> : null;
+}
+
 /** What the app keeps, and what its owner may do with it. */
 function Keeps({ app }: { app: AppDetail }) {
   return (
@@ -213,6 +220,7 @@ function Keeps({ app }: { app: AppDetail }) {
         </ul>
       )}
       <p>{youCan(app.grants.records)}.</p>
+      <Devices app={app} />
       <p>
         <Link to={`/apps/${app.slug}/trash`}>Deleted items</Link>
       </p>

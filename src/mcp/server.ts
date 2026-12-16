@@ -4,7 +4,7 @@ import { env as workerEnv } from 'cloudflare:workers';
 import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
 import { superHost } from '../host';
-import { EXAMPLE_URI, examples } from './examples';
+import { EXAMPLE_URI, exampleDocument, examples } from './examples';
 import { SERVER_INSTRUCTIONS } from './instructions';
 import { listed } from './listing';
 import { skills } from './skills';
@@ -122,7 +122,7 @@ export async function createServer() {
       const example = examples[String(name)];
       if (!example) throw new ResourceNotFoundError(uri.href, `No example "${name}". List resources to see the examples.`);
       return {
-        contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify({ about: example.about, app: example.app, files: example.files }) }],
+        contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(exampleDocument(example)) }],
       };
     },
   );

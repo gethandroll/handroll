@@ -1,4 +1,5 @@
 // The content security policies of an app's host: one for its pages, one for each other file.
+import type { AppGrants } from '../contract';
 
 /**
  * An app's own page: scripts only from the app's origin, plus the app's inline scripts by the hash of their text. No
@@ -25,3 +26,12 @@ export function fileCsp(contentType: string) {
   if (/^(audio|video)\//.test(contentType)) return "default-src 'none'; media-src 'self'";
   return "default-src 'none'";
 }
+
+/**
+ * The `Permissions-Policy` of every page an app's host sends: each device feature is the page's own with its grant, and
+ * nothing without. The browser asks the person as well; this only keeps a page from asking for what it was not given.
+ */
+export const permissionsPolicy = (grants: AppGrants) => {
+  const allow = (granted: boolean) => (granted ? '(self)' : '()');
+  return `camera=${allow(grants.camera)}, microphone=${allow(grants.microphone)}, geolocation=${allow(grants.location)}`;
+};

@@ -40,11 +40,12 @@ const NAME_MAX = 60; // a passkey's name
 
 // Publishing is gated too: what an agent makes live runs on the owner's phone with the owner's records.
 // Each gate is true when the owner is asked first, so turning one off is what loosens it and takes a fresh passkey touch.
-export const DEFAULT_GATES: Gates = { create_app: true, change_kinds: true, change_grants: true, publish: true };
+export const DEFAULT_GATES: Gates = { create_app: true, change_kinds: true, change_grants: true, sensitive_grants: true, publish: true };
 
 const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
-export const sha256Hex = async (text: string) => hex(await sha256(text));
+const sha256 = async (data: string | Uint8Array<ArrayBuffer>) =>
+  new Uint8Array(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? new TextEncoder().encode(data) : data));
+export const sha256Hex = async (data: string | Uint8Array<ArrayBuffer>) => hex(await sha256(data));
 export const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 
 /** `http` for localhost and its subdomains, `https` everywhere else. */

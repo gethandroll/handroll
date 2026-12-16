@@ -77,4 +77,20 @@ Ask from a tap, at the moment it is needed, and keep working when the answer is 
 | AR and VR (WebXR) | Some | No |
 | A folder on the device | No | No: `handroll.files`, or a download |
 
+## Camera, microphone and location
+
+An app may use each only if its `grants` hold `camera`, `microphone` or `location`, false unless given. The user approves them under a switch of their own. `microphone` covers speech recognition too.
+
+| For | Ask with |
+|---|---|
+| Camera | `navigator.mediaDevices.getUserMedia({ video: true })` |
+| Microphone | `navigator.mediaDevices.getUserMedia({ audio: true })` |
+| Location | `navigator.geolocation.getCurrentPosition(ok, fail)` |
+
+- Without the grant, `getUserMedia` rejects with `NotAllowedError` and a position call fails with error code 1. The message names the grant. The same errors come when the person says no, because the browser asks as well.
+- On either error, show your own plain message ("Allow the camera to scan") and keep the rest of the app working.
+- The Handroll iPhone app does not have these yet.
+- Safari and Firefox ignore the header that holds a grant back, so a guard script on the page refuses instead. A frame the page makes escapes it in both. A window the page opens, a `blob:` page in its own tab and a page written into the offline cache escape in every browser. These are limits, not a licence.
+- Removing a grant does not take back the browser's permission: once allowed, it may not ask again. Tell the person to clear it in the browser's settings.
+
 Only the photo input is sure to work everywhere; try the rest on the user's own phone before you build on them. Keep what they make with `handroll.files`, not in browser storage.

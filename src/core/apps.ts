@@ -11,9 +11,12 @@ import {
   type ApprovalPayload,
   type ApprovalView,
   type CreateAppInput,
+  DEVICES,
+  type Device,
   type DuplicateInput,
   type EventAction,
   type Gated,
+  type ApprovalType,
   type Gates,
   type FileEntry,
   type GitState,
@@ -49,8 +52,13 @@ import { users } from './users';
 /** Only the owner's session and agents change apps; app and preview tokens never do. */
 export type Author = Extract<Actor, { type: 'session' | 'agent' }>;
 /** A validated change, ready to commit in one batch. */
-/** `grants` is set by a change of grants: the request in its one form, and whether it adds anything. `after` is what the change does outside D1 once its batch has committed. It never rejects. */
-export type Plan = { appId: string; statements: Batchable<'owned'>[]; grants?: { payload: ApprovalPayload; adds: boolean }; after?: () => Promise<void> };
+/** `grants` is set by a change of grants: the request in its one form, whether it adds anything, and whether that is a camera, a microphone or a place. `after` is what the change does outside D1 once its batch has committed. It never rejects. */
+export type Plan = {
+  appId: string;
+  statements: Batchable<'owned'>[];
+  grants?: { payload: ApprovalPayload; adds: boolean; sensitive?: boolean };
+  after?: () => Promise<void>;
+};
 
 type AppRow = {
   id: string;
@@ -251,7 +259,7 @@ export const appBySlugStatement = (env: Env, slug: string, username: string) =>
 /** What `appBySlug` answers for the first row of `appBySlugStatement`, or null for none. */
 export const appOfRow = async (env: Env, row: AppRow | null | undefined, username: string): Promise<HostedApp | null> =>
   row
-    ? { ...(await summary(env, row, username)), owner: row.owner, icon: row.icon, grants: JSON.parse(row.grants), shortcuts: JSON.parse(row.shortcuts) }
+    ? { ...(await summary(env, row, username)), owner: row.owner, icon: row.icon, grants: appGrantsOf(row.grants), shortcuts: JSON.parse(row.shortcuts) }
     : null;
 
 /** What the hosting layer needs to know about an app before anyone has signed in to it. */
@@ -415,18 +423,36 @@ function checkRecords(value: unknown, kinds: string[], field: string): RecordGra
   return Object.fromEntries(Object.entries(value as RecordGrants).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-const APP_GRANT_KEYS = ['records', 'share_target'];
+const APP_GRANT_KEYS = ['records', 'share_target', ...DEVICES];
+
+/** An app's grants as stored. One stored before a grant existed does not have it. */
+export const appGrantsOf = (stored: string): AppGrants => ({
+  camera: false,
+  microphone: false,
+  location: false,
+  ...(JSON.parse(stored) as Pick<AppGrants, 'records' | 'share_target'> & Partial<AppGrants>),
+});
 
 /** The installed app's grants in one form. */
 function checkAppGrants(input: unknown, kinds: string[]): AppGrants {
-  if (!isObject(input)) throw invalid('grants', 'grants is {"records": {"<kind>": "read" or "write"}, "share_target"?: true or false}');
+  if (!isObject(input))
+    throw invalid('grants', 'grants is {"records": {"<kind>": "read" or "write"}, "share_target"?, "camera"?, "microphone"?, "location"?: true or false}');
   for (const key of Object.keys(input)) {
     if (!APP_GRANT_KEYS.includes(key))
       throw invalid(`grants.${key}`, `"${key}" is not a grant of an installed app. The grants are ${new Intl.ListFormat('en-GB').format(APP_GRANT_KEYS)}.`);
   }
-  const { share_target = false } = input;
-  if (typeof share_target !== 'boolean') throw invalid('grants.share_target', 'share_target must be true or false');
-  return { records: checkRecords(input.records, kinds, 'grants.records'), share_target };
+  const flag = (key: 'share_target' | Device) => {
+    const { [key]: value = false } = input;
+    if (typeof value !== 'boolean') throw invalid(`grants.${key}`, `${key} must be true or false`);
+    return value;
+  };
+  return {
+    records: checkRecords(input.records, kinds, 'grants.records'),
+    share_target: flag('share_target'),
+    camera: flag('camera'),
+    microphone: flag('microphone'),
+    location: flag('location'),
+  };
 }
 
 /** Would `after` let its holder reach any kind further than `before` did: read what it could not, or write what it could only read? */
@@ -435,7 +461,10 @@ const addsRecords = (before: RecordGrants = {}, after: RecordGrants = {}) =>
 
 /** Would `after` let the installed app do anything `before` did not? That is what the owner must approve. */
 export const addsAppGrants = (before: AppGrants, after: AppGrants) =>
-  addsRecords(before.records, after.records) || (after.share_target && !before.share_target);
+  addsRecords(before.records, after.records) || (after.share_target && !before.share_target) || addsDevice(before, after);
+
+/** Would `after` let the app ask for a camera, a microphone or a place it could not ask for before? A new app has no `before`. */
+const addsDevice = (before: AppGrants | null, after: AppGrants) => DEVICES.some((device) => after[device] && !before?.[device]);
 
 /** Why replacing `before` with `after` could invalidate a stored record, or null when the change only adds. */
 export function breakingChange(
@@ -550,6 +579,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
         ...(from && { from }),
       },
       adds: true,
+      sensitive: addsDevice(null, grants) || !!script_grants,
     },
     statements: [
       // A duplicate of a copy still runs the giver's code, so it keeps who that was.
@@ -685,7 +715,7 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
     ];
   });
   if (Object.keys(added).length) {
-    const before = JSON.parse(app.grants) as AppGrants;
+    const before = appGrantsOf(app.grants);
     statements.push(
       env.DB.prepare('UPDATE apps SET grants = json_patch(grants, ?) WHERE id = ? AND owner = ?').bind(JSON.stringify({ records: added }), app.id, actor.owner),
       event(env, actor, app.id, 'grants.change', { before, after: { ...before, records: { ...before.records, ...added } } }),
@@ -700,10 +730,10 @@ async function planGrants(env: Env, actor: Author, appId: string, input: AppGran
     input,
     (await loadKinds(env, app.id)).map((k) => k.name),
   );
-  const before = JSON.parse(app.grants) as AppGrants;
+  const before = appGrantsOf(app.grants);
   return {
     appId: app.id,
-    grants: { payload: { type: 'change_grants', grants }, adds: addsAppGrants(before, grants) },
+    grants: { payload: { type: 'change_grants', grants }, adds: addsAppGrants(before, grants), sensitive: addsDevice(before, grants) },
     statements: [
       // Checked against the grants this was compared with: a change committed meanwhile makes this one a 409, so a removal never turns into an unapproved addition.
       guard(owned(env, actor.owner), '(SELECT grants FROM apps WHERE id = ?) IS ?', app.id, app.grants),
@@ -925,7 +955,7 @@ async function planScript(env: Env, actor: Author, appId: string, input: ScriptG
   const listens = !before.on_record?.length && !!grants.on_record?.length;
   return {
     appId: app.id,
-    grants: { payload: { type: 'change_script_grants', grants }, adds: addsGrants(before, grants) },
+    grants: { payload: { type: 'change_script_grants', grants }, adds: addsGrants(before, grants), sensitive: true },
     statements: [
       // Checked against the grants this was compared with: a change committed meanwhile makes this one a 409, so a removal never turns into an unapproved addition.
       guard(owned(env, actor.owner), '(SELECT grants FROM scripts WHERE app_id = ?) IS ?', app.id, raw),
@@ -1036,22 +1066,34 @@ export function plan(env: Env, actor: Author, payload: ApprovalPayload, appId: s
   }
 }
 
+/** The switch each type of request follows. `sensitive_grants` holds some of them as well. */
+const GATE_OF: Record<ApprovalType, Exclude<keyof Gates, 'sensitive_grants'>> = {
+  create_app: 'create_app',
+  change_identity: 'create_app',
+  change_routines: 'create_app',
+  change_kinds: 'change_kinds',
+  change_grants: 'change_grants',
+  change_script_grants: 'change_grants',
+  publish: 'publish',
+};
+
 /** Apply now, or leave an approval for the owner when an agent asks and the gate is on. */
 async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: string | null, reason: string): Promise<Gated<AppDetail>> {
   assertAuthor(actor);
   const change = await plan(env, actor, payload, appId); // so the owner is never asked to approve something that would fail
-  // A change of grants that only removes never waits. What a script may do has no gate to switch off: an agent's change that adds anything always waits.
-  // A change of identity or of routines follows `create_app`, which approved the app's name, look and routines in the first place.
+  // A change of grants that only removes never waits.
+  // A change of identity or of routines follows `create_app`, which approved the app's name, look and routines in the first
+  // place, and a change of what a script may do follows `change_grants`.
   const adds = change.grants?.adds ?? true;
   // The first version of an app that has never been live does not wait either: approving `create_app` or
   // `duplicate_app` was the owner's yes to the app, and asking again once it is built is a second trip for the same
   // decision. Nobody but the owner has the app yet, and later versions keep their own approval. A first version made
   // live meanwhile is caught by the guard in `applyFirst`.
   const first = payload.type === 'publish' && (await loadApp(env, actor, change.appId)).live_version === null;
-  const gate = first ? null : payload.type === 'change_identity' || payload.type === 'change_routines' ? 'create_app' : payload.type;
-  // What a script may do waits for the owner whatever the gates say, whether it comes with a new app or on its own.
-  const scripted = gate === 'change_script_grants' || (change.grants?.payload.type === 'create_app' && !!change.grants.payload.app.script_grants);
-  if (actor.type === 'agent' && adds && gate && (scripted || (await gatesOf(env, actor.owner))[gate])) {
+  const gate = first ? null : GATE_OF[payload.type];
+  const gates = actor.type === 'agent' && adds && gate ? await gatesOf(env, actor.owner) : null;
+  // The switch for the sensitive grants overlaps the one for this type of request: either holds it.
+  if (actor.type === 'agent' && gates && gate && (gates[gate] || (change.grants?.sensitive && gates.sensitive_grants))) {
     if (change.grants) payload = change.grants.payload;
     if (payload.type === 'publish')
       payload = { ...payload, files: await fileBlobs(env, change.appId, payload.version), commit: await commitOf(env, change.appId, payload.version) };
@@ -1610,7 +1652,7 @@ export const apps: AppsCore = {
       env.DB.prepare("SELECT * FROM approvals WHERE app_id = ?1 AND status = 'pending' AND (?2 IS NULL OR agent_id = ?2) ORDER BY created").bind(app.id, asker),
     ]);
     const count = new Map((counts.results as { kind: string; n: number }[]).map((c) => [c.kind, c.n]));
-    const grants = JSON.parse(app.grants) as AppGrants;
+    const grants = appGrantsOf(app.grants);
     // An app actor never learns of kinds its grants keep from it.
     const visible = (kind: string) => actor.type !== 'app' || kind in grants.records;
     return {
@@ -1704,7 +1746,7 @@ export const apps: AppsCore = {
       icon: icon ?? source.icon,
       accent: accent ?? source.accent,
       kinds: await loadKinds(env, source.id),
-      grants: JSON.parse(source.grants),
+      grants: appGrantsOf(source.grants),
       ...(routines.length ? { routines } : {}),
     };
     return gated(env, actor, { type: 'create_app', app, from: { app_id: source.id, name: source.name, version: source.live_version } }, null, reason);

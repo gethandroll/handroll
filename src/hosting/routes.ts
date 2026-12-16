@@ -14,8 +14,9 @@ import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { actorOf, apiRoutes } from './api';
 import type { IconVariant } from './icons';
 import { accentVars, grantExpiredPage, installPage, messagePage } from './pages';
-import { platformFile, serviceWorker, webManifest } from './platform';
-import { appCsp, fileCsp } from './policy';
+import { isPage, platformFile, serviceWorker, webManifest } from './platform';
+import { deviceGuard } from './device-guard';
+import { appCsp, fileCsp, permissionsPolicy } from './policy';
 
 // App hosts, as appHost() in src/host.ts spells them: <slug>--<user> (live) and <slug>--<user>--preview (the draft). Never the super app's assets.
 export type App = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
@@ -78,11 +79,21 @@ async function scriptHash(text: string) {
   return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
+// What a request with no app cookie is told: nothing of the app, so no device feature.
+const STRANGER = { records: {}, share_target: false, camera: false, microphone: false, location: false };
+
 /** Every HTML response: the app policy with a fresh nonce, never cached by the browser (the nonce is per response). */
 function page(c: C, render: (nonce: string) => unknown, status: 200 | 400 | 403 | 404 | 429 = 200) {
   const nonce = nonceOf();
+  // A cookie that stands for no actor of this host is a stranger's, though the app was read with it: it is told nothing.
+  const grants = actorOf(c) ? c.get('app').grants : STRANGER;
   const extra = status === 429 ? tooManyHeaders : { 'cache-control': 'no-cache' };
-  return c.html(render(nonce) as string, status, { 'content-security-policy': csp(nonce), ...extra, ...SECURITY });
+  return c.html(render(nonce) as string, status, {
+    'content-security-policy': csp(nonce),
+    'permissions-policy': permissionsPolicy(grants),
+    ...extra,
+    ...SECURITY,
+  });
 }
 
 /** The answer to a page opened once too often from one address: a sentence, as every page here gives. */
@@ -104,7 +115,8 @@ const cacheOf = (path: string) => (path.startsWith('_expo/static/') ? 'private, 
  * Runs first on every app page: a `<style>` a script makes with createElement or createElementNS gets this response's
  * nonce, as React Native Web, Reanimated, expo-image and expo-font need. Markup the parser or innerHTML makes never
  * passes through either, so an injected `<style>` stays blocked, and a script could already read the nonce off any
- * styled element. The nonce is in the text, so the script runs by its hash like the app's own inline scripts.
+ * styled element. The nonce is in the text, so the script runs by its hash like the app's own inline scripts. The
+ * device guard shares the script, so one hash covers both.
  */
 const styleNonceShim = (nonce: string) =>
   `{const n="${nonce}",d=Document.prototype,c=d.createElement,s=d.createElementNS,f=(e)=>(e instanceof HTMLStyleElement&&(e.nonce=n),e);d.createElement=function(){return f(c.apply(this,arguments))};d.createElementNS=function(){return f(s.apply(this,arguments))}}`;
@@ -166,6 +178,16 @@ hostingRoutes.use('*', async (c, next) => {
   // Read before the preview middleware below may set a fresh cookie; a request that does redirects and never uses it.
   c.set('held', found?.actor ?? null);
   await next();
+});
+
+// The only service worker on an app host is the platform's. One of the app's own could answer for a page with no
+// `Permissions-Policy` and no guard script, and would stay in the browser after the version that brought it was rolled
+// back. The browser always names the request for a worker's script with a header, which a page cannot leave out, and asks
+// again for a worker it already has: every such request but the platform's gets a worker that removes itself.
+const NO_WORKER = "addEventListener('install',()=>skipWaiting());addEventListener('activate',(e)=>e.waitUntil(registration.unregister()))";
+hostingRoutes.use('*', async (c, next) => {
+  if (!c.req.header('service-worker') || c.req.path === '/sw.js') return next();
+  return c.body(NO_WORKER, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', ...SECURITY });
 });
 
 // A preview link carries ?t=<token> once: the first open spends it for a cookie of its own, and drops it from the address bar.
@@ -330,7 +352,7 @@ for (const [path, [variant, size]] of Object.entries(ICONS))
 hostingRoutes.get('/sw.js', async (c) => {
   if (c.get('preview') || c.get('app').live_version === null) return c.text('No service worker here', 404, SECURITY);
   const type = 'text/javascript; charset=utf-8';
-  return c.body(await serviceWorker(c.env, c.get('app').owner, c.get('app').id), 200, {
+  return c.body(await serviceWorker(c.env, c.get('app')), 200, {
     'content-type': type,
     'cache-control': 'no-cache',
     'content-security-policy': fileCsp(type),
@@ -372,7 +394,7 @@ function target(c: C) {
   if (path === '' || path.endsWith('/')) path += 'index.html';
   if (path === 'share') path = 'index.html'; // the share target opens the app's start page; the data client hands over the share
   const route = decoded !== null && !path.split('/').pop()!.includes('.');
-  return { decoded, path, route, isPage: path === 'install' || path.endsWith('.html') || route };
+  return { decoded, path, route, isPage: path === 'install' || isPage(path) || route };
 }
 
 /** Pages: the app's HTML with the platform's tags added, or the not published screen. The cookie's owner only: the stranger's answer came before. */
@@ -393,7 +415,7 @@ hostingRoutes.get('*', async (c) => {
   const entry = (p: string) => apps.entry(c.env, app.owner, app.id, p, preview);
   let f = decoded === null ? null : await entry(path);
   // No file by that name: the route's own page (`/data` is data.html), else the app's start page, which routes itself.
-  let html = path.endsWith('.html');
+  let html = isPage(path);
   if (!f && route) {
     f = (await entry(`${path}.html`)) ?? (await entry('index.html'));
     html = true;
@@ -407,14 +429,16 @@ hostingRoutes.get('*', async (c) => {
 
   const nonce = nonceOf();
   const source = await new Response(body).text();
-  const shim = styleNonceShim(nonce);
+  const shim = styleNonceShim(nonce) + deviceGuard(app.grants);
+  const first = `<script>${shim}</script>`;
   // The accent sits in a layer of its own, above the base stylesheet's default and below every rule of the app's,
   // layered or not: an app that sets its own --accent inside an @layer still wins.
-  const head = `<script>${shim}</script><meta property="csp-nonce">${preview ? '' : '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">'}<style nonce="${nonce}">@layer ui-sdk,handroll,handroll-accent;@layer handroll-accent{:root{${accentVars(app.accent)}}}</style><meta name="handroll-version" content="${preview ? (app.draft_version ?? app.live_version) : app.live_version}"><script type="module" src="/_handroll/client.js"></script>`;
+  const head = `<meta property="csp-nonce">${preview ? '' : '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">'}<style nonce="${nonce}">@layer ui-sdk,handroll,handroll-accent;@layer handroll-accent{:root{${accentVars(app.accent)}}}</style><meta name="handroll-version" content="${preview ? (app.draft_version ?? app.live_version) : app.live_version}"><script type="module" src="/_handroll/client.js"></script>`;
   const res = new Response(source, {
     headers: {
       'content-type': f.content_type,
       'content-security-policy': appCsp(nonce, [await scriptHash(shim), ...(await inlineScriptHashes(source))]),
+      'permissions-policy': permissionsPolicy(app.grants),
       'cache-control': 'no-cache',
       ...SECURITY,
     },
@@ -426,21 +450,32 @@ hostingRoutes.get('*', async (c) => {
     'link[rel="apple-touch-icon"]': '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
   };
   const present = new Set<string>();
-  let rewriter = new HTMLRewriter().on('head', {
-    element: (e) => {
-      e.prepend(head, { html: true });
-      e.onEndTag(
-        (end) =>
-          void end.before(
-            Object.entries(defaults)
-              .filter(([s]) => !present.has(s))
-              .map(([, tag]) => tag)
-              .join(''),
-            { html: true },
-          ),
-      );
-    },
-  });
+  // The platform's script goes before the first element, so it runs before any script of the page's, whether or not the
+  // page has a <head> or an <html> tag. A page with no element gets it at its end. Nothing precedes a <!doctype>.
+  let placed = false;
+  let rewriter = new HTMLRewriter()
+    .onDocument({ end: (end) => void (placed || end.append(first, { html: true })) })
+    .on('*', {
+      element: (e) => {
+        if (!placed) e.before(first, { html: true });
+        placed = true;
+      },
+    })
+    .on('head', {
+      element: (e) => {
+        e.prepend(head, { html: true });
+        e.onEndTag(
+          (end) =>
+            void end.before(
+              Object.entries(defaults)
+                .filter(([s]) => !present.has(s))
+                .map(([, tag]) => tag)
+                .join(''),
+              { html: true },
+            ),
+        );
+      },
+    });
   for (const selector of Object.keys(defaults)) rewriter = rewriter.on(`head ${selector}`, { element: () => void present.add(selector) });
   // The app's own <style> tags get the nonce, so a hand-written page works without knowing it. Its scripts carry none:
   // a file on the app's origin runs by 'self', an inline one by its hash, and one from any other host does not run.

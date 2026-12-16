@@ -1,23 +1,23 @@
 // What a records call needs to know of an app, read in one statement: the installed app's record grants, its kinds, and
 // whether its script listens for record changes (so a write knows whether to hand anything over).
-import { CoreError, type AppAccess, type KindDef } from '../contract';
+import { CoreError, type AppAccess, type AppGrants, type KindDef } from '../contract';
 import { crossing, owned } from './db';
 
 /** The columns of every access statement; `where` picks the app. */
-const SELECT = `SELECT a.grants -> '$.records' AS records,
+const SELECT = `SELECT a.grants,
   (SELECT json_group_array(json_object('name', k.name, 'schema', json(k.schema), 'search_fields', json(k.search_fields), 'file_fields', json(k.file_fields)))
      FROM kinds k WHERE k.app_id = a.id) AS kinds,
   EXISTS (SELECT 1 FROM scripts s WHERE s.app_id = a.id AND s.paused IS NULL AND json_array_length(s.grants, '$.on_record') > 0) AS listens`;
 
 export interface AccessRow {
-  records: string;
+  grants: string;
   kinds: string;
   listens: number;
 }
 
 /** What an access statement's first row says, or null when it found no app. */
 export const accessOf = (row: AccessRow | null | undefined): AppAccess | null =>
-  row ? { records: JSON.parse(row.records), kinds: JSON.parse(row.kinds) as KindDef[], listens: row.listens === 1 } : null;
+  row ? { records: (JSON.parse(row.grants) as AppGrants).records, kinds: JSON.parse(row.kinds) as KindDef[], listens: row.listens === 1 } : null;
 
 /** The access of the app at this address, for a batch with others: before the owner is known, as the app host finds it. `accessOf` reads its first row. */
 export const accessBySlug = (env: Env, slug: string, username: string) =>

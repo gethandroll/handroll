@@ -73,7 +73,15 @@ export interface AppGrants {
   records: RecordGrants;
   /** Whether the installed app appears in the device's share sheet, receiving shared links and text at /share. */
   share_target: boolean;
+  /** Whether the app's pages may ask for the camera. The browser asks the person too, and has the last word; so for the next two. */
+  camera: boolean;
+  microphone: boolean;
+  location: boolean;
 }
+
+/** The grants that let an app use a part of the phone that can watch, hear or place its owner. */
+export const DEVICES = ['camera', 'microphone', 'location'] as const;
+export type Device = (typeof DEVICES)[number];
 
 export interface KindDef {
   name: string;
@@ -442,7 +450,7 @@ export interface ReposCore {
 
 /**
  * What an app's script may do. The owner approves the whole set in plain words (`change_script_grants`).
- * Adding anything needs approval; a change that only removes applies at once.
+ * Adding anything waits for the owner unless they switched that off; a change that only removes applies at once.
  */
 export interface ScriptGrants {
   /** When `scheduled` runs: five cron fields, and the IANA time zone whose clock they are on. Hourly or slower (`LIMITS.schedule_gap_minutes`). */
@@ -883,18 +891,21 @@ export interface Gates {
   create_app: boolean; // default true
   change_kinds: boolean; // default true
   change_grants: boolean; // default true
+  sensitive_grants: boolean; // default true; overlaps `create_app` and `change_grants`, see below
   publish: boolean; // default true
 }
 
 /**
  * The first version of an app that has never been live goes live without the `publish` gate: approving `create_app`
  * or `duplicate_app` approved the app. Every later version is gated as usual.
+ * `sensitive_grants` is no type of request: it holds every request that gives an app the camera, the microphone or the
+ * location, or adds to what its script may do, also when that request's own gate is off.
  * A change of identity has no gate of its own: `create_app`, which approved the name and look in the first place, decides.
  * A change of routines has none either, for the same reason: `create_app` approved the routines an app was made with.
- * `change_script_grants` has none and cannot be switched off: an agent's change that adds anything to a script's
- * grants always waits for the owner, and so does an agent's `create_app` that carries script grants. A change of either kind of grants that only removes never waits.
+ * A change of script grants follows `change_grants`, as the other change of grants does. A change of either kind of
+ * grants that only removes never waits.
  */
-export type ApprovalType = keyof Gates | 'change_identity' | 'change_script_grants' | 'change_routines';
+export type ApprovalType = Exclude<keyof Gates, 'sensitive_grants'> | 'change_identity' | 'change_script_grants' | 'change_routines';
 
 /** What an existing app is called and how it looks. At least one field. */
 export interface AppIdentity {
@@ -915,13 +926,13 @@ export interface CreateAppInput {
   /** At most `LIMITS.shortcuts`. None when left out. */
   shortcuts?: AppShortcut[];
   kinds: KindDef[];
-  /** `share_target` is false when left out. */
-  grants: Omit<AppGrants, 'share_target'> & { share_target?: boolean };
+  /** Everything but `records` is false when left out. */
+  grants: Pick<AppGrants, 'records'> & Partial<Omit<AppGrants, 'records'>>;
   /** What the agent will keep doing for the app; none when left out. */
   routines?: RoutineDef[];
   /**
    * What the app's script may do, checked as `changeScriptGrants` checks them and approved with the app. None when
-   * left out. An agent's `create_app` that carries any waits for the owner even with the `create_app` gate off.
+   * left out. An agent's `create_app` that carries any waits while `create_app` or `sensitive_grants` is on.
    */
   script_grants?: ScriptGrants;
 }
@@ -1116,8 +1127,8 @@ export interface AppsCore {
   /** One file's entry in the live version, or in the draft when `draft` is set. The bytes come from `blobs.get`. */
   entry(env: Env, owner: Owner, appId: string, path: string, draft: boolean): Promise<FileEntry | null>;
   /**
-   * Set what the app's script may do. A change that adds anything is gated for an agent, always; one that only
-   * removes applies at once. Kinds named must exist; a host's `secret` must be a key the owner saved for that host.
+   * Set what the app's script may do. A change that adds anything is gated for an agent by `change_grants` and
+   * `sensitive_grants`, either of them; one that only removes applies at once. Kinds named must exist; a host's `secret` must be a key the owner saved for that host.
    */
   changeScriptGrants(env: Env, actor: Actor, appId: string, grants: ScriptGrants, reason: string): Promise<Gated<AppDetail>>;
   /** Make the draft live, or with `version` re-publish an earlier one (rollback). Gated by `publish`. */
@@ -1611,6 +1622,8 @@ export interface CopyOffer {
   icon_url: string;
   accent: string;
   kinds: string[];
+  /** What the app can ask for once it is added; empty for none. */
+  devices: Device[];
   from_username: string;
   expires: number;
 }

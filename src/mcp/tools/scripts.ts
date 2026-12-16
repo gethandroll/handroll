@@ -12,7 +12,7 @@ tool({
   name: 'change_script_grants',
   title: 'Change what a script may do',
   description:
-    'Set what an app\'s script.js may do: its schedule, the kinds it reads and writes (records) and listens to, notifications, AI, and the outside hosts its fetch may reach. The set is whole: what you leave out is removed, and {} removes every grant. Adding anything (access to a kind, notify, ai, a new or different schedule, a host, a method or a key on a host, a token_path set or changed) always needs the user\'s approval, shown to them in plain words: until they approve, the result is "pending" and nothing has changed. A change that only removes applies at once. Kinds must already exist. Try a set first with dry_run_script.',
+    'Set what an app\'s script.js may do: its schedule, the kinds it reads and writes (records) and listens to, notifications, AI, and the outside hosts its fetch may reach. The set is whole: what you leave out is removed, and {} removes every grant. Adding anything (access to a kind, notify, ai, a new or different schedule, a host, a method or a key on a host, a token_path set or changed) waits for the user\'s approval, shown to them in plain words, unless they switched that off: until they approve, the result is "pending" and nothing has changed. A change that only removes applies at once. Kinds must already exist. Try a set first with dry_run_script.',
   input: z.strictObject({ app: slug, script_grants: scriptGrants.describe('Everything the script may do, as the full set.'), reason }),
   output: gatedOutput,
   annotations: CHANGES,

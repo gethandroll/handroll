@@ -76,7 +76,7 @@ Nothing here reaches an installed app.
 
 ## 5. A script, when the app needs one
 
-The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends nothing), then asks for its grants with `change_script_grants`, unless it gave them to `create_app`. Adding a script grant always waits for the owner, who reads it as plain sentences: when it runs, what it reads and writes, whether it may notify or use AI, each host it may contact. A connector key must be saved in Settings first. Triggers and `run_script` run only the published script; a draft runs only as a dry run, which sends no connector key. The order is in [the scripts guide](../client/guide/scripts.md), "Testing a script".
+The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends nothing), then asks for its grants with `change_script_grants`, unless it gave them to `create_app`. Adding a script grant waits for the owner, unless they switched that off. They read it as plain sentences: when it runs, what it reads and writes, whether it may notify or use AI, each host it may contact. A connector key must be saved in Settings first. Triggers and `run_script` run only the published script; a draft runs only as a dry run, which sends no connector key. The order is in [the scripts guide](../client/guide/scripts.md), "Testing a script".
 
 ## 6. Publish
 
@@ -109,8 +109,8 @@ Some apps depend on work the agent keeps doing: filling records from mail, a wee
 | Create or copy an app (a copy needs git on) | `create_app`, `duplicate_app` | Yes, unless the `create_app` gate is off |
 | Name, icon or accent | `change_app_identity` | Under the `create_app` gate. The slug never changes |
 | Add a kind or a field | `change_app_kinds` | Unless the `change_kinds` gate is off. Grants for a kind added in the same call are part of the one approval |
-| Installed app's grants | `change_app_grants` | When adding, unless the `change_grants` gate is off. Removing applies at once |
-| Script grants | `change_script_grants`, or `script_grants` on `create_app` | Always, when adding, even with the `create_app` gate off. Removing applies at once |
+| Installed app's grants | `change_app_grants` | When adding, unless the `change_grants` gate is off. The camera, the microphone and the location wait as well while `sensitive_grants` is on. Removing applies at once |
+| Script grants | `change_script_grants`, or `script_grants` on `create_app` | When adding, unless the `sensitive_grants` gate is off, and with it `change_grants` (or `create_app`, for a new app). Removing applies at once |
 | Add a routine, or change what the owner reads of one | `change_app_routines` | Under the `create_app` gate. Rewording instructions or removing applies at once; `claim_routine` never waits |
 | Publish or roll back | `publish_app` | By default, but not the first version |
 | Draft files, records, script runs, notifications | `write_app_files`, `git_sync`, `put_app_records`, `delete_app_record`, `undo`, `dry_run_script`, `run_script`, `send_notification` | No. Record writes are in `events` and can be undone; a run acts within approved grants; a notification reaches only devices that turned them on |

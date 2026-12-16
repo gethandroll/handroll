@@ -1,3 +1,5 @@
+import type { Device } from '../../src/contract';
+
 // The ideas on Explore are content, not code: /ideas.json holds the words and /ideas/<slug>.svg the logo of each.
 // Both are static files, so adding an idea adds nothing to the super app's JavaScript.
 
@@ -26,6 +28,8 @@ export interface Idea {
   shelf: Shelf;
   about: string;
   gets: string[];
+  /** What the app can ask for once it is added; empty for none. The same as its example's grants, for an idea that has one. */
+  devices: Device[];
   ask: string;
   /** The folder of `examples/` that holds this idea already built, which its page adds as it is. */
   example?: string;

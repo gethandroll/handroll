@@ -1,0 +1,133 @@
+{
+  "about": "Nine holes of miniature golf, a new round every day, with ramps and windmills you play by pulling back and letting go.",
+  "slug": "dailylinks",
+  "name": "Daily Links",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"82\" rx=\"40\" ry=\"11\" fill=\"#2c5b40\"/><path d=\"M52 82V12\" stroke=\"#fbf3e2\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M54 12l34 13-34 14z\" fill=\"#ff7a59\"/><circle cx=\"30\" cy=\"76\" r=\"11\" fill=\"#ffffff\"/></svg>",
+  "accent": "#3f7d58",
+  "kinds": [
+    {
+      "name": "round",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "strokes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "strokes",
+          "total"
+        ]
+      },
+      "search_fields": [
+        "date"
+      ]
+    },
+    {
+      "name": "hole",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "par": {
+            "type": "integer"
+          },
+          "walls": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "enum": [
+                    "ramp",
+                    "windmill",
+                    "gate",
+                    "bumper"
+                  ],
+                  "type": "string"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "z": {
+                  "type": "number"
+                },
+                "turn": {
+                  "type": "number"
+                },
+                "size": {
+                  "type": "number"
+                },
+                "speed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "type",
+                "x",
+                "z"
+              ]
+            }
+          },
+          "tee": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "cup": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "par",
+          "walls",
+          "parts",
+          "tee",
+          "cup"
+        ]
+      },
+      "search_fields": [
+        "title",
+        "by"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "round": "write",
+      "hole": "read"
+    }
+  }
+}

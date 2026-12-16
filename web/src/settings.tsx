@@ -20,10 +20,11 @@ function AskBefore() {
   if (error) return <Failed error={error} />;
   if (!gates) return <Loading />;
   // The switch moves at once; it moves back if the change could not be saved.
-  const toggle = async (key: keyof Gates, on: boolean) => {
-    setShown({ ...gates, [key]: on });
+  const toggle = async (key: keyof Gates) => {
+    const next = { ...gates, [key]: !gates[key] };
+    setShown(next);
     // Turning one off takes the passkey again, as saving a key does.
-    const put = async () => send(api.settings.gates.$put({ json: { ...gates, [key]: on, ...(!on && (await touch('nothing was changed'))) } }));
+    const put = async () => send(api.settings.gates.$put({ json: { ...next, ...(gates[key] && (await touch('nothing was changed'))) } }));
     if (!(await act.run(put))) setShown(gates);
   };
   return (
@@ -31,10 +32,15 @@ function AskBefore() {
       <legend>Ask me before an agent does any of these</legend>
       {GATE_LABELS.map(([key, label]) => (
         <label class="check" key={key}>
-          <input type="checkbox" checked={gates[key]} onChange={(e) => void toggle(key, e.currentTarget.checked)} />
+          {/* Each save sends every switch, so the next one waits for it. `disabled` would drop the keyboard's place. */}
+          <input type="checkbox" checked={gates[key]} aria-disabled={act.busy} onClick={(e) => (act.busy ? e.preventDefault() : toggle(key))} />
           {label}
         </label>
       ))}
+      <p class="muted">
+        Your browser asks before an app first uses your camera, microphone or location, whatever you choose here. With the switch for those off, an agent may be
+        able to let an app send what you keep to another service or use your account there, without asking you first.
+      </p>
       <Problem>{act.error}</Problem>
     </fieldset>
   );

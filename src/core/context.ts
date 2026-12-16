@@ -2,7 +2,7 @@
 // lets that actor reach. They are read in one D1 batch, one call where three were.
 import type { Actor, Platform } from '../contract';
 import { accessBySlug, accessOf, type AccessRow } from './access';
-import { appBySlugStatement, appBySlug, appOfRow } from './apps';
+import { appGrantsOf, appBySlugStatement, appBySlug, appOfRow } from './apps';
 import { appTokenBySlug, sha256Hex, usedAppToken, type AppTokenRow } from './auth';
 import { crossing } from './db';
 
@@ -14,7 +14,7 @@ export type AppContext = { app: HostedApp; actor: Extract<Actor, { type: 'app' |
  * How long a Cloudflare location keeps the app it found at an address, or that it found none. Only the app's own row
  * is kept, which is the same whoever asks. The token and the app's access are read on every request, and their
  * statements check that the app is not in the trash and its owner neither suspended nor removed, so those changes hold
- * at once, and so does a first publish, since an app never published is not kept. Files are read by version on every
+ * at once, and so do a change of the grants and a first publish, since an app never published is not kept. Files are read by version on every
  * request, so a later publish or rollback serves its files at once too. An address kept as empty still reads the
  * token, so a live token there means an app has since appeared and everything is read again. What may lag by this
  * long: the version a page names in its meta tag, and a new name, icon, accent or shortcuts.
@@ -58,9 +58,16 @@ export async function appContext(env: Env, token: string, slug: string, username
       accessBySlug(env, slug, username),
     ]);
     const row = tokenResult!.results[0] as AppTokenRow | undefined;
-    const access = accessOf(accessResult!.results[0] as AccessRow | undefined);
-    if (!row || !access) return known.app && { app: known.app, actor: null };
-    if (known.app && row.app_id === known.app.id) return { app: known.app, actor: { ...(await usedAppToken(env, hash, known.app.id, row, platform)), access } };
+    const accessRow = accessResult!.results[0] as AccessRow | undefined;
+    const access = accessOf(accessRow);
+    if (!row || !accessRow || !access) return known.app && { app: known.app, actor: null };
+    // The grants come with the access, never from the kept row: a phone that updated to the new worker within the time
+    // would otherwise keep pages made with the old ones.
+    if (known.app && row.app_id === known.app.id)
+      return {
+        app: { ...known.app, grants: appGrantsOf(accessRow.grants) },
+        actor: { ...(await usedAppToken(env, hash, known.app.id, row, platform)), access },
+      };
   }
   const [appResult, tokenResult, accessResult] = await crossing(env, 'context.app').batch([
     appBySlugStatement(env, slug, username),

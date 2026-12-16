@@ -10,11 +10,9 @@ export const GATE_LABELS: [keyof Gates, string][] = [
   ['create_app', 'Creating a new app, or changing an app’s name, description, icon or colour'],
   ['change_kinds', 'Changing what an app keeps'],
   ['change_grants', 'Letting you do more in an app'],
+  ['sensitive_grants', 'Letting an app ask for your camera, microphone or location, or do more on its own'],
   ['publish', 'Making a new version of an app live'],
 ];
-
-/** The approval no switch turns off: anything an agent's change adds to what a script may do. */
-export const SCRIPT_ASKS = 'Letting an app’s script do something new on its own';
 
 /** What a request would let a script do: a change of script grants, or a new app that comes with them. */
 export const scriptGrantsOf = (p: ApprovalPayload) =>
@@ -30,7 +28,7 @@ export function approvalHeadline(agentName: string, payload: ApprovalPayload, ap
     case 'change_kinds':
       return `${agentName} wants to change what ${appName} keeps`;
     case 'change_grants':
-      return `${agentName} wants to change what you can do in ${appName}`;
+      return `${agentName} wants to change what ${appName} allows`;
     case 'change_identity': {
       // Shortcuts are not a way the app looks or is described, so they are said apart.
       const lone = payload.name === undefined && payload.about === undefined && payload.icon === undefined && payload.accent === undefined;
