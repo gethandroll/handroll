@@ -1,13 +1,15 @@
 // Daily Links' table: draws one hole, the ball and the moving parts with three.js. It reads the world only through
 // `shapeOf(part)` and the `state()` of a round, so what is drawn is what the ball can hit. Space is the core's: the floor is
 // the x-z plane in metres, y is up, and the camera looks along -z, so north is up the screen and east is to the right.
-import { shapeOf } from './core.js';
+import { BALL_R, CUP_R, shapeOf } from './core.js';
 
-const BALL_R = 0.25;
-const CUP_R = 0.4;
 // The walls are drawn a little lower than the core's: the ball never rises above their top, and a lower rail hides less.
 const WALL_H = 0.65;
 const WALL_T = 0.2;
+const CAP_H = 0.07; // the wooden cap on a rail, and how far it stands out on each side
+const CAP_OUT = 0.04;
+/** The outside of a drawn wall with its cap, for a line of sight: how high it stands and how thick it is. */
+export const RAIL = { height: WALL_H + CAP_H, thick: WALL_T + 2 * CAP_OUT };
 const FOV = 30;
 const SHARPNESS = [1, 0.75, 0.5]; // how much of the screen's pixel density the table is drawn at, from the sharpest
 const FOLLOW_PITCH = 58; // degrees above the table
@@ -59,6 +61,32 @@ function paint(w, h, draw) {
   const ctx = canvas.getContext('2d');
   draw(ctx, w, h);
   return canvas;
+}
+
+const DOTS = 24;
+// The putter in its own frame, in metres: x along the aim, y up, z across it. The head lies on the felt behind the ball, and
+// the shaft rises from its heel to the player's side, short enough that the whole club stays by the ball on the screen.
+const PUTTER = { head: [0, 0.07, 0], heel: [0, 0.14, 0.22], neck: [-0.1, 0.95, 0.46], top: [-0.13, 1.22, 0.54] };
+const HEAD = [0.16, 0.14, 0.62];
+
+/**
+ * Where the aim is drawn for the ball at (`x`, `z`), `heading` in the core's angle and `power` from 0 to 1, in metres: the
+ * dots from the edge of the ball along the heading, the tip of the arrow, and the putter, its origin `at` on the felt and its
+ * points in the world, drawn back behind the ball by the power and `swing` of the way (0 to 1) back to touching it. The
+ * screen draws every piece of the aim from this, so what is drawn always starts at the ball.
+ */
+export function aimShape(x, z, heading, power, swing = 0) {
+  const cos = Math.cos(heading);
+  const sin = Math.sin(heading);
+  const n = Math.min(DOTS, Math.floor((power * 12 + 0.6) / 0.62));
+  const first = BALL_R + 0.15;
+  const dots = Array.from({ length: n }, (_, i) => [x + cos * (first + i * 0.62), z + sin * (first + i * 0.62)]);
+  const tip = first + n * 0.62 + 0.15;
+  const back = BALL_R + HEAD[0] / 2 + (0.09 + power * 0.7) * (1 - swing);
+  const at = [x - cos * back, z - sin * back];
+  const world = ([lx, ly, lz]) => [at[0] + lx * cos - lz * sin, ly, at[1] + lx * sin + lz * cos];
+  const putter = Object.fromEntries(Object.entries(PUTTER).map(([name, p]) => [name, world(p)]));
+  return { dots, tip: [x + cos * tip, z + sin * tip], at, putter };
 }
 
 
@@ -264,8 +292,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   scene.add(ball);
   bits.push(ball.geometry);
 
-  // The aim: dots on the felt from the ball along the heading, and a putter drawn back behind it.
-  const DOTS = 24;
+  // The aim: dots on the felt from the ball along the heading, and a putter drawn back behind it, both as `aimShape` says.
   const dotGeometry = new THREE.CircleGeometry(0.085, 14);
   dotGeometry.rotateX(-Math.PI / 2);
   bits.push(dotGeometry);
@@ -285,19 +312,20 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   const putter = new THREE.Group();
   {
     const head = new THREE.Mesh(box, mats.putterHead);
-    head.scale.set(0.16, 0.14, 0.62);
-    head.position.set(0, 0.07, 0);
-    head.castShadow = true;
-    const shaft = new THREE.Mesh(cylinder, mats.putterShaft);
-    shaft.scale.set(0.022, 3, 0.022);
-    shaft.position.set(-1.05, 1.45, 0);
-    shaft.rotation.z = -0.62;
-    shaft.castShadow = true;
-    const grip = new THREE.Mesh(cylinder, mats.putterGrip);
-    grip.scale.set(0.034, 0.75, 0.034);
-    grip.position.set(-1.78, 2.35, 0);
-    grip.rotation.z = -0.62;
-    putter.add(head, shaft, grip);
+    head.scale.set(...HEAD);
+    head.position.set(...PUTTER.head);
+    // A rod of the unit cylinder from the point `a` to `b`, `r` thick.
+    const rod = (material, a, b, r) => {
+      const from = new THREE.Vector3(...a);
+      const along = new THREE.Vector3(...b).sub(from);
+      const mesh = new THREE.Mesh(cylinder, material);
+      mesh.position.copy(from).addScaledVector(along, 0.5);
+      mesh.scale.set(r, along.length(), r);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize());
+      return mesh;
+    };
+    putter.add(head, rod(mats.putterShaft, PUTTER.heel, PUTTER.neck, 0.022), rod(mats.putterGrip, PUTTER.neck, PUTTER.top, 0.034));
+    putter.traverse((o) => (o.castShadow = true));
   }
   putter.visible = false;
   scene.add(putter);
@@ -308,6 +336,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   let parts = [];
   let cupAt = [0, 0];
   let walls = []; // [ax, az, bx, bz] for the camera's line of sight
+  let blockers = []; // what can stand between the camera and the ball and does not move: the walls and the fixed parts
   let bounds = { x0: -5, x1: 5, z0: -5, z1: 5 };
   let feltMaterial = null;
   let cupTurn = null; // turns the inside of the cup to face away from the camera
@@ -542,6 +571,8 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     outline = outlineOf(next);
     path = pathOf(next);
     cupAt = next.cup;
+    wholes.clear();
+    followYaw = null;
     group = new THREE.Group();
     group.userData.own = [];
     scene.add(group);
@@ -578,7 +609,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       q.setFromAxisAngle(up, -Math.atan2(bz - az, bx - ax));
       m.compose(new THREE.Vector3((ax + bx) / 2, WALL_H / 2, (az + bz) / 2), q, new THREE.Vector3(len, WALL_H, WALL_T));
       rails.setMatrixAt(k, m);
-      m.compose(new THREE.Vector3((ax + bx) / 2, WALL_H + 0.035, (az + bz) / 2), q, new THREE.Vector3(len + 0.05, 0.07, WALL_T + 0.08));
+      m.compose(new THREE.Vector3((ax + bx) / 2, WALL_H + CAP_H / 2, (az + bz) / 2), q, new THREE.Vector3(len + 0.05, CAP_H, RAIL.thick));
       caps.setMatrixAt(k, m);
     });
     rails.count = caps.count = walls.length;
@@ -622,6 +653,8 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     // The moving and the fixed parts, placed from the state of the round.
     parts = next.parts.map((part) => {
       const p = buildPart(part);
+      p.node.position.set(p.shape.x, 0, p.shape.z);
+      p.node.rotation.y = -p.shape.turn;
       group.add(p.node);
       if (p.shape.type === 'gate') {
         // The groove the bar slides in.
@@ -634,6 +667,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       }
       return p;
     });
+    blockers = [rails, caps, ...parts.filter((p) => p.shape.type === 'ramp' || p.shape.type === 'bumper').map((p) => p.node)];
 
     // The shadow and the light fit the hole.
     const radius = Math.hypot(bw, bd) / 2 + 2;
@@ -672,6 +706,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     group = null;
     cupTurn = null;
     parts = [];
+    blockers = [];
     timed.length = 0;
     hole = null;
   }
@@ -708,9 +743,12 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   applyScheme();
 
   // ---- the camera ----------------------------------------------------------------------------------------------------
-  // The camera looks down at the table from behind a point, along `yaw`: the heading, in the core's angle, that points up
-  // the screen. Each hole picks the yaw that shows it largest on this screen, the cup toward the top where that is a tie, so
-  // a long hole runs up a phone held upright and across one held sideways. The yaw stays while the hole is played.
+  // The camera looks down at the table from behind a point, along a yaw: the heading, in the core's angle, that points up
+  // the screen. It turns by quarter turns only, so the walls of a hole stay square to the screen. The overview takes the yaw
+  // that shows the whole hole largest on this screen, the cup toward the top where that is a tie, so a long hole runs up a
+  // phone held upright and across one held sideways. Following, the yaw is chosen again each time the ball comes to rest,
+  // so that the stretch of the hole the ball is on fills the screen. It holds while the ball rolls and while the player
+  // aims, so the table never turns under a finger.
   let width = 1;
   let height = 1;
   let insets = { top: 0, bottom: 0 };
@@ -718,9 +756,12 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   const view = { x: 0, z: 0, dist: 30, pitch: OVERVIEW_PITCH, yaw: -Math.PI / 2 };
   const goal = { ...view };
   let mode = 'overview'; // 'overview' shows the whole hole; 'follow' keeps the ball and the way ahead in view
-  let yaw = -Math.PI / 2;
+  let yaw = -Math.PI / 2; // the overview's
   let whole = { x: 0, z: 0, dist: 30 }; // the overview at `yaw`
-  let aimTip = null; // [x, z] where the aim ends, while there is one
+  let followYaw = null; // the follow view's, chosen at the last rest
+  const wholes = new Map(); // the view of the whole hole at each pitch and yaw, for this hole on this screen
+  const TURNS = [0, 1, 2, 3].map((k) => -Math.PI / 2 + (k * Math.PI) / 2);
+  const MAX_PITCH = 82;
 
   function place(v) {
     const p = (v.pitch * Math.PI) / 180;
@@ -746,10 +787,12 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
+    if (camera.aspect !== width / height) followYaw = null;
     camera.aspect = width / height;
     // The view is moved so that what the camera aims at sits in the middle of the free band between the bars.
     camera.setViewOffset(width, height, 0, (bottom - top) / 2, width, height);
     camera.updateProjectionMatrix();
+    wholes.clear();
     if (hole) chooseYaw();
     aim(ball.position.x, ball.position.z);
     place(view);
@@ -870,6 +913,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
 
   const ndc = new THREE.Vector3();
   const caster = new THREE.Raycaster();
+  const sightline = new THREE.Raycaster();
   const centreOf = () => (insets.bottom - insets.top) / height;
   const bandOf = () => (height - insets.top - insets.bottom) / height;
 
@@ -936,18 +980,32 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     return v;
   }
 
-  /** Picks the yaw that shows the hole largest; between two that nearly tie, the one with the cup higher on the screen. */
+  /** The view of the whole hole at `pitch` and `turn`. */
+  function wholeAt(pitch, turn) {
+    const key = `${pitch} ${turn}`;
+    if (!wholes.has(key)) wholes.set(key, frameOf(outline, pitch, turn));
+    return wholes.get(key);
+  }
+
+  /**
+   * How well a view at `turn` suits a way from (`ax`, `az`) to (`bx`, `bz`) shown with it: its distance, the nearer the
+   * better, a little better with the way up the screen than down it, and right than left, so that a tie goes one way.
+   */
+  function score(v, turn, ax, az, bx, bz) {
+    const up = (bx - ax) * Math.cos(turn) + (bz - az) * Math.sin(turn);
+    const right = (bx - ax) * Math.cos(turn + Math.PI / 2) + (bz - az) * Math.sin(turn + Math.PI / 2);
+    return v.dist * (1 - 0.04 * Math.sign(up) - 0.01 * Math.sign(right));
+  }
+
+  /** Picks the overview's yaw: the one that shows the hole largest, from the tee toward the cup where two nearly tie. */
   function chooseYaw() {
     const [tx, tz] = hole.tee;
     const [cx, cz] = hole.cup;
     let best = null;
-    for (let k = 0; k < 4; k++) {
-      const turn = -Math.PI / 2 + (k * Math.PI) / 2;
-      const v = frameOf(outline, OVERVIEW_PITCH, turn);
-      const up = (cx - tx) * Math.cos(turn) + (cz - tz) * Math.sin(turn);
-      const right = (cx - tx) * Math.cos(turn + Math.PI / 2) + (cz - tz) * Math.sin(turn + Math.PI / 2);
-      const score = v.dist * (1 - 0.04 * Math.sign(up) - 0.01 * Math.sign(right));
-      if (!best || score < best.score) best = { score, v, turn };
+    for (const turn of TURNS) {
+      const v = wholeAt(OVERVIEW_PITCH, turn);
+      const s = score(v, turn, tx, tz, cx, cz);
+      if (!best || s < best.s) best = { s, v, turn };
     }
     yaw = best.turn;
     whole = best.v;
@@ -955,44 +1013,58 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     place(view);
   }
 
-  /** Whether a line from the camera to the ball crosses a wall: the ball is behind it. */
-  function hidden(v, bx, bz) {
-    const p = (v.pitch * Math.PI) / 180;
-    const back = Math.cos(p) * v.dist;
-    const cx = v.x - Math.cos(v.yaw) * back;
-    const cy = Math.sin(p) * v.dist;
-    const cz = v.z - Math.sin(v.yaw) * back;
-    for (let k = 1; k <= 28; k++) {
-      const t = k / 28;
-      const x = cx + (bx - cx) * t;
-      const y = cy + (BALL_R - cy) * t;
-      const z = cz + (bz - cz) * t;
-      if (y > WALL_H + 0.1) continue;
-      for (const [ax, az, qx, qz] of walls) {
-        const dx = qx - ax;
-        const dz = qz - az;
-        const len2 = dx * dx + dz * dz || 1;
-        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2));
-        if (Math.hypot(x - (ax + u * dx), z - (az + u * dz)) < WALL_T / 2 + 0.12 && Math.hypot(x - bx, z - bz) > 0.45) return true;
-      }
-    }
-    return false;
+  /** Whether the ball at (`x`, `z`) is hidden from a view: a line from the camera to its middle meets a wall or a fixed part. */
+  function hidden(v, x, z) {
+    place(v);
+    group.updateMatrixWorld();
+    const to = new THREE.Vector3(x, BALL_R, z).sub(camera.position);
+    sightline.far = to.length();
+    sightline.set(camera.position, to.normalize());
+    return sightline.intersectObjects(blockers, true).length > 0;
   }
 
-  /** Sets the goal of the camera for the ball at `x`, `z`. */
-  function aim(x, z) {
-    if (!hole) return;
-    if (mode === 'overview') {
-      Object.assign(goal, whole, { pitch: OVERVIEW_PITCH, yaw });
-      place(view);
-      return;
-    }
-    // The ball with room round it, what it can see of the way to the cup, and the end of the aim while there is one.
+  /**
+   * Slides a view up or down the screen, within the room its points leave there, so that less of the band shows the table
+   * past an end of the hole: a view fitted to the width of a tall screen then shows more of the hole behind the ball, not the
+   * board beyond the far wall.
+   */
+  function fill(v, points) {
+    const s = spread(points, v);
+    if (!s) return v;
+    const c = centreOf();
+    const top = c + bandOf() - 0.04;
+    const bottom = c - bandOf() + 0.04;
+    // The far and the near end of the hole on the screen, each a level line, as the camera turns by quarter turns.
+    const ux = Math.round(Math.cos(v.yaw));
+    const uz = Math.round(Math.sin(v.yaw));
+    const end = (k) => {
+      const [x, z] = ux ? [(k * ux > 0 ? bounds.x1 : bounds.x0) + k * ux * 0.5, v.z] : [v.x, (k * uz > 0 ? bounds.z1 : bounds.z0) + k * uz * 0.5];
+      return ndc.set(x, 0, z).project(camera).y;
+    };
+    const far = end(1);
+    const near = end(-1);
+    let up = 0; // how far, in the camera's units, to move what is drawn up the screen
+    if (far < top && near < bottom) up = Math.min(top - s.y1, top - far, bottom - near);
+    else if (far > top && near > bottom) up = -Math.min(s.y0 - bottom, near - bottom, far - top);
+    if (Math.abs(up) < 0.01) return v;
+    const from = under(0, c);
+    const to = under(0, c - up * 0.9);
+    return from && to ? { ...v, x: v.x + to[0] - from[0], z: v.z + to[1] - from[1] } : v;
+  }
+
+  /**
+   * The view at `turn` that keeps the ball at (`x`, `z`) with room round it and what it can see of the way to the cup, from
+   * the lowest pitch at which the ball is not hidden. It is never further than the whole hole: then the whole hole is shown.
+   */
+  function followView(x, z, turn) {
     const ahead = sight(x, z);
     const box = bounds;
     const clamp = (px, pz) => [Math.max(box.x0 - 0.5, Math.min(box.x1 + 0.5, px)), Math.max(box.z0 - 0.5, Math.min(box.z1 + 0.5, pz))];
     const points = [];
-    for (const [px, pz, m] of [[x, z, NEAR], [ahead[0], ahead[1], 1], ...(aimTip ? [[aimTip[0], aimTip[1], 1]] : [])]) {
+    for (const [px, pz, m] of [
+      [x, z, NEAR],
+      [ahead[0], ahead[1], 1],
+    ]) {
       for (const dx of [-m, m]) {
         for (const dz of [-m, m]) {
           const [qx, qz] = clamp(px + dx, pz + dz);
@@ -1001,18 +1073,69 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       }
     }
     if (ahead === cupAt) points.push([cupAt[0], 1.9, cupAt[1] - 0.64]); // the top of the flag
-    let v = frameOf(points, FOLLOW_PITCH, yaw);
-    // Never further than the whole hole: then the whole hole is shown.
-    if (v.dist >= whole.dist) v = { ...whole };
-    let pitch = FOLLOW_PITCH;
-    while (pitch < 84 && hidden({ ...v, pitch, yaw }, x, z)) pitch += 6;
-    Object.assign(goal, v, { pitch, yaw });
+    for (let pitch = FOLLOW_PITCH; ; pitch += 6) {
+      let v = frameOf(points, pitch, turn);
+      const all = wholeAt(pitch, turn);
+      v = v.dist >= all.dist ? { ...all } : fill(v, points);
+      if (pitch >= MAX_PITCH || !hidden(v, x, z)) return { v, ahead };
+    }
+  }
+
+  /** The share of the band between the bars that shows felt from a view: a grid of points of the screen cast to the table. */
+  function feltShown(v) {
+    place(v);
+    const c = centreOf();
+    const b = bandOf();
+    let n = 0;
+    for (let i = 0; i < 8; i++) {
+      for (let j = 0; j < 14; j++) {
+        const p = under(-1 + ((i + 0.5) / 8) * 2, c - b + ((j + 0.5) / 14) * 2 * b);
+        const k = p ? path.at(p[0], p[1]) : -1;
+        if (k >= 0 && path.far[k] >= 0) n++;
+      }
+    }
+    return n / (8 * 14);
+  }
+
+  /**
+   * The follow view's yaw for the ball at rest at (`x`, `z`): the one whose view, which always holds the ball and the way
+   * ahead, shows the most felt, so the stretch of the hole the ball is on fills the screen. Between two that nearly tie, the
+   * one with the way ahead up the screen. The last yaw stays unless another shows clearly more, so the camera does not swing
+   * round between two views that are about as good.
+   */
+  function chooseFollowYaw(x, z) {
+    let best = null;
+    let kept = null;
+    for (const turn of TURNS) {
+      const { v, ahead } = followView(x, z, turn);
+      const up = (ahead[0] - x) * Math.cos(turn) + (ahead[1] - z) * Math.sin(turn);
+      const s = feltShown(v) + 0.03 * Math.sign(up);
+      if (!best || s > best.s) best = { s, turn };
+      if (turn === followYaw) kept = s;
+    }
+    if (kept === null || best.s > kept + 0.08) followYaw = best.turn;
+  }
+
+  /** Sets the goal of the camera for the ball at `x`, `z`. */
+  function aim(x, z) {
+    if (!hole) return;
+    if (mode === 'overview') {
+      Object.assign(goal, whole, { pitch: OVERVIEW_PITCH, yaw });
+    } else {
+      if (followYaw === null) chooseFollowYaw(x, z);
+      const { v } = followView(x, z, followYaw);
+      Object.assign(goal, { x: v.x, z: v.z, dist: v.dist, pitch: v.pitch, yaw: v.yaw });
+    }
     place(view);
   }
 
-  /** `how` is 'overview' or 'follow'; the camera flies to it, or cuts when asked to or when motion is reduced. */
+  /**
+   * `how` is 'overview' or 'follow'; the camera flies to it, or cuts when asked to or when motion is reduced. Following, the
+   * screen calls it again each time the ball comes to rest, and the yaw is chosen for where it lies.
+   */
   function look(how, cut = false) {
     mode = how;
+    if (how === 'follow') chooseFollowYaw(ball.position.x, ball.position.z);
     aim(ball.position.x, ball.position.z);
     if (cut || reduced) Object.assign(view, goal);
     place(view);
@@ -1084,49 +1207,41 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     parts.forEach((p, k) => blend(p.node, a.parts[k], b.parts[k], t));
   }
 
+  /** The putter stands behind the ball: `aimShape` says where. */
+  function placePutter(heading, shape) {
+    putter.visible = true;
+    putter.position.set(shape.at[0], 0, shape.at[1]);
+    putter.rotation.y = -heading;
+  }
+
   /** The aim: `heading` in the core's angle, `power` from 0 to 1. Both hidden with `power` of 0. */
   function setAim(heading, power) {
-    const on = power > 0;
-    if (!on) {
-      aimTip = null;
+    if (!(power > 0)) {
       aimDots.count = 0;
       arrow.visible = false;
       putter.visible = false;
       return;
     }
-    const reach = 1.2 + power * 12;
-    const n = Math.min(DOTS, Math.floor((reach - 0.6) / 0.62));
+    const shape = aimShape(ball.position.x, ball.position.z, heading, power);
     const m = new THREE.Matrix4();
-    const cos = Math.cos(heading);
-    const sin = Math.sin(heading);
-    for (let i = 0; i < n; i++) {
-      const d = 0.6 + i * 0.62;
+    const still = new THREE.Quaternion();
+    shape.dots.forEach(([x, z], i) => {
       const s = 0.8 + (i / DOTS) * 0.9;
-      m.compose(new THREE.Vector3(ball.position.x + cos * d, 0.03, ball.position.z + sin * d), new THREE.Quaternion(), new THREE.Vector3(s, 1, s));
+      m.compose(new THREE.Vector3(x, 0.03, z), still, new THREE.Vector3(s, 1, s));
       aimDots.setMatrixAt(i, m);
-    }
-    aimDots.count = n;
+    });
+    aimDots.count = shape.dots.length;
     aimDots.instanceMatrix.needsUpdate = true;
-    const tip = 0.6 + n * 0.62 + 0.15;
-    aimTip = [ball.position.x + cos * tip, ball.position.z + sin * tip];
     arrow.visible = true;
-    arrow.position.set(ball.position.x + cos * tip, 0.031, ball.position.z + sin * tip);
+    arrow.position.set(shape.tip[0], 0.031, shape.tip[1]);
     arrow.rotation.y = -heading - Math.PI / 2;
-    // The putter stands behind the ball, drawn back by the power.
-    const back = 0.42 + power * 1.5;
-    putter.visible = true;
-    putter.position.set(ball.position.x - cos * back, 0, ball.position.z - sin * back);
-    putter.rotation.y = -heading;
+    placePutter(heading, shape);
     mats.aim.opacity = 0.55 + power * 0.4;
   }
 
-  /** The putter's head, `t` from 0 (drawn back) to 1 (touching the ball), for the swing. */
+  /** The putter, `t` from 0 (drawn back) to 1 (touching the ball), for the swing. */
   function swing(heading, power, t) {
-    const back = 0.42 + power * 1.5;
-    const d = back * (1 - t);
-    putter.visible = true;
-    putter.position.set(ball.position.x - Math.cos(heading) * (d + 0.02), 0, ball.position.z - Math.sin(heading) * (d + 0.02));
-    putter.rotation.y = -heading;
+    placePutter(heading, aimShape(ball.position.x, ball.position.z, heading, power, t));
   }
 
   /** The ball settles into the cup. `t` from 0 to 1. */

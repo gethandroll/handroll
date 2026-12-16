@@ -13,7 +13,9 @@
 
 const DT = 1 / 60;
 const GRAVITY = 9.81;
-const BALL_R = 0.25;
+/** The ball's radius and the cup's, in metres: a screen draws them at these sizes, so the ball it shows is the ball that drops. */
+export const BALL_R = 0.25;
+export const CUP_R = 0.4;
 const MAX_SPEED = 9; // m/s of a shot at full power
 // The felt slows a ball in two ways: a drag that grows with speed, and a pull of the same size at any speed that stops a
 // slow ball in a moment, where drag alone would let it creep for seconds.
@@ -21,8 +23,10 @@ const DRAG = 0.25;
 const FELT_PULL = 1; // m/s each second
 const WALL_HALF = 0.1; // half the thickness of a wall
 const WALL_HEIGHT = 1.2;
-const CUP_R = 0.4;
 const DROP_SPEED = 2; // m/s a ball may have over the middle of the cup and still drop; less at the lip
+// Round the opening the felt draws a ball in, as the worn lip of a real cup does: a ball whose body hangs over the hole is
+// pulled toward it harder than the felt holds it back, so it rolls in rather than resting where it looks as if it should drop.
+const LIP_PULL = 3; // m/s each second
 const REST_SPEED = 0.08;
 const REST_STEPS = 15;
 const OUT_MARGIN = 0.2;
@@ -507,8 +511,9 @@ function build(R, hole) {
  * A ball at rest is hit with `shoot(angle, power)`: the angle is a heading, the power from 0 to 1 is the share of the top
  * speed. `step()` moves everything on by a sixtieth of a second, the moving parts included, whether the ball moves or not.
  * A ball that leaves the hole goes back to where it was hit from, and that costs a stroke. A ball that is slow enough over
- * the cup drops; the hole is then done, and the next one starts when the screen calls `next()`, not by itself. After the
- * last hole's drop the round is over and its world is freed. `free()` frees the world of a round that is dropped half way.
+ * the cup drops, and one that slows with its body over the opening rolls in, so no ball rests where it looks to be in. The
+ * hole is then done, and the next one starts when the screen calls `next()`, not by itself. After the last hole's drop the
+ * round is over and its world is freed. `free()` frees the world of a round that is dropped half way.
  */
 export function createRound(rapier, course) {
   const scores = [];
@@ -629,6 +634,15 @@ export function createRound(rapier, course) {
         if (flat > 0) {
           const pull = Math.min(flat, FELT_PULL * DT) * w.ball.mass() / flat;
           w.ball.applyImpulse({ x: -v.x * pull, y: 0, z: -v.z * pull }, true);
+        }
+        const hole = course[index];
+        const t = w.ball.translation();
+        const dx = hole.cup[0] - t.x;
+        const dz = hole.cup[1] - t.z;
+        const away = Math.hypot(dx, dz);
+        if (away >= CUP_R && away < CUP_R + BALL_R && t.y < BALL_R + 0.05) {
+          const lip = (LIP_PULL * DT * w.ball.mass()) / away;
+          w.ball.applyImpulse({ x: dx * lip, y: 0, z: dz * lip }, true);
         }
       }
       w.world.step();

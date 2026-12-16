@@ -263,7 +263,7 @@ function frame(now) {
       done++;
       events();
     }
-    if (!followed && clock > OVERVIEW_MS && !holed) {
+    if (!followed && clock > OVERVIEW_MS && !holed && !pull) {
       followed = true;
       scene.look('follow');
     }
@@ -316,6 +316,9 @@ function events() {
   else if (curr.rest && !wasRest && !curr.dropped) {
     announceRest();
     resetAim();
+    // The camera settles on the ball where it lies and the way on from there.
+    followed = true;
+    scene.look('follow');
   }
   wasRest = curr.rest;
 }
@@ -456,11 +459,8 @@ stage.addEventListener('pointerdown', (e) => {
   sound.wake();
   if (!canShoot() || pull) return;
   stage.setPointerCapture(e.pointerId);
+  // The camera holds still while the player pulls: the pull is read against the screen as it is.
   pull = { id: e.pointerId, x: e.clientX, y: e.clientY, heading: 0, power: 0 };
-  if (!followed) {
-    followed = true;
-    scene.look('follow');
-  }
   wake();
 });
 
