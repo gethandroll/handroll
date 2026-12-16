@@ -39,6 +39,11 @@ export interface Tool {
   annotations: Required<Pick<ToolAnnotations, 'readOnlyHint' | 'destructiveHint' | 'idempotentHint' | 'openWorldHint'>>;
   meta?: Record<string, unknown>;
   run: (args: never, call: Call) => Promise<CallToolResult>;
+  /**
+   * What an agent connected through ChatGPT is offered in this tool's place: `null` for nothing, or the parts that
+   * differ. ChatGPT gives its agent no shell, so it is offered no git tool and no text that names one.
+   */
+  chatgpt?: null | Partial<Pick<Tool, 'description' | 'input' | 'run'>>;
 }
 
 export const tools: Tool[] = [];
@@ -51,11 +56,20 @@ export const tools: Tool[] = [];
 export const tool = <S extends z.ZodObject>(t: Omit<Tool, 'input' | 'run'> & { input: S; run: (args: z.infer<S>, call: Call) => Promise<CallToolResult> }) =>
   void tools.push({
     ...t,
-    run: (args: z.infer<S>, call: Call) =>
-      t.run(args, call).catch((error: unknown) => {
-        throw asCoreError(error) ?? error;
-      }),
+    run: coreErrors(t.run),
+    ...(t.chatgpt?.run && { chatgpt: { ...t.chatgpt, run: coreErrors(t.chatgpt.run) } }),
   } as unknown as Tool);
+
+/** A run whose throw reaches the server as the CoreError it stands for. */
+const coreErrors =
+  <A>(run: (args: A, call: Call) => Promise<CallToolResult>) =>
+  (args: A, call: Call) =>
+    run(args, call).catch((error: unknown) => {
+      throw asCoreError(error) ?? error;
+    });
+
+/** The tool as an agent connected through ChatGPT is offered it, or null when it is not. */
+export const forChatGPT = (t: Tool): Tool | null => (t.chatgpt === null ? null : { ...t, ...t.chatgpt });
 
 // The four kinds of tool, by what they do. `openWorld` is set on the few that reach past Handroll.
 /** Changes nothing: safe to run without asking, side by side, and again. */

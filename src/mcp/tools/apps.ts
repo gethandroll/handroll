@@ -32,7 +32,7 @@ import {
   routinesInput,
   slug,
 } from '../schemas';
-import { GUIDE_SECTIONS, guideSection } from '../skills';
+import { CHATGPT_SECTIONS, GUIDE_SECTIONS, guideSection, type GuideSection } from '../skills';
 import { ADDS, CHANGES, READS, appOf, ok, tool } from '../tool';
 
 // Apps: looking at them, creating them, writing their files, publishing, and the changes that wait for the owner.
@@ -40,26 +40,47 @@ import { ADDS, CHANGES, READS, appOf, ok, tool } from '../tool';
 const PREVIEW_TTL_MS = 3_600_000;
 const NEEDS_APPROVAL = 'Needs the user\'s approval unless they turned that off: until they approve, the result is "pending" and nothing has changed.';
 
+const READ_GUIDE =
+  'The authoring guide for Handroll apps: how to decide an app with the user, the work you keep doing with its records, the files an app is made of, the data client, the component library, the preview cycle and good practice. Without "section" it returns the core guide, which says when to read each other section. Read it before proposing an app or writing app files. The same text is the skill "build-a-handroll-app", for clients that load skills.';
+
+/** What each part of the guide is, for read_guide's "section". */
+const SECTION_ABOUT: Record<GuideSection, string> = {
+  design: 'how the screens look, read and move, and the checks before publishing',
+  scripts: "an app's server-side script.js",
+  ai: 'a script asking an AI model',
+  connectors: 'a script reaching another service',
+  git: 'working on an app with git',
+  browser: 'libraries, WebAssembly, WebGPU, camera and sensors',
+  games: 'a game',
+  expo: 'an app built with Expo',
+};
+
+const guideInput = (sections: [GuideSection, ...GuideSection[]]) =>
+  z.strictObject({
+    section: z
+      .enum(sections)
+      .optional()
+      .describe(
+        `One part of the guide in full: ${sections.map((section) => `"${section}" (${SECTION_ABOUT[section]})`).join(', ')}. Leave it out for the core guide.`,
+      ),
+  });
+
 // A tool, because tools are the one MCP feature every client hands to its model. Clients that load skills get the same
-// text as the skill, a file at a time.
+// text as the skill, a file at a time. An agent connected through ChatGPT gets the guide without its git parts.
 tool({
   name: 'read_guide',
   title: 'Read the app authoring guide',
-  description:
-    'The authoring guide for Handroll apps: how to decide an app with the user, the work you keep doing with its records, the files an app is made of, the data client, the component library, the preview cycle and good practice. Without "section" it returns the core guide, which says when to read each other section. Read it before proposing an app or writing app files. The same text is the skill "build-a-handroll-app", for clients that load skills.',
-  input: z.strictObject({
-    section: z
-      .enum(GUIDE_SECTIONS)
-      .optional()
-      .describe(
-        'One part of the guide in full: "design" (how the screens look, read and move, and the checks before publishing), "scripts" (an app\'s server-side script.js), "ai" (a script asking an AI model), "connectors" (a script reaching another service), "git" (working on an app with git), "browser" (libraries, WebAssembly, WebGPU, camera and sensors), "games" (a game), "expo" (an app built with Expo). Leave it out for the core guide.',
-      ),
-  }),
+  description: READ_GUIDE,
+  input: guideInput(GUIDE_SECTIONS),
   annotations: READS,
   // Prose that the agent is meant to read whole: let clients that cut long results keep it in the conversation.
   // One of the three tools every Handroll conversation starts with: Claude Code loads these up front, not on demand.
   meta: { 'anthropic/maxResultSizeChars': 200_000, 'anthropic/alwaysLoad': true },
   run: async ({ section }) => ({ content: [{ type: 'text', text: guideSection(section) }] }),
+  chatgpt: {
+    input: guideInput(CHATGPT_SECTIONS),
+    run: async ({ section }: { section?: GuideSection }) => ({ content: [{ type: 'text', text: guideSection(section, false) }] }),
+  },
 });
 
 tool({
@@ -341,10 +362,13 @@ tool({
     ),
 });
 
+const PUBLISH = `Make the draft the live version the installed app serves, or with "version" make an earlier version live again. An app's first version goes live at once: approving create_app or duplicate_app was the user's yes. Every later publish: ${NEEDS_APPROVAL} The user is shown what changes file by file, and the request holds to those exact files: change the draft before they decide and you ask again.`;
+
 tool({
   name: 'publish_app',
   title: 'Publish an app',
-  description: `Make the draft the live version the installed app serves, or with "version" make an earlier version live again. An app's first version goes live at once: approving create_app or duplicate_app was the user's yes. Every later publish: ${NEEDS_APPROVAL} The user is shown what changes file by file, and the request holds to those exact files: change the draft before they decide and you ask again. Commits pushed with git are not in the draft until git_sync, and publishing a draft with an unsynced push is refused.`,
+  description: `${PUBLISH} Commits pushed with git are not in the draft until git_sync, and publishing a draft with an unsynced push is refused.`,
+  chatgpt: { description: PUBLISH },
   input: z.strictObject({
     app: slug,
     version: z

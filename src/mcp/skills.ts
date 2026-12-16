@@ -78,6 +78,13 @@ export const GUIDE_BUDGET: Record<'core' | GuideSection, number> = {
 };
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];
 
+/**
+ * The parts for an agent offered the git tools: both work in a clone. An agent connected through ChatGPT is not offered
+ * them, so its guide leaves these parts out.
+ */
+const GIT_PARTS: GuideSection[] = ['git', 'expo'];
+export const CHATGPT_SECTIONS = GUIDE_SECTIONS.filter((section) => !GIT_PARTS.includes(section)) as [GuideSection, ...GuideSection[]];
+
 const ABOUT =
   "Build, change and publish an app on Handroll, the user's personal app platform: how to decide an app with the user, the work an agent keeps doing with its records, the files an app is made of, the data client, the component library, designing the screens, the preview cycle, server-side scripts and good practice. Use it before proposing, writing or changing any Handroll app.";
 
@@ -89,7 +96,7 @@ const hosts = (markdown: string) =>
     .trim();
 
 /** The core, ending with the list of parts. `pointer` says how to get one: a tool call, or a file of the skill. */
-const core = (pointer: (section: GuideSection) => string) =>
+const core = (pointer: (section: GuideSection) => string, sections: GuideSection[]) =>
   [
     hosts(coreSource),
     '',
@@ -97,30 +104,38 @@ const core = (pointer: (section: GuideSection) => string) =>
     '',
     'These parts of the guide are kept apart, so that you read one only when the work calls for it.',
     '',
-    ...GUIDE_SECTIONS.map((section) => `- **${section}** (${pointer(section)}): ${PARTS[section].about}`),
+    ...sections.map((section) => `- **${section}** (${pointer(section)}): ${PARTS[section].about}`),
   ].join('\n');
 
 const parts = Object.fromEntries(GUIDE_SECTIONS.map((section) => [section, hosts(PARTS[section].source)])) as Record<GuideSection, string>;
-const toolCore = core((section) => `call \`read_guide\` with section "${section}"`);
-const skillCore = core((section) => `read \`references/${section}.md\``);
+// `git` is false for an agent connected through ChatGPT, which is offered neither the git tools nor their parts.
+const sectionsFor = (git: boolean) => (git ? GUIDE_SECTIONS : CHATGPT_SECTIONS);
+const toolCore = (git: boolean) => core((section) => `call \`read_guide\` with section "${section}"`, sectionsFor(git));
+const skillCore = (git: boolean) => core((section) => `read \`references/${section}.md\``, sectionsFor(git));
 
 /** What read_guide returns: the core, or one part in full. */
-export const guideSection = (section?: GuideSection) => (section ? parts[section] : toolCore);
+export const guideSection = (section?: GuideSection, git = true) => (section ? parts[section] : toolCore(git));
 
 /** The skill's files, by path under the skill's folder. */
-export const skillFiles = (): Record<string, string> => ({
-  'SKILL.md': `---\nname: ${GUIDE_SKILL}\ndescription: ${JSON.stringify(ABOUT)}\n---\n\n${skillCore}\n`,
-  ...Object.fromEntries(GUIDE_SECTIONS.map((section) => [`references/${section}.md`, `${parts[section]}\n`])),
+export const skillFiles = (git = true): Record<string, string> => ({
+  'SKILL.md': `---\nname: ${GUIDE_SKILL}\ndescription: ${JSON.stringify(ABOUT)}\n---\n\n${skillCore(git)}\n`,
+  ...Object.fromEntries(sectionsFor(git).map((section) => [`references/${section}.md`, `${parts[section]}\n`])),
 });
 
-let catalog: Promise<SkillsExtension> | undefined;
+const catalogs = new Map<boolean, Promise<SkillsExtension>>();
 
 /**
- * The skills this server publishes, built once per isolate. Every user gets the same files, and they change only with
- * a deploy, so a client may keep them for an hour and share them.
+ * The skills this server publishes, built once per isolate for each of the two guides. They change only with a deploy,
+ * so a client may keep them for an hour; not in a shared cache, since which guide a connection gets depends on its agent.
  */
-export const skills = () =>
-  (catalog ??= SkillsExtension.load(
-    memorySkillFiles(Object.fromEntries(Object.entries(skillFiles()).map(([path, text]) => [`${GUIDE_SKILL}/${path}`, text]))),
-    { cacheHint: { ttlMs: 3_600_000, cacheScope: 'public' }, strict: true },
-  ));
+export const skills = (git = true) => {
+  let catalog = catalogs.get(git);
+  if (!catalog) {
+    catalog = SkillsExtension.load(
+      memorySkillFiles(Object.fromEntries(Object.entries(skillFiles(git)).map(([path, text]) => [`${GUIDE_SKILL}/${path}`, text]))),
+      { cacheHint: { ttlMs: 3_600_000, cacheScope: 'private' }, strict: true },
+    );
+    catalogs.set(git, catalog);
+  }
+  return catalog;
+};

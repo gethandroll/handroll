@@ -183,7 +183,7 @@ const git = z
   })
   .nullable()
   .describe(
-    'Null when this Handroll does not keep versions in git: git_token, git_sync and duplicate_app are then refused, and everything else works as usual. "head" and "error" both null right after a write means the commit is still being made: ask again in a few seconds.',
+    'Null when this Handroll does not keep versions in git: duplicate_app is then refused, and everything else works as usual. "head" and "error" both null right after a write means the commit is still being made: ask again in a few seconds.',
   );
 
 const appGrantsOut = z

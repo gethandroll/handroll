@@ -153,7 +153,7 @@ Every record tool names one app, so no call reads or changes data across apps. A
 - **Gated calls** leave an approval and push the owner. A client that follows tasks gets a task that completes when the owner decides; any other gets "pending" with a link. The server never asks the client a question about an approval, because waiting must not depend on anyone sitting at the agent. Details in [app-flow](app-flow.md#how-a-gated-call-is-answered).
 - **OAuth 2.1.** A client names itself with a metadata document at an address it controls, and consent shows that domain; a self-registered client is marked unverified. A connected agent works on every app of its owner; each grant is listed and revocable in the super app, and every event records the agent. The agent's id is stored in the grant's properties at consent, because the library does not hand the grant to a tool. Per-app grants can come later without breaking the app-scoped tools.
 - **Tokens.** A refresh does not cancel the previous access token; revoking the grant is the only immediate cut-off. A token is bound to the exact MCP URL, so each deployment has its own grants.
-- **Limits.** Browsers may call the server only from Handroll's own origin or a local one. Agents connected through `chatgpt.com` are not given `git_token` and `git_sync`.
+- **Limits.** Browsers may call the server only from Handroll's own origin or a local one. ChatGPT agents see no git tools or text naming them.
 - **Imports.** There is no import code: your agent reads the source and calls `put_app_records`.
 
 ## Approvals

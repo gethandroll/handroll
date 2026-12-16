@@ -5,12 +5,12 @@ import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
 import { superHost } from '../host';
 import { EXAMPLE_URI, exampleDocument, examples } from './examples';
-import { SERVER_INSTRUCTIONS } from './instructions';
+import { CHATGPT_INSTRUCTIONS, SERVER_INSTRUCTIONS } from './instructions';
 import { listed } from './listing';
 import { skills } from './skills';
 import { attachTasks } from './tasks';
 import type { AgentProps } from './grants';
-import { agent, refused, tools } from './tool';
+import { agent, forChatGPT, refused, tools } from './tool';
 // Each of these adds its tools to the list, in the order `tools/list` gives them.
 import './tools/apps';
 import './tools/records';
@@ -51,24 +51,22 @@ const INFO = {
   ],
 };
 
-/**
- * The tools an agent connected through ChatGPT is not offered. The git tools hand out a credential for a shell, which
- * ChatGPT does not have, and a store's review refuses a tool that returns a credential. Where the browser went back
- * after consent says which agent this is (`opens`); a call to a withheld tool is a call to one that does not exist.
- */
-const WITHHELD_FROM_CHATGPT = new Set(['git_token', 'git_sync']);
-
 export async function createServer() {
-  const opens = (getMcpAuthContext()?.props as AgentProps | undefined)?.opens;
+  // An agent connected through ChatGPT has no shell, and a store's review refuses a tool that returns a credential, so
+  // it is offered no git tool and no text that names one. Where the browser went back after consent says which agent
+  // this is (`opens`); a call to a tool it is not offered is a call to one that does not exist.
+  const chatgpt = (getMcpAuthContext()?.props as AgentProps | undefined)?.opens === 'chatgpt';
   const server = new McpServer(INFO, {
-    instructions: SERVER_INSTRUCTIONS,
-    // Every list is fixed by the deploy: no client needs to hold a stream open for a change that cannot come.
+    instructions: chatgpt ? CHATGPT_INSTRUCTIONS : SERVER_INSTRUCTIONS,
+    // Every list is fixed by the deploy: no client needs to hold a stream open for a change that cannot come. The
+    // instructions and the tools differ by the agent asking, so those are kept an hour but not shared.
     capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-    cacheHints: { 'server/discover': SHARED, 'tools/list': HOUR, 'resources/list': SHARED, 'resources/templates/list': SHARED },
+    cacheHints: { 'server/discover': HOUR, 'tools/list': HOUR, 'resources/list': SHARED, 'resources/templates/list': SHARED },
   });
 
-  for (const t of tools) {
-    if (opens === 'chatgpt' && WITHHELD_FROM_CHATGPT.has(t.name)) continue;
+  for (const offered of tools) {
+    const t = chatgpt ? forChatGPT(offered) : offered;
+    if (!t) continue;
     server.registerTool(
       t.name,
       {
@@ -91,7 +89,7 @@ export async function createServer() {
   }
 
   // The authoring guide as a skill: Skills over MCP.
-  (await skills()).attach(server);
+  (await skills(!chatgpt)).attach(server);
 
   // A call that waits for the owner's approval, followed as a task: the Tasks extension.
   attachTasks(server, env);

@@ -16,6 +16,7 @@ const GIT_OFF = 'Refused as "conflict" when this Handroll does not keep versions
 
 tool({
   name: 'git_token',
+  chatgpt: null,
   title: 'Get git access to an app',
   description: `Get what a git client needs to reach one app's repo: the remote, a token good for ${LIMITS.git_token_seconds / 60} minutes, and the exact clone and push commands. Use git when an app has many files or large ones, or when you build with tooling on your own machine; for a small change write_app_files is quicker. A clone holds the draft's files when there is a draft, else the live version's. A push to "main" changes nothing in Handroll until git_sync. ${GIT_OFF}`,
   input: z.strictObject({ app: slug, write: z.boolean().optional().describe('true: a token that can also push. Default false: clone and fetch only.') }),
@@ -44,6 +45,7 @@ tool({
 
 tool({
   name: 'git_sync',
+  chatgpt: null,
   title: 'Take a git push as the draft',
   description: `After you pushed to "main" with git: make the pushed commit the app's draft. Handroll does not see a push by itself. The files of the head commit become the draft's whole file list (a file deleted in git is deleted from the draft), exactly as if you had sent them all with write_app_files, and nothing is published. A commit that breaks a rule of the repo (git_token's "message" lists them) is refused as "invalid" with "field": "files.<path>" naming the file, and nothing is written: push a fix and sync again. At most ${LIMITS.sync_files} added or changed files in one sync. "upstream" means the git service did not answer: wait and call again. ${GIT_OFF}`,
   input: z.strictObject({
