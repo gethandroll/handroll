@@ -4,7 +4,7 @@ import { CoreError, type AppDetail, type ApprovalView, type Gated } from '../con
 import { apps } from '../core/apps';
 import { push } from '../core/push';
 import { appView, approvalBrief } from './schemas';
-import { followsTasks, ok, type Agent, type Call } from './tool';
+import { followsTasks, ok, throughChatGPT, type Agent, type Call } from './tool';
 
 // A change that needs the owner's yes. Core leaves an approval and the owner decides on a passkey-protected page;
 // this file is how the agent's client learns of it and of the outcome. Two ways, the better the request allows:
@@ -32,7 +32,7 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView) {
       ? await apps.get(env, actor, a.app_id).catch((error) => (error instanceof CoreError && error.code === 'not_found' ? null : Promise.reject(error)))
       : null;
     return app
-      ? { status: 'applied' as const, value: appView(app) }
+      ? { status: 'applied' as const, value: appView(app, !throughChatGPT()) }
       : { status: 'applied' as const, message: 'The change was applied. The app has since been removed.' };
   }
   const message =
@@ -43,7 +43,7 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView) {
 }
 
 const outcome = async (env: Env, actor: Agent, g: Gated<AppDetail>) =>
-  g.status === 'applied' ? { status: g.status, value: appView(g.value) } : settled(env, actor, g.approval);
+  g.status === 'applied' ? { status: g.status, value: appView(g.value, !throughChatGPT()) } : settled(env, actor, g.approval);
 
 // ---- the approval as a task ------------------------------------------------------------------------------------
 

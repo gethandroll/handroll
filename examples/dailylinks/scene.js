@@ -15,6 +15,7 @@ const SHARPNESS = [1, 0.75, 0.5]; // how much of the screen's pixel density the 
 const FOLLOW_PITCH = 58; // degrees above the table
 const OVERVIEW_PITCH = 64;
 const NEAR = 2.4; // metres kept in view on every side of the ball
+const STEP = 1 / 60; // seconds between two states of a round
 
 /** The colours of a scheme: the light of an evening, and the same table a few hours later. */
 const SCHEMES = {
@@ -61,6 +62,21 @@ function paint(w, h, draw) {
   const ctx = canvas.getContext('2d');
   draw(ctx, w, h);
   return canvas;
+}
+
+// The pin stands in the middle of the cup, PIN_H tall. Nothing in the physics stands there for the ball to hit, so as a moving
+// ball comes near, the pin is drawn lifted clear of it, as a player pulls the pin for a putt, and it goes back in as the ball
+// slows or rolls on. It is fully out with a ball moving at 1 m/s or faster over the lip, and starts to come out PIN_NEAR
+// metres from the middle. Once the ball drops, the pin stays out.
+export const PIN_H = 1.9;
+const PIN_LIFT = 2 * BALL_R + 0.3; // a clear gap over the top of a ball, seen from above
+const PIN_NEAR = 2;
+
+/** How far the pin is drawn lifted out of the cup, in metres, for a ball `away` metres from its middle at `speed` m/s. */
+export function pinLift(away, speed, dropped) {
+  if (dropped) return PIN_LIFT;
+  const near = Math.min(1, Math.max(0, (PIN_NEAR - away) / (PIN_NEAR - CUP_R - BALL_R)));
+  return PIN_LIFT * near * Math.min(1, speed);
 }
 
 const DOTS = 24;
@@ -340,6 +356,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   let bounds = { x0: -5, x1: 5, z0: -5, z1: 5 };
   let feltMaterial = null;
   let cupTurn = null; // turns the inside of the cup to face away from the camera
+  let pin = null; // the pole and its flag, lifted out of the cup as a ball comes near
   const timed = []; // what moves by itself: the flag
 
   function boundsOf(h) {
@@ -620,7 +637,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     }
     group.userData.own.push(rails, caps);
 
-    // The cup: a steel ring, a dark well under the felt, and a flag beside it.
+    // The cup: a steel ring, a dark well under the felt, and the pin with its flag standing in it.
     const cup = new THREE.Group();
     cup.position.set(next.cup[0], 0, next.cup[1]);
     const well = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), mats.cupWell);
@@ -632,12 +649,12 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.012;
     const pole = new THREE.Mesh(cylinder, mats.pole);
-    pole.scale.set(0.022, 1.9, 0.022);
-    pole.position.set(0, 0.95, -0.64);
+    pole.scale.set(0.022, PIN_H, 0.022);
+    pole.position.set(0, PIN_H / 2, 0);
     pole.castShadow = true;
     const flagShape = new THREE.PlaneGeometry(0.7, 0.42, 6, 1);
     const flag = new THREE.Mesh(flagShape, mats.flag);
-    flag.position.set(0.37, 1.68, -0.64);
+    flag.position.set(0.37, PIN_H - 0.22, 0);
     flag.castShadow = true;
     const base = flagShape.attributes.position.array.slice();
     timed.push((t) => {
@@ -645,7 +662,9 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(base[i * 3] * 5 - t * 4) * 0.05 * (base[i * 3] + 0.35));
       p.needsUpdate = true;
     });
-    cup.add(cupTurn, ring, pole, flag);
+    pin = new THREE.Group();
+    pin.add(pole, flag);
+    cup.add(cupTurn, ring, pin);
     group.add(cup);
     group.userData.own.push(well.geometry, ring.geometry, flagShape);
     lamp.position.set(next.cup[0], 1.6, next.cup[1] + 0.8);
@@ -705,6 +724,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     });
     group = null;
     cupTurn = null;
+    pin = null;
     parts = [];
     blockers = [];
     timed.length = 0;
@@ -1072,7 +1092,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
         }
       }
     }
-    if (ahead === cupAt) points.push([cupAt[0], 1.9, cupAt[1] - 0.64]); // the top of the flag
+    if (ahead === cupAt) points.push([cupAt[0], PIN_H, cupAt[1]]); // the top of the pin
     for (let pitch = FOLLOW_PITCH; ; pitch += 6) {
       let v = frameOf(points, pitch, turn);
       const all = wholeAt(pitch, turn);
@@ -1201,10 +1221,14 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     object.quaternion.copy(qa).slerp(qb, t);
   }
 
-  /** Places the ball and the parts a share `t` of the way from the state `a` to the state `b`. */
+  /** Places the ball, the parts and the pin a share `t` of the way from the state `a` to the state `b`, a step apart. */
   function pose(a, b, t) {
     blend(ball, a.ball, b.ball, t);
     parts.forEach((p, k) => blend(p.node, a.parts[k], b.parts[k], t));
+    if (pin) {
+      const speed = Math.hypot(b.ball.p[0] - a.ball.p[0], b.ball.p[2] - a.ball.p[2]) / STEP;
+      pin.position.y = pinLift(Math.hypot(ball.position.x - cupAt[0], ball.position.z - cupAt[1]), speed, b.dropped);
+    }
   }
 
   /** The putter stands behind the ball: `aimShape` says where. */

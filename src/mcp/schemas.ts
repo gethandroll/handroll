@@ -155,13 +155,17 @@ export const fileEntry = z.looseObject({
   content_type: z.string().describe('From the file extension.'),
 });
 
+/** One version as an agent without git sees it: ChatGPT gives its agent no shell to use a commit in. */
+const versionWithoutGit = z.looseObject({
+  version: count,
+  note: z.string().nullable(),
+  created: time,
+  created_by: z.string(),
+  published: time.nullable().describe('When this version last went live; null if it never did.'),
+});
+
 const versions = z.array(
-  z.looseObject({
-    version: count,
-    note: z.string().nullable(),
-    created: time,
-    created_by: z.string(),
-    published: time.nullable().describe('When this version last went live; null if it never did.'),
+  versionWithoutGit.extend({
     commit: z
       .string()
       .nullable()
@@ -321,6 +325,9 @@ export const appDetail = z.looseObject({
     .describe(`What its pages met, and counts of the last ${LIMITS.usage_days} days: see the guide.`),
 });
 
+/** The app as get_app gives it to an agent connected through ChatGPT, which is told nothing of git. */
+export const appDetailWithoutGit = appDetail.omit({ git: true }).extend({ versions: z.array(versionWithoutGit).describe('Oldest first.') });
+
 /** How many versions the brief app lists. */
 export const BRIEF_VERSIONS = 10;
 
@@ -340,6 +347,11 @@ export const appBrief = z
     files: z.array(fileEntry),
   })
   .describe('The app in brief: enough to check a write. get_app has the schemas, the icon and the whole history.');
+
+/** The brief app for an agent connected through ChatGPT. */
+export const appBriefWithoutGit = appBrief
+  .omit({ git: true })
+  .extend({ versions: z.array(versionWithoutGit).describe(`The newest ${BRIEF_VERSIONS}, oldest first.`) });
 
 export const record = z.looseObject({
   id: z.string(),
@@ -373,37 +385,52 @@ export const approvalList = z.looseObject({ approvals: z.array(approval).describ
 
 // ---- views: core's values as the tools hand them out --------------------------------------------------------------
 
+/** The app without its git state or its versions' commits, for an agent connected through ChatGPT (`withGit` false). */
+const shown = <A extends { git: unknown; versions: { commit: unknown }[] }>(app: A, withGit: boolean) => {
+  if (withGit) return app;
+  const { git: _git, ...rest } = app;
+  return { ...rest, versions: app.versions.map(({ commit: _commit, ...v }) => v) };
+};
+
 /** The app with each run's logs cut to their last lines, so that no result carries ten runs of a hundred lines each. */
-export const appView = (app: AppDetail) => ({
-  ...app,
-  script: app.script && {
-    ...app.script,
-    last_runs: app.script.last_runs.map(({ logs, ...run }) => ({
-      ...run,
-      logs: logs.slice(-RUN_LOG_LINES),
-      logs_cut: Math.max(0, logs.length - RUN_LOG_LINES),
-    })),
-  },
-  pending_approvals: app.pending_approvals.map(approvalBrief),
-});
+export const appView = (app: AppDetail, withGit: boolean) =>
+  shown(
+    {
+      ...app,
+      script: app.script && {
+        ...app.script,
+        last_runs: app.script.last_runs.map(({ logs, ...run }) => ({
+          ...run,
+          logs: logs.slice(-RUN_LOG_LINES),
+          logs_cut: Math.max(0, logs.length - RUN_LOG_LINES),
+        })),
+      },
+      pending_approvals: app.pending_approvals.map(approvalBrief),
+    },
+    withGit,
+  );
 
 const scriptBrief = (s: ScriptState | null) =>
   s && { version: s.version, grants: s.grants, schedule_words: s.schedule_words, paused: s.paused, paused_reason: s.paused_reason };
 
-export const appBriefView = (app: AppDetail) => ({
-  id: app.id,
-  slug: app.slug,
-  name: app.name,
-  accent: app.accent,
-  live_version: app.live_version,
-  draft_version: app.draft_version,
-  versions: app.versions.slice(-BRIEF_VERSIONS),
-  kinds: app.kinds.map((k) => k.name),
-  grants: app.grants,
-  script: scriptBrief(app.script),
-  git: app.git,
-  files: app.files,
-});
+export const appBriefView = (app: AppDetail, withGit: boolean) =>
+  shown(
+    {
+      id: app.id,
+      slug: app.slug,
+      name: app.name,
+      accent: app.accent,
+      live_version: app.live_version,
+      draft_version: app.draft_version,
+      versions: app.versions.slice(-BRIEF_VERSIONS),
+      kinds: app.kinds.map((k) => k.name),
+      grants: app.grants,
+      script: scriptBrief(app.script),
+      git: app.git,
+      files: app.files,
+    },
+    withGit,
+  );
 
 /**
  * An approval without what was asked for (the agent sent that itself, and a publish request names every file), and,

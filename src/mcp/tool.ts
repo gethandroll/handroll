@@ -43,7 +43,7 @@ export interface Tool {
    * What an agent connected through ChatGPT is offered in this tool's place: `null` for nothing, or the parts that
    * differ. ChatGPT gives its agent no shell, so it is offered no git tool and no text that names one.
    */
-  chatgpt?: null | Partial<Pick<Tool, 'description' | 'input' | 'run'>>;
+  chatgpt?: null | Partial<Pick<Tool, 'description' | 'input' | 'output' | 'run'>>;
 }
 
 export const tools: Tool[] = [];
@@ -80,6 +80,12 @@ export const ADDS = { readOnlyHint: false, destructiveHint: false, idempotentHin
 export const CHANGES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const;
 
 /** The agent behind this call. routes.ts has already checked that its agents row is live. */
+/**
+ * Whether this request's agent is connected through ChatGPT, which gives it no shell: it is offered no git tool and is
+ * told nothing of git. Where the browser went back after consent says which agent this is (`opens`).
+ */
+export const throughChatGPT = () => (getMcpAuthContext()?.props as AgentProps | undefined)?.opens === 'chatgpt';
+
 export function agent(): Agent {
   const props = getMcpAuthContext()?.props as unknown as AgentProps;
   return { type: 'agent', owner: props.owner, id: props.agentId!, name: props.agentName };

@@ -16,7 +16,7 @@ const GRAVITY = 9.81;
 /** The ball's radius and the cup's, in metres: a screen draws them at these sizes, so the ball it shows is the ball that drops. */
 export const BALL_R = 0.25;
 export const CUP_R = 0.4;
-const MAX_SPEED = 9; // m/s of a shot at full power
+const MAX_SPEED = 15; // m/s of a shot at full power
 // The felt slows a ball in two ways: a drag that grows with speed, and a pull of the same size at any speed that stops a
 // slow ball in a moment, where drag alone would let it creep for seconds.
 const DRAG = 0.25;
@@ -27,14 +27,20 @@ const DROP_SPEED = 2; // m/s a ball may have over the middle of the cup and stil
 // Round the opening the felt draws a ball in, as the worn lip of a real cup does: a ball whose body hangs over the hole is
 // pulled toward it harder than the felt holds it back, so it rolls in rather than resting where it looks as if it should drop.
 const LIP_PULL = 3; // m/s each second
-const REST_SPEED = 0.08;
-const REST_STEPS = 15;
+// A ball is at rest once its speed and its rolling spin together stay under REST_SPEED for REST_STEPS steps: a rolling ball
+// is under it at about 0.1 m/s, where the felt stops it within a few centimetres anyway. Long enough that a ball at the top of
+// its climb up a ramp, still for a moment before it rolls back, is not taken to be at rest; short enough that the player can
+// putt again as soon as the ball looks still. Spin about the upright is not counted: it turns the ball on the spot and moves
+// it nowhere, and after a glancing blow off a wall it would otherwise hold the ball "moving" for seconds after it stopped.
+const REST_SPEED = 0.14;
+const REST_STEPS = 10;
 const OUT_MARGIN = 0.2;
 const CELL = 3; // the lane width of the holes made here
 
 const GROUND = { friction: 0.6, restitution: 0 };
-const WALL = { friction: 0.1, restitution: 0.8 };
-const BUMPER = { friction: 0.1, restitution: 0.95 };
+// A rail and a peg have no grip: a hard shot's topspin, rubbing on a rail it hits, would climb it and lift the ball over.
+const WALL = { friction: 0, restitution: 0.8 };
+const BUMPER = { friction: 0, restitution: 0.95 };
 
 const DEFAULT_SIZE = { ramp: CELL, windmill: 2, gate: CELL, bumper: 0.9 };
 const DEFAULT_SPEED = { ramp: 0, windmill: 1.2, gate: 1.6, bumper: 0 };
@@ -44,9 +50,10 @@ export function shapeOf(part) {
   const size = part.size > 0 ? part.size : DEFAULT_SIZE[part.type];
   const base = { type: part.type, x: part.x, z: part.z, turn: part.turn ?? 0, size, speed: part.speed ?? DEFAULT_SPEED[part.type] };
   switch (part.type) {
-    // A hump over the whole width: it climbs along its heading to a flat top, then comes down. `rise` is the height of the top.
+    // A hump over the whole width: it climbs along its heading to a flat top, then comes down. `rise` is the height of the top:
+    // low enough that a full shot that runs over it is not thrown above the rails, and lands inside the hole.
     case 'ramp':
-      return { ...base, length: size, rise: size * 0.16, top: size / 3 };
+      return { ...base, length: size, rise: size * 0.1, top: size / 3 };
     // Four sails and a hub turning about the middle; `size` is the diameter of the sails.
     case 'windmill':
       return { ...base, radius: size / 2, sail: 0.18, hub: 0.2, height: 0.6 };
@@ -439,10 +446,11 @@ function pose(shape, steps) {
   return { x: shape.x - Math.sin(shape.turn) * slide, z: shape.z + Math.cos(shape.turn) * slide, turn: shape.turn };
 }
 
-function material(desc, { friction, restitution }, max) {
+function material(desc, { friction, restitution }, rules) {
   desc.setFriction(friction).setRestitution(restitution);
-  // A wall gives back its own bounce, whatever the ball's: the highest rule wins when two colliders meet.
-  if (max) desc.setRestitutionCombineRule(max);
+  // A wall gives back its own bounce and its own grip, whatever the ball's: when two colliders meet, the higher bounce and
+  // the lower friction win.
+  if (rules) desc.setRestitutionCombineRule(rules.Max).setFrictionCombineRule(rules.Min);
   return desc;
 }
 
@@ -451,7 +459,7 @@ function build(R, hole) {
   world.timestep = DT;
   const box = boundsOf(hole);
   const fixed = world.createRigidBody(R.RigidBodyDesc.fixed());
-  const max = R.CoefficientCombineRule.Max;
+  const rules = R.CoefficientCombineRule;
 
   world.createCollider(
     material(
@@ -465,7 +473,7 @@ function build(R, hole) {
     const desc = R.ColliderDesc.cuboid(Math.hypot(bx - ax, bz - az) / 2 + WALL_HALF, WALL_HEIGHT / 2, WALL_HALF)
       .setTranslation((ax + bx) / 2, WALL_HEIGHT / 2, (az + bz) / 2)
       .setRotation(yaw(turn));
-    world.createCollider(material(desc, WALL, max), fixed);
+    world.createCollider(material(desc, WALL, rules), fixed);
   }
 
   const parts = hole.parts.map((part) => {
@@ -480,14 +488,14 @@ function build(R, hole) {
       const desc = R.ColliderDesc.convexHull(new Float32Array(points));
       world.createCollider(material(desc.setTranslation(shape.x, 0, shape.z).setRotation(yaw(shape.turn)), GROUND), fixed);
     } else if (shape.type === 'bumper') {
-      world.createCollider(material(R.ColliderDesc.cylinder(shape.height / 2, shape.radius).setTranslation(shape.x, shape.height / 2, shape.z), BUMPER, max), fixed);
+      world.createCollider(material(R.ColliderDesc.cylinder(shape.height / 2, shape.radius).setTranslation(shape.x, shape.height / 2, shape.z), BUMPER, rules), fixed);
     } else {
       const start = pose(shape, 0);
       const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(start.x, 0, start.z).setRotation(yaw(start.turn)));
       const h = shape.height;
       const cuboids = shape.type === 'windmill' ? [[shape.radius, shape.sail / 2], [shape.sail / 2, shape.radius]] : [[shape.span / 2, shape.thick / 2]];
-      for (const [hx, hz] of cuboids) world.createCollider(material(R.ColliderDesc.cuboid(hx, h / 2, hz).setTranslation(0, h / 2, 0), WALL, max), body);
-      if (shape.type === 'windmill') world.createCollider(material(R.ColliderDesc.cylinder(h / 2, shape.hub).setTranslation(0, h / 2, 0), WALL, max), body);
+      for (const [hx, hz] of cuboids) world.createCollider(material(R.ColliderDesc.cuboid(hx, h / 2, hz).setTranslation(0, h / 2, 0), WALL, rules), body);
+      if (shape.type === 'windmill') world.createCollider(material(R.ColliderDesc.cylinder(h / 2, shape.hub).setTranslation(0, h / 2, 0), WALL, rules), body);
       entry.body = body;
     }
     return entry;
@@ -663,7 +671,7 @@ export function createRound(rapier, course) {
         drop();
         return;
       }
-      if (Math.hypot(v.x, v.y, v.z, spin.x * BALL_R, spin.y * BALL_R, spin.z * BALL_R) < REST_SPEED) {
+      if (Math.hypot(v.x, v.y, v.z, spin.x * BALL_R, spin.z * BALL_R) < REST_SPEED) {
         if (++still >= REST_STEPS && !rest) {
           rest = true;
           w.ball.setLinvel({ x: 0, y: 0, z: 0 }, true);

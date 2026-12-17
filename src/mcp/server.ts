@@ -1,5 +1,4 @@
 import { McpServer, ResourceNotFoundError, ResourceTemplate, preloadSchemas } from '@modelcontextprotocol/server';
-import { getMcpAuthContext } from 'agents/mcp/server';
 import { env as workerEnv } from 'cloudflare:workers';
 import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
@@ -9,8 +8,7 @@ import { CHATGPT_INSTRUCTIONS, SERVER_INSTRUCTIONS } from './instructions';
 import { listed } from './listing';
 import { skills } from './skills';
 import { attachTasks } from './tasks';
-import type { AgentProps } from './grants';
-import { agent, forChatGPT, refused, tools } from './tool';
+import { agent, forChatGPT, refused, throughChatGPT, tools } from './tool';
 // Each of these adds its tools to the list, in the order `tools/list` gives them.
 import './tools/apps';
 import './tools/records';
@@ -53,9 +51,9 @@ const INFO = {
 
 export async function createServer() {
   // An agent connected through ChatGPT has no shell, and a store's review refuses a tool that returns a credential, so
-  // it is offered no git tool and no text that names one. Where the browser went back after consent says which agent
-  // this is (`opens`); a call to a tool it is not offered is a call to one that does not exist.
-  const chatgpt = (getMcpAuthContext()?.props as AgentProps | undefined)?.opens === 'chatgpt';
+  // it is offered no git tool and no text that names one; a call to a tool it is not offered is a call to one that
+  // does not exist.
+  const chatgpt = throughChatGPT();
   const server = new McpServer(INFO, {
     instructions: chatgpt ? CHATGPT_INSTRUCTIONS : SERVER_INSTRUCTIONS,
     // Every list is fixed by the deploy: no client needs to hold a stream open for a change that cannot come. The

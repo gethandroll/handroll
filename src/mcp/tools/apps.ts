@@ -15,7 +15,9 @@ import {
   appAccent,
   appBrief,
   appBriefView,
+  appBriefWithoutGit,
   appDetail,
+  appDetailWithoutGit,
   appGrants,
   appIcon,
   appName,
@@ -33,7 +35,7 @@ import {
   slug,
 } from '../schemas';
 import { CHATGPT_SECTIONS, GUIDE_SECTIONS, guideSection, type GuideSection } from '../skills';
-import { ADDS, CHANGES, READS, appOf, ok, tool } from '../tool';
+import { ADDS, CHANGES, READS, appOf, ok, throughChatGPT, tool } from '../tool';
 
 // Apps: looking at them, creating them, writing their files, publishing, and the changes that wait for the owner.
 
@@ -112,10 +114,15 @@ tool({
   description:
     "Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, its git state, the errors its pages met, and your requests for it that still wait for the user.",
   input: z.strictObject({ app: slug }),
+  chatgpt: {
+    description:
+      "Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, the errors its pages met, and your requests for it that still wait for the user.",
+    output: appDetailWithoutGit,
+  },
   output: appDetail,
   annotations: READS,
   meta: { 'anthropic/alwaysLoad': true },
-  run: async ({ app }, { env, actor }) => ok(appView(await apps.get(env, actor, (await appOf(env, actor, app)).id))),
+  run: async ({ app }, { env, actor }) => ok(appView(await apps.get(env, actor, (await appOf(env, actor, app)).id), !throughChatGPT())),
 });
 
 // ---- files -------------------------------------------------------------------
@@ -277,13 +284,17 @@ tool({
     note: z.string().max(200).optional().describe('A short note on this draft, shown in the version history.'),
   }),
   output: z.looseObject({ app: appBrief }),
+  chatgpt: { output: z.looseObject({ app: appBriefWithoutGit }) },
   // Sending the same files again leaves the same draft, and the same edit a second time changes nothing (it no longer matches).
   annotations: { ...CHANGES, idempotentHint: true },
   run: async ({ app: appSlug, files, edits, note }, { env, actor }) => {
     if (!files && !edits) throw new CoreError(400, 'bad_request', 'write_app_files needs "files" or "edits".');
     const app = await appOf(env, actor, appSlug);
     return ok({
-      app: appBriefView(await apps.writeFiles(env, actor, app.id, { ...decoded(files), ...(await edited(env, actor.owner, app.id, files, edits)) }, note)),
+      app: appBriefView(
+        await apps.writeFiles(env, actor, app.id, { ...decoded(files), ...(await edited(env, actor.owner, app.id, files, edits)) }, note),
+        !throughChatGPT(),
+      ),
     });
   },
 });
