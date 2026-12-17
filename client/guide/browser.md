@@ -5,30 +5,28 @@ For an app that needs more than HTML and the data client: a chart, a map, a scan
 ## How to choose
 
 1. **The browser first.** CSS, SVG, `<dialog>`, `<input capture>`, Canvas 2D and `Intl` need no download.
-2. **Then a library in the table.** `Name@version` is supported: a browser test runs that library at that version on an app page's policy, in Chromium and in WebKit.
-3. **Any other library may work**, including a name in the table with no version. Try it in the preview before you build on it, and read the console for a refused `eval`, `blob:` worker or address.
+2. **Then a library in the table.** It is written as its id, `name@version`, and the platform serves it: upload nothing, set nothing up. Import `/_handroll/lib/<id>/index.js`, as `import * as THREE from '/_handroll/lib/three@0.187.0/index.js'`. Rapier, Kaplay and Phaser are the default export: `import RAPIER from '/_handroll/lib/rapier3d@0.21.0/index.js'`. A browser test runs each id in Chromium and WebKit. The phone stores the whole library when the app is installed, at the size stated.
+3. **Any other library may work.** Try it in the preview before you build on it, and read the console for a refused `eval`, `blob:` worker or address. Bundle and minify it to one ES module, or take its own browser build, and upload that with its licence line kept; send a file over about 3 MB by git. Pin the version and say it in the app's notes. Every file is stored on the phone, so each must earn its size.
 
-Bundle and minify it to one ES module, or take the library's own browser build, and upload that with its licence line kept. Pin the version and say it in the app's notes. Every file is stored on the phone when the app is installed, so each one must earn its size.
-
-| For | Use (version, minified size) | Set up |
+| For | Use (id, size) | Note |
 |---|---|---|
-| Charts | SVG by hand; Chart.js@4.6 (0.2 MB) | |
+| Charts | SVG by hand; `chart@4.6.3` (0.2 MB) | |
 | Diagrams, drag and drop drawing | Konva (0.2 MB) | |
-| Maps of your own shapes | MapLibre@6 (1.1 MB and its worker) | `setWorkerUrl` to your copy of the worker. Vector tiles from another site are blocked; picture tiles need an `<img>` |
-| 2D games | none; LittleJS@1.31 (0.4 MB), Kaplay@3001 (0.2 MB), Phaser@4.2.1 (1.6 MB) | Phaser: `loader: { imageLoadType: 'HTMLImageElement' }` |
-| Very many sprites | PixiJS@8 (0.6 MB) | import `pixi.js/unsafe-eval` first; `Assets.setPreferences({ preferWorkers: false })` |
-| 3D | three.js@0.187 (0.7 MB); Babylon.js (1.6 MB) | No Draco models; pictures as separate files, not inside a `.glb` |
-| 2D physics | planck@1.4 (0.2 MB), matter-js (0.1 MB) | |
-| 3D physics | Rapier@0.21 `-compat` (4.3 MB; 2D 3.4) | by git |
+| Maps of your own shapes | `maplibre@6.21.0` (1.7 MB) | Stylesheet `/_handroll/lib/maplibre@6.21.0/maplibre.css`. Vector tiles from another site are blocked; picture tiles need an `<img>` |
+| 2D games | none; `littlejs@1.31.4` (0.7 MB), `kaplay@3001.0.19` (0.2 MB), `phaser@4.2.1` (1.4 MB) | Phaser: `loader: { imageLoadType: 'HTMLImageElement' }` |
+| Very many sprites | `pixi@8.23.0` (1.0 MB) | |
+| 3D | `three@0.187.0` (0.7 MB); Babylon.js (1.6 MB) | No Draco models; pictures as separate files, not inside a `.glb` |
+| 2D physics | `planck@1.4.3` (0.2 MB), matter-js (0.1 MB) | |
+| 3D physics | `rapier3d@0.21.0` (4.3 MB); Rapier 2D (3.4 MB) | |
 | Sound and music | Web Audio; Howler (0.04 MB), Tone.js (0.2 MB) | |
-| Read barcodes and QR codes | zxing-wasm@3 (1 MB) | `locateFile` to your `.wasm` |
-| Read the text in a picture | tesseract.js@7 (0.1 MB; a core of 4 MB; 3 MB of English data) | `workerPath`, `corePath` (the folder), `langPath` to your copies; `workerBlobURL: false` |
-| Show a PDF | pdf.js@6 (0.4 MB and a 1.3 MB worker) | `workerSrc` to your copy |
-| Make or cut video and audio | Mediabunny@1.66 (0.2 MB) | Uses WebCodecs: iOS 26 |
+| Read barcodes and QR codes | `zxing@3.1.8` (1.0 MB) | |
+| Read the text in a picture | `tesseract@7.0.0` (14.8 MB) | `createWorker()` needs no paths |
+| Show a PDF | `pdfjs@6.5.438` (1.7 MB) | |
+| Make or cut video and audio | `mediabunny@1.66.5` (0.8 MB) | Uses WebCodecs: iOS 26 |
 | SQL over a large file | SQLite (0.2 MB and 0.9 MB) | In memory: records are where data is kept |
 | Solid shapes for 3D printing | Manifold (0.6 MB) | |
 
-**Does not work as it comes:** PixiJS without its module, and anything that loads from a CDN. **Too large:** ONNX Runtime, MediaPipe and Transformers.js (15 MB or more before a model), ffmpeg, a stock Godot export (about 40 MB).
+**Does not work:** anything that loads from a CDN. **Too large:** ONNX Runtime, MediaPipe and Transformers.js (15 MB or more before a model), ffmpeg, a stock Godot export (about 40 MB).
 
 ## What the page's policy refuses
 
@@ -46,7 +44,7 @@ Limits: 25 MB a file, 50 MB a version. One `write_app_files` call carries about 
 ## WebAssembly
 
 - Use it when the code you need exists only there, or when you measured plain JavaScript and it was too slow.
-- Upload the `.wasm` as a file and load it with `WebAssembly.instantiateStreaming(fetch('x.wasm'), imports)` or the library's `locateFile`.
+- Upload the `.wasm` as a file and load it with `WebAssembly.instantiateStreaming(fetch('x.wasm'), imports)`.
 - Run long work in a worker started from a file, so the page keeps answering.
 - An iPhone closes a page that takes too much memory, without an error. Keep one large module, free what you finish with, and try it on the user's phone.
 
@@ -70,7 +68,7 @@ Ask from a tap, at the moment it is needed, and keep working when the answer is 
 | Location, in the foreground | Yes | Yes |
 | Tilt and shake | Yes | After `DeviceMotionEvent.requestPermission()` from a tap |
 | Share out, keep the screen on, read text aloud | Yes | Yes |
-| `BarcodeDetector` | Yes | No: zxing-wasm |
+| `BarcodeDetector` | Yes | No: `zxing@3.1.8` |
 | Vibrate, lock the orientation | Yes | No |
 | Full screen | Yes | No: an installed app already has no browser bars |
 | Bluetooth, NFC, MIDI, USB | Mostly | No |

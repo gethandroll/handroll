@@ -54,7 +54,7 @@ Give a new app's `script_grants` to `create_app`, approved with the app; later, 
 }
 ```
 
-Schedules: `{"cron": "0 * * * *", "tz": "UTC"}` is every hour on the hour, `{"cron": "0 7 * * *", "tz": "Europe/London"}` every day at 7:00, `{"cron": "30 7 * * 1-5", "tz": "Europe/London"}` 7:30 on weekdays.
+Schedules: `{"cron": "0 * * * *", "tz": "UTC"}` is every hour on the hour, `{"cron": "30 7 * * 1-5", "tz": "Europe/London"}` 7:30 on weekdays.
 
 - **What the user reads.** For the set above, in an app called Recipes, the approval page lists exactly:
   - "Recipes may run code every day at 7:00"
@@ -63,7 +63,6 @@ Schedules: `{"cron": "0 * * * *", "tz": "UTC"}` is every hour on the hour, `{"cr
   - "It can send you notifications (at most 20 a day)"
 
   Hourly reads "Recipes may run code every hour, on the hour". With `on_record` and no schedule: "Recipes may run code when recipes change"; with neither, "Recipes may run code only when you or an agent starts it". No kinds: "It cannot read or change what Recipes keeps". Then `ai`: "It can use AI (at most 50 requests a day)", and one sentence per host, like "It can contact api.open-meteo.com (read only)". Tell the user those words before you send the link.
-- A denial changes nothing; `script.js` stays in the draft.
 - **Ask for the least that does the job:** a script that writes every kind looks like one to refuse.
 - **Kinds come first.** `create_app`'s grants may name its kinds. Later, add a new kind with `change_app_kinds` and wait for its approval before sending grants that name it. Pass the pages' access with it (`grants: {"records": {"summary": "read"}}`): the pages cannot show what the script writes without it.
 
@@ -117,8 +116,8 @@ While a key or connection is missing, the triggers are held: nothing runs, fails
 
 A script that throws is a normal result with `ok: false`. `run_script` runs only the live `script.js`; a draft runs only in `dry_run_script`, where a `fetch` needing a key gets a 403.
 
-- **In a dry run** a new record in `writes` has a made-up `id`. `idempotency_key` is not looked up, and a later read does not see unwritten writes. `ctx.notify` returns `devices: 0`, so the script takes its "nobody is listening" path. `ctx.ai.run` is real (see `ai`); `fetch` sends `GET` only (see `connectors`). With `script_grants`, both reach only what the user already approved.
-- **Pretend events**: `before` defaults to `null`: give it if the script reads it. For `scheduled`, `ctx.trigger.at` is the run's time.
+- **A dry run** reads and writes the app's scratch, the preview's own records: a later read sees an earlier write, and the app's records do not change. `preview_app` or `dry_run_script` with `records: 'copy'` or `'empty'` starts the scratch again; `list_app_records` with `preview: true` shows what the run left. `ctx.notify` returns `devices: 0`, so the script takes its "nobody is listening" path. `ctx.ai.run` is real (see `ai`); `fetch` sends `GET` only (see `connectors`). With `script_grants`, both reach only what the user already approved.
+- **Pretend events**: `before` defaults to `null`: give it if the script reads it.
 - **Later**, `get_app`'s `script.last_runs` has the last 10 runs, 20 log lines each.
 - A run that wrote, notified or failed is a line in Activity, with its logs, which the user can undo. Write logs a person can read.
 

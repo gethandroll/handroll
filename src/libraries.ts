@@ -1,0 +1,35 @@
+// The libraries every app may import from its own host, at /_handroll/lib/<id>/<file>. `pnpm build:libraries` makes
+// them into web/public/_handroll/lib/, which the build serves as static files, so none is in the Worker: only the
+// list of them is, with each file's size, type and hash. An id is `<name>@<exact version>`, and the bytes under it never
+// change, so a browser may keep them without asking again.
+import withdrawn from '../client/lib/withdrawn.json';
+
+export interface LibraryFile {
+  path: string;
+  size: number;
+  type: string;
+  sha256: string;
+}
+
+const [list] = Object.values(
+  import.meta.glob('../web/public/_handroll/lib/list.json', { import: 'default', eager: true }) as Record<string, Record<string, LibraryFile[]>>,
+);
+if (!list) throw new Error('The libraries are not made: run `pnpm build:libraries`');
+
+export const LIBRARY_PREFIX = '/_handroll/lib/';
+
+/**
+ * What a path under /_handroll/lib/ is: a file of a served library, a library that was withdrawn, with the id to
+ * import instead, or nothing. Only a path the list holds is ever read from the static files.
+ */
+export function libraryFile(path: string): LibraryFile | { withdrawn: string; instead: string } | undefined {
+  const [id = '', ...rest] = path.startsWith(LIBRARY_PREFIX) ? path.slice(LIBRARY_PREFIX.length).split('/') : [];
+  const instead = (withdrawn as Record<string, string>)[id];
+  if (instead) return { withdrawn: id, instead };
+  return list[id]?.find((file) => file.path === rest.join('/'));
+}
+
+/** Every served library's files, as a service worker keeps them: the URL and the hash it is kept under. */
+export const LIBRARY_INDEX: Record<string, { url: string; revision: string }[]> = Object.fromEntries(
+  Object.entries(list).map(([id, files]) => [id, files.map((file) => ({ url: `${LIBRARY_PREFIX}${id}/${file.path}`, revision: file.sha256 }))]),
+);

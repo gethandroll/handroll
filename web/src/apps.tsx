@@ -13,6 +13,7 @@ import {
   AgentsUnknown,
   AppIcon,
   Back,
+  BriefView,
   Confirm,
   ConnectCard,
   Failed,
@@ -519,6 +520,13 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         )}
       </div>
       {app.about && <p>{app.about}</p>}
+      {app.brief && (
+        <details>
+          <summary>What it’s for</summary>
+          <BriefView brief={app.brief} H="h2" />
+          <p class="muted">Your agent wrote this and reads it before every change. To correct it, ask in the box below.</p>
+        </details>
+      )}
       {live && (
         <p class="muted">
           <code>{new URL(app.url).host}</code>

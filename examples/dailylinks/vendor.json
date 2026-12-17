@@ -1,4 +1,0 @@
-{
-  "vendor/rapier.js": { "bundle": "@dimforge/rapier3d-compat" },
-  "vendor/three.js": { "bundle": "three" }
-}

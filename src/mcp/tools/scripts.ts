@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LIMITS, type ScriptEvent, type ScriptGrants } from '../../contract';
 import { apps } from '../../core/apps';
+import { scratch } from '../../core/scratch';
 import { scripts } from '../../core/scripts';
 import { gated } from '../gated';
 import { gated as gatedOutput, reason, scriptGrants, slug } from '../schemas';
@@ -93,11 +94,11 @@ async function runOnce({ env, actor }: Call, { app, handler, events, draft }: Ru
       : ' A "may not" error means the call is outside the script\'s approved grants: get_app shows them, change_script_grants asks for more, and dry_run_script with script_grants tries a set before you ask.'
     : '';
   const message = !passed
-    ? `The script failed: see "error" and "logs". ${dryRun ? 'Nothing was written or sent (a dry run).' : 'Writes it made before failing stay; undo with this run_id reverses them.'}${outside}`
+    ? `The script failed: see "error" and "logs". ${dryRun ? "Nothing was sent, and the app's records are unchanged (a dry run)." : 'Writes it made before failing stay; undo with this run_id reverses them.'}${outside}`
     : trial
-      ? 'Dry run with the grants you proposed: nothing was written or sent, and the grants were not stored. "writes" and "notifications" are what a real run would do. For a real run the user must approve this set: send it with change_script_grants.'
+      ? 'Dry run with the grants you proposed: it read the scratch and wrote only to it, the app\'s records are unchanged, no notification was sent and the grants were not stored. "writes" and "notifications" are what a real run would do. For a real run the user must approve this set: send it with change_script_grants.'
       : dryRun
-        ? 'Dry run: nothing was written or sent. "writes" and "notifications" are what a real run would do. run_script applies it once the script.js is live: publish a draft first.'
+        ? 'Dry run: it read the scratch and wrote only to it, the app\'s records are unchanged, and no notification was sent. "writes" and "notifications" are what a real run would do. run_script applies it once the script.js is live: publish a draft first.'
         : `Done for real: ${usage.writes} ${usage.writes === 1 ? 'record' : 'records'} written, ${usage.notifications} ${usage.notifications === 1 ? 'notification' : 'notifications'} sent. undo with run_id "${run_id}" reverses the record writes.`;
   return ok({ ok: passed, result, error, logs, writes, notifications, usage, ms, run_id, message });
 }
@@ -105,7 +106,7 @@ async function runOnce({ env, actor }: Call, { app, handler, events, draft }: Ru
 tool({
   name: 'dry_run_script',
   title: 'Dry-run a script',
-  description: `Run one handler of an app's script.js once, as a dry run: reads are real, nothing is written or sent, and "writes" and "notifications" list what a real run would do. With "script_grants" it runs with a proposed set of grants, before the user has approved any: nothing is stored and nothing is asked of them, reads follow the proposed set, but nothing leaves Handroll beyond what the user already approved: a request goes only to a host in the approved grants, and AI works only if they already have "ai". Without it the script may do only what the user approved, and a call outside the grants throws inside the script. Outbound requests are GET only; the one POST Handroll may send itself is a trade of a key for a token at a host's token_path, with the approved grants only and never for an unpublished draft. The run is recorded in get_app's last runs, and an AI request counts toward the app's daily limit. Dry and real runs share ${LIMITS.manual_runs_per_day} a day per app.`,
+  description: `Run one handler of an app's script.js once, as a dry run: it reads the preview's scratch records and writes only to them, the app's records are not changed, no notification is sent, and "writes" and "notifications" list what a real run would do. With "script_grants" it runs with a proposed set of grants, before the user has approved any: nothing is stored and nothing is asked of them, reads follow the proposed set, but nothing leaves Handroll beyond what the user already approved: a request goes only to a host in the approved grants, and AI works only if they already have "ai". Without it the script may do only what the user approved, and a call outside the grants throws inside the script. Only GET requests go out; the one POST Handroll may send itself is a trade of a key for a token at a host's token_path, with the approved grants only and never for an unpublished draft. The run is recorded in get_app's last runs, and an AI request counts toward the app's daily limit. Dry and real runs share ${LIMITS.manual_runs_per_day} a day per app.`,
   input: z.strictObject({
     ...run,
     draft: z
@@ -119,11 +120,18 @@ tool({
       .describe(
         'A proposed grant set to run with in place of the approved one, in the shape change_script_grants takes (the full set; kinds must exist). A proposed set reaches no host and no AI the user has not already approved, never gets a connector key, nor trades one for a token: such a request is refused inside the script, so ask for the grants with change_script_grants and test the real request in a dry run once the user has approved them and the script.js is published.',
       ),
+    records: z
+      .enum(['copy', 'empty'])
+      .optional()
+      .describe("Start the preview's records again before the run: from a copy of the app's records, or with none. Leave it out to keep them as they are."),
   }),
   output: outcome,
   // Nothing of the user's is changed; the script may still read from the services it is granted.
   annotations: { ...ADDS, openWorldHint: true },
-  run: async ({ script_grants, ...args }, call) => runOnce(call, args, true, script_grants as ScriptGrants | undefined),
+  run: async ({ script_grants, records, ...args }, call) => {
+    if (records) await scratch.start(call.env, call.actor, (await appOf(call.env, call.actor, args.app)).id, records);
+    return runOnce(call, args, true, script_grants as ScriptGrants | undefined);
+  },
 });
 
 tool({

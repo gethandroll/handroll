@@ -9,7 +9,7 @@ import { READS, ok, tool } from '../tool';
 tool({
   name: 'get_example',
   title: 'Get an example app',
-  description: `Working apps to start from. With no name, lists the examples. With a name, returns that example without its files' text: "app" is create_app's arguments (add a reason) and "files" lists each file's path and size, and "vendor" the library and WebAssembly files it also needs, each with the package and version to make it from. With a name and a file, returns that file's text; read the files you need, then pass them to write_app_files. The resource ${EXAMPLE_URI} is the whole example in one document. Adapt it to what the user asked for.`,
+  description: `Working apps to start from. With no name, lists the examples. With a name, returns that example without its files' text: "app" is create_app's arguments (add a reason) and "files" lists each file's path and size. With a name and a file, returns that file's text; read the files you need, then pass them to write_app_files. The resource ${EXAMPLE_URI} is the whole example in one document. Adapt it to what the user asked for.`,
   input: z.strictObject({
     name: z.string().optional().describe('The example to get. Leave it out to list the examples.'),
     file: z.string().optional().describe("One of the example's file paths, to read that file. Only with a name."),

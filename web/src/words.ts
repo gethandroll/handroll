@@ -216,6 +216,8 @@ export function sentence(e: EventView, appName: string, by?: string) {
       if (described && fields.length === 1) return `${w} changed the description of ${appName}`;
       return `${w} changed the ${described ? 'name, look or description' : 'name or look'} of ${appName}`;
     }
+    case 'brief.change':
+      return `${w} changed what ${appName} is for`;
     case 'kind.change':
       return `${w} changed what ${appName} keeps`;
     case 'app.notify':

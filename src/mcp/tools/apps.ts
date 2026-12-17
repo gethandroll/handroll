@@ -5,17 +5,19 @@ import { approvals } from '../../core/approvals';
 import { auth, originOf } from '../../core/auth';
 import { blobs } from '../../core/blobs';
 import { preferences } from '../../core/preferences';
+import { scratch } from '../../core/scratch';
 import { users } from '../../core/users';
 import { appHost } from '../../host';
 import { gated, settled } from '../gated';
 import {
   MB,
   appAbout,
+  appBrief,
   appShortcuts,
   appAccent,
-  appBrief,
-  appBriefView,
-  appBriefWithoutGit,
+  appShort,
+  appShortView,
+  appShortWithoutGit,
   appDetail,
   appDetailWithoutGit,
   appGrants,
@@ -23,7 +25,7 @@ import {
   appName,
   appSummary,
   appView,
-  approvalBrief,
+  approvalShort,
   approvalList,
   fileEntry,
   gated as gatedOutput,
@@ -112,11 +114,11 @@ tool({
   name: 'get_app',
   title: 'Get an app',
   description:
-    "Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, its git state, the errors its pages met, and your requests for it that still wait for the user.",
+    "Everything about one app, starting with its brief (what it is for): read that first. Its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, its git state, the errors its pages met, and your requests for it that still wait for the user.",
   input: z.strictObject({ app: slug }),
   chatgpt: {
     description:
-      "Everything about one app: its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, the errors its pages met, and your requests for it that still wait for the user.",
+      "Everything about one app, starting with its brief (what it is for): read that first. Its kinds with their JSON Schemas and record counts, what the installed app may do (grants), the version history, the files of the draft (or of the live version when there is no draft), its script's grants and last runs, the errors its pages met, and your requests for it that still wait for the user.",
     output: appDetailWithoutGit,
   },
   output: appDetail,
@@ -283,15 +285,15 @@ tool({
       ),
     note: z.string().max(200).optional().describe('A short note on this draft, shown in the version history.'),
   }),
-  output: z.looseObject({ app: appBrief }),
-  chatgpt: { output: z.looseObject({ app: appBriefWithoutGit }) },
+  output: z.looseObject({ app: appShort }),
+  chatgpt: { output: z.looseObject({ app: appShortWithoutGit }) },
   // Sending the same files again leaves the same draft, and the same edit a second time changes nothing (it no longer matches).
   annotations: { ...CHANGES, idempotentHint: true },
   run: async ({ app: appSlug, files, edits, note }, { env, actor }) => {
     if (!files && !edits) throw new CoreError(400, 'bad_request', 'write_app_files needs "files" or "edits".');
     const app = await appOf(env, actor, appSlug);
     return ok({
-      app: appBriefView(
+      app: appShortView(
         await apps.writeFiles(env, actor, app.id, { ...decoded(files), ...(await edited(env, actor.owner, app.id, files, edits)) }, note),
         !throughChatGPT(),
       ),
@@ -303,19 +305,34 @@ tool({
   name: 'preview_app',
   title: 'Preview a draft',
   description:
-    "Get a private link to an app's draft, to look at before publishing. The link opens once, in one browser, which then keeps the preview for an hour; it acts as you: it reads and writes the app's real records. Refused when the app has no draft.",
-  input: z.strictObject({ app: slug }),
+    "Get a private link to an app's draft, to look at before publishing. The link opens once, in one browser, which then keeps the preview for an hour; its records are a scratch, copied from the app's or empty, so nothing done in it changes the app's records. Refused when the app has no draft.",
+  input: z.strictObject({
+    app: slug,
+    records: z
+      .enum(['copy', 'empty'])
+      .optional()
+      .describe("Start the preview's records again: from a copy of the app's records, or with none. Leave it out to keep them as they are."),
+  }),
   output: z.looseObject({
     url: z.string().describe('Open it in a browser you control. It carries the access, so it is not for the user.'),
     expires_in_seconds: z.number().int(),
+    records: z
+      .strictObject({
+        from: z.enum(['copy', 'empty']).describe("What the scratch was started from: a copy of the app's records, or none."),
+        records: z.number().int().describe('How many records the start took into the scratch. At most the scratch limit, so it can be fewer than of.'),
+        of: z.number().int().describe('How many records the app had when the scratch started.'),
+        started: z.number().int().describe('When the scratch started, in milliseconds since the epoch.'),
+      })
+      .describe("The preview's own records, which the preview reads and writes in place of the app's."),
     message: z.string(),
   }),
-  // It mints an access link each time, and changes nothing else.
+  // It mints an access link each time and may start the scratch again; it never touches the app's records.
   annotations: { ...ADDS, idempotentHint: true },
-  run: async ({ app: appSlug }, { env, actor }) => {
+  run: async ({ app: appSlug, records: from }, { env, actor }) => {
     const app = await appOf(env, actor, appSlug);
     if (app.draft_version === null)
       throw new CoreError(409, 'conflict', 'This app has no draft to preview. Upload files with write_app_files first; that starts a draft.');
+    const state = from ? await scratch.start(env, actor, app.id, from) : await scratch.state(env, actor, app.id);
     const token = await auth.issueAppToken(env, {
       owner: actor.owner,
       appId: app.id,
@@ -327,8 +344,9 @@ tool({
     return ok({
       url: `${originOf(appHost(env, app.slug, await users.usernameOf(env, actor.owner), true))}/?t=${token}`,
       expires_in_seconds: PREVIEW_TTL_MS / 1000,
+      records: state,
       message:
-        'Open this URL in your own browser (a browser tool or headless browser you control; do not send it to the user). It opens once: that browser keeps the preview for an hour, and another browser needs a new link. Look at the page, try the app, and check the console for errors. Then fix what you find with write_app_files and call preview_app again. Publish only once you have seen it work.',
+        "Open this URL in your own browser (a browser tool or headless browser you control; do not send it to the user). It opens once: that browser keeps the preview for an hour, and another browser needs a new link. The preview has its own records, a scratch, copied from the app's or empty (see records): nothing done in the preview changes the app's records. Call preview_app with records 'copy' or 'empty' to start it again. put_app_records with preview: true fills it with sample records. Look at the page, try the app, and check the console for errors. Then fix what you find with write_app_files and call preview_app again. Publish only once you have seen it work.",
     });
   },
 });
@@ -350,6 +368,7 @@ tool({
     accent: appAccent,
     kinds: z.array(kindDef).describe('The kinds of record this app stores. At least one.'),
     grants: appGrants,
+    brief: appBrief.optional().describe(`${appBrief.description} Send what you settled with the user, so the next agent reads it.`),
     routines: routinesInput.optional(),
     // Its fields are documented once, on change_script_grants: the list of tools has a budget, and core checks the set.
     script_grants: z
@@ -387,12 +406,17 @@ tool({
       .int()
       .optional()
       .describe('An earlier version number from get_app\'s "versions" to make live again (rollback). Leave it out to publish the current draft.'),
+    brief: appBrief
+      .optional()
+      .describe(
+        "The whole brief, whenever what the app is for, does or leaves out has changed: it goes live with the version. To correct it alone, send it with the live version's number, or with no version when the app has no draft.",
+      ),
     reason,
   }),
   output: gatedOutput,
   annotations: CHANGES,
-  run: async ({ app, version, reason }, call) =>
-    gated(call, async () => apps.publish(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, version, reason)),
+  run: async ({ app, version, brief, reason }, call) =>
+    gated(call, async () => apps.publish(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, version, reason, brief)),
 });
 
 tool({
@@ -480,5 +504,5 @@ tool({
   output: approvalList,
   annotations: READS,
   run: async ({ status = 'pending', limit = 20 }, { env, actor }) =>
-    ok({ approvals: (await approvals.list(env, actor, status)).slice(0, limit).map(approvalBrief) }),
+    ok({ approvals: (await approvals.list(env, actor, status)).slice(0, limit).map(approvalShort) }),
 });

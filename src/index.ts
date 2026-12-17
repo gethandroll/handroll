@@ -11,6 +11,7 @@ import { files } from './core/files';
 import { appUsage } from './core/app-usage';
 import { history } from './core/history';
 import { removedApps } from './core/removed-apps';
+import { scratch } from './core/scratch';
 import { SMOKE_PATH, smoke } from './scripts';
 
 // Entrypoints the Worker binds to itself through `ctx.exports`: a script's one binding, and the door its outbound requests go through.
@@ -61,7 +62,7 @@ export default {
   // runtime waits for this promise for a cron invocation's full 15 minutes.
   // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off),
   // deletes app tokens that ended long enough ago, deletes app-file bytes no version names any more, prunes the change
-  // history and apps' counts past their retention, and deletes removed apps whose time is up.
+  // history and apps' counts past their retention, deletes removed apps whose time is up, and deletes scratches nobody has touched for a while.
   scheduled: async (controller, env) =>
     void (await Promise.all([
       scripts.tick(env, controller.scheduledTime),
@@ -72,5 +73,6 @@ export default {
       history.prune(env, controller.scheduledTime),
       appUsage.prune(env, controller.scheduledTime),
       removedApps.sweep(env, controller.scheduledTime),
+      scratch.sweep(env, controller.scheduledTime),
     ])),
 } satisfies ExportedHandler<Env>;

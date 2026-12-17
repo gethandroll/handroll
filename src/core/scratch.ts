@@ -1,0 +1,154 @@
+// An app's scratch: its own set of records for its draft's preview, so a preview never reads or writes the records the
+// owner keeps. The record store over it is `scratchRecords` in src/core/records.ts, which imports this file.
+//
+// A scratch is one `scratches` row and the app's rows in the four `scratch_*` tables. Whoever starts or first uses it
+// does so in one batch, so a scratch is never half made.
+import { CoreError, LIMITS, type Actor, type Owner, type ScratchCore, type ScratchState } from '../contract';
+import { crossing, owned, type Batchable } from './db';
+import { asCoreError } from './errors';
+
+const DAY_MS = 24 * 3_600_000;
+
+interface Row {
+  source: 'copy' | 'empty';
+  records: number;
+  of: number;
+  created: number;
+}
+const READ = 'SELECT source, records, of, created FROM scratches WHERE app_id = ? AND owner = ?';
+const stateOf = (row: Row): ScratchState => ({ from: row.source, records: row.records, of: row.of, started: row.created });
+
+const noApp = (appId: string) => new CoreError(404, 'not_found', `no app ${appId}`);
+
+/** The tables a scratch's rows are in, besides `scratches`; each is keyed by the app's id in `app_id`. */
+const ROWS = ['scratch_records', 'scratch_records_fts', 'scratch_events', 'scratch_idempotency'] as const;
+
+/** Whether this owner has the app, outside the trash: another owner's reads as missing. */
+async function assertApp(env: Env, owner: Owner, appId: string) {
+  const found = await owned(env, owner).prepare('SELECT 1 AS found FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, owner).first();
+  if (!found) throw noApp(appId);
+}
+
+/**
+ * The statements that make the app's scratch, the last of which reads its row. A first use inserts the row, so a
+ * second first use at once fails on the key and rolls back; a start replaces the row and clears what the scratch held.
+ * `copy` takes the app's records outside the trash, newest first, up to `LIMITS.scratch_records` and
+ * `LIMITS.scratch_bytes` of their data, with their search text, all inside the database: no record passes through the
+ * Worker. The running sum of each record's data bytes makes the cut a prefix of the newest.
+ */
+function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty', now: number, replace: boolean): Batchable<'owned'>[] {
+  const db = owned(env, owner);
+  const stmts: Batchable<'owned'>[] = [];
+  if (replace) stmts.push(...dropStmts(env, owner, appId).slice(0, ROWS.length));
+  stmts.push(
+    db
+      .prepare(
+        `${replace ? 'INSERT OR REPLACE' : 'INSERT'} INTO scratches (app_id, owner, source, records, of, created, touched, written)
+         VALUES (?1, ?2, ?3, 0, (SELECT count(*) FROM records WHERE app_id = ?1 AND owner = ?2 AND deleted IS NULL), ?4, ?4, 0)`,
+      )
+      .bind(appId, owner, from, now),
+  );
+  if (from === 'copy')
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO scratch_records (id, owner, app_id, kind, data, version, created, updated)
+           SELECT id, owner, app_id, kind, data, version, created, updated FROM (
+             SELECT *, ROW_NUMBER() OVER (ORDER BY updated DESC, id DESC) AS n, SUM(length(CAST(data AS BLOB))) OVER (ORDER BY updated DESC, id DESC) AS bytes
+             FROM records WHERE app_id = ?1 AND owner = ?2 AND deleted IS NULL
+           ) WHERE n <= ?3 AND bytes <= ?4`,
+        )
+        .bind(appId, owner, LIMITS.scratch_records, LIMITS.scratch_bytes),
+      db
+        .prepare(
+          `INSERT INTO scratch_records_fts (record_id, app_id, kind, text)
+           SELECT f.record_id, f.app_id, f.kind, f.text FROM records_fts f JOIN scratch_records s ON s.app_id = f.app_id AND s.id = f.record_id WHERE f.app_id = ?1`,
+        )
+        .bind(appId),
+      db.prepare('UPDATE scratches SET records = (SELECT count(*) FROM scratch_records WHERE app_id = ?1) WHERE app_id = ?1').bind(appId),
+    );
+  stmts.push(db.prepare(READ).bind(appId, owner));
+  return stmts;
+}
+
+/** Runs a batch from `makeStmts` and answers with the row it ends by reading. */
+async function run(env: Env, owner: Owner, stmts: Batchable<'owned'>[]): Promise<Row> {
+  const results = await owned(env, owner).batch<Row>(stmts);
+  return results[results.length - 1]!.results[0]!;
+}
+
+function dropStmts(env: Env, owner: Owner, appId: string): Batchable<'owned'>[] {
+  const db = owned(env, owner);
+  return [...ROWS, 'scratches'].map((table) =>
+    // The fts table has no owner column; an app id is one owner's.
+    table === 'scratch_records_fts'
+      ? db.prepare(`DELETE FROM ${table} WHERE app_id = ?`).bind(appId)
+      : db.prepare(`DELETE FROM ${table} WHERE app_id = ? AND owner = ?`).bind(appId, owner),
+  );
+}
+
+/**
+ * The two statements that go last in a write's batch on the scratch: they add `bytes` to what the scratch has taken
+ * and mark it touched, and raise once that would pass `LIMITS.scratch_written_bytes`, which rolls the whole batch
+ * back. `scratchRefused` turns the error into the 413.
+ */
+export function scratchGuard(env: Env, owner: Owner, appId: string, bytes: number, now: number): Batchable<'owned'>[] {
+  const db = owned(env, owner);
+  return [
+    db
+      .prepare('UPDATE scratches SET written = written + ?1, touched = ?2 WHERE app_id = ?3 AND owner = ?4 AND written + ?1 <= ?5')
+      .bind(bytes, now, appId, owner, LIMITS.scratch_written_bytes),
+    db.prepare("SELECT CASE changes() WHEN 1 THEN 1 ELSE json_extract('{}', 'scratch:' || changes()) END"),
+  ];
+}
+
+/** The 413 a failed batch stands for, when `scratchGuard` is what failed it; else null. */
+export function scratchRefused(error: unknown): CoreError | null {
+  if (!/scratch:\d+/.test(String(error))) return null;
+  return new CoreError(
+    413,
+    'scratch_full',
+    `This scratch has taken ${LIMITS.scratch_written_bytes / 1_000_000} MB of writes, the most it keeps. Nothing was written. Start it again with preview_app and records: 'copy' or 'empty'.`,
+  );
+}
+
+export const scratch: ScratchCore = {
+  async start(env, actor, appId, from) {
+    if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can start a scratch');
+    await assertApp(env, actor.owner, appId);
+    try {
+      return stateOf(await run(env, actor.owner, makeStmts(env, actor.owner, appId, from, Date.now(), true)));
+    } catch (error) {
+      throw asCoreError(error) ?? error;
+    }
+  },
+
+  async state(env, actor: Actor, appId) {
+    if ('appId' in actor && actor.appId !== appId) throw noApp(appId);
+    const read = () => owned(env, actor.owner).prepare(READ).bind(appId, actor.owner).first<Row>();
+    const found = await read();
+    if (found) return stateOf(found);
+    await assertApp(env, actor.owner, appId);
+    try {
+      return stateOf(await run(env, actor.owner, makeStmts(env, actor.owner, appId, 'copy', Date.now(), false)));
+    } catch (error) {
+      // Another first use won: its scratch is whole, and this one's batch rolled back.
+      const winner = await read();
+      if (winner) return stateOf(winner);
+      throw asCoreError(error) ?? error;
+    }
+  },
+
+  dropStmts,
+
+  async sweep(env, now) {
+    const before = now - LIMITS.scratch_days * DAY_MS;
+    const db = crossing(env, 'scratch.sweep');
+    const gone = 'SELECT app_id FROM scratches WHERE touched < ?1';
+    const results = await db.batch([
+      ...ROWS.map((table) => db.prepare(`DELETE FROM ${table} WHERE app_id IN (${gone})`).bind(before)),
+      db.prepare('DELETE FROM scratches WHERE touched < ?1').bind(before),
+    ]);
+    return results[results.length - 1]!.meta.changes;
+  },
+};

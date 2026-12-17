@@ -1,24 +1,7 @@
 import { Hono } from 'hono';
 import { CoreError, LIMITS, type Actor } from '../contract';
 import { apps } from '../core/apps';
-import { sha256Hex } from '../core/auth';
-import { examples as bundled, type Example } from '../examples';
-
-/**
- * The files of an example that the build made, from the static files. Each is checked against the build's list: a static
- * file that is missing answers with the super app's page and status 200, so only the bytes say that it is the right one.
- */
-const vendorFiles = async (env: Env, url: string, { name, vendor }: Example) =>
-  Object.fromEntries(
-    await Promise.all(
-      vendor.map(async ({ path, size, sha256 }) => {
-        const bytes = new Uint8Array(await (await env.ASSETS.fetch(new Request(new URL(`/_examples/${name}/${path}`, url)))).arrayBuffer());
-        if (bytes.length !== size || (await sha256Hex(bytes)) !== sha256)
-          throw new Error(`The static file ${path} of the example "${name}" is not the one the build made`);
-        return [path, bytes] as const;
-      }),
-    ),
-  );
+import { examples as bundled } from '../examples';
 
 // An example added as it is: `POST /s/examples/:name/install`. Explore lists the examples from its own static file.
 // Mounted at /s by src/super/api.ts, after its session check: `c.var.me` is the signed-in session. Paths here are written in full.
@@ -30,7 +13,7 @@ export const examples = new Hono<{ Bindings: Env; Variables: { me: Extract<Actor
     const name = c.req.param('name');
     const example = Object.hasOwn(bundled, name) ? bundled[name] : undefined;
     if (!example) throw new CoreError(404, 'not_found', `No example "${name}"`);
-    const files = { write: { ...example.files, ...(await vendorFiles(c.env, c.req.url, example)) } };
+    const files = { write: example.files };
     for (let n = 1; ; n++) {
       const slug = n === 1 ? example.app.slug : `${example.app.slug}${n}`;
       try {

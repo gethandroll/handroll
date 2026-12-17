@@ -3,7 +3,7 @@ import { LIMITS } from '../../contract';
 import { apps } from '../../core/apps';
 import { gated } from '../gated';
 import { gitCommands } from '../instructions';
-import { MB, appAbout, appAccent, appBrief, appBriefView, appIcon, appName, gated as gatedOutput, reason, slug } from '../schemas';
+import { MB, appAbout, appAccent, appShort, appShortView, appIcon, appName, gated as gatedOutput, reason, slug } from '../schemas';
 import { ADDS, CHANGES, appOf, ok, tool } from '../tool';
 
 // Versions in git: with it on, every version of an app is also a commit in the app's own repo, and an agent can clone,
@@ -59,7 +59,7 @@ tool({
   output: z.looseObject({
     status: z.enum(['synced', 'unchanged']).describe('"unchanged": "main" is already the app\'s newest version, so there was nothing to take.'),
     commit: z.string().nullable().describe('The commit that is now the draft.'),
-    app: appBrief,
+    app: appShort,
     message: z.string(),
   }),
   // The draft's file list is replaced by the commit's; a second call finds nothing new to take.
@@ -70,7 +70,7 @@ tool({
       status === 'synced'
         ? `The pushed commit${commit ? ` ${commit.slice(0, 7)}` : ''} is now the draft (version ${now.draft_version}). Nothing is live yet: check "app.files", call preview_app and look, then publish_app.`
         : 'Nothing to take: "main" is already the app\'s newest version. If you expected a change, check that your push went to the branch "main" of the remote from git_token and that it succeeded.';
-    return ok({ status, commit, app: appBriefView(now, true), message });
+    return ok({ status, commit, app: appShortView(now, true), message });
   },
 });
 

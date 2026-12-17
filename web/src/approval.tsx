@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
   DEVICES,
+  type AppBrief,
   type AppDetail,
   type AppGrants,
   type ApprovalView,
@@ -15,7 +16,7 @@ import { approvalHeadline, grantChanges, grantSentences, grantsKept, scriptGrant
 import { ApiError, api, send, get, type Me } from './api';
 import { devicesSaid } from './device-line';
 import { touch } from './settings';
-import { AppIcon, Back, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
+import { AppIcon, Back, BriefView, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
 import {
   PICTURES,
   cap,
@@ -65,6 +66,23 @@ function Routines({ a, title, note, routines }: { a: ApprovalView; title: string
       </ul>
     </>
   );
+}
+
+const BRIEF_PARTS = ['outcome', 'requirements', 'left_out', 'signals'] as const;
+const said = (b: Partial<AppBrief> | null | undefined, part: (typeof BRIEF_PARTS)[number]) => [b?.[part] ?? ''].flat().join('\n');
+
+/** The brief a request carries. While it waits, only the parts whose text differs from the app’s own; once decided, all of it. */
+function BriefChange({ a, app, brief, name }: { a: ApprovalView; app: AppDetail | null; brief: AppBrief; name: string }) {
+  const waiting = a.status === 'pending';
+  const parts = waiting ? BRIEF_PARTS.filter((part) => said(brief, part) !== said(app?.brief, part)) : BRIEF_PARTS;
+  const shown = Object.fromEntries(parts.map((part) => [part, brief[part]])) as Partial<AppBrief>;
+  return parts.length ? (
+    <>
+      <h2>What {name} is for will change</h2>
+      <BriefView brief={shown} />
+      {waiting && parts.some((part) => !brief[part].length) && <p>A part left empty is taken out.</p>}
+    </>
+  ) : null;
 }
 
 const kindsSaid = (kinds: string[]) => (kinds.length ? list(kinds.map(plural)) : 'nothing');
@@ -304,6 +322,12 @@ function Facts({
             It starts as a copy of {p.from.name}, version {p.from.version}. What you saved in {p.from.name} is not copied.
           </p>
         )}
+        {p.app.brief && (
+          <>
+            <h2>What {p.app.name} is for</h2>
+            <BriefView brief={p.app.brief} />
+          </>
+        )}
         <h2>It will keep</h2>
         {keeps(p.app.kinds)}
         <p>{youCan(p.app.grants.records, true)}.</p>
@@ -419,11 +443,13 @@ function Facts({
       <Routines a={a} title={`What ${a.agent_name} asked to keep doing`} routines={p.routines} />
     );
   }
+  if (p.type === 'change_brief') return <BriefChange a={a} app={app} brief={p.brief} name={name} />;
   const goingBack = app?.live_version != null && p.version < app.live_version;
   return (
     <>
       <p>{goingBack ? `${name} will go back to version ${p.version}.` : `Version ${p.version} of ${name} will become the one you use.`}</p>
       {a.status === 'pending' && diff && <Changes diff={diff} name={name} open={technical} version={p.version} commit={p.commit} />}
+      {p.brief && <BriefChange a={a} app={app} brief={p.brief} name={name} />}
     </>
   );
 }
@@ -591,7 +617,7 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
     );
   }
 
-  const hideDetails = view.status === 'pending' && !!loaded.diff?.files.length;
+  const hideDetails = (view.status === 'pending' && !!loaded.diff?.files.length) || view.payload.type === 'change_brief';
 
   return (
     <>

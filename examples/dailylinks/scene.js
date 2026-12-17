@@ -1,15 +1,14 @@
 // Daily Links' table: draws one hole, the ball and the moving parts with three.js. It reads the world only through
 // `shapeOf(part)` and the `state()` of a round, so what is drawn is what the ball can hit. Space is the core's: the floor is
 // the x-z plane in metres, y is up, and the camera looks along -z, so north is up the screen and east is to the right.
-import { BALL_R, CUP_R, shapeOf } from './core.js';
+import { BALL_R, CUP, CUP_R, CUP_SIDES, WALL_HEIGHT, WALL_T, shapeOf } from './core.js';
 
-// The walls are drawn a little lower than the core's: the ball never rises above their top, and a lower rail hides less.
-const WALL_H = 0.65;
-const WALL_T = 0.2;
+// A wall is drawn as high and as thick as the core's: the painted rail, and its wooden cap on top.
 const CAP_H = 0.07; // the wooden cap on a rail, and how far it stands out on each side
 const CAP_OUT = 0.04;
+const WALL_H = WALL_HEIGHT - CAP_H; // the painted rail under the cap
 /** The outside of a drawn wall with its cap, for a line of sight: how high it stands and how thick it is. */
-export const RAIL = { height: WALL_H + CAP_H, thick: WALL_T + 2 * CAP_OUT };
+export const RAIL = { height: WALL_HEIGHT, thick: WALL_T + 2 * CAP_OUT };
 const FOV = 30;
 const SHARPNESS = [1, 0.75, 0.5]; // how much of the screen's pixel density the table is drawn at, from the sharpest
 const FOLLOW_PITCH = 58; // degrees above the table
@@ -64,12 +63,14 @@ function paint(w, h, draw) {
   return canvas;
 }
 
-// The pin stands in the middle of the cup, PIN_H tall. Nothing in the physics stands there for the ball to hit, so as a moving
-// ball comes near, the pin is drawn lifted clear of it, as a player pulls the pin for a putt, and it goes back in as the ball
-// slows or rolls on. It is fully out with a ball moving at 1 m/s or faster over the lip, and starts to come out PIN_NEAR
-// metres from the middle. Once the ball drops, the pin stays out.
+// The pin stands on the floor of the cup, in its middle, and its top is PIN_H above the felt. Nothing in the physics stands
+// there for the ball to hit, so as a moving ball comes near, the pin is drawn lifted clear of it, as a player pulls the pin
+// for a putt, and it goes back in as the ball slows or rolls on. It is fully out with a ball moving at 1 m/s or faster over
+// the lip, and starts to come out PIN_NEAR metres from the middle. Once the ball drops, the pin stays out.
 export const PIN_H = 1.9;
-const PIN_LIFT = 2 * BALL_R + 0.3; // a clear gap over the top of a ball, seen from above
+/** The floor of the cup, below the felt, where the foot of the pin stands. */
+export const PIN_FOOT = CUP.at(-1)[1];
+const PIN_LIFT = 2 * BALL_R + 0.3 - PIN_FOOT; // out of the cup, to a clear gap over the top of a ball seen from above
 const PIN_NEAR = 2;
 
 /** How far the pin is drawn lifted out of the cup, in metres, for a ball `away` metres from its middle at `speed` m/s. */
@@ -162,6 +163,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
     t.anisotropy = 4;
   }
+  boardMap.repeat.set(1 / 6, 1 / 6); // the board is drawn in metres: its grain repeats every 6
 
   const feltTile = new THREE.CanvasTexture(
     paint(256, 256, (ctx, w, h) => {
@@ -174,6 +176,12 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       }
     }),
   );
+
+  // The felt of the cup's lip, turned round it: the tile is 2 m of felt, as the hole's own felt has it.
+  const lipMap = feltTile.clone();
+  lipMap.colorSpace = THREE.SRGBColorSpace;
+  lipMap.wrapS = lipMap.wrapT = THREE.RepeatWrapping;
+  lipMap.repeat.set((2 * Math.PI * CUP[0][0]) / 2, Math.hypot(CUP[0][0] - CUP[1][0], CUP[0][1] - CUP[1][1]) / 2);
 
   const ballMap = new THREE.CanvasTexture(
     paint(256, 128, (ctx, w, h) => {
@@ -231,39 +239,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   const gateMap = stripes('#fbf3e2', '#ff7a59', true);
   gateMap.repeat.set(2, 1);
 
-  // The inside of the cup as it is seen from above and in front: a pale liner lit on the far wall, falling into the dark.
-  // The texture's top is the far side; the cup is turned so that it faces away from the camera.
-  const wellMap = new THREE.CanvasTexture(
-    paint(256, 256, (ctx, w) => {
-      const r = w / 2;
-      ctx.beginPath();
-      ctx.arc(r, r, r, 0, Math.PI * 2);
-      ctx.clip();
-      const wall = ctx.createLinearGradient(0, 0, 0, w * 0.7);
-      wall.addColorStop(0, '#d8d6cc');
-      wall.addColorStop(0.35, '#8c8d86');
-      wall.addColorStop(1, '#1a1c19');
-      ctx.fillStyle = wall;
-      ctx.fillRect(0, 0, w, w);
-      // The bottom of the cup, lower and further from the eye, shows as a smaller circle toward the near side.
-      const floor = ctx.createRadialGradient(r, r * 1.3, r * 0.1, r, r * 1.3, r * 0.95);
-      floor.addColorStop(0, '#020302');
-      floor.addColorStop(0.75, '#070908');
-      floor.addColorStop(1, '#151714');
-      ctx.fillStyle = floor;
-      ctx.beginPath();
-      ctx.arc(r, r * 1.3, r * 0.92, 0, Math.PI * 2);
-      ctx.fill();
-      // The near lip throws the near wall into shade.
-      const lip = ctx.createLinearGradient(0, w, 0, w * 0.75);
-      lip.addColorStop(0, 'rgba(0,0,0,0.85)');
-      lip.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = lip;
-      ctx.fillRect(0, w * 0.75, w, w * 0.25);
-    }),
-  );
-  wellMap.colorSpace = THREE.SRGBColorSpace;
-
   const std = (color, rough = 0.6, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0, ...extra });
   const mats = {
     table: std(0xffffff, 0.8, { map: tableMap }),
@@ -278,7 +253,8 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     gate: std(0xffffff, 0.5, { map: gateMap }),
     hub: std(0x7a4a2a, 0.5),
     steel: new THREE.MeshStandardMaterial({ color: 0xc9ced4, roughness: 0.3, metalness: 0.8 }),
-    cupWell: new THREE.MeshBasicMaterial({ map: wellMap }),
+    lip: std(0xffffff, 1, { map: lipMap, side: THREE.DoubleSide }),
+    liner: std(0x2c302d, 0.9, { side: THREE.DoubleSide }),
     pole: std(0xf2ece0, 0.4),
     flag: std(0xff7a59, 0.6, { side: THREE.DoubleSide }),
     slot: new THREE.MeshBasicMaterial({ color: 0x14231a, transparent: true, opacity: 0.35 }),
@@ -288,7 +264,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     putterGrip: std(0x2b2f33, 0.8),
   };
   // `felt` is made again for each hole, with the shape of the hole painted on it.
-  const shared = new Set([...Object.values(mats), wellMap, tableMap, boardMap, feltTile, ballMap, rampMap, gateMap]);
+  const shared = new Set([...Object.values(mats), tableMap, boardMap, feltTile, lipMap, ballMap, rampMap, gateMap]);
 
   const box = new THREE.BoxGeometry(1, 1, 1);
   const cylinder = new THREE.CylinderGeometry(1, 1, 1, 28);
@@ -355,7 +331,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   let blockers = []; // what can stand between the camera and the ball and does not move: the walls and the fixed parts
   let bounds = { x0: -5, x1: 5, z0: -5, z1: 5 };
   let feltMaterial = null;
-  let cupTurn = null; // turns the inside of the cup to face away from the camera
   let pin = null; // the pole and its flag, lifted out of the cup as a ball comes near
   const timed = []; // what moves by itself: the flag
 
@@ -426,7 +401,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     return { seen, nx, nz, ox, oz };
   }
 
-  /** The hole's felt as one texture: the felt itself, the soft shade along the walls, the tee pad, and the cup cut out. */
+  /** The hole's felt as one texture: the felt itself, the soft shade along the walls, the tee pad, and the cup and its lip cut out. */
   function feltTexture(h, b) {
     const pad = 0.6;
     const w = b.x1 - b.x0 + 2 * pad;
@@ -489,7 +464,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.arc(X(h.cup[0]), Z(h.cup[1]), CUP_R * ppm, 0, Math.PI * 2);
+      ctx.arc(X(h.cup[0]), Z(h.cup[1]), CUP[0][0] * ppm, 0, Math.PI * 2);
       ctx.fill();
     });
     const texture = new THREE.CanvasTexture(c);
@@ -603,17 +578,25 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     group.add(felt);
     group.userData.own.push(felt.geometry, feltMaterial, texture);
 
-    // The board the course stands on, thicker than the felt.
+    // The board the course stands on, thicker than the felt, with a hole through it where the cup goes in. It is drawn from
+    // its outline seen from above, x across and -z up, and stood up from below the felt.
     const margin = 1;
     const bw = bounds.x1 - bounds.x0 + 2 * margin;
     const bd = bounds.z1 - bounds.z0 + 2 * margin;
-    const board = new THREE.Mesh(box, [mats.boardEdge, mats.boardEdge, mats.board, mats.boardEdge, mats.boardEdge, mats.boardEdge]);
-    board.scale.set(bw, 0.6, bd);
-    board.position.set((bounds.x0 + bounds.x1) / 2, -0.32, (bounds.z0 + bounds.z1) / 2);
+    const outlineAbove = new THREE.Shape();
+    outlineAbove.moveTo(bounds.x0 - margin, -(bounds.z1 + margin));
+    outlineAbove.lineTo(bounds.x1 + margin, -(bounds.z1 + margin));
+    outlineAbove.lineTo(bounds.x1 + margin, -(bounds.z0 - margin));
+    outlineAbove.lineTo(bounds.x0 - margin, -(bounds.z0 - margin));
+    outlineAbove.holes.push(new THREE.Path().absarc(next.cup[0], -next.cup[1], CUP[0][0], 0, Math.PI * 2, true));
+    const boardShape = new THREE.ExtrudeGeometry(outlineAbove, { depth: 0.6, bevelEnabled: false, curveSegments: CUP_SIDES });
+    boardShape.rotateX(-Math.PI / 2);
+    const board = new THREE.Mesh(boardShape, [mats.board, mats.boardEdge]);
+    board.position.y = -0.62;
     board.receiveShadow = true;
     board.castShadow = true;
     group.add(board);
-    boardMap.repeat.set(bw / 6, bd / 6);
+    group.userData.own.push(boardShape);
 
     // Walls, as two instanced boxes: the painted rail and the wooden cap that sits on it.
     const rails = new THREE.InstancedMesh(box, mats.wall, Math.max(1, walls.length));
@@ -637,20 +620,22 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     }
     group.userData.own.push(rails, caps);
 
-    // The cup: a steel ring, a dark well under the felt, and the pin with its flag standing in it.
+    // The cup, as the core has it: the felt's lip falling to the opening, a steel edge, the liner inside, and the pin with its
+    // flag standing on the floor.
     const cup = new THREE.Group();
     cup.position.set(next.cup[0], 0, next.cup[1]);
-    const well = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), mats.cupWell);
-    well.rotation.x = -Math.PI / 2;
-    well.position.y = -0.012;
-    cupTurn = new THREE.Group();
-    cupTurn.add(well);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(CUP_R + 0.012, 0.03, 10, 40), mats.steel);
+    const turned = (from, to) => new THREE.LatheGeometry(CUP.slice(from, to).map(([r, y]) => new THREE.Vector2(r, y)), CUP_SIDES);
+    const lipShape = turned(0, 2);
+    const linerShape = turned(1, CUP.length);
+    const lip = new THREE.Mesh(lipShape, mats.lip);
+    const liner = new THREE.Mesh(linerShape, mats.liner);
+    lip.receiveShadow = liner.receiveShadow = true;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(CUP_R, 0.02, 8, CUP_SIDES), mats.steel);
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.012;
+    ring.position.y = CUP[1][1];
     const pole = new THREE.Mesh(cylinder, mats.pole);
-    pole.scale.set(0.022, PIN_H, 0.022);
-    pole.position.set(0, PIN_H / 2, 0);
+    pole.scale.set(0.022, PIN_H - PIN_FOOT, 0.022);
+    pole.position.set(0, (PIN_H + PIN_FOOT) / 2, 0);
     pole.castShadow = true;
     const flagShape = new THREE.PlaneGeometry(0.7, 0.42, 6, 1);
     const flag = new THREE.Mesh(flagShape, mats.flag);
@@ -664,9 +649,9 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     });
     pin = new THREE.Group();
     pin.add(pole, flag);
-    cup.add(cupTurn, ring, pin);
+    cup.add(lip, liner, ring, pin);
     group.add(cup);
-    group.userData.own.push(well.geometry, ring.geometry, flagShape);
+    group.userData.own.push(lipShape, linerShape, ring.geometry, flagShape);
     lamp.position.set(next.cup[0], 1.6, next.cup[1] + 0.8);
 
     // The moving and the fixed parts, placed from the state of the round.
@@ -723,7 +708,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       if (o.geometry && !bits.includes(o.geometry)) o.geometry.dispose?.();
     });
     group = null;
-    cupTurn = null;
     pin = null;
     parts = [];
     blockers = [];
@@ -789,8 +773,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     camera.position.set(v.x - Math.cos(v.yaw) * back, Math.sin(p) * v.dist, v.z - Math.sin(v.yaw) * back);
     camera.lookAt(v.x, 0, v.z);
     camera.updateMatrixWorld();
-    // The lit inner wall of the cup is drawn on its far side, which is the top of the screen.
-    if (cupTurn) cupTurn.rotation.y = Math.atan2(-Math.cos(v.yaw), -Math.sin(v.yaw));
   }
 
   function resize(w, h, top = 0, bottom = 0) {
@@ -835,10 +817,10 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     for (const wall of h.walls) {
       for (let k = 0; k < wall.length; k += 2) {
         near(wall[k], wall[k + 1], 0, 0.45);
-        near(wall[k], wall[k + 1], WALL_H, 0.2);
+        near(wall[k], wall[k + 1], WALL_HEIGHT, 0.2);
       }
     }
-    out.push([h.cup[0], 1.9, h.cup[1] - 0.64], [h.tee[0], 0, h.tee[1]]);
+    out.push([h.cup[0], PIN_H, h.cup[1]], [h.tee[0], 0, h.tee[1]]);
     return out;
   }
   let outline = [];
@@ -1033,14 +1015,26 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     place(view);
   }
 
-  /** Whether the ball at (`x`, `z`) is hidden from a view: a line from the camera to its middle meets a wall or a fixed part. */
+  /**
+   * Whether the ball at (`x`, `z`) is hidden from a view: a line from the camera to its middle, or to a point a ball's radius
+   * to any side of it, meets a wall or a fixed part. The ball is drawn up to a step behind where it is, and a rail is tall:
+   * keeping the room round the ball in sight keeps the whole ball in sight while it rolls on.
+   */
   function hidden(v, x, z) {
     place(v);
     group.updateMatrixWorld();
-    const to = new THREE.Vector3(x, BALL_R, z).sub(camera.position);
-    sightline.far = to.length();
-    sightline.set(camera.position, to.normalize());
-    return sightline.intersectObjects(blockers, true).length > 0;
+    return [
+      [0, 0],
+      [BALL_R, 0],
+      [-BALL_R, 0],
+      [0, BALL_R],
+      [0, -BALL_R],
+    ].some(([dx, dz]) => {
+      const to = new THREE.Vector3(x + dx, BALL_R, z + dz).sub(camera.position);
+      sightline.far = to.length();
+      sightline.set(camera.position, to.normalize());
+      return sightline.intersectObjects(blockers, true).length > 0;
+    });
   }
 
   /**
@@ -1073,17 +1067,19 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   }
 
   /**
-   * The view at `turn` that keeps the ball at (`x`, `z`) with room round it and what it can see of the way to the cup, from
-   * the lowest pitch at which the ball is not hidden. It is never further than the whole hole: then the whole hole is shown.
+   * The view at `turn` that keeps the ball at (`x`, `z`) with room round it, what it can see of the way to the cup, and the cup
+   * with the top of its pin, from the lowest pitch at which the ball is not hidden: the player always sees where the ball is
+   * going. It is never further than the whole hole: then the whole hole is shown.
    */
   function followView(x, z, turn) {
     const ahead = sight(x, z);
     const box = bounds;
     const clamp = (px, pz) => [Math.max(box.x0 - 0.5, Math.min(box.x1 + 0.5, px)), Math.max(box.z0 - 0.5, Math.min(box.z1 + 0.5, pz))];
-    const points = [];
+    const points = [[cupAt[0], PIN_H, cupAt[1]]];
     for (const [px, pz, m] of [
       [x, z, NEAR],
       [ahead[0], ahead[1], 1],
+      [cupAt[0], cupAt[1], 1],
     ]) {
       for (const dx of [-m, m]) {
         for (const dz of [-m, m]) {
@@ -1092,7 +1088,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
         }
       }
     }
-    if (ahead === cupAt) points.push([cupAt[0], PIN_H, cupAt[1]]); // the top of the pin
     for (let pitch = FOLLOW_PITCH; ; pitch += 6) {
       let v = frameOf(points, pitch, turn);
       const all = wholeAt(pitch, turn);
@@ -1268,11 +1263,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     placePutter(heading, aimShape(ball.position.x, ball.position.z, heading, power, t));
   }
 
-  /** The ball settles into the cup. `t` from 0 to 1. */
-  function sink(t) {
-    ball.scale.setScalar(1 - 0.15 * t);
-    ball.position.y -= 0.32 * t;
-  }
 
   // The cost of a frame is in its pixels. A screen that cannot keep up draws the table with fewer of them, a step at a time,
   // so that a slow phone still moves smoothly: below about 20 frames a second it draws a softer picture.
@@ -1316,7 +1306,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     pose,
     setAim,
     swing,
-    sink,
     pullHeading,
     render,
     dispose,

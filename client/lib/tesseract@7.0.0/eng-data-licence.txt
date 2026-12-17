@@ -1,0 +1,5 @@
+@tesseract.js-data/eng 1.0.0 ships no licence file. Its package.json declares the licence "MIT" and the repository https://github.com/naptha/tessdata.git, and names Balearica and jeromewu as its author and contributor.
+
+The file served here is 4.0.0_best_int/eng.traineddata.gz. The package's README says only that it is the English traineddata for tesseract.js. The documentation of tesseract.js 7.0.0 (docs/faq.md) says that these 4.0.0_best_int files were created by integerizing the language files of the tessdata_best repository (https://github.com/tesseract-ocr/tessdata_best) of the main Tesseract project.
+
+No installed package carries the licence of tessdata_best, so no licence text for the data's source is given here.

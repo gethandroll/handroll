@@ -6,12 +6,12 @@ For an app drawn on a `<canvas>` or played in real time. Read `design` for the m
 
 - **Settle the feel first:** one sentence on what the player does over and over, how long a run lasts, one hand or two, portrait or landscape, and a game they already like. Offer two that differ on purpose.
 - **Write the rules down before code:** inputs, what scores, what ends a run, how it restarts, how it gets harder. Show the user the list. Check the finished game against it line by line: agents leave out requirements more often than they write broken code.
-- **First version: one level, one enemy, one twist, start to finish.** Publish it, let them play, then add. You cannot feel the controls; the user can. Ask "too floaty, too fast, too hard?" after the first play.
+- **First version: one level, one enemy, one twist.** Publish it, let them play, then add. You cannot feel the controls; the user can. Ask "too floaty, too fast, too hard?" after the first play.
 - **Say what it cannot be** (below) before they approve, not after.
 
 ## Canvas or not
 
-Boards, cards, words and turns are better as HTML: buttons come with focus, labels, text scaling and screen-reader support. Use canvas for many moving things or free drawing. Even then, put the score, menus, pause and game-over screens in HTML over the canvas.
+Boards, cards, words and turns are better as HTML: buttons come with focus, labels, text scaling and screen-reader support. Use canvas for many moving things or free drawing, and even then put the score, menus, pause and game-over screens in HTML over the canvas.
 
 | Need | Use |
 |---|---|
@@ -21,7 +21,7 @@ Boards, cards, words and turns are better as HTML: buttons come with focus, labe
 | 3D | three.js on WebGL 2 |
 | Physics past boxes and circles | planck or matter-js; Rapier in 3D |
 
-Sizes and the settings each needs are in `browser`. A library must earn its size, and most small games need none. WebGPU and WebAssembly are for a game that has been measured and needs them.
+Sizes and settings are in `browser`. A library must earn its size; most small games need none. WebGPU and WebAssembly are for a game measured to need them.
 
 ## What a game here cannot be
 
@@ -29,11 +29,11 @@ Sizes and the settings each needs are in `browser`. A library must earn its size
 
 **On an iPhone** there is no vibration, no orientation lock and no full screen: design without them.
 
-**Godot and Unity:** a stock Godot export is about 40 MB and does not fit. Build the game in JavaScript, or tell the user that this is the wrong home for it.
+**Godot and Unity:** a stock Godot export is about 40 MB and does not fit. Build the game in JavaScript, or tell the user it is the wrong home.
 
 ## The loop
 
-Keep the rules apart from the drawing. `sim.js` touches no DOM, clock or `Math.random`, so the same seed and inputs give the same game: that is what lets you test it.
+Keep the rules apart from the drawing. `sim.js` touches no DOM, clock or `Math.random`, so the same seed and inputs give the same game, which you can test.
 
 ```js loop.js
 export const STEP = 1 / 120;
@@ -54,7 +54,7 @@ export function createLoop(step, draw) {
 }
 ```
 
-- Phones draw at 30 (iPhone Low Power Mode), 60 or 120 frames a second. Scaling movement by the frame's time instead makes jumps a different height on each.
+- Phones draw at 30 (Low Power Mode), 60 or 120 frames a second; scaling movement by frame time makes jumps differ in height.
 - `draw` places things between their last two positions: `lerp(o.px, o.x, alpha)`.
 - **Stop the loop, the music and the wake lock when hidden** (`visibilitychange`), and come back to a pause screen. A turn-based game draws on change and needs no loop.
 
@@ -79,7 +79,7 @@ export function createLoop(step, draw) {
 - Nothing by colour alone. No more than three flashes a second.
 - Under `prefers-reduced-motion`, no screen shake, flashes or parallax.
 - Offer a slower speed or an easier mode, and let text wait for a tap.
-- Give the canvas an `aria-label`, announce results in a `role="status"` line, and tell the user plainly if a game cannot be played with a screen reader.
+- Give the canvas an `aria-label`, announce results in a `role="status"` line, and say plainly if a game cannot be played with a screen reader.
 
 ## Records
 
@@ -90,10 +90,17 @@ export function createLoop(step, draw) {
 
 ## Test it
 
-A screenshot shows that it draws, not that it plays. Before publishing:
+A screenshot shows it draws, not that it plays. Before publishing:
 
-1. **Step the rules without the screen.** Import `sim.js` in a temporary `check.html`, run scripted inputs for thousands of steps, and assert the rules: it can be won, lost and restarted; each level can be finished; doing nothing ends or stays safe; the score never goes wrong.
-2. **Play it in the preview** with real taps and keys: start, score, lose, restart, pause, hide and return. Read the console. Your browser may hold a page that is not in front to few frames, so judge speed by steps, not by watching.
-3. **Do not save while testing.** The preview writes to the user's real records. Turn saving off in `check.html`, and delete any run you made.
-4. Look at 320 px wide, a tall phone and landscape: no control or banner covers the player.
-5. Delete `check.html`, publish, and ask the user to play on their phone. What you could not check (feel, heat, sound), say so.
+1. **Step the rules without the screen.** Import `sim.js` in a temporary `check.html`, run scripted inputs for thousands of steps, and assert the rules: it can be won, lost and restarted; each level can be finished; doing nothing ends or stays safe; the score never goes wrong. Run it with `run_preview`, its path as `page` and no steps. A check page reports by setting `document.title` to `pass: …` or `fail: …`; an uncaught error fails it.
+2. **In 3D, check what the player sees** on each frame of a scripted play in `check.html`: their piece is on screen and unhidden, and when it stops, so is the goal. What they see decides the outcome: a ball that looks in is in, so the hole is a real opening or a sensor in the physics, not a speed rule over a solid floor. Every size the screen draws and the world collides with is imported from `sim.js`, not copied.
+   ```js
+   const seen = (p) => { const s = p.clone().project(camera); return Math.abs(s.x) < 1 && Math.abs(s.y) < 1; };
+   const to = piece.position.clone().sub(camera.position);
+   const hit = new THREE.Raycaster(camera.position, to.clone().normalize(), 0, to.length()).intersectObjects(solids);
+   if (!seen(piece.position) || hit.length || (still && !seen(goal))) throw new Error(`step ${n}: not seen`);
+   ```
+3. **Play it with `run_preview`**, as `steps` of taps, drags and keys: start, score, lose, restart, pause, hide and return. Read the console, then look at the sheet. 3D is drawn in software, slowly: judge speed by steps, not by frames.
+4. **Test saving in the preview.** It writes the preview's scratch, never the user's records.
+5. Look at 320 px wide, a tall phone and landscape: no control or banner covers the player.
+6. Delete `check.html`, publish, and ask the user to play on their phone. Say what you could not check (feel, heat, sound).

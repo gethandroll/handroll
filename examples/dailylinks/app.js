@@ -279,7 +279,6 @@ function frame(now) {
     }
     scene.pose(prev, curr, Math.min(1, (clock * 60) / 1000 - done));
     if (holed) {
-      scene.sink(Math.min(1, (now - holedAt) / 400));
       if (now - holedAt > HOLED_MS) advance();
       busy = true;
     }
@@ -1119,8 +1118,10 @@ async function init() {
     return;
   }
   try {
-    const [THREE, rapier] = await Promise.all([import('./vendor/three.js'), import('./vendor/rapier.js')]);
-    await rapier.init();
+    const [THREE, rapier] = await Promise.all([
+      import('/_handroll/lib/three@0.187.0/index.js'),
+      import('/_handroll/lib/rapier3d@0.21.0/index.js'),
+    ]);
     RAPIER = rapier;
     scene = createScene(THREE, canvas, { dark: dark.matches, reduced });
   } catch (e) {

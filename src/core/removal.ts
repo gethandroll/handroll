@@ -25,7 +25,7 @@ type Session = Extract<Actor, { type: 'session' }>;
 const OWNER_APPS = 'SELECT id FROM apps WHERE owner = ?1';
 
 /** Tables keyed only by an app, emptied of the owner's apps' rows before the apps go. `usage` also counts per owner under `owner:<id>`. */
-const APP_KEYED = ['records_fts', 'app_files', 'runs_in_flight', 'usage'] as const;
+const APP_KEYED = ['records_fts', 'scratch_records_fts', 'app_files', 'runs_in_flight', 'usage'] as const;
 
 /**
  * Every table with an owner column but `users`, in an order the foreign keys allow: rows that point at an app or a
@@ -57,6 +57,10 @@ const OWNED = [
   'routines',
   'record_files',
   'record_totals',
+  'scratch_idempotency',
+  'scratch_events',
+  'scratch_records',
+  'scratches',
   'records',
   'kinds',
 ] as const;

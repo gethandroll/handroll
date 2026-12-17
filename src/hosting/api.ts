@@ -5,7 +5,7 @@ import { appUsage } from '../core/app-usage';
 import { apps } from '../core/apps';
 import { files, type ByteRange } from '../core/files';
 import { push } from '../core/push';
-import { records } from '../core/records';
+import { records, scratchRecords } from '../core/records';
 import type { HostingEnv } from './routes';
 
 // /api on an app host: a thin layer over the records core. The core enforces scope.
@@ -17,6 +17,9 @@ export function actorOf(c: Context<HostingEnv>) {
 }
 
 export const apiRoutes = new Hono<HostingEnv>();
+
+/** The records a request reads and writes: a preview's are the app's scratch, never the records the owner keeps. */
+const store = (c: Context<HostingEnv>) => (c.get('actor').type === 'preview' ? scratchRecords : records);
 
 apiRoutes.use('*', async (c, next) => {
   const actor = actorOf(c);
@@ -68,19 +71,19 @@ apiRoutes.get('/records', async (c) => {
   const { kind, q, cursor, limit } = c.req.query();
   const appId = c.get('app').id;
   if (q !== undefined) {
-    const found = await records.search(c.env, c.get('actor'), appId, { query: q, kind: kind || undefined, limit: num(limit) });
+    const found = await store(c).search(c.env, c.get('actor'), appId, { query: q, kind: kind || undefined, limit: num(limit) });
     if (found.records.length === 0) later(c, appUsage.emptySearch(c.env, c.get('actor'), appId, kind || undefined));
     return c.json(found);
   }
-  return c.json(await records.list(c.env, c.get('actor'), appId, { kind: kind || undefined, cursor: cursor || undefined, limit: num(limit) }));
+  return c.json(await store(c).list(c.env, c.get('actor'), appId, { kind: kind || undefined, cursor: cursor || undefined, limit: num(limit) }));
 });
 
-apiRoutes.get('/records/:id', async (c) => c.json(await records.get(c.env, c.get('actor'), c.get('app').id, c.req.param('id'))));
+apiRoutes.get('/records/:id', async (c) => c.json(await store(c).get(c.env, c.get('actor'), c.get('app').id, c.req.param('id'))));
 
 apiRoutes.post('/records', async (c) => {
   const { kind, data, id } = await body(c);
   const res = await write(c, kind, () =>
-    records.put(
+    store(c).put(
       c.env,
       c.get('actor'),
       c.get('app').id,
@@ -97,21 +100,21 @@ apiRoutes.put('/records/:id', async (c) => {
   const appId = c.get('app').id;
   const id = c.req.param('id');
   if (typeof version !== 'number') throw new CoreError(422, 'invalid', 'version is the version you read', { field: 'version' });
-  const { kind } = await records.get(c.env, actor, appId, id);
-  const res = await write(c, kind, () => records.put(c.env, actor, appId, [{ id, kind, data: data as Record<string, unknown>, version }], key(c)));
+  const { kind } = await store(c).get(c.env, actor, appId, id);
+  const res = await write(c, kind, () => store(c).put(c.env, actor, appId, [{ id, kind, data: data as Record<string, unknown>, version }], key(c)));
   return c.json({ record: res.records[0], event_id: res.event_ids[0] });
 });
 
 apiRoutes.delete('/records/:id', async (c) => {
   const version = num(c.req.query('version'));
   if (version === undefined || !Number.isInteger(version)) throw new CoreError(422, 'invalid', 'version is the version you read', { field: 'version' });
-  return c.json(await write(c, undefined, () => records.remove(c.env, c.get('actor'), c.get('app').id, c.req.param('id'), version, key(c))));
+  return c.json(await write(c, undefined, () => store(c).remove(c.env, c.get('actor'), c.get('app').id, c.req.param('id'), version, key(c))));
 });
 
 apiRoutes.post('/undo', async (c) => {
   const { event_id } = await body(c);
   if (typeof event_id !== 'number') throw new CoreError(422, 'invalid', 'event_id is the number a write returned', { field: 'event_id' });
-  return c.json(await records.undo(c.env, c.get('actor'), c.get('app').id, event_id));
+  return c.json(await store(c).undo(c.env, c.get('actor'), c.get('app').id, event_id));
 });
 
 // An error the app's page met, from the data client: kept for the owner's agents (src/core/app-errors.ts).

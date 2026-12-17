@@ -47,6 +47,8 @@ export function approvalHeadline(agentName: string, payload: ApprovalPayload, ap
       return `${agentName} wants to make version ${payload.version} of ${appName} live`;
     case 'change_routines':
       return `${agentName} wants to change what it keeps doing for ${appName}`;
+    case 'change_brief':
+      return `${agentName} wants to change what ${appName} is for`;
   }
 }
 

@@ -8,12 +8,16 @@
 // And for three secrets: the top level requires SETUP_SECRET alone, and the deploy gives a Worker the others
 // (scripts/deploy.mjs).
 //
+// BROWSER, Browser Run (src/core/browser.ts), is optional so a Handroll whose owner removed the binding still
+// type-checks; a run of a draft then answers that there is no browser.
+//
 // COUNTERS, the product counters' Analytics Engine dataset (src/core/counters.ts), is not in this wrangler.jsonc, so
 // this Handroll counts nothing. It is declared optional so the code that counts still type-checks; add the binding to
 // turn counting on.
 interface Env {
   REPOS: Artifacts;
   COUNTERS?: AnalyticsEngineDataset;
+  BROWSER?: BrowserRun;
   SUPER_HOST: string;
   ENV_SUFFIX: string;
   RP_ID: string;
@@ -42,6 +46,7 @@ declare namespace Cloudflare {
   interface Env {
     REPOS: Artifacts;
     COUNTERS?: AnalyticsEngineDataset;
+    BROWSER?: BrowserRun;
     SUPER_HOST: string;
     ENV_SUFFIX: string;
     RP_ID: string;

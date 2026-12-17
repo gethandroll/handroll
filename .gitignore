@@ -3,8 +3,8 @@ node_modules
 .dev.vars*
 !.dev.vars.example
 web/dist
-# The examples' library and WebAssembly files, made by `pnpm build:examples`.
-web/public/_examples
+# The libraries every app may import, made by `pnpm build:libraries`.
+web/public/_handroll
 dist
 test-results
 playwright-report

@@ -16,17 +16,30 @@ const GRAVITY = 9.81;
 /** The ball's radius and the cup's, in metres: a screen draws them at these sizes, so the ball it shows is the ball that drops. */
 export const BALL_R = 0.25;
 export const CUP_R = 0.4;
+/**
+ * The cup as the felt and the physics both have it, a real opening the ball falls into: from where the felt starts to fall
+ * toward it, down its worn lip to the edge of the opening, down its wall and across its floor to the middle. Each point is
+ * [radius, height] in metres; the cup is this outline turned round its middle in CUP_SIDES flat sides. The lip is a little
+ * wider than the ball and steep enough that a ball on it rolls in, so no ball rests with its body over the opening: even one
+ * balanced on the lip's outer edge is clear of it. The cup is as deep as the ball, so a ball in it is below its edge.
+ */
+export const CUP = [
+  [CUP_R + 1.2 * BALL_R, 0],
+  [CUP_R, -0.12],
+  [CUP_R, -0.12 - 2 * BALL_R],
+  [0, -0.12 - 2 * BALL_R],
+];
+export const CUP_SIDES = 32;
 const MAX_SPEED = 15; // m/s of a shot at full power
 // The felt slows a ball in two ways: a drag that grows with speed, and a pull of the same size at any speed that stops a
 // slow ball in a moment, where drag alone would let it creep for seconds.
 const DRAG = 0.25;
 const FELT_PULL = 1; // m/s each second
-const WALL_HALF = 0.1; // half the thickness of a wall
-const WALL_HEIGHT = 1.2;
-const DROP_SPEED = 2; // m/s a ball may have over the middle of the cup and still drop; less at the lip
-// Round the opening the felt draws a ball in, as the worn lip of a real cup does: a ball whose body hangs over the hole is
-// pulled toward it harder than the felt holds it back, so it rolls in rather than resting where it looks as if it should drop.
-const LIP_PULL = 3; // m/s each second
+/** The thickness of a wall, in metres: a screen draws it this thick, so the ball comes off the wall it shows. */
+export const WALL_T = 0.2;
+const WALL_HALF = WALL_T / 2;
+/** How high a wall stands, in metres: a screen draws it this high, so the ball never bounces off a wall above the one it shows. */
+export const WALL_HEIGHT = 1.2;
 // A ball is at rest once its speed and its rolling spin together stay under REST_SPEED for REST_STEPS steps: a rolling ball
 // is under it at about 0.1 m/s, where the felt stops it within a few centimetres anyway. Long enough that a ball at the top of
 // its climb up a ramp, still for a moment before it rolls back, is not taken to be at rest; short enough that the player can
@@ -454,6 +467,57 @@ function material(desc, { friction, restitution }, rules) {
   return desc;
 }
 
+/**
+ * The surface the ball rolls on, as triangles: the felt over the rectangle `r`, with the cup cut into it at `cup` as CUP
+ * says. Each triangle faces up, or in toward the middle of the cup, the side the ball is on.
+ */
+function feltWithCup([cx, cz], r) {
+  const points = [];
+  const at = (x, y, z) => points.push(x, y, z) / 3 - 1;
+  const turn = (i) => (i * 2 * Math.PI) / CUP_SIDES;
+  // The rings of the cup, outermost first; the last point of CUP is the middle of its floor.
+  const rings = CUP.slice(0, -1).map(([radius, y]) =>
+    Array.from({ length: CUP_SIDES }, (_, i) => at(cx + radius * Math.cos(turn(i)), y, cz + radius * Math.sin(turn(i)))),
+  );
+  const middle = at(cx, CUP.at(-1)[1], cz);
+  // Where a line out from the middle of the cup at `a` meets the edge of the rectangle.
+  const edge = (a) => {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    const t = Math.min(c > 0 ? (r.x1 - cx) / c : c < 0 ? (r.x0 - cx) / c : Infinity, s > 0 ? (r.z1 - cz) / s : s < 0 ? (r.z0 - cz) / s : Infinity);
+    return at(cx + t * c, 0, cz + t * s);
+  };
+  const corners = [
+    [r.x1, r.z1],
+    [r.x0, r.z1],
+    [r.x0, r.z0],
+    [r.x1, r.z0],
+  ].map(([x, z]) => ({ a: (Math.atan2(z - cz, x - cx) + 2 * Math.PI) % (2 * Math.PI), k: at(x, 0, z) }));
+  const out = Array.from({ length: CUP_SIDES }, (_, i) => edge(turn(i)));
+  const triangles = [];
+  const fan = (ring) => ring.slice(1, -1).forEach((_, k) => triangles.push([ring[0], ring[k + 1], ring[k + 2]]));
+  for (let i = 0; i < CUP_SIDES; i++) {
+    const j = (i + 1) % CUP_SIDES;
+    // The felt between the cup and the rectangle: from the lip out to the edge, and round a corner where one falls between.
+    const between = corners.filter(({ a }) => a > turn(i) && a < turn(i + 1)).map(({ k }) => k);
+    fan([rings[0][i], out[i], ...between, out[j], rings[0][j]]);
+    for (let k = 0; k + 1 < rings.length; k++) fan([rings[k][i], rings[k + 1][i], rings[k + 1][j], rings[k][j]]);
+    triangles.push([rings.at(-1)[i], middle, rings.at(-1)[j]]);
+  }
+  const indices = [];
+  for (const [a, b, c] of triangles) {
+    const p = (n) => points.slice(n * 3, n * 3 + 3);
+    const [A, B, C] = [p(a), p(b), p(c)];
+    const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+    const v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const g = [(A[0] + B[0] + C[0]) / 3, (A[2] + B[2] + C[2]) / 3];
+    const facing = n[0] * (cx - g[0]) + n[1] + n[2] * (cz - g[1]) > 0;
+    indices.push(...(facing ? [a, b, c] : [a, c, b]));
+  }
+  return { vertices: new Float32Array(points), indices: new Uint32Array(indices) };
+}
+
 function build(R, hole) {
   const world = new R.World({ x: 0, y: -GRAVITY, z: 0 });
   world.timestep = DT;
@@ -461,13 +525,8 @@ function build(R, hole) {
   const fixed = world.createRigidBody(R.RigidBodyDesc.fixed());
   const rules = R.CoefficientCombineRule;
 
-  world.createCollider(
-    material(
-      R.ColliderDesc.cuboid((box.x1 - box.x0) / 2 + 2, 0.5, (box.z1 - box.z0) / 2 + 2).setTranslation((box.x0 + box.x1) / 2, -0.5, (box.z0 + box.z1) / 2),
-      GROUND,
-    ),
-    fixed,
-  );
+  const felt = feltWithCup(hole.cup, { x0: box.x0 - 2, x1: box.x1 + 2, z0: box.z0 - 2, z1: box.z1 + 2 });
+  world.createCollider(material(R.ColliderDesc.trimesh(felt.vertices, felt.indices, R.TriMeshFlags.FIX_INTERNAL_EDGES | R.TriMeshFlags.ORIENTED), GROUND), fixed);
   for (const [ax, az, bx, bz] of segmentsOf(hole.walls)) {
     const turn = Math.atan2(bz - az, bx - ax);
     const desc = R.ColliderDesc.cuboid(Math.hypot(bx - ax, bz - az) / 2 + WALL_HALF, WALL_HEIGHT / 2, WALL_HALF)
@@ -514,13 +573,13 @@ function build(R, hole) {
 }
 
 /**
- * A round of the holes in `course`, played one after another. `rapier` is the physics library's exports after its `init()`.
+ * A round of the holes in `course`, played one after another. `rapier` is the physics library's module, already started.
  *
  * A ball at rest is hit with `shoot(angle, power)`: the angle is a heading, the power from 0 to 1 is the share of the top
  * speed. `step()` moves everything on by a sixtieth of a second, the moving parts included, whether the ball moves or not.
- * A ball that leaves the hole goes back to where it was hit from, and that costs a stroke. A ball that is slow enough over
- * the cup drops, and one that slows with its body over the opening rolls in, so no ball rests where it looks to be in. The
- * hole is then done, and the next one starts when the screen calls `next()`, not by itself. After the last hole's drop the
+ * A ball that leaves the hole goes back to where it was hit from, and that costs a stroke. The cup is a real opening in the
+ * felt (CUP): a ball slow enough falls in, a fast one runs over it, and one that stops on its lip rolls in. The hole is then
+ * done, and the next one starts when the screen calls `next()`, not by itself. After the last hole's drop the
  * round is over and its world is freed. `free()` frees the world of a round that is dropped half way.
  */
 export function createRound(rapier, course) {
@@ -595,7 +654,12 @@ export function createRound(rapier, course) {
     dropped = true;
     rest = true;
     scores.push(strokes);
-    w.ball.setTranslation({ x: hole.cup[0], y: -BALL_R * 0.6, z: hole.cup[1] }, true);
+    // It comes to rest on the floor of the cup, below where it fell in.
+    const t = w.ball.translation();
+    const dx = t.x - hole.cup[0];
+    const dz = t.z - hole.cup[1];
+    const fit = Math.min(1, (CUP_R - BALL_R) / (Math.hypot(dx, dz) || 1));
+    w.ball.setTranslation({ x: hole.cup[0] + dx * fit, y: CUP.at(-1)[1] + BALL_R, z: hole.cup[1] + dz * fit }, true);
     w.ball.setLinvel({ x: 0, y: 0, z: 0 }, true);
     w.ball.setAngvel({ x: 0, y: 0, z: 0 }, true);
     w.ball.setEnabled(false);
@@ -643,15 +707,6 @@ export function createRound(rapier, course) {
           const pull = Math.min(flat, FELT_PULL * DT) * w.ball.mass() / flat;
           w.ball.applyImpulse({ x: -v.x * pull, y: 0, z: -v.z * pull }, true);
         }
-        const hole = course[index];
-        const t = w.ball.translation();
-        const dx = hole.cup[0] - t.x;
-        const dz = hole.cup[1] - t.z;
-        const away = Math.hypot(dx, dz);
-        if (away >= CUP_R && away < CUP_R + BALL_R && t.y < BALL_R + 0.05) {
-          const lip = (LIP_PULL * DT * w.ball.mass()) / away;
-          w.ball.applyImpulse({ x: dx * lip, y: 0, z: dz * lip }, true);
-        }
       }
       w.world.step();
       if (dropped) return;
@@ -665,9 +720,8 @@ export function createRound(rapier, course) {
         sendBack();
         return;
       }
-      const flat = Math.hypot(v.x, v.z);
-      const away = Math.hypot(t.x - hole.cup[0], t.z - hole.cup[1]);
-      if (away < CUP_R && t.y < BALL_R + 0.05 && flat < DROP_SPEED * (1 - (0.5 * away) / CUP_R)) {
+      // A ball whose middle has fallen below the felt inside the opening is in the cup: nothing can bring it out again.
+      if (t.y < 0 && Math.hypot(t.x - hole.cup[0], t.z - hole.cup[1]) < CUP_R) {
         drop();
         return;
       }

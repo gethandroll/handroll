@@ -28,6 +28,9 @@
   "worker_loaders": [{ "binding": "LOADER" }],
   // Workers AI for scripts with the `ai` grant. It has no local simulator: `pnpm dev` and `pnpm test` put a stub in its place.
   "ai": { "binding": "AI" },
+  // Browser Run, for running a draft in a browser of the platform's (src/core/browser.ts). Billed by the browser hour on
+  // Workers Paid; Workers Free allows 10 minutes a day. Remove the binding and the run answers that there is none.
+  "browser": { "binding": "BROWSER" },
   // Per-address brakes on the public endpoints that write (src/core/ratelimit.ts).
   // RATE_AUTH: passkey challenges, 30 a minute; open sign-up starts and token requests by an unfamiliar client URL are
   // counted apart, 30 more each.

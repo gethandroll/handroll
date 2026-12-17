@@ -3,7 +3,7 @@ import { waitUntil } from 'cloudflare:workers';
 import { CoreError, type AppDetail, type ApprovalView, type Gated } from '../contract';
 import { apps } from '../core/apps';
 import { push } from '../core/push';
-import { appView, approvalBrief } from './schemas';
+import { appView, approvalShort } from './schemas';
 import { followsTasks, ok, throughChatGPT, type Agent, type Call } from './tool';
 
 // A change that needs the owner's yes. Core leaves an approval and the owner decides on a passkey-protected page;
@@ -39,7 +39,7 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView) {
     a.status === 'pending'
       ? `Nothing has changed yet: this waits for the user's approval at ${a.url} . Only they can approve, on that page, with their passkey. Give them the link. To learn the outcome, call get_approval with approval_id "${a.id}".`
       : 'This request was not applied: the user denied it, or it could no longer be applied (see approval.result). Do not send it again unchanged; ask the user what they want.';
-  return { status: a.status === 'pending' ? ('pending' as const) : ('denied' as const), approval: approvalBrief(a), message };
+  return { status: a.status === 'pending' ? ('pending' as const) : ('denied' as const), approval: approvalShort(a), message };
 }
 
 const outcome = async (env: Env, actor: Agent, g: Gated<AppDetail>) =>

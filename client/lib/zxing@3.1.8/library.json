@@ -1,0 +1,6 @@
+{
+  "package": "zxing-wasm",
+  "copy": {
+    "zxing_reader.wasm": "zxing-wasm/dist/reader/zxing_reader.wasm"
+  }
+}

@@ -71,7 +71,7 @@ Nothing here reaches an installed app.
 
 - **Files.** `write_app_files` uploads browser-ready files (non-text as base64), or `edits` replaces one exact passage. With git on, `git_token`, a push to `main` and `git_sync` do the same. Each write updates the draft version, started from the live version when there is none.
 - **Data.** `put_app_records` imports or seeds, up to 100 records a call.
-- **Preview.** `preview_app` returns a link to `<slug>--<user>--preview.example.com`, a separate origin. The agent opens it in a browser it controls and does not send it to the owner. The first open trades the link for a cookie that lasts the hour, so the link is worthless afterwards. The preview acts as the agent on real records: its writes are real, attributed and undoable.
+- **Preview.** `preview_app` returns a link to `<slug>--<user>--preview.example.com`, a separate origin. The agent opens it in a browser it controls and does not send it to the owner. The first open trades the link for a cookie that lasts the hour, so the link is worthless afterwards. The preview acts as the agent on the app's scratch, its own copy of the records: what it adds, edits or deletes there changes nothing the owner keeps, and publishing deletes the scratch.
 - **Iterate.** The agent checks the console (a CSP violation is an error), a phone-sized window and the dark scheme, fixes and reloads. The preview has no service worker, so offline behaviour shows only on the live app.
 
 ## 5. A script, when the app needs one
@@ -80,7 +80,7 @@ The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends 
 
 ## 6. Publish
 
-`publish_app` makes the draft live. An app's first version goes live at once, since approving `create_app` covered it; later publishes wait by default. The request is pinned to the draft's exact files (and commit, with git on), and approval is refused if the draft changed since, so what was reviewed is what goes live. The owner sees what changes file by file. An open app then shows "Update ready, tap to reload".
+`publish_app` makes the draft live. An app's first version goes live at once, since approving `create_app` covered it; later publishes wait by default. The request is pinned to the draft's exact files (and commit, with git on), and approval is refused if the draft changed since, so what was reviewed is what goes live. The owner sees what changes file by file. An open app then shows "Update ready, tap to reload". The agent sends the app's brief with `create_app`, and with a `publish_app` that changes what the app is for.
 
 `publish_app` with an earlier `version` is a rollback, through the same gate. An app has at most one draft and one live version; every version is kept.
 
@@ -90,7 +90,7 @@ Only the owner can install, and no device reaches the app's records until they d
 
 1. The owner opens `<slug>--<user>.example.com/install`. With no cookie, the app sends the browser to the super app's `/grant`, where the owner confirms (at once if signed in, else with their passkey).
 2. Handroll returns the browser to the app's host with a one-time code, good only in that browser, and swaps it for an installed-app token: a host-only, HttpOnly `__Host-app` cookie for 400 days, limited to the app's `grants`.
-3. The owner installs the page to the home screen. When Chrome's prompt is slow, dismissed or never offered, the page shows the steps.
+3. The owner installs the page to the home screen. When Chrome's prompt is slow, dismissed or never offered, the page shows the steps. From Add to the installed icon, system taps included, it took 7 taps on Android (a Pixel emulator with an older Chrome) and 6 on an iPad in Safari, against a target of 3.
 
 In use, every write is checked against its kind's schema and version and lands in `events`. Offline, the app opens from its cache and queues writes, sent in order once it is back. A change to a kind the script listens to is handed to `onRecord`; a schedule runs `scheduled`. The owner can undo a write or a whole script run.
 
@@ -103,6 +103,8 @@ The same loop, from the ask box on the app's page. The agent reads with `get_app
 Some apps depend on work the agent keeps doing: filling records from mail, a weekly review. The agent offers it in the proposal and declares each as a routine with `create_app` or `change_app_routines`: what it does, its cadence, the kinds it reads and writes, its instructions. Handroll stores it and which agent does it, and another agent can take one over with `claim_routine`. Handroll never runs a routine: the agent's own scheduler, or a sentence the owner sends, starts it. Its writes are ordinary agent writes.
 
 ## What waits for the owner
+
+The owner hears of a waiting change three ways: the agent relays the link, their phone gets a push, and the super app shows a banner and a badge.
 
 | Change | Tool | Waits? |
 |---|---|---|

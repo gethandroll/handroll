@@ -1,0 +1,6 @@
+{
+  "package": "pdfjs-dist",
+  "copy": {
+    "worker.js": "pdfjs-dist/build/pdf.worker.min.mjs"
+  }
+}

@@ -480,6 +480,13 @@ export const auth: AuthCore = {
     return token;
   },
 
+  async revokeAppToken(env, owner, token) {
+    await directory(env)
+      .prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND owner = ? AND revoked IS NULL')
+      .bind(Date.now(), await sha256Hex(token), owner)
+      .run();
+  },
+
   async assertionOptions(env, purpose, owner) {
     // Sign-in knows no owner yet, so it names no passkey and the browser offers every one it holds for the RP.
     // That can include passkeys this Handroll cannot verify: one removed in Settings, or another environment's.

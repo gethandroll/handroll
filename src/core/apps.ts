@@ -2,6 +2,7 @@ import { Validator } from '@cfworker/json-schema';
 import {
   CoreError,
   type Actor,
+  type AppBrief,
   type AppDetail,
   type AppIdentity,
   type AppShortcut,
@@ -48,6 +49,7 @@ import { attention } from './attention';
 import { quota } from './quota';
 import { checkRoutines, diff, insertRoutine, planRoutineChange, removeRoutines, routineViews, routineWords, storedRoutines } from './routines';
 import { users } from './users';
+import { scratch } from './scratch';
 
 /** Only the owner's session and agents change apps; app and preview tokens never do. */
 export type Author = Extract<Actor, { type: 'session' | 'agent' }>;
@@ -66,6 +68,7 @@ type AppRow = {
   slug: string;
   name: string;
   about: string;
+  brief: string | null; // JSON AppBrief
   shortcuts: string; // JSON AppShortcut[]
   icon: string;
   accent: string;
@@ -505,6 +508,52 @@ export function checkAbout(about: unknown): string {
     throw invalid('about', `about is one sentence on what the app does: one line of at most ${LIMITS.about_chars} characters`);
   return text;
 }
+const BRIEF_KEYS = ['outcome', 'requirements', 'left_out', 'signals'] as const;
+const NO_BRIEF: AppBrief = { outcome: '', requirements: [], left_out: [], signals: [] };
+/**
+ * What an app is for, trimmed and checked: the four parts and no other key, an outcome of at most
+ * `LIMITS.brief_outcome_chars`, and in each list at most `LIMITS.brief_lines` lines of 1 to `LIMITS.brief_line_chars`
+ * characters, none with a line break, so a line can be cited by its position. A part left out is empty. A brief whose
+ * four parts are all empty is none, which is null.
+ */
+export function checkBrief(brief: unknown): AppBrief | null {
+  const shape = `brief is {"outcome": "...", "requirements": ["..."], "left_out": ["..."], "signals": ["..."]}, and no other key`;
+  if (!isObject(brief)) throw invalid('brief', shape);
+  const other = Object.keys(brief).find((key) => !(BRIEF_KEYS as readonly string[]).includes(key));
+  if (other !== undefined) throw invalid('brief', `brief has no part "${other}". ${shape}`);
+  const { outcome = '', ...lists } = brief;
+  if (typeof outcome !== 'string' || outcome.trim().length > LIMITS.brief_outcome_chars)
+    throw invalid('brief.outcome', `brief.outcome is text of at most ${LIMITS.brief_outcome_chars} characters`);
+  const checked: AppBrief = { ...NO_BRIEF, outcome: outcome.trim() };
+  for (const part of ['requirements', 'left_out', 'signals'] as const) {
+    const lines = lists[part] ?? [];
+    if (!Array.isArray(lines) || lines.length > LIMITS.brief_lines)
+      throw invalid(`brief.${part}`, `brief.${part} is a list of at most ${LIMITS.brief_lines} lines`);
+    checked[part] = lines.map((line, i) => {
+      const text = typeof line === 'string' ? line.trim() : undefined;
+      if (!text || text.length > LIMITS.brief_line_chars || /[\n\v\f\r\u0085\u2028\u2029]/.test(text))
+        throw invalid(`brief.${part}`, `Line ${i + 1} of brief.${part} is one line of 1 to ${LIMITS.brief_line_chars} characters, with no line break`);
+      return text;
+    });
+  }
+  return BRIEF_KEYS.every((key) => (key === 'outcome' ? !checked.outcome : !checked[key].length)) ? null : checked;
+}
+/** What differs between two briefs, each as a `brief.change` event holds it: only the parts that changed, and null for none. */
+function briefChange(before: AppBrief | null, after: AppBrief | null) {
+  const [from, to] = [before ?? NO_BRIEF, after ?? NO_BRIEF];
+  const parts = BRIEF_KEYS.filter((key) => JSON.stringify(from[key]) !== JSON.stringify(to[key]));
+  const only = (of: AppBrief | null) => (of ? (Object.fromEntries(parts.map((key) => [key, of[key]])) as Partial<AppBrief>) : null);
+  return { before: only(before), after: only(after) };
+}
+/** The statements that replace an app's brief with `next` (null for none) and say what changed. None when the brief would stay as it is. */
+function setBrief(env: Env, actor: Author, app: AppRow, next: AppBrief | null): Batchable<'owned'>[] {
+  const stored = app.brief ? (JSON.parse(app.brief) as AppBrief) : null;
+  if (JSON.stringify(stored) === JSON.stringify(next)) return [];
+  return [
+    env.DB.prepare('UPDATE apps SET brief = ? WHERE id = ? AND owner = ?').bind(next && JSON.stringify(next), app.id, actor.owner),
+    event(env, actor, app.id, 'brief.change', briefChange(stored, next)),
+  ];
+}
 /** An app's long-press shortcuts: at most `LIMITS.shortcuts`, each a one-line name and a path on the app's own host. */
 export function checkShortcuts(value: unknown): AppShortcut[] {
   const shape = `shortcuts is a list of at most ${LIMITS.shortcuts} {"name": "Today", "url": "/today"}, a name being one line of 1 to ${LIMITS.shortcut_name_chars} characters`;
@@ -533,6 +582,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   if (!isSlug(slug)) throw invalid('slug', 'A slug is 2 to 31 lowercase letters and digits, starts with a letter and is not a reserved name');
   checkName(name);
   const about = checkAbout(input.about ?? '');
+  const brief = input.brief === undefined ? null : checkBrief(input.brief);
   const shortcuts = checkShortcuts(input.shortcuts ?? []);
   checkAccent(accent);
   checkIcon(icon);
@@ -575,7 +625,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     grants: {
       payload: {
         type: 'create_app',
-        app: { ...input, ...(input.routines !== undefined && { routines }), script_grants },
+        app: { ...input, brief: brief ?? undefined, ...(input.routines !== undefined && { routines }), script_grants },
         ...(from && { from }),
       },
       adds: true,
@@ -584,13 +634,14 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     statements: [
       // A duplicate of a copy still runs the giver's code, so it keeps who that was.
       env.DB.prepare(
-        'INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, created, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO apps (id, owner, slug, name, about, brief, shortcuts, icon, accent, grants, created, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       ).bind(
         id,
         actor.owner,
         slug,
         name.trim(),
         about,
+        brief && JSON.stringify(brief),
         JSON.stringify(shortcuts),
         icon,
         accent.toLowerCase(),
@@ -645,6 +696,27 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   };
 }
 
+/**
+ * The statements that rebuild one kind's search rows in `fts` from the records in `table`: `records` and `records_fts`,
+ * or `scratch_records` and `scratch_records_fts`, which hold the same columns. The text is the one records.ts indexes:
+ * the named top-level strings, and the strings inside named string arrays.
+ */
+function reindexStmts(env: Env, owner: Owner, table: string, fts: string, appId: string, kind: string, searchFields: string[]): Batchable<'owned'>[] {
+  const db = owned(env, owner);
+  return [
+    db.prepare(`DELETE FROM ${fts} WHERE app_id = ? AND kind = ?`).bind(appId, kind),
+    db
+      .prepare(
+        `INSERT INTO ${fts} (record_id, app_id, kind, text)
+         SELECT r.id, r.app_id, r.kind, trim(
+           COALESCE((SELECT group_concat(t.value, ' ') FROM json_each(r.data) t WHERE t.type = 'text' AND t.key IN (SELECT value FROM json_each(?1))), '') || ' ' ||
+           COALESCE((SELECT group_concat(e.value, ' ') FROM json_each(r.data) t, json_each(t.value) e WHERE t.type = 'array' AND e.type = 'text' AND t.key IN (SELECT value FROM json_each(?1))), ''))
+         FROM ${table} r WHERE r.app_id = ?2 AND r.kind = ?3 AND r.deleted IS NULL`,
+      )
+      .bind(JSON.stringify(searchFields), appId, kind),
+  ];
+}
+
 async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[], records?: RecordGrants): Promise<Plan> {
   const app = await loadApp(env, actor, appId);
   const kinds = checkKinds(input);
@@ -696,15 +768,9 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
       ),
       ...(reindex
         ? [
-            env.DB.prepare('DELETE FROM records_fts WHERE app_id = ? AND kind = ?').bind(app.id, kind.name),
-            // The same text records.ts indexes: the named top-level strings, and the strings inside named string arrays.
-            env.DB.prepare(
-              `INSERT INTO records_fts (record_id, app_id, kind, text)
-               SELECT r.id, r.app_id, r.kind, trim(
-                 COALESCE((SELECT group_concat(t.value, ' ') FROM json_each(r.data) t WHERE t.type = 'text' AND t.key IN (SELECT value FROM json_each(?1))), '') || ' ' ||
-                 COALESCE((SELECT group_concat(e.value, ' ') FROM json_each(r.data) t, json_each(t.value) e WHERE t.type = 'array' AND e.type = 'text' AND t.key IN (SELECT value FROM json_each(?1))), ''))
-               FROM records r WHERE r.app_id = ?2 AND r.kind = ?3 AND r.deleted IS NULL`,
-            ).bind(JSON.stringify(kind.search_fields), app.id, kind.name),
+            ...reindexStmts(env, actor.owner, 'records', 'records_fts', app.id, kind.name, kind.search_fields),
+            // The scratch is indexed as the app is; an app with no scratch has no rows, and these do nothing.
+            ...reindexStmts(env, actor.owner, 'scratch_records', 'scratch_records_fts', app.id, kind.name, kind.search_fields),
           ]
         : []),
       env.DB.prepare(
@@ -997,7 +1063,15 @@ const fileBlobs = async (env: Env, appId: string, version: number) =>
  * `commit`: the version's git commit when it was asked for. A version that then had one must still have that one;
  * one that had none may have gained one since (a repair), because its files are held to `pinned` all the same.
  */
-async function planPublish(env: Env, actor: Author, appId: string, version: number, pinned?: Record<string, string>, commit?: string | null): Promise<Plan> {
+async function planPublish(
+  env: Env,
+  actor: Author,
+  appId: string,
+  version: number,
+  pinned?: Record<string, string>,
+  commit?: string | null,
+  brief?: AppBrief,
+): Promise<Plan> {
   const app = await loadApp(env, actor, appId);
   if (!Number.isInteger(version)) throw invalid('version', 'version is a whole number');
   if (version === app.live_version) throw new CoreError(409, 'conflict', `Version ${version} is already live`);
@@ -1019,6 +1093,8 @@ async function planPublish(env: Env, actor: Author, appId: string, version: numb
   }
   const n = pinned && Object.keys(pinned).length;
   const now = Date.now();
+  // A publish with no brief leaves the stored one alone.
+  const briefed = brief === undefined ? [] : setBrief(env, actor, app, checkBrief(brief));
   return {
     appId: app.id,
     statements: [
@@ -1041,9 +1117,21 @@ async function planPublish(env: Env, actor: Author, appId: string, version: numb
       ).bind(version, app.id, actor.owner),
       env.DB.prepare('UPDATE app_versions SET published = COALESCE(published, ?) WHERE app_id = ? AND version = ?').bind(now, app.id, version),
       event(env, actor, app.id, 'app.publish', { before: { live_version: app.live_version }, after: { live_version: version } }),
+      // The preview's records were for the draft just published, or for one a rollback leaves behind: either way a new
+      // preview starts its scratch afresh. Dropped in this batch, so a publish that is refused or waiting leaves it.
+      ...scratch.dropStmts(env, actor.owner, app.id),
+      ...briefed,
     ],
     after: async () => count(env, 'app_published', actor.owner, app.id),
   };
+}
+
+/** A change of the brief alone: it names no version, so approving it late moves none. */
+async function planBrief(env: Env, actor: Author, appId: string, brief: AppBrief): Promise<Plan> {
+  const app = await loadApp(env, actor, appId);
+  const statements = setBrief(env, actor, app, checkBrief(brief));
+  if (!statements.length) throw new CoreError(409, 'conflict', 'The brief is already this one');
+  return { appId: app.id, statements };
 }
 
 /** Validates a change and returns what applies it. Runs before an approval is asked for and again when it is granted. */
@@ -1058,11 +1146,13 @@ export function plan(env: Env, actor: Author, payload: ApprovalPayload, appId: s
     case 'change_identity':
       return planIdentity(env, actor, appId!, payload);
     case 'publish':
-      return planPublish(env, actor, appId!, payload.version, payload.files, payload.commit);
+      return planPublish(env, actor, appId!, payload.version, payload.files, payload.commit, payload.brief);
     case 'change_script_grants':
       return planScript(env, actor, appId!, payload.grants);
     case 'change_routines':
       return planRoutines(env, actor, appId!, payload.routines);
+    case 'change_brief':
+      return planBrief(env, actor, appId!, payload.brief);
   }
 }
 
@@ -1075,6 +1165,7 @@ const GATE_OF: Record<ApprovalType, Exclude<keyof Gates, 'sensitive_grants'>> = 
   change_grants: 'change_grants',
   change_script_grants: 'change_grants',
   publish: 'publish',
+  change_brief: 'publish',
 };
 
 /** Apply now, or leave an approval for the owner when an agent asks and the gate is on. */
@@ -1656,6 +1747,8 @@ export const apps: AppsCore = {
     // An app actor never learns of kinds its grants keep from it.
     const visible = (kind: string) => actor.type !== 'app' || kind in grants.records;
     return {
+      // The owner's own words, for them and their agents: an app's own pages and a preview are not told, as with routines.
+      brief: (actor.type === 'session' || actor.type === 'agent') && app.brief ? (JSON.parse(app.brief) as AppBrief) : null,
       ...(await summary(env, app, username)),
       attention: (await reasons(env, actor, [app.id])).get(app.id) ?? [],
       icon: app.icon,
@@ -1695,13 +1788,18 @@ export const apps: AppsCore = {
 
   changeRoutines: (env, actor, ref, routines, reason) => gated(env, actor, { type: 'change_routines', routines }, ref, reason),
 
-  async publish(env, actor, appId, version, reason) {
+  async publish(env, actor, appId, version, reason, brief) {
     assertAuthor(actor);
     const app = await loadApp(env, actor, appId);
+    // The request keeps the brief as checked, so the owner reads what approving it stores.
+    const checked = brief === undefined ? undefined : (checkBrief(brief) ?? NO_BRIEF);
+    // Naming the live version, or no version while there is no draft, asks for the brief and no version at all.
+    if (checked && (version === undefined ? app.draft_version === null : version === app.live_version))
+      return gated(env, actor, { type: 'change_brief', brief: checked }, appId, reason);
     const target = version ?? app.draft_version;
     if (target == null) throw new CoreError(409, 'conflict', 'There is no draft to publish. Upload files first, or name a version to go back to.');
     if (target === app.draft_version) await assertSynced(env, app.owner, app.id, target);
-    return gated(env, actor, { type: 'publish', version: target }, appId, reason);
+    return gated(env, actor, { type: 'publish', version: target, ...(checked && { brief: checked }) }, appId, reason);
   },
 
   async writeFiles(env, actor, appId, files, note) {
@@ -1742,6 +1840,7 @@ export const apps: AppsCore = {
       slug,
       name,
       ...(sentence !== '' && { about: sentence }),
+      ...(source.brief && { brief: JSON.parse(source.brief) as AppBrief }),
       ...(source.shortcuts !== '[]' && { shortcuts: JSON.parse(source.shortcuts) as AppShortcut[] }),
       icon: icon ?? source.icon,
       accent: accent ?? source.accent,

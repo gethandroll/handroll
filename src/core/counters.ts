@@ -10,7 +10,7 @@
 // request.
 import type { Owner, Platform } from '../contract';
 
-export type Counted = 'app_created' | 'app_published' | 'app_installed' | 'script_run' | 'ai_call' | 'active';
+export type Counted = 'app_created' | 'app_published' | 'app_installed' | 'script_run' | 'ai_call' | 'browser_run' | 'active';
 
 /** The kind of agent that connected: a label of four, never the name the client gives itself. */
 export type AgentClient = 'claude' | 'chatgpt' | 'gemini' | 'other';

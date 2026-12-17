@@ -54,6 +54,26 @@ export const appName = z.string().describe("The name shown under the app's icon.
 export const appAbout = z
   .string()
   .describe(`One sentence on what the app does, for the user reading their list of apps: one line, at most ${LIMITS.about_chars} characters.`);
+const briefLines = (what: string) =>
+  z.array(z.string()).describe(`${what} At most ${LIMITS.brief_lines} lines, each one line of at most ${LIMITS.brief_line_chars} characters.`);
+
+/** What the app is for, as create_app and publish_app take it and get_app returns it. Core checks the limits and says which part is wrong. */
+export const appBrief = z
+  .strictObject({
+    outcome: z.string().describe(`What the user wants from the app, in their words. At most ${LIMITS.brief_outcome_chars} characters.`),
+    requirements: briefLines('What the app does to meet it.'),
+    left_out: briefLines('What was left out, each with its reason.'),
+    signals: briefLines('One sign for each outcome that use can show.'),
+  })
+  .describe('What the app is for. A part with nothing in it is "" or [].');
+
+const briefOut = z.looseObject({
+  outcome: z.string(),
+  requirements: z.array(z.string()),
+  left_out: z.array(z.string()),
+  signals: z.array(z.string()),
+});
+
 export const appShortcuts = z
   .array(
     z.strictObject({
@@ -204,7 +224,9 @@ const grantsOut = z.record(z.string(), z.unknown()).describe("What the user has 
 
 const approval = z.looseObject({
   id: z.string().describe('The approval_id that get_approval takes.'),
-  type: z.string().describe('What was asked: create_app, change_kinds, change_grants, change_identity, change_script_grants, change_routines or publish.'),
+  type: z
+    .string()
+    .describe('What was asked: create_app, change_kinds, change_grants, change_identity, change_script_grants, change_routines, change_brief or publish.'),
   status: z.enum(['pending', 'approved', 'denied']),
   url: z.string().describe('The page where the user decides. Only they can, signed in with their passkey.'),
   reason: z.string().describe('Your words, as the user reads them on that page.'),
@@ -279,6 +301,7 @@ const scriptWithRuns = z
   .describe('Null for an app with no script.js and no grants.');
 
 export const appDetail = z.looseObject({
+  brief: briefOut.nullable().describe('What the app is for. Read it first. Null when none was written.'),
   ...appSummary.shape,
   attention: z.array(z.looseObject({ reason: z.string() })).describe('Why it needs its user, if it does: see the guide.'),
   icon: z.string().describe('SVG source.'),
@@ -328,10 +351,10 @@ export const appDetail = z.looseObject({
 /** The app as get_app gives it to an agent connected through ChatGPT, which is told nothing of git. */
 export const appDetailWithoutGit = appDetail.omit({ git: true }).extend({ versions: z.array(versionWithoutGit).describe('Oldest first.') });
 
-/** How many versions the brief app lists. */
-export const BRIEF_VERSIONS = 10;
+/** How many versions the short app lists. */
+export const SHORT_VERSIONS = 10;
 
-export const appBrief = z
+export const appShort = z
   .looseObject({
     id: z.string(),
     slug: z.string(),
@@ -339,19 +362,19 @@ export const appBrief = z
     accent: z.string(),
     live_version: count.nullable(),
     draft_version: count.nullable(),
-    versions: versions.describe(`The newest ${BRIEF_VERSIONS}, oldest first.`),
+    versions: versions.describe(`The newest ${SHORT_VERSIONS}, oldest first.`),
     kinds: z.array(z.string()).describe('Kind names. get_app has their schemas.'),
     grants: appGrantsOut,
     script,
     git,
     files: z.array(fileEntry),
   })
-  .describe('The app in brief: enough to check a write. get_app has the schemas, the icon and the whole history.');
+  .describe('The app in short: enough to check a write. get_app has the schemas, the icon and the whole history.');
 
-/** The brief app for an agent connected through ChatGPT. */
-export const appBriefWithoutGit = appBrief
+/** The short app for an agent connected through ChatGPT. */
+export const appShortWithoutGit = appShort
   .omit({ git: true })
-  .extend({ versions: z.array(versionWithoutGit).describe(`The newest ${BRIEF_VERSIONS}, oldest first.`) });
+  .extend({ versions: z.array(versionWithoutGit).describe(`The newest ${SHORT_VERSIONS}, oldest first.`) });
 
 export const record = z.looseObject({
   id: z.string(),
@@ -405,15 +428,15 @@ export const appView = (app: AppDetail, withGit: boolean) =>
           logs_cut: Math.max(0, logs.length - RUN_LOG_LINES),
         })),
       },
-      pending_approvals: app.pending_approvals.map(approvalBrief),
+      pending_approvals: app.pending_approvals.map(approvalShort),
     },
     withGit,
   );
 
-const scriptBrief = (s: ScriptState | null) =>
+const scriptShort = (s: ScriptState | null) =>
   s && { version: s.version, grants: s.grants, schedule_words: s.schedule_words, paused: s.paused, paused_reason: s.paused_reason };
 
-export const appBriefView = (app: AppDetail, withGit: boolean) =>
+export const appShortView = (app: AppDetail, withGit: boolean) =>
   shown(
     {
       id: app.id,
@@ -422,10 +445,10 @@ export const appBriefView = (app: AppDetail, withGit: boolean) =>
       accent: app.accent,
       live_version: app.live_version,
       draft_version: app.draft_version,
-      versions: app.versions.slice(-BRIEF_VERSIONS),
+      versions: app.versions.slice(-SHORT_VERSIONS),
       kinds: app.kinds.map((k) => k.name),
       grants: app.grants,
-      script: scriptBrief(app.script),
+      script: scriptShort(app.script),
       git: app.git,
       files: app.files,
     },
@@ -436,6 +459,6 @@ export const appBriefView = (app: AppDetail, withGit: boolean) =>
  * An approval without what was asked for (the agent sent that itself, and a publish request names every file), and,
  * once approved, without the app it made: get_approval answers with that app as it is now.
  */
-export function approvalBrief({ payload: _asked, result, ...brief }: ApprovalView) {
-  return brief.status === 'approved' ? brief : { ...brief, result };
+export function approvalShort({ payload: _asked, result, ...short }: ApprovalView) {
+  return short.status === 'approved' ? short : { ...short, result };
 }

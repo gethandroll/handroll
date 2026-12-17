@@ -154,7 +154,27 @@ export interface AppListItem extends AppSummary {
   attention: AttentionReason[];
 }
 
+/**
+ * What an app is for, as its owner and their agents agreed it. Each list holds one plain line an entry, so a line can
+ * be cited by its position. A brief whose four parts are all empty is stored as none.
+ */
+export interface AppBrief {
+  /** What the owner wants from the app, in their own words. At most `LIMITS.brief_outcome_chars`. */
+  outcome: string;
+  /** What the app does to meet it. At most `LIMITS.brief_lines` lines of `LIMITS.brief_line_chars`, as the two lists below. */
+  requirements: string[];
+  /** What was left out, each with its reason in the same line. */
+  left_out: string[];
+  /** One sign for each outcome that use can show. */
+  signals: string[];
+}
+
 export interface AppDetail extends AppSummary {
+  /**
+   * First, so that whoever reads an app reads what it is for before anything else. Null when the app has none, and
+   * for an installed app or a preview: it is the owner's own words, for them and their agents.
+   */
+  brief: AppBrief | null;
   /** As on `AppListItem`. */
   attention: AttentionReason[];
   icon: string;
@@ -229,6 +249,9 @@ export interface FileEntry {
 /** The limits. Every module imports these; nobody repeats the numbers. */
 export const LIMITS = {
   about_chars: 160, // an app's sentence on what it does, on one line
+  brief_outcome_chars: 500, // a brief's outcome
+  brief_lines: 20, // lines in each of a brief's three lists
+  brief_line_chars: 200, // one such line
   shortcuts: 4, // an app's long-press shortcuts; Chrome on Android shows three
   shortcut_name_chars: 30, // one shortcut's name
   file_bytes: 25_000_000, // one file
@@ -253,6 +276,25 @@ export const LIMITS = {
   history_days: 90,
   // How long a removed app keeps what was saved in it before the cron deletes it for good (src/core/removed-apps.ts).
   removed_app_days: 30,
+  // An app's scratch, the records its draft's preview uses (src/core/scratch.ts).
+  scratch_records: 2_000, // records a scratch copies from its app, the newest first
+  scratch_bytes: 5_000_000, // their data, as stored
+  scratch_written_bytes: 10_000_000, // what writes may add to one scratch, their events included, before it is started again
+  scratch_days: 7, // how long a scratch nobody starts or writes to is kept
+  // A draft run in the platform's browser (src/core/browser.ts, src/core/play.ts). Browser Run is billed by the browser
+  // hour and has no spend cap of its own, so the three counts below are the ceiling on what it can cost.
+  browser_runs_per_day: 100, // runs one owner may start in a UTC day (`usage` counter `browser`, the row `owner:<id>`)
+  browser_runs_all_per_day: 1_000, // runs everyone together may start in a UTC day (the row `all`)
+  browser_at_once: 8, // browser sessions open at once; Workers Paid includes 10, averaged over a month's daily peaks
+  browser_run_ms: 45_000, // one run, from its count to its answer; a run past it is ended
+  browser_token_ms: 300_000, // how long the preview token a run mints would work if the run never revoked it
+  play_ms: 12_000, // the length of one play: its waits, drags and held keys, and 100 ms a tap
+  play_steps: 40, // steps in one play
+  play_frames: 12, // frames one sheet holds
+  play_sheet_bytes: 60_000, // the sheet, a JPEG: 80,000 characters of base64, so a whole answer stays under 150,000
+  play_console_lines: 60, // console lines one answer holds; the rest are counted, not sent
+  play_console_chars: 250, // one console line, cut
+  check_ms: 20_000, // how long a run with no steps waits for a check page to report
   // files on records (src/core/files.ts)
   attachment_bytes: 10_000_000, // one file on a record
   record_file_ids: 20, // file ids one record may name across its file fields
@@ -856,6 +898,7 @@ export type EventAction =
   | 'app.publish'
   | 'app.remove'
   | 'identity.change' // name, icon or accent; `before` and `after` carry the fields that changed (an icon as true)
+  | 'brief.change' // `before` and `after` are each a `Partial<AppBrief>` of the parts that changed, or null for a brief that was or becomes none
   | 'kind.change'
   | 'grants.change'
   | 'app.notify' // an agent or a script sent a notification from an app; `after` is `{title}`
@@ -904,8 +947,9 @@ export interface Gates {
  * A change of routines has none either, for the same reason: `create_app` approved the routines an app was made with.
  * A change of script grants follows `change_grants`, as the other change of grants does. A change of either kind of
  * grants that only removes never waits.
+ * A change of the brief alone follows `publish`: a publish may carry a new brief, and the same switch holds both.
  */
-export type ApprovalType = Exclude<keyof Gates, 'sensitive_grants'> | 'change_identity' | 'change_script_grants' | 'change_routines';
+export type ApprovalType = Exclude<keyof Gates, 'sensitive_grants'> | 'change_identity' | 'change_script_grants' | 'change_routines' | 'change_brief';
 
 /** What an existing app is called and how it looks. At least one field. */
 export interface AppIdentity {
@@ -923,6 +967,8 @@ export interface CreateAppInput {
   accent: string; // #rrggbb
   /** One line, at most LIMITS.about_chars. None when left out. */
   about?: string;
+  /** What the app is for. None when left out. */
+  brief?: AppBrief;
   /** At most `LIMITS.shortcuts`. None when left out. */
   shortcuts?: AppShortcut[];
   kinds: KindDef[];
@@ -991,7 +1037,10 @@ export type ApprovalPayload =
   | ({ type: 'change_identity' } & AppIdentity)
   // A stored request also carries what it was asked for: `files` is path → blob of the version then (what would be served),
   // and `commit` its git commit then, or null. Approving refuses a version whose files differ, or whose commit is another one.
-  | { type: 'publish'; version: number; files?: Record<string, string>; commit?: string | null }
+  // `brief`: the whole brief as it reads once this version is live.
+  | { type: 'publish'; version: number; files?: Record<string, string>; commit?: string | null; brief?: AppBrief }
+  // The whole new brief, and nothing else about the app: it names no version, so approving it late can never move one.
+  | { type: 'change_brief'; brief: AppBrief }
   // The full new grant set, not a delta.
   | { type: 'change_script_grants'; grants: ScriptGrants }
   // The whole set of routines the app is to have, not a delta.
@@ -1040,6 +1089,7 @@ export class CoreError extends Error {
       | 'invalid' // 422: `detail.field`, `detail.schema`
       | 'length_required' // 411: an upload without `content-length`
       | 'too_large' // 413: an upload over `LIMITS.attachment_bytes`
+      | 'scratch_full' // 413: a scratch has taken `LIMITS.scratch_written_bytes` of writes; start it again
       | 'range' // 416: a `Range` that starts at or past the end of the file
       | 'rate_limited' // 429: too many requests in a minute, or the day's history bytes or new app files used up; `detail.retry_after` is the seconds to wait
       | 'breaking_schema' // 422: change would invalidate existing records; `detail.why`
@@ -1060,6 +1110,36 @@ export class CoreError extends Error {
 /** The headers an HTTP answer to `error` carries: `Retry-After`, for a refusal that says when to try again. */
 export const retryAfter = (error: CoreError): Record<string, string> =>
   typeof error.detail.retry_after === 'number' ? { 'Retry-After': String(error.detail.retry_after) } : {};
+
+// ---- src/core/scratch.ts -------------------------------------------------
+
+/** What an app's scratch holds: what it started from, the records that start took, and how many the app had. */
+export interface ScratchState {
+  from: 'copy' | 'empty';
+  records: number;
+  of: number;
+  started: number;
+}
+
+/**
+ * An app's scratch: its own set of records, which its draft's preview, the record tools called for the preview and a
+ * script's dry run read and write in place of the records the owner keeps. One per app. `scratchRecords` in
+ * src/core/records.ts is the record store over it.
+ */
+export interface ScratchCore {
+  /**
+   * Starts the app's scratch again, in one batch: `copy` takes the app's records that are not in the trash, newest
+   * first, with their ids, versions, data and search text, up to `LIMITS.scratch_records` and `LIMITS.scratch_bytes`;
+   * `empty` takes none. Whatever the scratch held is gone. Session and agent actors only: 403 for any other.
+   */
+  start(env: Env, actor: Actor, appId: string, from: 'copy' | 'empty'): Promise<ScratchState>;
+  /** The scratch as it is. An app with none gets one from a copy first, whoever asks: a preview and a script too. */
+  state(env: Env, actor: Actor, appId: string): Promise<ScratchState>;
+  /** Statements that delete the app's scratch, for another batch: a publish, say. */
+  dropStmts(env: Env, owner: Owner, appId: string): Batchable<'owned'>[];
+  /** Deletes every scratch last started or written to more than `LIMITS.scratch_days` before `now`. Returns how many. */
+  sweep(env: Env, now: number): Promise<number>;
+}
 
 // ---- src/core/records.ts -------------------------------------------------
 
@@ -1132,7 +1212,7 @@ export interface AppsCore {
    */
   changeScriptGrants(env: Env, actor: Actor, appId: string, grants: ScriptGrants, reason: string): Promise<Gated<AppDetail>>;
   /** Make the draft live, or with `version` re-publish an earlier one (rollback). Gated by `publish`. */
-  publish(env: Env, actor: Actor, appId: string, version: number | undefined, reason: string): Promise<Gated<AppDetail>>;
+  publish(env: Env, actor: Actor, appId: string, version: number | undefined, reason: string, brief?: AppBrief): Promise<Gated<AppDetail>>;
   /** Soft-remove an app. Session only. With Artifacts on, its repo is deleted too (`repos.remove`), after the batch and without failing the removal. */
   remove(env: Env, actor: Actor, appId: string): Promise<void>;
   /**
@@ -1318,6 +1398,61 @@ export interface PushCore {
   notifyApproval(env: Env, owner: Owner, approval: ApprovalView): Promise<void>;
 }
 
+// ---- src/core/play.ts, src/core/browser.ts -------------------------------
+
+/**
+ * One step of a play. Points are CSS pixels of the 390 by 844 window. `tap` takes a point, or the accessible name of a
+ * control (a button, a link, a field, a tab, a checkbox). `drag` is one touch through its points over `ms`. `key` is
+ * held for `ms`. `type` types into whatever has the focus.
+ */
+export type PlayStep =
+  | { tap: [number, number] | string }
+  | { drag: [number, number][]; ms: number }
+  | { key: string; ms?: number }
+  | { type: string }
+  | { wait: number };
+
+/** What to run: a path of the draft (`/` when left out), the steps to play, and the dark colour scheme. */
+export interface PlayInput {
+  page?: string;
+  steps?: PlayStep[];
+  dark?: boolean;
+}
+
+/** What a play saw. `frames` are the times, in ms from the first step, of the sheet's tiles; `sheet` is one JPEG. */
+export interface PlayResult {
+  /** What a check page reported in its title, `pass: …` or `fail: …`; an uncaught error is a fail. Null when the page reported nothing. */
+  result: { pass: boolean; text: string } | null;
+  console: { level: string; text: string }[];
+  /** Console lines left out of `console`. */
+  cut: number;
+  frames: number[];
+  frames_per_second: number;
+  /** Hosts the page asked for that the session would not reach. */
+  refused: string[];
+  sheet: Uint8Array;
+}
+
+/** What `run_preview` answers, beside the sheet. */
+export interface BrowserRun extends Omit<PlayResult, 'sheet'> {
+  /** `none`: the page asked for no WebGL. `lab`: it did, and the run moved to a session that draws it. `unavailable`: it did, and no session could. */
+  webgl: 'none' | 'standard' | 'lab' | 'unavailable';
+  ms: number;
+  /** Runs the owner has left in this UTC day. */
+  runs_left: number;
+  message: string;
+}
+
+export interface BrowserCore {
+  /**
+   * Runs a page of the app's draft in a browser of the platform's, on the app's scratch, and answers with what it saw.
+   * `records` starts the scratch again first. A session or an agent may call it; an app, a preview and a script may not.
+   * 409 for an app with no draft and for a Handroll with no browser; 429 at the owner's or everyone's count for the day,
+   * and when `LIMITS.browser_at_once` sessions are open.
+   */
+  run(env: Env, actor: Actor, appSlug: string, input: PlayInput & { records?: 'copy' | 'empty' }): Promise<BrowserRun & { sheet: Uint8Array }>;
+}
+
 // ---- src/core/auth.ts ----------------------------------------------------
 
 export interface AuthCore {
@@ -1363,6 +1498,11 @@ export interface AuthCore {
       shared?: boolean;
     },
   ): Promise<{ id: string }>;
+  /**
+   * Revokes one of the owner's app tokens by its value, so it opens nothing from now on. A token of another owner's, or
+   * no token at all, changes nothing. For a caller that minted a token for one job and is done with it.
+   */
+  revokeAppToken(env: Env, owner: Owner, token: string): Promise<void>;
   /** Deletes app tokens that expired or were revoked more than 7 days before `now`, and preview tokens past their hour. Returns how many. */
   purgeTokens(env: Env, now: number): Promise<number>;
   /** The devices signed in to one of the session owner's apps: its installed tokens that still work. */

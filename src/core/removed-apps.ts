@@ -19,6 +19,10 @@ import { repos } from './git';
 
 /** Tables with an owner column that hold rows of one app, deleted by both. `records` before `kinds`, which it names. */
 const OWNED_BY_APP = [
+  'scratch_idempotency',
+  'scratch_events',
+  'scratch_records',
+  'scratches',
   'record_files',
   'records',
   'kinds',
@@ -41,7 +45,7 @@ const OWNED_BY_APP = [
 ] as const;
 
 /** Tables keyed only by an app. `app_versions` after `app_files`, which points at it. */
-const APP_KEYED = ['records_fts', 'usage', 'runs_in_flight', 'app_files', 'app_versions'] as const;
+const APP_KEYED = ['records_fts', 'scratch_records_fts', 'usage', 'runs_in_flight', 'app_files', 'app_versions'] as const;
 
 /** When the cron began deleting removed apps: an app removed before it counts its days from here. */
 export const COUNTED_FROM = Date.UTC(2027, 0, 5);

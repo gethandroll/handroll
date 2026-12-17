@@ -2,15 +2,19 @@
 // prepended: the live version's files and the platform files, each with its hash, so a publish or a
 // platform release changes these bytes and the browser installs the new worker.
 //
-// Five stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
+// `const LIBRARIES = {<id>: [{url, revision}]}` comes before it too: every library the platform serves, by id.
+//
+// Six stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
 // (last answers to GET /api/*), the `files` cache (records' files read online), the `shared` cache (a share from the
-// share sheet that the app has not taken yet) and Workbox's `writes` queue (IndexedDB).
+// share sheet that the app has not taken yet), the `libraries` cache (every file of each library the app's own files
+// name) and Workbox's `writes` queue (IndexedDB).
 import { matchPrecache, precacheAndRoute } from 'workbox-precaching';
 import { Queue } from 'workbox-background-sync';
 import { registerRoute } from 'workbox-routing';
 import { ATTACHMENT_TYPES } from '../src/contract';
+import { named, stale } from './sw-libraries.js';
 
-/* global MANIFEST */
+/* global MANIFEST, LIBRARIES */
 self.__WB_DISABLE_DEV_LOGS = true;
 
 const tell = async (msg) => {
@@ -24,6 +28,9 @@ const tell = async (msg) => {
 // keeps the precache, which matches every query string, from answering it.
 self.addEventListener('fetch', (event) => {
   if (event.request.cache === 'no-store') event.stopImmediatePropagation();
+  // Opening the app finishes what a stopped run of the libraries left. The answer to the navigation does not wait for it.
+  // It starts here because a request the precache answers never reaches the listeners below it.
+  else if (event.request.mode === 'navigate') event.waitUntil(keepLibraries());
 });
 
 precacheAndRoute(MANIFEST, { ignoreURLParametersMatching: [/.*/] });
@@ -35,6 +42,68 @@ registerRoute(
   ({ request, url }) => request.mode === 'navigate' && url.origin === location.origin && ROUTE.test(url.pathname),
   ({ request }) => fetch(request).catch(async () => (await matchPrecache('/index.html')) ?? Response.error()),
 );
+
+// ---- libraries: the files of each library the app names stay on the device ----
+
+const LIBRARY_PREFIX = '/_handroll/lib/';
+const SCANNED = /\.(html|m?js)$/;
+
+// A library file is answered from the `libraries` cache, then the network, which fills the cache. The bytes under an id
+// never change, so a copy is never out of date. Only this origin and this path are stored.
+registerRoute(
+  ({ url }) => url.origin === location.origin && url.pathname.startsWith(LIBRARY_PREFIX),
+  async ({ url, request }) => {
+    const cache = await caches.open('libraries');
+    const kept = await cache.match(url.pathname);
+    if (kept) return kept;
+    const res = await fetch(request);
+    if (res.status === 200) await cache.put(url.pathname, res.clone()).catch(() => {}); // a full disk still gets the answer
+    return res;
+  },
+);
+
+let keeping = null;
+
+/**
+ * Runs `keep` once at a time: a call made while one is running joins it, so two tabs opened together fetch no file twice.
+ * Each activation and each navigation starts it, and a navigation hands it to `waitUntil` so the browser keeps the worker
+ * until it is done. A run the browser stopped is thus finished the next time the app is opened online.
+ */
+function keepLibraries() {
+  keeping ??= keep()
+    .catch(() => {}) // a file that cannot be kept is left for the route, so the app still opens
+    .finally(() => {
+      keeping = null;
+    });
+  return keeping;
+}
+
+/**
+ * Fetches each file of the libraries the app's precached pages and scripts name that the device does not hold, and
+ * forgets the files of a library they no longer name. A run that stops midway leaves the cache part filled, which is safe:
+ * a stored file is whole (the cache takes a response only when its body has arrived) and its bytes never change under its
+ * URL, and a delete of a file nothing names is a delete of nothing. A worker started twice, such as two activations in
+ * two tabs, stores the same bytes under the same URLs.
+ */
+async function keep() {
+  const texts = [];
+  for (const { url } of MANIFEST) {
+    if (!SCANNED.test(new URL(url, location.origin).pathname)) continue;
+    const res = await matchPrecache(url);
+    if (res) texts.push(await res.text());
+  }
+  const wanted = named(texts, LIBRARIES);
+  const cache = await caches.open('libraries');
+  const held = (await cache.keys()).map((request) => new URL(request.url).pathname);
+  for (const { url } of wanted) {
+    if (held.includes(url)) continue;
+    try {
+      const res = await fetch(url);
+      if (res.status === 200) await cache.put(url, res);
+    } catch {}
+  }
+  for (const url of stale(held, wanted)) await cache.delete(url);
+}
 
 // ---- reads: network first, the last answer when offline or the server fails ----
 
@@ -295,7 +364,12 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') && event.request.method === 'GET') return event.respondWith(read(event.request));
 });
 
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+// The libraries are not part of the activation: a page waits for an activating worker to answer its requests, and the
+// files can be megabytes. So the run starts here outside `waitUntil`, and a navigation starts it again, kept alive.
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+  keepLibraries();
+});
 
 self.addEventListener('message', (event) => {
   const { type, why } = event.data ?? {};

@@ -6,20 +6,9 @@
 // catches it. A refusal or a CoreError goes back as `{ error }`, in the shape of `CoreError.toJSON()`.
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
-import {
-  CoreError,
-  kindsGranted,
-  type NotificationInput,
-  type PushResult,
-  type PutRecord,
-  type RecordView,
-  type ScriptActor,
-  type ScriptGrants,
-  type ScriptWrite,
-} from '../contract';
+import { CoreError, kindsGranted, type NotificationInput, type PushResult, type ScriptActor, type ScriptGrants, type ScriptWrite } from '../contract';
 import { checkNotification, push } from '../core/push';
-import { fileClaim, loadApp, records } from '../core/records';
-import { validateRecord } from '../core/validate';
+import { records, scratchRecords } from '../core/records';
 import { askAi } from './ai';
 import { asCoreError } from '../core/errors';
 
@@ -79,57 +68,32 @@ async function reply<S extends z.ZodType, T>(
   }
 }
 
-/** A dry run's put: everything core would refuse that can be seen without writing. Returns the records as they would be. */
-async function checkPut(env: Env, actor: ScriptActor, input: PutRecord[]): Promise<RecordView[]> {
-  const app = await loadApp(env, actor, actor.appId);
-  const now = Date.now();
-  const out: RecordView[] = [];
-  for (const p of input) {
-    const def = app.kinds.get(p.kind);
-    if (!def) throw new CoreError(422, 'invalid', `unknown kind "${p.kind}"`, { field: 'kind' });
-    validateRecord(def, p.data);
-    if (p.id === undefined || p.version === undefined) {
-      out.push({ id: p.id ?? crypto.randomUUID(), kind: p.kind, data: p.data, version: 1, created: now, updated: now, deleted: null });
-      continue;
-    }
-    const cur = await records.get(env, actor, actor.appId, p.id);
-    if (cur.kind !== p.kind) throw new CoreError(400, 'bad_request', `record ${p.id} is a ${cur.kind}, not a ${p.kind}`);
-    checkCurrent(cur, p.version);
-    out.push({ ...cur, data: p.data, version: cur.version + 1, updated: now });
-  }
-  // The files each record names, checked as the write would check them, and claimed by none.
-  await fileClaim(env, actor.owner, app, out);
-  return out;
-}
-
-function checkCurrent(cur: RecordView, version: number) {
-  if (cur.version !== version) throw new CoreError(409, 'stale', `record ${cur.id} is at version ${cur.version}, not ${version}`, { current: cur });
-  if (cur.deleted) throw new CoreError(409, 'conflict', `record ${cur.id} is in the trash`, { current: cur });
-}
+/** A dry run reads and writes the app's scratch, the records its preview uses; a real run reads and writes the app's own. */
+const storeOf = (dryRun: boolean) => (dryRun ? scratchRecords : records);
 
 export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
   list(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.list, input, async (actor, q, { grants }) => {
+    return reply(this.ctx.props, run, Input.list, input, async (actor, q, { grants, dryRun }) => {
       const can = readable(grants);
       if (q.kind !== undefined && !can.has(q.kind)) throw refuse(`read ${q.kind}`);
-      const page = await records.list(this.env, actor, actor.appId, q);
+      const page = await storeOf(dryRun).list(this.env, actor, actor.appId, q);
       // Without a kind, core answers for every kind the actor may read; the filter is a no-op once core knows the script actor.
       return { value: { records: page.records.filter((r) => can.has(r.kind)), cursor: page.cursor } };
     });
   }
 
   search(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.search, input, async (actor, q, { grants }) => {
+    return reply(this.ctx.props, run, Input.search, input, async (actor, q, { grants, dryRun }) => {
       const can = readable(grants);
       if (q.kind !== undefined && !can.has(q.kind)) throw refuse(`read ${q.kind}`);
-      const found = await records.search(this.env, actor, actor.appId, q);
+      const found = await storeOf(dryRun).search(this.env, actor, actor.appId, q);
       return { value: { records: found.records.filter((r) => can.has(r.kind)) } };
     });
   }
 
   get(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.get, input, async (actor, q, { grants }) => {
-      const record = await records.get(this.env, actor, actor.appId, q.id);
+    return reply(this.ctx.props, run, Input.get, input, async (actor, q, { grants, dryRun }) => {
+      const record = await storeOf(dryRun).get(this.env, actor, actor.appId, q.id);
       if (!readable(grants).has(record.kind)) throw refuse(`read ${record.kind}`);
       return { value: record };
     });
@@ -139,29 +103,19 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
     return reply(this.ctx.props, run, Input.put, input, async (actor, q, { grants, dryRun }) => {
       const can = writable(grants);
       for (const r of q.records) if (!can.has(r.kind)) throw refuse(`write ${r.kind}`);
-      if (dryRun)
-        return {
-          value: { records: await checkPut(this.env, actor, q.records), event_ids: [] as number[] },
-          wrote: q.records.length,
-          write: { op: 'put', records: q.records },
-        };
-      const value = await records.put(this.env, actor, actor.appId, q.records, q.idempotency_key);
-      return { value, wrote: value.records.length };
+      const value = await storeOf(dryRun).put(this.env, actor, actor.appId, q.records, q.idempotency_key);
+      return { value, wrote: value.records.length, ...(dryRun && { write: { op: 'put', records: q.records } as const }) };
     });
   }
 
   remove(run: unknown, input: unknown) {
     return reply(this.ctx.props, run, Input.remove, input, async (actor, q, { grants, dryRun }) => {
+      const store = storeOf(dryRun);
       // The grant is by kind, and only the record says which kind it is.
-      const cur = await records.get(this.env, actor, actor.appId, q.id);
+      const cur = await store.get(this.env, actor, actor.appId, q.id);
       if (!writable(grants).has(cur.kind)) throw refuse(`write ${cur.kind}`);
-      if (dryRun) {
-        checkCurrent(cur, q.version);
-        const now = Date.now();
-        const record: RecordView = { ...cur, version: cur.version + 1, updated: now, deleted: now };
-        return { value: { record, event_id: null as number | null }, wrote: 1, write: { op: 'remove', id: q.id, version: q.version } };
-      }
-      return { value: await records.remove(this.env, actor, actor.appId, q.id, q.version, q.idempotency_key), wrote: 1 };
+      const value = await store.remove(this.env, actor, actor.appId, q.id, q.version, q.idempotency_key);
+      return { value, wrote: 1, ...(dryRun && { write: { op: 'remove', id: q.id, version: q.version } as const }) };
     });
   }
 

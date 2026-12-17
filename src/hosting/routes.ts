@@ -17,6 +17,7 @@ import { accentVars, grantExpiredPage, installPage, messagePage } from './pages'
 import { isPage, platformFile, serviceWorker, webManifest } from './platform';
 import { deviceGuard } from './device-guard';
 import { appCsp, fileCsp, permissionsPolicy } from './policy';
+import { libraryFile } from '../libraries';
 
 // App hosts, as appHost() in src/host.ts spells them: <slug>--<user> (live) and <slug>--<user>--preview (the draft). Never the super app's assets.
 export type App = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
@@ -264,7 +265,19 @@ hostingRoutes.all('/auth/*', (c) => c.json(new CoreError(404, 'not_found', 'No s
 
 // ---- what every host answers alike: nothing here reads the app ----
 
+// A library file is served only when the list holds it: the static files answer a missing path with the super app's page.
+// Its bytes never change under an id, so the browser keeps them for good, and the hash is the tag.
+async function libraryAnswer(c: C, lib: NonNullable<ReturnType<typeof libraryFile>>) {
+  if ('withdrawn' in lib) return c.text(`${lib.withdrawn} was withdrawn: import ${lib.instead} instead.`, 410, { 'cache-control': 'no-store', ...SECURITY });
+  const headers = fileHeaders({ content_type: lib.type, blob: lib.sha256 }, 'public, max-age=2592000, immutable');
+  if (notModified(c, lib.sha256)) return c.body(null, 304, headers);
+  const res = await c.env.ASSETS.fetch(new Request(new URL(c.req.path, c.req.url)));
+  return res.ok && res.body ? c.body(res.body, 200, headers) : c.text('Not found', 404, SECURITY);
+}
+
 hostingRoutes.get('/_handroll/*', async (c) => {
+  const lib = libraryFile(c.req.path);
+  if (lib) return libraryAnswer(c, lib);
   const f = await platformFile(c.req.path);
   return f ? file(c, f) : c.text('Not found', 404, SECURITY);
 });

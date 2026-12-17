@@ -2,6 +2,18 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## A preview has its own records
+
+A draft's preview used to read and write the records its owner keeps, so an agent trying add, edit and delete in a preview changed real data. Each app now has a scratch: its own set of records, which the preview host, a script's dry run and the record tools called with `preview: true` read and write in place of the app's. Nothing done there changes what the owner keeps, and a scratch write wakes no script.
+
+A scratch starts as a copy of the app's newest 2,000 records up to 5 MB, or empty: `preview_app` and `dry_run_script` take `records: 'copy'` or `'empty'` to start it again. `put_app_records` with `preview: true` puts sample records in it. It takes 10 MB of writes, and goes when the app is published or after 7 unused days. The guide now tells an agent to try every flow that writes in the preview, on a copy and on an empty scratch.
+
+A dry run now writes for real, to the scratch: a later read in the same run sees an earlier write. It still sends no notification and no request but a `GET`.
+
+Also in this release: a `run_preview` tool that runs a draft in a browser of the platform's, through the new `BROWSER` binding (Cloudflare Browser Run, billed by the browser hour on Workers Paid; remove the binding and the tool answers that there is none); an app's brief, what it is for as the owner and their agent agreed it, which an agent sends with `create_app` or `publish_app`, `get_app` returns first, and the owner reads on the app's page, its History and its export (`apps.brief`); and libraries built for every app to import, in `web/public/_handroll`.
+
+If you deployed before this: there is nothing to do. The migrations `0023_scratch.sql` and `0024_app_brief.sql` only add tables and a column.
+
 ## Apps ask before using the camera, the microphone or the location
 
 An app now needs a grant before its pages may ask for the camera, the microphone or the location. An agent asks for `camera`, `microphone` or `location` in `create_app` or `change_app_grants`, the approval page names each one, and the owner can take it away at any time. Without the grant the browser refuses the request, or the platform's own script does where the browser does not (Safari and Firefox). The browser still asks the person the first time.

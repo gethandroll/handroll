@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { claudeConnectUrl } from '../../src/agents';
-import type { AppDetail } from '../../src/contract';
+import type { AppBrief, AppDetail } from '../../src/contract';
 import { ApiError, get, type Agent, type Me } from './api';
 import { loadNewer } from './build';
 
@@ -482,6 +482,36 @@ export function AppIcon({ accent, size = 48, src }: { accent: string; size?: num
     </span>
   );
 }
+
+const BRIEF_LISTS = [
+  ['requirements', 'What it does'],
+  ['left_out', 'Left out, and why'],
+  ['signals', 'How you’ll know it works'],
+] as const;
+
+/** What an app is for, in the owner’s words. Draws the parts it is given, and nothing for an empty one. `H` is the level of its headings. */
+export const BriefView = ({ brief, H = 'h3' }: { brief: Partial<AppBrief>; H?: 'h2' | 'h3' }) => (
+  <>
+    {brief.outcome && (
+      <>
+        <H>What you asked for</H>
+        <p>{brief.outcome}</p>
+      </>
+    )}
+    {BRIEF_LISTS.map(([part, title]) =>
+      brief[part]?.length ? (
+        <section key={part}>
+          <H>{title}</H>
+          <ul class="plainlist">
+            {brief[part].map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null,
+    )}
+  </>
+);
 
 /** Instructions an agent follows, as the text they are, under a label; none says so. */
 export const Text = ({ label, text }: { label: string; text: string }) => (

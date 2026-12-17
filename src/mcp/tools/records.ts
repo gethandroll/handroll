@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { CoreError } from '../../contract';
-import { records } from '../../core/records';
+import { records, scratchRecords } from '../../core/records';
 import { record, slug } from '../schemas';
 import { CHANGES, READS, appOf, ok, tool } from '../tool';
 
 // Records: the data an app keeps. Every tool names one app, so no call reads, joins or changes data across apps.
+
+const preview = z.boolean().optional().describe("true: use the preview's scratch records instead of the app's.");
+/** The store a call reads and writes: the app's records, or with preview the scratch a draft's preview uses. */
+const store = (preview?: boolean) => (preview ? scratchRecords : records);
 
 const kind = z.string().optional().describe('Only records of this kind. Kind names are in get_app.');
 
@@ -18,10 +22,11 @@ tool({
     kind,
     cursor: z.string().optional().describe('The "cursor" from the previous page, to get the next one.'),
     limit: z.number().int().min(1).max(200).optional().describe('Records per page. Default 50.'),
+    preview,
   }),
   output: z.looseObject({ records: z.array(record), cursor: z.string().nullable().describe('Pass it back to get the next page. Null: there are no more.') }),
   annotations: READS,
-  run: async ({ app, ...q }, { env, actor }) => ok(await records.list(env, actor, (await appOf(env, actor, app)).id, q)),
+  run: async ({ app, preview, ...q }, { env, actor }) => ok(await store(preview).list(env, actor, (await appOf(env, actor, app)).id, q)),
 });
 
 tool({
@@ -34,10 +39,11 @@ tool({
     query: z.string().describe("Words to look for in the records' search fields."),
     kind,
     limit: z.number().int().min(1).max(200).optional().describe('Most results to return. Default 50.'),
+    preview,
   }),
   output: z.looseObject({ records: z.array(record) }),
   annotations: READS,
-  run: async ({ app, ...q }, { env, actor }) => ok(await records.search(env, actor, (await appOf(env, actor, app)).id, q)),
+  run: async ({ app, preview, ...q }, { env, actor }) => ok(await store(preview).search(env, actor, (await appOf(env, actor, app)).id, q)),
 });
 
 tool({
@@ -45,17 +51,17 @@ tool({
   title: 'Get a record',
   description:
     'Read one record of one app by its "id". It returns the record: its kind, its data and the version that put_app_records and delete_app_record ask for. Use it when you already have the id, from a list, a search or a write, and want the record as it is now, or its current version before an edit. To find records you do not have the id of use search_app_records or list_app_records.',
-  input: z.strictObject({ app: slug, id: z.string().describe("The record's id.") }),
+  input: z.strictObject({ app: slug, id: z.string().describe("The record's id."), preview }),
   output: record,
   annotations: READS,
-  run: async ({ app, id }, { env, actor }) => ok(await records.get(env, actor, (await appOf(env, actor, app)).id, id)),
+  run: async ({ app, id, preview }, { env, actor }) => ok(await store(preview).get(env, actor, (await appOf(env, actor, app)).id, id)),
 });
 
 tool({
   name: 'put_app_records',
   title: 'Write records',
   description:
-    'Create or edit records in one app, up to 100 per call. All or nothing: if any record fails, none is written. A record that does not fit its kind\'s schema is refused as "invalid" with the failing field and the schema; an edit against an old version as "stale" with the current record. Each written record has an event id that undo accepts.',
+    'Create or edit records in one app, up to 100 per call. All or nothing: if any record fails, none is written. A record that does not fit its kind\'s schema is refused as "invalid" with the failing field and the schema; an edit against an old version as "stale" with the current record. Each written record has an event id that undo accepts. With preview: true it writes sample records for the preview and changes none of the app\'s.',
   input: z.strictObject({
     app: slug,
     records: z
@@ -85,11 +91,12 @@ tool({
       .describe(
         'Any unique string for this batch. Repeating the call with the same key returns the first result instead of writing twice; use it when retrying an import.',
       ),
+    preview,
   }),
   output: z.looseObject({ records: z.array(record), event_ids: z.array(z.number().int()).describe('One per record, in order.') }),
   annotations: CHANGES,
-  run: async ({ app, records: input, idempotency_key }, { env, actor }) =>
-    ok(await records.put(env, actor, (await appOf(env, actor, app)).id, input, idempotency_key)),
+  run: async ({ app, records: input, idempotency_key, preview }, { env, actor }) =>
+    ok(await store(preview).put(env, actor, (await appOf(env, actor, app)).id, input, idempotency_key)),
 });
 
 tool({
@@ -100,11 +107,12 @@ tool({
     app: slug,
     id: z.string().describe("The record's id."),
     version: z.number().int().describe('The version you last read; the delete is refused as "stale" if the record has changed since.'),
+    preview,
   }),
   output: z.looseObject({ record, event_id: z.number().int() }),
   // The same call again finds the version moved on and changes nothing.
   annotations: { ...CHANGES, idempotentHint: true },
-  run: async ({ app, id, version }, { env, actor }) => ok(await records.remove(env, actor, (await appOf(env, actor, app)).id, id, version)),
+  run: async ({ app, id, version, preview }, { env, actor }) => ok(await store(preview).remove(env, actor, (await appOf(env, actor, app)).id, id, version)),
 });
 
 tool({
@@ -118,7 +126,10 @@ tool({
     run_id: z
       .string()
       .optional()
-      .describe('In place of event_id: the run_id of a script run, from run_script or from get_app\'s script.last_runs (there it is "id").'),
+      .describe(
+        'In place of event_id: the run_id of a script run, from run_script or from get_app\'s script.last_runs (there it is "id"). With preview: true, the run_id of a dry run, whose writes went to the scratch.',
+      ),
+    preview,
   }),
   output: z.looseObject({
     record: record.optional().describe('With event_id: the record as it is again.'),
@@ -127,10 +138,11 @@ tool({
   }),
   // An undo already done is refused, so a second call changes nothing.
   annotations: { ...CHANGES, idempotentHint: true },
-  run: async ({ app, event_id, run_id }, { env, actor }) => {
+  run: async ({ app, event_id, run_id, preview }, { env, actor }) => {
     if ((event_id === undefined) === (run_id === undefined))
       throw new CoreError(400, 'bad_request', 'undo needs exactly one of event_id (one record write) and run_id (everything one script run wrote).');
     const { id } = await appOf(env, actor, app);
-    return ok(run_id === undefined ? await records.undo(env, actor, id, event_id!) : await records.undoRun(env, actor, id, run_id));
+    const core = store(preview);
+    return ok(run_id === undefined ? await core.undo(env, actor, id, event_id!) : await core.undoRun(env, actor, id, run_id));
   },
 });

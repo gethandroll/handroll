@@ -55,6 +55,12 @@ const OWNED = [
   'requests',
   'routines',
   'runs_in_flight',
+  // An app's scratch: its own set of records for its draft's preview (src/core/scratch.ts).
+  'scratch_events',
+  'scratch_idempotency',
+  'scratch_records',
+  'scratch_records_fts',
+  'scratches',
   'script_runs',
   'scripts',
   'settings',

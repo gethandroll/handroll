@@ -1,0 +1,7 @@
+{
+  "package": "maplibre-gl",
+  "copy": {
+    "worker.js": "maplibre-gl/dist/maplibre-gl-worker.mjs",
+    "maplibre.css": "maplibre-gl/dist/maplibre-gl.css"
+  }
+}
