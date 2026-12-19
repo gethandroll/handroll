@@ -26,6 +26,7 @@ import {
   type HostMethod,
   type InstallInput,
   type KindDef,
+  type LayerPin,
   LIMITS,
   type Owner,
   type AppGrants,
@@ -76,6 +77,7 @@ type AppRow = {
   live_version: number | null;
   draft_version: number | null;
   copied_from: Owner | null; // whose copy link made it, or a duplicate of such an app
+  layers: string; // JSON LayerPin[]
 };
 type KindRow = { name: string; schema: string; search_fields: string; file_fields: string };
 export type ApprovalRow = Omit<ApprovalView, 'payload' | 'schedule_words' | 'result' | 'url' | 'app_url'> & {
@@ -576,6 +578,41 @@ function checkIcon(icon: unknown): asserts icon is string {
 
 type CopyOf = { app_id: string; name: string; version: number };
 
+const LAYER_NAME = /^[a-z][a-z0-9-]*$/;
+const LAYER_VERSION = /^\d+\.\d+\.\d+$/;
+/**
+ * The layers an app is pinned to, as given: a list of `{ name, version }`, one per name. Core is handed pins, not names:
+ * that a pin names a layer that exists is for the entry point that resolved it, and is not checked here. Left out is none.
+ */
+function checkLayers(value: unknown): LayerPin[] {
+  if (value === undefined) return [];
+  const shape = 'layers is a list of {"name": "games", "version": "1.0.0"}';
+  if (!Array.isArray(value)) throw invalid('layers', shape);
+  const seen = new Set<string>();
+  return value.map((pin: unknown, i) => {
+    const field = `layers[${i}]`;
+    if (!isObject(pin) || Object.keys(pin).some((key) => key !== 'name' && key !== 'version'))
+      throw invalid('layers', `${field} is {"name", "version"} and nothing else. ${shape}`);
+    const { name, version } = pin;
+    if (typeof name !== 'string' || !LAYER_NAME.test(name))
+      throw invalid('layers', `${field}.name is lowercase letters, digits and hyphens, and starts with a letter`);
+    if (typeof version !== 'string' || !LAYER_VERSION.test(version))
+      throw invalid('layers', `${field}.version is three whole numbers joined by dots, like "1.0.0"`);
+    if (seen.has(name)) throw invalid('layers', `The layer "${name}" is pinned twice`);
+    seen.add(name);
+    return { name, version };
+  });
+}
+
+/** The first draft's files, path to text, which only an app made empty takes, and only with a layer to name it after. */
+function checkStarter(value: unknown, layers: LayerPin[], from?: CopyOf): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  if (from) throw invalid('starter', 'A copy brings its own files, not a starter');
+  if (!layers.length) throw invalid('starter', "A starter is a layer's, so name the layer in layers");
+  if (!isObject(value) || Object.values(value).some((text) => typeof text !== 'string')) throw invalid('starter', 'starter maps each path to its text');
+  return value as Record<string, string>;
+}
+
 async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?: CopyOf): Promise<Plan> {
   if (!isObject(input)) throw new CoreError(400, 'bad_request', 'Missing the app definition');
   const { slug, name, icon, accent } = input;
@@ -587,6 +624,8 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   checkAccent(accent);
   checkIcon(icon);
   const kinds = checkKinds(input.kinds);
+  const layers = checkLayers(input.layers);
+  const starter = checkStarter(input.starter, layers, from);
   const grants = checkAppGrants(
     input.grants,
     kinds.map((k) => k.name),
@@ -618,6 +657,8 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
 
   const id = crypto.randomUUID();
   const now = Date.now();
+  // The starter's blobs are in R2 before the batch that names them; a batch that fails leaves them to the cron's sweep.
+  const starterFiles = starter && (await installFiles(env, actor.owner, id, { write: starter }));
   const note = from && `Copy of ${from.name}, version ${from.version}`.slice(0, 200);
   return {
     appId: id,
@@ -625,7 +666,14 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     grants: {
       payload: {
         type: 'create_app',
-        app: { ...input, brief: brief ?? undefined, ...(input.routines !== undefined && { routines }), script_grants },
+        app: {
+          ...input,
+          brief: brief ?? undefined,
+          ...(input.routines !== undefined && { routines }),
+          script_grants,
+          layers: layers.length ? layers : undefined,
+          starter,
+        },
         ...(from && { from }),
       },
       adds: true,
@@ -634,7 +682,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     statements: [
       // A duplicate of a copy still runs the giver's code, so it keeps who that was.
       env.DB.prepare(
-        'INSERT INTO apps (id, owner, slug, name, about, brief, shortcuts, icon, accent, grants, created, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO apps (id, owner, slug, name, about, brief, shortcuts, icon, accent, grants, layers, created, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       ).bind(
         id,
         actor.owner,
@@ -646,6 +694,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
         icon,
         accent.toLowerCase(),
         JSON.stringify(grants),
+        JSON.stringify(layers),
         now,
         source ? source.copied_from : null,
       ),
@@ -686,12 +735,26 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
             env.DB.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
           ]
         : []),
+      // Version 1 of an app with a starter is a draft with exactly the starter's files.
+      ...(starterFiles
+        ? [
+            env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)').bind(
+              id,
+              `Starter of ${layers[0]!.name}@${layers[0]!.version}`,
+              now,
+              actor.name,
+            ),
+            ...starterFiles,
+            env.DB.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
+            ...(await quota.bytesGuard(env, actor.owner, id, 1)),
+          ]
+        : []),
     ],
-    // The git side of a copy, as soon as it is made: a plain repo, with version 1 as its first commit.
-    // A failure is left on the copy's app_repos row and repaired like any other commit that failed.
+    // The git side of a copy or of a starter, as soon as it is made: a plain repo, with version 1 as its first commit.
+    // A failure is left on the app's app_repos row and repaired like any other commit that failed.
     after: async () => {
       count(env, 'app_created', actor.owner, id);
-      if (source) await caughtUp(env, actor.owner, id).catch(() => null);
+      if ((source || starter) && artifactsOn(env)) await caughtUp(env, actor.owner, id).catch(() => null);
     },
   };
 }
@@ -1629,6 +1692,9 @@ async function install(
   checkAccent(accent);
   checkIcon(icon);
   const kinds = checkKinds(input.kinds);
+  // An install's files are its own; a starter is for an app made empty.
+  if (input.starter !== undefined) throw invalid('starter', 'An install brings its own files, not a starter');
+  const layers = checkLayers(input.layers);
   const grants = checkAppGrants(
     input.grants,
     kinds.map((k) => k.name),
@@ -1646,7 +1712,9 @@ async function install(
 
   const now = Date.now();
   const statements = [
-    env.DB.prepare('INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(
+    env.DB.prepare(
+      'INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, layers, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).bind(
       id,
       session.owner,
       slug,
@@ -1656,6 +1724,7 @@ async function install(
       icon,
       accent.toLowerCase(),
       JSON.stringify(grants),
+      JSON.stringify(layers),
       now,
     ),
     ...kinds.map((k) =>
@@ -1725,6 +1794,7 @@ export const apps: AppsCore = {
       rows.results.map(async (row) => ({
         ...(await summary(env, row, row.username ?? '')),
         attention: needs.get(row.id) ?? [],
+        shares: appGrantsOf(row.grants).share_target,
       })),
     );
   },
@@ -1767,6 +1837,7 @@ export const apps: AppsCore = {
       // What its pages met is for the owner and their agents, as routines are.
       usage: actor.type === 'session' || actor.type === 'agent' ? await appUsage.view(env, app.owner, app.id) : NO_USAGE,
       copied_from: await copiedFrom(env, app.copied_from),
+      layers: JSON.parse(app.layers) as LayerPin[],
     };
   },
 
@@ -1846,6 +1917,7 @@ export const apps: AppsCore = {
       accent: accent ?? source.accent,
       kinds: await loadKinds(env, source.id),
       grants: appGrantsOf(source.grants),
+      layers: JSON.parse(source.layers) as LayerPin[],
       ...(routines.length ? { routines } : {}),
     };
     return gated(env, actor, { type: 'create_app', app, from: { app_id: source.id, name: source.name, version: source.live_version } }, null, reason);

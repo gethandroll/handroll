@@ -1,7 +1,19 @@
 // An owner's whole account as one JSON file (`AccountExport`), written as it is read: rows a page at a time, and each
 // file, and each file on a record, from R2 one at a time, its bytes passed on as base64 as they arrive, so the Worker never holds a whole body or
 // the whole account. Everything is scoped by the session's owner.
-import type { AgentFeedback, AppBrief, AppDetail, EgressLogView, EventView, ExportCore, Owner, RecordView, ScriptRunView, TesterFeedback } from '../contract';
+import type {
+  AgentFeedback,
+  AppBrief,
+  AppDetail,
+  EgressLogView,
+  EventView,
+  ExportCore,
+  LayerPin,
+  Owner,
+  RecordView,
+  ScriptRunView,
+  TesterFeedback,
+} from '../contract';
 import { appGrantsOf, apps, appOrigin, gatesOf, iconVersion } from './apps';
 import { appUsage } from './app-usage';
 import { approvals } from './approvals';
@@ -196,6 +208,7 @@ type AppRow = {
   icon: string;
   accent: string;
   grants: string;
+  layers: string;
   live_version: number | null;
   draft_version: number | null;
   deleted: number | null;
@@ -246,6 +259,7 @@ async function removedDetail(env: Env, owner: Owner, row: AppRow, username: stri
     shortcuts: JSON.parse(row.shortcuts) as AppDetail['shortcuts'],
     usage: await appUsage.view(env, owner, row.id),
     copied_from: null,
+    layers: JSON.parse(row.layers) as LayerPin[],
   };
 }
 
@@ -256,7 +270,7 @@ async function* appsOf(env: Env, session: Session): Text {
   const rows = (
     await owned(env, owner)
       .prepare(
-        'SELECT id, slug, name, about, brief, shortcuts, icon, accent, grants, live_version, draft_version, deleted FROM apps WHERE owner = ? ORDER BY deleted IS NOT NULL, name, id',
+        'SELECT id, slug, name, about, brief, shortcuts, icon, accent, grants, layers, live_version, draft_version, deleted FROM apps WHERE owner = ? ORDER BY deleted IS NOT NULL, name, id',
       )
       .bind(owner)
       .all<AppRow>()

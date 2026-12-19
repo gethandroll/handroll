@@ -6,6 +6,10 @@
 //   index.js       what an app imports: the package's exports, with any setup the page's policy needs already done
 //   lock.json      the sha-256 of every file served under the id
 //
+// A library.json with no `package` makes a first-party module: `index.js` is the platform's own code and imports
+// nothing, and its LICENSES.txt is client/LICENSE under the id's name and version. The folder holds no licence file,
+// because a copy would name the holder inside client/.
+//
 // `index.js` is bundled to one ES module and each `copy` file is taken from its package as it is. They are written to
 // web/public/_handroll/lib/<id>/ with LICENSES.txt, the licence of every package in them, and the build serves them as
 // static files, so none is in the Worker. `list.json` there gives every file's size, type and hash: the Worker
@@ -18,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { licenceFiles, lockProblems, parseId } from './library-lock.mjs';
+import { firstPartyLicences, firstPartyProblem, licenceFiles, lockProblems, parseId } from './library-lock.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const modules = join(root, 'node_modules');
@@ -78,7 +82,7 @@ async function bundle(entry) {
     const at = path.lastIndexOf('node_modules/') + 'node_modules/'.length;
     return path.includes('node_modules/') && !path.startsWith('(disabled):') ? [join(root, path.slice(0, at), packageOf(path.slice(at)))] : [];
   });
-  return { bytes: result.outputFiles[0].contents, dirs: [...new Set(dirs)] };
+  return { bytes: result.outputFiles[0].contents, dirs: [...new Set(dirs)], inputs: Object.keys(result.metafile.inputs) };
 }
 
 rmSync(out, { recursive: true, force: true });
@@ -90,8 +94,11 @@ for (const { name: id } of readdirSync(source, { withFileTypes: true }).filter((
   // A folder with only its lock is a withdrawn library: nothing of it is built.
   if (!existsSync(join(dir, 'library.json'))) continue;
   const library = json(join(dir, 'library.json'));
-  const installed = manifestOf(join(modules, library.package)).version;
-  if (installed !== parseId(id)?.version) throw new Error(`${id}: ${library.package} is installed at ${installed}`);
+  const parsed = parseId(id);
+  if (library.package) {
+    const installed = manifestOf(join(modules, library.package)).version;
+    if (installed !== parsed?.version) throw new Error(`${id}: ${library.package} is installed at ${installed}`);
+  } else if (!parsed) throw new Error(`"${id}" is not an id: name@1.2.3 or name@1.2.3-2`);
 
   const files = (built[id] = []);
   const licences = new Map();
@@ -103,9 +110,14 @@ for (const { name: id } of readdirSync(source, { withFileTypes: true }).filter((
   };
   const given = (name) => library.licences?.[name] && join(dir, library.licences[name]);
   // The library's own package comes first in the licences, whatever order the bundle read its packages in.
-  licences.set(...licenceOf(join(modules, library.package)));
-  const { bytes, dirs } = await bundle(join(dir, 'index.js'));
+  if (library.package) licences.set(...licenceOf(join(modules, library.package)));
+  const { bytes, dirs, inputs } = await bundle(join(dir, 'index.js'));
   put('index.js', bytes);
+  if (!library.package) {
+    const problem = firstPartyProblem(id, inputs);
+    if (problem) throw new Error(problem);
+    licences.set(parsed.name, firstPartyLicences(parsed, readFileSync(join(root, 'client/LICENSE'), 'utf8')));
+  }
   for (const from of dirs) licences.set(...licenceOf(from, given(manifestOf(from).name)));
   for (const [path, from] of Object.entries(library.copy ?? {})) {
     put(path, readFileSync(join(modules, from)));

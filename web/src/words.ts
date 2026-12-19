@@ -7,7 +7,9 @@ import {
   type EventView,
   type FileChange,
   type HostGrant,
+  type Instead,
   type KindDef,
+  type Pay,
   type RecordGrants,
   type VersionDiff,
 } from '../../src/contract';
@@ -400,3 +402,30 @@ export function insideHint(app: Pick<AppDetail, 'kinds' | 'script' | 'routines'>
   if (app.routines.length) parts.push(`${app.routines.length} ${app.routines.length === 1 ? 'routine' : 'routines'}`);
   return parts.join(' · ');
 }
+
+/** The one-time week-one card on Apps: its lead, then each question by the field it is posted as, its words and its choices, each shown by its words and posted by its fixed label. */
+export const WEEK_ONE_LEAD = 'One question about your first week.';
+export const WEEK_ONE: [keyof WeekOneAnswer, string, [string, string][]][] = [
+  [
+    'instead',
+    'What would you have used instead?',
+    [
+      ['Claude Artifacts', 'artifacts'],
+      ['A website builder (Sites)', 'sites'],
+      ['An app from the store', 'store_app'],
+      ['Nothing', 'nothing'],
+      ['Something else', 'other'],
+    ] satisfies [string, Instead][],
+  ],
+  [
+    'pay',
+    'Would you pay $4.99 a month to keep Handroll?',
+    [
+      ['Yes', 'yes'],
+      ['Maybe', 'maybe'],
+      ['No', 'no'],
+    ] satisfies [string, Pay][],
+  ],
+];
+/** The card's answer once both questions are answered. */
+export type WeekOneAnswer = { instead: Instead; pay: Pay };

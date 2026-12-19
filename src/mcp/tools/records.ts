@@ -94,7 +94,8 @@ tool({
     preview,
   }),
   output: z.looseObject({ records: z.array(record), event_ids: z.array(z.number().int()).describe('One per record, in order.') }),
-  annotations: CHANGES,
+  // Open world: a change to a record can start the app's onRecord script, whose requests go to hosts on the public internet.
+  annotations: { ...CHANGES, openWorldHint: true },
   run: async ({ app, records: input, idempotency_key, preview }, { env, actor }) =>
     ok(await store(preview).put(env, actor, (await appOf(env, actor, app)).id, input, idempotency_key)),
 });
@@ -111,7 +112,8 @@ tool({
   }),
   output: z.looseObject({ record, event_id: z.number().int() }),
   // The same call again finds the version moved on and changes nothing.
-  annotations: { ...CHANGES, idempotentHint: true },
+  // Open world: a change to a record can start the app's onRecord script, whose requests go to hosts on the public internet.
+  annotations: { ...CHANGES, idempotentHint: true, openWorldHint: true },
   run: async ({ app, id, version, preview }, { env, actor }) => ok(await store(preview).remove(env, actor, (await appOf(env, actor, app)).id, id, version)),
 });
 
@@ -137,7 +139,8 @@ tool({
     event_ids: z.array(z.number().int()).optional().describe('With run_id: one per write reversed.'),
   }),
   // An undo already done is refused, so a second call changes nothing.
-  annotations: { ...CHANGES, idempotentHint: true },
+  // Open world: a change to a record can start the app's onRecord script, whose requests go to hosts on the public internet.
+  annotations: { ...CHANGES, idempotentHint: true, openWorldHint: true },
   run: async ({ app, event_id, run_id, preview }, { env, actor }) => {
     if ((event_id === undefined) === (run_id === undefined))
       throw new CoreError(400, 'bad_request', 'undo needs exactly one of event_id (one record write) and run_id (everything one script run wrote).');

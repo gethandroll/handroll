@@ -14,9 +14,11 @@ import {
   type PushSubscriptionInput,
 } from '../contract';
 import { approvalHeadline } from '../headline';
-import { sha256Hex } from './auth';
+import { notifyUnreached } from './counters';
+import { originOf, sha256Hex } from './auth';
+import { apns } from './apns';
 import { mustBeRunning, storedGrants } from './scripts';
-import { vapidSubject } from '../host';
+import { appHost, superHost, vapidSubject } from '../host';
 import { call, run } from './effect';
 
 const MAX_DEVICES = 10; // per app: a runaway page cannot grow the fan-out
@@ -64,6 +66,15 @@ const join = (...parts: Bytes[]) => {
   parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
   return out;
 };
+
+/** A path of the super app (`appId` null) or of an app, as the address the iOS app opens on a tap. */
+async function absolute(env: Env, appId: string | null, path: string) {
+  if (!appId) return `${originOf(superHost(env))}${path}`;
+  const app = await env.DB.prepare('SELECT a.slug, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.id = ?')
+    .bind(appId)
+    .first<{ slug: string; username: string }>();
+  return app ? `${originOf(appHost(env, app.slug, app.username))}${path}` : `${originOf(superHost(env))}/`;
+}
 
 // ---- scope -------------------------------------------------------------------
 
@@ -228,10 +239,18 @@ export const push: PushCore = {
   },
 
   async send(env, owner, appId, payload, { ttl = MAX_TTL, urgency = DEFAULT_URGENCY } = {}) {
+    // The iOS app's devices get every notification of their owner's, the super app's and each app's alike, so they are
+    // sent to whether or not a browser is subscribed. Their tap opens an address, so the path is made absolute here.
+    const native = await apns.send(env, owner, { ...payload, url: await absolute(env, appId, payload.url) }, { ttl, urgency });
     const { results } = await env.DB.prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE owner = ? AND app_id IS ?')
       .bind(owner, appId)
       .all<Row>();
-    const result: PushResult = { devices: results.length, sent: 0, failed: 0, removed: 0 };
+    const result: PushResult = {
+      devices: results.length + native.devices,
+      sent: native.sent,
+      failed: native.failed,
+      removed: native.removed,
+    };
     if (!results.length) return result;
     const body = text(JSON.stringify(payload));
     const authorize = await vapid(env);
@@ -295,10 +314,14 @@ export const push: PushCore = {
       throw new CoreError(404, 'not_found', 'No such app');
     if (actor.type === 'script') await mustBeRunning(env, actor);
 
-    // Nobody subscribed: nothing to send, so nothing is counted either. That it reached nobody is noted once, until a
-    // notification is sent again, so the app's attention can tell its owner and agents (src/core/attention.ts).
-    if (!(await env.DB.prepare('SELECT 1 FROM push_subscriptions WHERE owner = ? AND app_id = ?').bind(actor.owner, appId).first())) {
-      await env.DB.prepare(
+    // Nobody subscribed: nothing to send, so nothing is taken from either limit. That it reached nobody is noted once, until a
+    // notification is sent again, so the app's attention can tell its owner and agents (src/core/attention.ts). The
+    // counter is written only when that note is, so a run of unreached notifications counts once.
+    if (
+      !(await env.DB.prepare('SELECT 1 FROM push_subscriptions WHERE owner = ? AND app_id = ?').bind(actor.owner, appId).first()) &&
+      !(await apns.count(env, actor.owner))
+    ) {
+      const noted = await env.DB.prepare(
         `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
          SELECT ?1, ?2, ?3, ?4, ?5, 'app.notify_unreached', ?6, ?7, NULL
          WHERE (SELECT action FROM events WHERE app_id = ?2 AND action IN ('app.notify', 'app.notify_unreached') ORDER BY id DESC LIMIT 1)
@@ -306,6 +329,7 @@ export const push: PushCore = {
       )
         .bind(actor.owner, appId, actor.type, actor.id, actor.name, JSON.stringify({ title }), Date.now())
         .run();
+      if (noted.meta.changes === 1) notifyUnreached(env, actor.owner, appId);
       return { devices: 0, sent: 0, failed: 0, removed: 0 };
     }
 

@@ -44,7 +44,7 @@ Limits: 25 MB a file, 50 MB a version. One `write_app_files` call carries about 
 ## WebAssembly
 
 - Use it when the code you need exists only there, or when you measured plain JavaScript and it was too slow.
-- Upload the `.wasm` as a file and load it with `WebAssembly.instantiateStreaming(fetch('x.wasm'), imports)`.
+- Upload the `.wasm`; load it with `loadWasm('x.wasm', imports)` from `/_handroll/lib/wasm@1.0.0/index.js`.
 - Run long work in a worker started from a file, so the page keeps answering.
 - An iPhone closes a page that takes too much memory, without an error. Keep one large module, free what you finish with, and try it on the user's phone.
 

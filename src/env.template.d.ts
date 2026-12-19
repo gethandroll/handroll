@@ -38,6 +38,10 @@ interface Env {
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET?: string;
   OPENAI_APPS_CHALLENGE?: string;
+  // The iOS app's push key (APNs): the .p8 key's text, its key ID and the team ID. Empty: nothing is sent to iOS devices.
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY: string;
   SECRETS_KEY: string;
@@ -67,6 +71,9 @@ declare namespace Cloudflare {
     TURNSTILE_SITE_KEY: string;
     TURNSTILE_SECRET?: string;
     OPENAI_APPS_CHALLENGE?: string;
+    APNS_KEY?: string;
+    APNS_KEY_ID?: string;
+    APNS_TEAM_ID?: string;
     VAPID_PUBLIC_KEY: string;
     VAPID_PRIVATE_KEY: string;
     SECRETS_KEY: string;

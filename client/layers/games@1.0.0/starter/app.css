@@ -1,0 +1,27 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #10151f;
+  color: #f2f4f8;
+  font:
+    600 2rem system-ui,
+    sans-serif;
+}
+
+/* The canvas is the screen: fixed, so the page itself never scrolls. */
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* The score is HTML over the canvas, so text scaling and screen readers reach it. */
+#score {
+  position: fixed;
+  top: max(1rem, env(safe-area-inset-top));
+  left: max(1rem, env(safe-area-inset-left));
+  pointer-events: none;
+}

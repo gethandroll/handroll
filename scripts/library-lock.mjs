@@ -16,6 +16,20 @@ export function licenceFiles(name, files) {
   return found;
 }
 
+/** The LICENSES.txt text of a first-party module: its id's name and version, a blank line, then the platform's own licence. */
+export function firstPartyLicences({ name, version }, licence) {
+  return `${name} ${version}\n\n${licence.trim()}`;
+}
+
+/**
+ * What is wrong with a first-party module's bundle, or nothing. `inputs` are the paths esbuild's metafile lists, relative
+ * to the repository: a module is one file, so any other input is an import, and it would need a licence of its own.
+ */
+export function firstPartyProblem(id, inputs) {
+  const imported = inputs.filter((path) => path !== `client/lib/${id}/index.js`);
+  return imported.length ? `${id} is first-party and imports ${imported.join(', ')}: it may import nothing` : undefined;
+}
+
 /** The most bytes one served file may hold: what a Worker's static asset may. */
 export const FILE_BYTES = 25 * 1024 * 1024;
 

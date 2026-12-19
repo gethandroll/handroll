@@ -2,6 +2,18 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Layers for games, a first-week question, notifications in the iOS app
+
+An app can now be built on a layer: a set of modules, a guide, a starter and checks for one kind of app, pinned to its version. The first is `games@1.0.0`, with three new modules every app can import from `/_handroll/lib/`: `loop@1.0.0` (a fixed-step game loop that pauses when the page is hidden), `pointer@1.0.0` (touch, mouse and keys) and `view3d@1.0.0` (a 3D view fitted to the screen). A fourth, `wasm@1.0.0`, loads WebAssembly. `create_app` takes `layers`, and an app made on `games` starts from its starter; `get_app` and `get_example` answer `layers`; `run_preview` runs the pinned layers' checks after its steps; `read_guide` takes `layer` in place of the `games` section, which is gone. Duplicates, copies, installs and exports keep an app's layers. Daily Links and Marble are pinned to `games@1.0.0`, and Explore has a new example on it: Sinkhole, a marble on a tilting 3D table.
+
+The super app now asks an owner, once, on days 2 to 7 after joining, what they would have used instead and whether they would pay to keep Handroll. An answer or a dismissal is counted, never shown, and so is a notification that reached none of the owner's devices. The privacy page says so.
+
+The iOS app can get notifications through Apple's push service. Set the secrets `APNS_KEY` (the `.p8` key's text), `APNS_KEY_ID` and `APNS_TEAM_ID` to send them; a device is reached only while the sign-in that registered it lives. The Notifications switch in Settings shows only in an iOS build that has them.
+
+Also in this release: the landing page's link preview shows the Check It example, drawn from the page's own headline; the super app loads 1.2 kB less JavaScript; and the bench measures module use and compares runs.
+
+If you deployed before this: there is nothing to do. The migrations `0025_week_one.sql`, `0026_app_layers.sql` and `0026_native_push.sql` only add two columns and a table. An agent that asked `read_guide` for the `games` section now asks for the `games` layer. With the three APNs secrets missing, nothing is sent to iOS devices.
+
 ## A preview has its own records
 
 A draft's preview used to read and write the records its owner keeps, so an agent trying add, edit and delete in a preview changed real data. Each app now has a scratch: its own set of records, which the preview host, a script's dry run and the record tools called with `preview: true` read and write in place of the app's. Nothing done there changes what the owner keeps, and a scratch write wakes no script.

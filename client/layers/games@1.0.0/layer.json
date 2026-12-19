@@ -1,0 +1,7 @@
+{
+  "name": "games",
+  "version": "1.0.0",
+  "about": "a game drawn on a canvas or played in real time: the loop, touch, the 3D view, a starter and checks.",
+  "modules": ["loop@1.0.0", "pointer@1.0.0", "view3d@1.0.0"],
+  "checks": ["fits", "draws", "clean"]
+}

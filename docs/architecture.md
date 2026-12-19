@@ -11,7 +11,7 @@ One Cloudflare Worker keeps your records and hosts small apps over them. Your ow
 - **App:** a name, an icon, its kinds, what the phone may read and write, and front-end files written by an agent. Served on `<slug>--<username>.example.com`.
 - **Super app:** on `example.com` itself. You browse apps, approve changes, connect agents and undo things there. Its ask boxes save what you want in your own words and hand it to your agent; Handroll calls no model to build anything.
 
-The target user is a Notion power user, not a developer. It runs on Android, iPhone and desktop browsers. Each person has a username and passkeys, and joins by invite or, when the admin opens it, open sign-up. Eight example apps in `examples/` are entries on Explore, added as they are or read by an agent with `get_example` as a start.
+The target user is a Notion power user, not a developer. It runs on Android, iPhone and desktop browsers. Each person has a username and passkeys, and joins by invite or, when the admin opens it, open sign-up. Eight example apps in `examples/` are entries on Explore, or a start for an agent through `get_example`.
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ Stores, tables and the write path are in [data-architecture](data-architecture.m
 - **One D1 database** for everyone, every row told apart by owner: bindings are fixed at deploy, so a database per person would need another mechanism.
 - **R2** holds app files once each under their sha-256 (`blobs/<hash>`), deleted by the cron 31 days after no version of any app names them, and files on records one object each under `att/<owner>/<id>`, never shared, so deleting a file deletes its bytes.
 - **Agent OAuth grants** live in Workers KV, where the OAuth library keeps them; a revoked agent may keep working for about a minute while KV catches up. App tokens and sessions are in D1 and revoke at once.
-- **Few D1 calls per request.** D1 runs one statement at a time and charges each call a fixed overhead. An app host reads the app, the token and the app's access in one batch, and keeps a published app's row (or that an address has none) for 10 seconds in each Cloudflare location, so most requests read only the token and the access, which are never kept. A record write is one batch with its guards. Quotas read `record_totals`, a running total kept by triggers. A test fails if a hot route gains a call, or a statement that grows with the owner's records.
+- **Few D1 calls per request.** D1 runs one statement at a time and charges each call a fixed overhead. An app host reads the app, the token and the app's access in one batch, and keeps a published app's row (or that an address has none) for 10 seconds in each Cloudflare location, so most requests read only the token and the access (never kept). A record write is one batch with its guards. Quotas read `record_totals`, a running total kept by triggers. A test fails if a hot route gains a call, or a statement that grows with the owner's records.
 - **Product counters** go to Workers Analytics Engine (`src/core/counters.ts`), never awaited, so counting cannot fail a request; without the `COUNTERS` binding nothing is counted.
 
 ## Records API
@@ -81,16 +81,15 @@ An app's front end is HTML, CSS and JavaScript an agent uploads, free in layout 
 
 - **No build step.** Browser-ready files of any type, at most 25 MB a file and 50 MB and 2,000 files a version, served from R2 through the cache. **Expo web exports** are the one exception, built by the agent's toolchain and pushed with git; the host serves extensionless paths as `<path>.html` or `index.html` and caches `_expo/static/` for a year.
 - **`script.js` at the root** is the app's script (see Scripts). It is versioned with the files and never served.
-- **Platform-served files** on every app origin: the data client (records, search, offline queue, undo, sign-in), a base stylesheet, and the component library, UI SDK's `@ui-sdk/web`, pinned to an exact version because it is a beta. Its components are plain DOM with no shadow roots and run under the app's content security policy given the `csp-nonce` meta tag the platform adds.
-- **Guidance, not gates.** The guide covers performance and accessibility; Handroll does not enforce it.
+- **Platform-served files** on every app origin: the data client (records, search, offline queue, undo, sign-in), a base stylesheet, and the component library, UI SDK's `@ui-sdk/web`, pinned to an exact version because it is a beta. Its components are plain DOM with no shadow roots and run under the app's content security policy, given its `csp-nonce` meta tag.
 - **Draft and live.** `write_app_files` writes a draft. `publish_app` waits for the owner's approval by default, pinned to the reviewed files, except an app's first version. Every version is kept; rollback publishes an earlier one. See [publishing](app-flow.md#6-publish).
-- **Preview.** A draft is served on `<slug>--<username>--preview.example.com`, a separate origin with no service worker, so it cannot disturb the installed app's cache or queue. The preview token lasts an hour, covers one app and acts as the agent that asked, on the app's **scratch**: the owner's records answer it 404. A scratch (`src/core/scratch.ts`) starts as a copy of the app's newest records, or empty, and goes when the app is published or after 7 unused days ([limits](data-architecture.md)). A dry run and the record tools with `preview: true` use it too. Its writes wake no script. `run_preview` runs the draft in a browser the platform runs (`src/core/browser.ts`, `src/core/play.ts`): Cloudflare Browser Run through the `BROWSER` binding, on a 390 by 844 screen and the same scratch. It answers with the console, a sheet of frames and a check page's result (a title set to `pass: ...` or `fail: ...`; an uncaught error fails). A standard session has no WebGL, so a draft that asks for it is run once more in a lab session, which draws it in software, at 10 to 39 frames a second on a 3D game (measured Dec 17, 2026), and which Cloudflare calls experimental. A timed dry run (#737, not built) would pass `build` in `src/core/records.ts` a clock.
+- **Preview.** A draft is served on `<slug>--<username>--preview.example.com`, a separate origin with no service worker, so it cannot disturb the installed app's cache or queue. The preview token lasts an hour, covers one app and acts as the agent that asked, on the app's **scratch**: the owner's records answer it 404. A scratch (`src/core/scratch.ts`) starts as a copy of the app's newest records, or empty, and goes when the app is published or after 7 unused days ([limits](data-architecture.md)). A dry run and the record tools with `preview: true` use it too. Its writes wake no script. `run_preview` runs the draft in a browser the platform runs (`src/core/browser.ts`, `src/core/play.ts`): Cloudflare Browser Run through the `BROWSER` binding, on a 390 by 844 screen and the same scratch. It answers with the console, a sheet of frames and a check page's result (a title set to `pass: ...` or `fail: ...`; an uncaught error fails). A draft that asks for WebGL, which a standard session lacks, is run once more in a lab session that draws it in software: 10 to 39 frames a second on a 3D game (measured Dec 17, 2026).
 - **Platform-owned paths:** the web manifest, the service worker, `/install`, `/api`, `/share`, the icons and `/.well-known/assetlinks.json` (a 404).
 - **Camera, microphone and location.** An app holds each only if its `grants` say so ([approvals](#approvals)). Each page's `Permissions-Policy` names only those. Safari and Firefox ignore it, so a guard script refuses. What escapes both: a window the page opens, a `blob:` page in its tab, a page written into its offline copy, in those two any frame. Removing a grant leaves the browser's own permission. An installed app changes with its next update.
-- **Share target.** An app opts in with the `share_target` grant. Shares arrive as a multipart `POST /share`, which the service worker keeps (one at a time) and hands to the data client, which emits `'shared'`. 
-- **Shortcuts.** Up to four `{name, url}` shortcuts on the long-pressed icon, approved like a new name.
+- **Share target.** An app opts in with the `share_target` grant. Shares arrive as a multipart `POST /share`, which the service worker keeps and hands to the data client, which emits `'shared'`. 
+- **Shortcuts.** Up to four `{name, url}` shortcuts on the icon, approved like a new name.
 - **Phone APIs.** The data client wraps `handroll.wakeLock`, `handroll.badge` and `handroll.queue` (pending writes and a `'queue'` event). Where a browser lacks one, the call answers `false` or 0 and nothing throws.
-- **Icons.** The agent's SVG is `/icon.svg`, rendered to the PNG sizes manifests and Android need with resvg-wasm on a miss and cached under a hash of variant, size, accent and icon (also the ETag).
+- **Icons.** The agent's SVG is `/icon.svg`, rendered to the PNG sizes manifests and Android need with resvg-wasm on a miss and cached under a hash of variant, size, accent and icon.
 
 **Routines** are work an agent keeps doing for an app, such as filling it from the owner's mail each morning: at most 5 an app, each with a sentence, a cadence, the kinds it reads and writes, and instructions. Handroll stores them, does not run them, and a routine is not a grant. Only the agent that does a routine may reword its instructions, since it follows them; `claim_routine` takes one that no agent does, after a copy or a revoke. What waits for approval is in [app-flow](app-flow.md#what-waits-for-the-owner).
 
@@ -105,11 +104,19 @@ A slug is 2 to 31 lowercase letters and digits starting with a letter, so never 
 
 ### Served libraries
 
-- **Where the bytes live.** An app imports a supported library from its own host. `pnpm build:libraries` builds `client/lib/<id>/` into static files: the Worker's code would outgrow its limit, and one copy serves every host. The Worker answers only paths on its list of each file's size, type and hash (`src/libraries.ts`).
+- **Where the bytes live.** An app imports a library from its own host. `pnpm build:libraries` builds `client/lib/<id>/` into static files: the Worker's code would outgrow its limit; one copy serves every host. The Worker answers only paths on its list of files (`src/libraries.ts`).
 - **The path and its promise.** `/_handroll/lib/<name>@<exact version>/index.js` needs no cookie. An id's bytes never change, so it is `immutable` for 30 days, its sha-256 the ETag.
 - **The lock.** Each folder's `lock.json` holds its files' sha-256; the build stops when one differs, so changed bytes take a new id.
+- **Modules.** A first-party module is a library folder whose `library.json` names no package: it imports nothing, its licence is `client/LICENSE`, and `browser.md` needs no row.
 - **Withdrawal.** An id in `client/lib/withdrawn.json` answers 410 naming its replacement.
-- **Installed apps.** The service worker keeps each library the app's `.html`, `.js` and `.mjs` files name, so it runs offline; a stopped run finishes when the app next opens, and an unnamed library is dropped.
+- **Installed apps.** The service worker keeps each library the app's `.html`, `.js` and `.mjs` files name, so it runs offline; a stopped run finishes when the app next opens; an unnamed library is dropped.
+
+### Layers
+
+A layer readies one kind of app, such as a game: `client/layers/<name>@<version>/` holds `layer.json`, `guide.md`, `checks.js`, `starter/` (a new draft's files) and `lock.json`. `src/layers.ts` reads them, never core, which the Playwright suites load in plain Node.
+
+- **The pin.** `apps.layers` lists `{name, version}`, set by `create_app` at the newest version and kept: a new version never reaches an earlier app.
+- **The lock.** `lock.json` holds the sha-256 of `layer.json` and `checks.js`; `pnpm lint` fails when one differs. A fix is a new version.
 
 ### Install and sign-in
 
@@ -127,7 +134,7 @@ Every record tool names one app, so no call reads or changes data across apps. A
 
 | Tool | What it does |
 |---|---|
-| `read_guide` | The authoring guide, the core or one part |
+| `read_guide` | The authoring guide: the core, one part or a layer's |
 | `list_apps`, `get_app` | The apps and your `preferences`; one app's kinds, grants, versions, files, script and record counts |
 | `get_app_file` | One file from the draft, or else the live version |
 | `write_app_files` | Upload, delete or edit draft files |
@@ -151,14 +158,14 @@ Every record tool names one app, so no call reads or changes data across apps. A
 | `list_user_requests` | What you typed in the ask boxes |
 | `submit_feedback` | Report a blocker, pitfall or idea |
 
-- **Instructions** say what Handroll is and how the tools fit, in under 4,096 characters, the least a client surely shows its model.
-- **Authoring guide.** One file per part in `client/guide/`, each held to a byte budget (`GUIDE_BUDGET` in `src/mcp/skills.ts`: 24,000 for the core every agent reads, 82,000 in all), served as the skill `build-a-handroll-app` to clients that load skills (long parts as supporting files), and as `read_guide` to every other client.
+- **Instructions** say what Handroll is and how the tools fit, in under 4,096 characters.
+- **Authoring guide.** One file per part in `client/guide/`, each held to a byte budget (`GUIDE_BUDGET` in `src/mcp/skills.ts`), and each layer's `guide.md`, served as the skill `build-a-handroll-app` to clients that load skills (long parts as supporting files), and as `read_guide` to every other client.
 - **How you like your apps.** A note of up to 1,500 characters, written only from your passkey session (a note an agent could write would let one agent instruct every later one). It reaches agents only as `preferences` in `list_apps`, because the instructions and guide are shared and may be cached. Apps and scripts never see it, and it cannot change what is gated.
-- **Results** fit a schema each tool publishes. Input is strict: an unknown argument is refused by name. A failed write returns the field and schema; a stale one the current record.
+- **Results** fit a schema each tool publishes; a failed write returns the field and schema, a stale one the current record.
 - **Gated calls** leave an approval and push the owner. A client that follows tasks gets a task that completes when the owner decides; any other gets "pending" with a link. The server never asks the client about an approval, because waiting must not depend on anyone sitting at the agent. Details in [app-flow](app-flow.md#how-a-gated-call-is-answered).
 - **OAuth 2.1.** A client names itself with a metadata document at an address it controls, and consent shows that domain; a self-registered client is marked unverified. A connected agent works on every app of its owner; each grant is listed and revocable in the super app, and every event records the agent, whose id is stored in the grant's properties at consent, because the library does not hand the grant to a tool.
 - **Tokens.** A refresh does not cancel the previous access token; only revoking the grant cuts off at once. A token is bound to the exact MCP URL, so each deployment has its own grants.
-- **Limits.** Browsers may call the server only from Handroll's own origin or a local one. ChatGPT agents see no git tools, text or app state.
+- **Limits.** ChatGPT agents see no git tools, text or app state.
 - **Imports.** There is no import code: your agent reads the source and calls `put_app_records`.
 
 ## Approvals
@@ -208,7 +215,7 @@ Four callers: you (passkey session), a mini app (token scoped to its kinds), an 
 - **Rate limits** (Workers Rate Limiting, per Cloudflare location, approximate: they brake a flood, and the quotas are the exact caps). Per address, an IPv6 address counted by its /64: passkey challenges, and on app hosts preview links and grant codes, 30 a minute, and token requests for a client URL the location has not cached 30 more, OAuth client registration and the consent page for a client named by a URL 10, joining, recovery, review sign-in and passkey enrolment without a session 5. Per owner: 600 MCP requests a minute (`RATE_MCP`), 120 record writes a minute (`RATE_WRITE`) and one export every 5 minutes. In all: 20,000 new waitlist entries a day.
 - **Consent.** Allow on the OAuth page needs a fresh passkey touch bound to that request; a session alone cannot connect an agent. The exception is the review account for directory reviewers (`REVIEW_OWNER`, `REVIEW_CODE`, off unless both are set), whose code stands in for the passkey.
 - **Undo and history.** Every write stores the record before and after, and can be undone for 90 days; the trash can always be restored. Each owner may add 100 MB of history a UTC day, then writes get a 429.
-- **The platform's browser** runs code an agent wrote, so each run gets a new session that may reach the draft's preview host and no other (Browser Run guardrails). It holds one preview token as a cookie on that host: good for 5 minutes, revoked when the run ends, able to reach the scratch and never the owner's records. A run is closed after at most 45 s. Only your session or a connected agent can start one: 100 a day for an owner, 1,000 for a Handroll, 8 sessions at once. Browser Run is billed by the browser hour and Cloudflare offers no spend cap, so these caps are the only ceiling on cost.
+- **The platform's browser** runs code an agent wrote, so each run gets a new session that may reach the draft's preview host and no other (Browser Run guardrails). It holds one preview token as a cookie on that host: good for 5 minutes, revoked when the run ends, able to reach the scratch and never the owner's records. A run is closed after at most 45 s. Only your session or a connected agent can start one: 100 a day for an owner, 1,000 for a Handroll, 8 sessions at once. Browser Run is billed by the hour with no spend cap, so these caps are the only ceiling on cost.
 - **Scripts** act only during a run, for their own app, within their grants. They cannot approve, publish, upload files or see another app.
 - **Connector keys** are encrypted with AES-GCM under `SECRETS_KEY` (made by `pnpm run deploy` when missing), bound to owner, name and host. No route or tool returns a key; only `Egress` decrypts one. Replacing `SECRETS_KEY` makes every saved key unreadable.
 

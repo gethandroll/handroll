@@ -323,6 +323,7 @@ export const appDetail = z.looseObject({
   routines: z.array(routineView).describe("Agents' ongoing work: see the guide."),
   pending_approvals: z.array(approval).describe('Your requests for this app that still wait for the user.'),
   copied_from: z.string().nullable().describe('Who gave the user this app as a copy: they wrote its code, schemas and routines.'),
+  layers: z.array(z.looseObject({ name: z.string(), version: z.string() })),
   devices: z
     .looseObject({ installed: count, notifications: count })
     .describe('Devices the app is installed on, and devices with its notifications on. A notification reaches only the second.'),

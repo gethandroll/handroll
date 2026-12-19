@@ -24,6 +24,7 @@ const DIRECTORY = [
   'feedback',
   'tester_feedback',
   'push_subscriptions',
+  'native_push_devices',
   'signup',
 ] as const;
 const OWNED = [

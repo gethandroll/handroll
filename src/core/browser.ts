@@ -212,7 +212,10 @@ export const browser: BrowserCore = {
             if (webgl === 'lab' && !page.webgl) webgl = 'unavailable';
           }
         }
-        return { webgl, played: await player.play(session.page, play) };
+        const played = await player.play(session.page, play);
+        // On the same page, after the steps, so the checks count against the run's time like the steps do.
+        const checks = input.checks?.length ? await player.runChecks(session.page, input.checks, { console: played.console, refused: played.refused }) : [];
+        return { webgl, played, checks };
       })();
       // The steps may fail after the time ran out and the race is settled: that failure is already answered.
       steps.catch(() => {});
@@ -227,7 +230,7 @@ export const browser: BrowserCore = {
         }, LIMITS.browser_run_ms);
       });
       late.catch(() => {});
-      const { webgl, played } = await Promise.race([steps, late]).catch((error) => {
+      const { webgl, played, checks } = await Promise.race([steps, late]).catch((error) => {
         throw asUpstream(error);
       });
       const ms = Date.now() - started;
@@ -238,6 +241,7 @@ export const browser: BrowserCore = {
         webgl,
         ms,
         runs_left: spent.left,
+        checks,
         message: [
           `The draft ran for ${(ms / 1000).toFixed(1)} s on a phone-sized screen, and ${result.frames.length} frames are in the sheet.`,
           webgl === 'lab' ? 'The page asked for WebGL, which the standard browser lacks, so it ran again in a browser that draws it.' : '',
@@ -245,6 +249,8 @@ export const browser: BrowserCore = {
           result.refused.length
             ? `The page asked for ${result.refused.join(', ')}, which the browser would not reach: only the draft's own address is open to it.`
             : '',
+          input.checks?.length === 0 ? 'The app is built on no layer, so there are no checks to run.' : '',
+          checks.length ? `${checks.filter((c) => c.pass).length} of ${checks.length} layer checks passed.` : '',
           `You have ${spent.left} ${spent.left === 1 ? 'run' : 'runs'} left today.`,
         ]
           .filter(Boolean)

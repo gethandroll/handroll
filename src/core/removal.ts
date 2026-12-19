@@ -42,6 +42,7 @@ const OWNED = [
   'app_tokens',
   'feedback',
   'push_subscriptions',
+  'native_push_devices',
   'requests',
   'scripts',
   'script_runs',

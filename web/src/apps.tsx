@@ -9,6 +9,7 @@ import { Ask, CHANGE, NEW_APP, choices, useHandOff } from './ask';
 import { installLink } from './install';
 import { appsChanged, inApp } from './native';
 import { usePush } from './push';
+import { WeekOne } from './week-one';
 import {
   AgentsUnknown,
   AppIcon,
@@ -193,11 +194,24 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
   return (
     <>
       {apps.length === 0 ? (
-        <FirstRun me={me} agents={agents} ask={ask} check={check} joined={joined} waiting={<Waiting pending={pending} name={name} />} />
+        <FirstRun
+          me={me}
+          agents={agents}
+          ask={ask}
+          check={check}
+          joined={joined}
+          waiting={
+            <>
+              <Waiting pending={pending} name={name} />
+              <WeekOne me={me} />
+            </>
+          }
+        />
       ) : (
         <>
           <Heading title="Your apps" />
           <Waiting pending={pending} name={name} />
+          <WeekOne me={me} />
           <ul class="grid">
             {apps.map((a) => (
               <li key={a.id} class="app-tile">

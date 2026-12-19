@@ -18,10 +18,11 @@ Then follow their lead. Short answers ("fine") mean decide the rest; long ones, 
 
 ### What to settle before `create_app`
 
-Files are a draft: layout, wording and colours move freely later, so do not hold the app up for them. What `create_app` fixes costs more to change. Settle:
+Files are a draft: layout, wording and colours move freely later. What `create_app` fixes costs more to change. Settle:
 
 - **What it cannot do.** Check what they want against "What an app here cannot do" below, and say what cannot be done, with the nearest thing, before `create_app`.
 - **What the app is for**, and the few things its first version does: three done well are published and corrected sooner.
+- **Its layers** (`layers`), for a kind of app that has one: a game is `["games"]`, with a starter for the first draft.
 - **What it stores**: the kinds and their fields. A field can be added later (optional, with one approval), but never removed, retyped or made required.
 - **Who writes the records**: the user on the phone, a script, you, or a mix (see "Your part after the app is live").
 - **What its script may do** (`script_grants`), when it has one: pass them to `create_app` so they are approved with the app. Later, each is another approval. See the part `scripts`.
@@ -36,9 +37,9 @@ The user approves all of it once, on a page that shows the name, the sentence, t
 
 - **Offer choices, not open questions**: two to four options, your pick first with its reason ("Larder, Pantry or Stock? I pick Larder: short"). If the app you run in can ask a multiple-choice question, use it.
 - **Offer the features as a list.** Name what the first version does whatever they answer, then three to five extras in a line each, yours marked, and say what you leave out for now.
-- **Show it.** Draw two or three icons and show them. Show a mockup of the main screen at phone width with entries like theirs ("Oat milk, 2 left"), not placeholders. Two directions that differ on purpose (dense and plain, roomy and colourful) beat three alike.
+- **Show it.** Draw two or three icons. Show a mockup of the main screen at phone width with entries like theirs ("Oat milk, 2 left"), not placeholders. Two directions that differ on purpose (dense and plain, roomy and colourful) beat three alike.
 - **Ask everything in one message**, and take two rounds at most before something is built.
-- **Then let the draft talk:** send a screenshot of the preview, with what you would still change.
+- **Then let the draft talk:** send a screenshot of the preview and what you would still change.
 - **Expect a second pass.** Tell them changes are cheap: ask here, or in the "ask" box on the app's page. When they come back, read what they kept before you propose the change.
 
 ### When they just want it made
@@ -81,7 +82,7 @@ The user rarely asks for the third. Offer it when it helps: **filling** (receipt
 - **Make a run safe to repeat.** Look before you write, and key what you create on something stable (the message id, the date). On `stale`, read again and decide again.
 - **Let the page be honest about it.** Show when the list was last filled, give an empty screen words that say what fills it ("Ask your agent to plan the week"), and mark an entry that waits for you.
 - **Stay undoable.** Each write of yours is in the app's Activity under your name, where the user can undo it. Prefer editing to deleting, and small writes to one sweeping change.
-- **Notify when it matters**: `send_notification` after a run that changed something they would want to know now, not after every run.
+- **Notify when it matters**, not after every run: `send_notification` for what they would want to know now.
 - A script's `onRecord` runs after your writes as after the phone's, so its totals stay right.
 
 ### Making it happen
@@ -108,7 +109,7 @@ Then make something start it:
 ## Files
 
 - **No build step.** Upload browser-ready files: plain ES modules, CSS, HTML. No npm, no bundler, no TypeScript.
-- **Any file type**; an unknown extension is served as `application/octet-stream`.
+- **Any file type**; an unknown extension is `application/octet-stream`.
 - `get_app` lists each file with `blob` (the sha-256 of its bytes) and `size`: compare them to check an upload without downloading it.
 - **Addresses.** `/` serves `index.html`, `/about/` serves `about/index.html`. A path with no extension that no file has, like `/quests/42`, serves `quests/42.html` if there is one, else `index.html`, so an app that routes in the browser opens at any of its addresses, offline too. A missing path with an extension is a 404.
 - **The platform's paths**, which you cannot upload: `api/`, `auth/`, `_handroll/`, `install`, `share`, `sw.js`, `manifest.webmanifest`, `icon.svg` and the PNG icons drawn from it (`icon-*.png`, `apple-touch-icon.png`, `badge-96.png`). The name, `about`, icon and accent come from `create_app` and `change_app_identity`, not from files.
@@ -163,7 +164,7 @@ Offline, `put` answers at once with `{id, queued: true}`; use the id the same wa
 - **Limits:** 10 MB a file, 500 MB for all of an account's files.
 - **Types:** images (JPEG, PNG, WebP, GIF, AVIF), audio (WebM, Ogg, MP4, MP3, WAV) and PDF show in the page; any other type is served as a download.
 - **When files go:** with the record when it is purged, not when it is trashed. A file no record names within 8 days is removed.
-- **When it fails:** online, `put` throws. A queued upload refused later fires `write-failed`, and so does the record write behind it. Tell the user.
+- **When it fails:** online, `put` throws. A queued upload refused later fires `write-failed`, as does the record write behind it. Tell the user.
 
 ## Offline and updates, for free
 
@@ -197,12 +198,12 @@ The switch, one per device: `handroll.push.status()` on load, then a button whos
 Each call checks for the browser's feature first; where it is missing or refused, the call resolves `false`, nothing throws, and the app works the same without it.
 
 - **Keep the screen on** during a recipe, a timer or a workout: `await handroll.wakeLock.request()` resolves `true` once held, and it is taken again each time the app is shown, until `handroll.wakeLock.release()`. `handroll.wakeLock.held` says whether it is. Release it when the screen that asked closes.
-- **The count on the icon:** `handroll.badge.set(count)` (a whole number to 9,999; 0 clears) and `handroll.badge.clear()`. Make it a count worth seeing on the home screen (unread, due today), set when it changes. It shows on desktop Chrome and Edge and an iPhone's home-screen app; Android shows a dot for an unread notification.
+- **The count on the icon:** `handroll.badge.set(count)` (a whole number to 9,999; 0 clears) and `handroll.badge.clear()`. Make it a count worth seeing (unread, due today), set when it changes. It shows on desktop Chrome and Edge and an iPhone's home-screen app; Android shows a dot for an unread notification.
 - **Shortcuts**: the most used first, such as `[{"name": "Add expense", "url": "/?add"}]`, each `url` a deep link that works offline. Android shows the first three, and may take a day to show new ones.
 
 ## Styling
 
-- Design freely, and read the part `design` before you write the first page.
+- Read the part `design` before you write the first page.
 - `/_handroll/base.css` is an optional start: the system font, light and dark, defaults for forms, buttons, lists and components, and safe-area padding, all in `@layer handroll`, so any rule of yours wins. With it, `hidden` always hides; without it, add `[hidden] { display: none !important; }`.
 - `var(--accent)` is the app's accent, and `var(--on-accent)` black or white, whichever reads on it. A `--accent` of your own on `:root` wins.
 - Components are plain DOM with `data-slot="<component>-<part>"` and state attributes (`data-open`, `data-highlighted`, `data-selected`, `data-empty`): style those. If your stylesheet uses its own `@layer`s, begin it with `@layer ui-sdk;`.

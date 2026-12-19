@@ -6,7 +6,7 @@ import { GATE_LABELS, scriptGrantsOf } from '../../src/headline';
 import { api, call, get, send, type Agent, type Me, type Passkey, type SavedKey } from './api';
 import { useInstall } from './install';
 import { BLOCKED, usePush } from './push';
-import { inApp } from './native';
+import { inApp, pushAvailable } from './native';
 import { addPasskey } from './signin';
 import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, Row, go, useAction, useLoad } from './ui';
 import { EMPTY, hint, nextStep, settle, type Facts, type Form, type Moment, type Need, type Note } from './keys-step';
@@ -843,6 +843,13 @@ function SignOutEverywhere() {
   );
 }
 
+// The iOS app's switch is its own code, which a browser never downloads.
+function InAppNotifications() {
+  const { data, error } = useLoad(() => import('./native-push'));
+  if (data) return <data.NativePush />;
+  return error ? <Problem>Could not load notifications. Check your connection and try again.</Problem> : <Loading />;
+}
+
 export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const act = useAction();
   const keys = useLoad(get.keys);
@@ -859,7 +866,7 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         <h2 id="s-notify" tabIndex={-1}>
           Notifications
         </h2>
-        {inApp() ? <p>Notifications are not in the iPhone and iPad app yet.</p> : <Notifications />}
+        {pushAvailable() ? <InAppNotifications /> : inApp() ? <p>Update Handroll to get notifications on this device.</p> : <Notifications />}
       </section>
       <section aria-labelledby="s-yours">
         <h2 id="s-yours">Your stuff</h2>
@@ -886,6 +893,8 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           disabled={act.busy}
           onClick={() =>
             act.run(async () => {
+              // The device's notifications stop with the session anyway, so a failure here does not hold up signing out.
+              if (pushAvailable()) await import('./native-push').then((m) => m.beforeSignOut()).catch(() => {});
               await call('/auth/logout', 'POST');
               await self.caches?.delete('apps');
               onSignOut();

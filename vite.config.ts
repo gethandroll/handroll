@@ -42,6 +42,15 @@ export default defineConfig({
   root: 'web',
   plugins: [
     preact(),
+    // JSX as `h(type, props, ...children)` rather than the preset's automatic `jsx(type, { ...props, children })`: the same
+    // elements in about 1 kB less gzipped JavaScript (`pnpm size`). The names are ones no code of ours declares, so a
+    // local `h` cannot shadow them. Types still come from tsconfig's react-jsx with preact's JSX namespace.
+    {
+      name: 'classic-jsx',
+      config: () => ({
+        oxc: { jsx: { runtime: 'classic', pragma: '_h', pragmaFrag: '_Fragment' }, jsxInject: "import { h as _h, Fragment as _Fragment } from 'preact'" },
+      }),
+    },
     // State shared with `pnpm migrate:local`, which runs wrangler from the repo root.
     // remoteBindings off: local runs never reach Cloudflare. The only remote binding is AI, which then throws
     // "Binding AI needs to be run remotely" when called; a script's AI call can only be tried on a deployed Worker.
@@ -63,5 +72,7 @@ export default defineConfig({
       },
     }),
   ],
+  // The page has no modulepreload links (one entry chunk; admin loads with no dependencies), so Vite's polyfill for them never acts.
+  build: { modulePreload: { polyfill: false } },
   server: { port: PORT, strictPort: true, allowedHosts: ['.localhost'] },
 });

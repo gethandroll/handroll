@@ -162,6 +162,34 @@
     "devices": []
   },
   {
+    "slug": "marble",
+    "name": "Marble",
+    "shelf": "fun",
+    "about": "A ball on a table you tilt with a drag, rolling for the one hole.",
+    "gets": [
+      "A table that tilts under your finger, or with the arrow keys",
+      "A ball with real weight that rolls, bounces off the walls and drops through the hole",
+      "The time it took, and a camera that follows the ball"
+    ],
+    "ask": "A ball on a table in three dimensions, with a wall round it and one hole. I drag my finger to tilt the table and the ball rolls downhill with real weight, bouncing off the walls; the arrow keys tilt it too. When the ball drops through the hole it goes back to the start and shows how long it took. The camera follows the ball and rises over a wall that gets in the way. It looks like a small wooden table in the evening. It works with no signal. Call it Marble. Accent #4a63d8. Icon: an orange marble beside a dark hole on a tilted pale board, on indigo. Start from the example marble: read it with get_example.",
+    "example": "marble",
+    "devices": []
+  },
+  {
+    "slug": "sinkhole",
+    "name": "Sinkhole",
+    "shelf": "fun",
+    "about": "A marble on a 3D table you tilt with your phone, past the holes and into the goal.",
+    "gets": [
+      "Tilt the phone to tilt the table, or drag on it; arrow keys on a computer",
+      "Six levels of walls and holes, each opened by clearing the one before",
+      "Your best time on each level, with how many times you fell"
+    ],
+    "ask": "A marble on a tilting table in three dimensions, like a wooden tilt maze. I tilt my phone to tilt the table, or drag on the screen; on a computer the arrow keys tilt it. The marble rolls with real physics and bounces off the walls. Red holes cost a fall and put the marble back at the start; the glowing green hole clears the level. Six levels, each unlocked by clearing the one before. Keep each clear as a record with its time and falls, and show my best time on each level. Rolling, knock, fall and win sounds I can turn off, with pause, restart and a button to level the table to how I hold the phone. Draw it flat when the phone has no 3D. It works with no signal. Call it Sinkhole. Accent #ff5a1f. Icon: a white marble beside a dark hole ringed in green on a tilted purple table, on orange. Start from the example sinkhole: read it with get_example.",
+    "example": "sinkhole",
+    "devices": []
+  },
+  {
     "slug": "patience",
     "name": "Patience",
     "shelf": "fun",

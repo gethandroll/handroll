@@ -17,6 +17,7 @@ import { Builders, Passkeys, Services, Settings } from './settings';
 import { Data, Feedback } from './settings-data';
 import { Preferences } from './settings-preferences';
 import { SignIn } from './signin';
+import { pushAvailable } from './native';
 import { Back, go, Heading, Link, Loading, NotFound, openedFrom, Problem, useLoad, usePath } from './ui';
 
 /**
@@ -141,6 +142,10 @@ export function App() {
     setPending(list);
     countApps();
   };
+  // Inside the iOS app, a registration for notifications left from an earlier session is removed once per load.
+  useEffect(() => {
+    if (session.state === 'in' && pushAvailable()) void import('./native-push').then((m) => m.tidyPush()).catch(() => {});
+  }, [session.state]);
   useEffect(() => {
     if (session.state === 'in') recount();
     if (path !== '/') setShared('');

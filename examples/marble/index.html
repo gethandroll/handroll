@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Marble</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="stage">
+    <canvas id="table" role="img" aria-label="A ball on a table that tilts, with one hole"></canvas>
+
+    <header id="hud">
+      <h1>Marble</h1>
+      <output id="clock">0.0 s</output>
+    </header>
+
+    <p id="empty" class="note">Drag, or hold the arrow keys, to tilt the table. Roll the ball into the hole.</p>
+    <p id="last" class="note" role="status" hidden></p>
+
+    <section id="paused" class="overlay" hidden>
+      <h2>Paused</h2>
+      <button id="resume" type="button">Resume</button>
+    </section>
+  </main>
+</body>
+</html>

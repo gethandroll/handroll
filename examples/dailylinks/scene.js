@@ -13,6 +13,7 @@ const FOV = 30;
 const SHARPNESS = [1, 0.75, 0.5]; // how much of the screen's pixel density the table is drawn at, from the sharpest
 const FOLLOW_PITCH = 58; // degrees above the table
 const OVERVIEW_PITCH = 64;
+const CLEAR = 0.04; // of the screen's half-width and half-height, kept empty at the edge of the band the points are fitted to
 const NEAR = 2.4; // metres kept in view on every side of the ball
 const STEP = 1 / 60; // seconds between two states of a round
 
@@ -107,7 +108,7 @@ export function aimShape(x, z, heading, power, swing = 0) {
 }
 
 
-export function createScene(THREE, canvas, { dark = false, reduced = false } = {}) {
+export function createScene(THREE, canvas, { dark = false, reduced = false, view } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -116,6 +117,8 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 400);
+  // What `view.frame` fits points to: a camera shaped like the free band of the screen, not the whole of it.
+  const fitter = new THREE.PerspectiveCamera();
   const sun = new THREE.DirectionalLight(0xffffff, 1);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -757,8 +760,8 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
   let height = 1;
   let insets = { top: 0, bottom: 0 };
   let sharp = 0; // the step of SHARPNESS the table is drawn at
-  const view = { x: 0, z: 0, dist: 30, pitch: OVERVIEW_PITCH, yaw: -Math.PI / 2 };
-  const goal = { ...view };
+  const eye = { x: 0, z: 0, dist: 30, pitch: OVERVIEW_PITCH, yaw: -Math.PI / 2 };
+  const goal = { ...eye };
   let mode = 'overview'; // 'overview' shows the whole hole; 'follow' keeps the ball and the way ahead in view
   let yaw = -Math.PI / 2; // the overview's
   let whole = { x: 0, z: 0, dist: 30 }; // the overview at `yaw`
@@ -797,7 +800,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     wholes.clear();
     if (hole) chooseYaw();
     aim(ball.position.x, ball.position.z);
-    place(view);
+    place(eye);
   }
 
   /** The points that must be seen to see the whole hole: the felt's corners, the walls to their tops, and the flag. */
@@ -915,7 +918,6 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
 
   const ndc = new THREE.Vector3();
   const caster = new THREE.Raycaster();
-  const sightline = new THREE.Raycaster();
   const centreOf = () => (insets.bottom - insets.top) / height;
   const bandOf = () => (height - insets.top - insets.bottom) / height;
 
@@ -943,33 +945,29 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     return caster.ray.intersectPlane(plane, hit) ? [hit.x, hit.z] : null;
   }
 
-  /** The nearest view at `pitch` and `yaw` that shows all the points inside the free band, with them in its middle. */
+  /**
+   * The nearest view at `pitch` and `yaw` that shows all the points inside the free band, with them in its middle. It
+   * starts from the distance `view.frame` finds for a camera as wide as the screen and as tall as the band, with CLEAR of
+   * the screen kept empty at each side.
+   */
   function frameOf(points, pitch, yaw) {
-    let x0 = Infinity;
-    let x1 = -Infinity;
-    let z0 = Infinity;
-    let z1 = -Infinity;
-    for (const [x, , z] of points) {
-      x0 = Math.min(x0, x);
-      x1 = Math.max(x1, x);
-      z0 = Math.min(z0, z);
-      z1 = Math.max(z1, z);
-    }
-    const v = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, dist: 30, pitch, yaw };
-    const band = bandOf() * 2 - 0.08;
-    const fits = (dist) => {
-      const s = spread(points, { ...v, dist });
-      return s !== null && s.x1 - s.x0 <= 1.84 && s.y1 - s.y0 <= band;
-    };
+    const box = new THREE.Box3().setFromPoints(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+    const centre = box.getCenter(new THREE.Vector3());
+    const halfY = Math.max(0.05, bandOf() - CLEAR);
+    fitter.fov = (360 / Math.PI) * Math.atan((Math.tan((FOV * Math.PI) / 360) * halfY) / (1 - CLEAR));
+    fitter.aspect = (camera.aspect * (1 - CLEAR)) / halfY;
+    const rad = (pitch * Math.PI) / 180;
+    // `frame` turns about +y from a camera on the +z side, and measures from the middle of the box; the view looks at the
+    // table under it, so the distance is measured from there.
+    const away = view.frame(THREE, fitter, box, { margin: CLEAR, pitch: rad, yaw: -yaw - Math.PI / 2 }) + centre.y * Math.sin(rad);
+    const v = { x: centre.x, z: centre.z, dist: Math.min(400, Math.max(2, away)), pitch, yaw };
     for (let round = 0; round < 3; round++) {
-      let lo = 2;
-      let hi = 400;
-      for (let i = 0; i < 22; i++) {
-        const mid = (lo + hi) / 2;
-        if (fits(mid)) hi = mid;
-        else lo = mid;
-      }
-      v.dist = hi;
+      // `frame` fits the box about the camera's axis, which leaves the far side of it short of the edge; the points are
+      // measured as they fall and the view comes in until they fill the band.
+      const fit = spread(points, v);
+      if (!fit) break;
+      const tight = Math.max((fit.x1 - fit.x0) / (2 * (1 - CLEAR)), (fit.y1 - fit.y0) / (2 * halfY));
+      v.dist = Math.min(400, Math.max(2, v.dist * tight));
       // Perspective makes the near side of the box larger than the far: move the view so that the box's middle on the
       // screen is the band's middle.
       const s = spread(points, v);
@@ -1012,7 +1010,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     yaw = best.turn;
     whole = best.v;
     placeSun(sun.target.position.x, sun.target.position.z, sun.shadow.camera.right);
-    place(view);
+    place(eye);
   }
 
   /**
@@ -1029,12 +1027,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       [-BALL_R, 0],
       [0, BALL_R],
       [0, -BALL_R],
-    ].some(([dx, dz]) => {
-      const to = new THREE.Vector3(x + dx, BALL_R, z + dz).sub(camera.position);
-      sightline.far = to.length();
-      sightline.set(camera.position, to.normalize());
-      return sightline.intersectObjects(blockers, true).length > 0;
-    });
+    ].some(([dx, dz]) => view.hidden(THREE, camera, new THREE.Vector3(x + dx, BALL_R, z + dz), blockers));
   }
 
   /**
@@ -1141,7 +1134,7 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
       const { v } = followView(x, z, followYaw);
       Object.assign(goal, { x: v.x, z: v.z, dist: v.dist, pitch: v.pitch, yaw: v.yaw });
     }
-    place(view);
+    place(eye);
   }
 
   /**
@@ -1152,8 +1145,8 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     mode = how;
     if (how === 'follow') chooseFollowYaw(ball.position.x, ball.position.z);
     aim(ball.position.x, ball.position.z);
-    if (cut || reduced) Object.assign(view, goal);
-    place(view);
+    if (cut || reduced) Object.assign(eye, goal);
+    place(eye);
   }
 
   let last = 0;
@@ -1163,22 +1156,22 @@ export function createScene(THREE, canvas, { dark = false, reduced = false } = {
     last = now;
     if (mode === 'follow') aim(ball.position.x, ball.position.z);
     if (reduced) {
-      Object.assign(view, goal);
-      place(view);
+      Object.assign(eye, goal);
+      place(eye);
       return false;
     }
     const rate = mode === 'follow' ? 5 : 3.2;
     const k = 1 - Math.exp(-dt * rate);
     let moving = false;
     for (const key of ['x', 'z', 'dist', 'pitch', 'yaw']) {
-      let gap = goal[key] - view[key];
+      let gap = goal[key] - eye[key];
       if (key === 'yaw') gap = Math.atan2(Math.sin(gap), Math.cos(gap));
       if (Math.abs(gap) > (key === 'pitch' ? 0.05 : key === 'yaw' ? 0.001 : 0.004)) {
-        view[key] += gap * k;
+        eye[key] += gap * k;
         moving = true;
-      } else view[key] = goal[key];
+      } else eye[key] = goal[key];
     }
-    place(view);
+    place(eye);
     return moving;
   }
 

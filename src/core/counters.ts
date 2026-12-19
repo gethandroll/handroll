@@ -5,10 +5,12 @@
 // some of them: a sign-up's source, the label of the link the person arrived by (`?ref=producthunt`), a channel and
 // never a person; the platform of the device the request came from (iPhone or iPad, Android, desktop), read from its
 // user agent and never kept as sent; and the kind of agent that connected (Claude, ChatGPT, Gemini, other). Never an
-// address, a referrer, a user agent, a country, a username or anything an app holds. The binding is optional: a
+// address, a referrer, a user agent, a country, a username or anything an app holds. The answer to the one-time
+// week-one question is two more labels from fixed sets (what the owner would have used instead, and whether they would
+// pay), never anything typed; a notification that reached none of the owner's devices is counted with its app's id. The binding is optional: a
 // Handroll without COUNTERS counts nothing, and a write that fails is dropped, so counting never fails or slows a
 // request.
-import type { Owner, Platform } from '../contract';
+import type { Instead, Owner, Pay, Platform } from '../contract';
 
 export type Counted = 'app_created' | 'app_published' | 'app_installed' | 'script_run' | 'ai_call' | 'browser_run' | 'active';
 
@@ -20,10 +22,23 @@ export type CountersEnv = { COUNTERS?: AnalyticsEngineDataset };
 
 /**
  * One data point: `blob1` the event, `blob2` the app's id, `blob3` the sign-up's source, `blob4` the platform, `blob5`
- * the agent client, each '' where it has none; `index1` the owner's id. Analytics Engine samples by index, so keying by
+ * the agent client, `blob6` and `blob7` the week-one answer's `instead` and `pay` labels, each '' where it has none;
+ * `index1` the owner's id. Analytics Engine samples by index, so keying by
  * owner keeps one owner's events together. `writeDataPoint` returns at once and is not awaited.
  */
-function write(env: CountersEnv, owner: Owner, blobs: [event: string, appId: string, source: string, platform: Platform, client: AgentClient | '']) {
+function write(
+  env: CountersEnv,
+  owner: Owner,
+  blobs: [
+    event: string,
+    appId: string,
+    source: string,
+    platform: Platform,
+    client: AgentClient | '',
+    instead: Instead | 'dismissed' | '',
+    pay: Pay | 'dismissed' | '',
+  ],
+) {
   try {
     env.COUNTERS?.writeDataPoint({ blobs, indexes: [owner] });
   } catch (error) {
@@ -33,7 +48,7 @@ function write(env: CountersEnv, owner: Owner, blobs: [event: string, appId: str
 
 /** An event of the owner's, or of one of their apps, with the platform of the device it came from when it came from one. */
 export function count(env: CountersEnv, event: Counted, owner: Owner, appId?: string, platform: Platform = '') {
-  write(env, owner, [event, appId ?? '', '', platform, '']);
+  write(env, owner, [event, appId ?? '', '', platform, '', '', '']);
 }
 
 /**
@@ -41,12 +56,22 @@ export function count(env: CountersEnv, event: Counted, owner: Owner, appId?: st
  * it: the other events are split by source by matching their owner to this one.
  */
 export function signedUp(env: CountersEnv, owner: Owner, source: string, platform: Platform) {
-  write(env, owner, ['signup', '', source, platform, '']);
+  write(env, owner, ['signup', '', source, platform, '', '', '']);
 }
 
 /** An agent connected: its OAuth code was redeemed and it can call the MCP server. */
 export function agentConnected(env: CountersEnv, owner: Owner, client: AgentClient) {
-  write(env, owner, ['agent_connected', '', '', '', client]);
+  write(env, owner, ['agent_connected', '', '', '', client, '', '']);
+}
+
+/** The owner answered the week-one card, or dismissed it: then both labels are `dismissed`. */
+export function weekOneAnswer(env: CountersEnv, owner: Owner, instead: Instead | 'dismissed', pay: Pay | 'dismissed') {
+  write(env, owner, ['week_one', '', '', '', '', instead, pay]);
+}
+
+/** A notification from one of the owner's apps reached none of their devices. */
+export function notifyUnreached(env: CountersEnv, owner: Owner, appId: string) {
+  write(env, owner, ['notify_unreached', appId, '', '', '', '', '']);
 }
 
 /**

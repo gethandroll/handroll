@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1e0d33">
+  <title>Sinkhole</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="stage">
+    <canvas id="game" aria-label="The tilting table, with the marble"></canvas>
+    <div id="safe" aria-hidden="true"></div>
+    <div id="stick" hidden aria-hidden="true"><div id="knob"></div></div>
+
+    <div id="hud" hidden>
+      <div class="pill" id="lvl">1 · First drop</div>
+      <div class="pill stats"><span id="clock">0:00.0</span><span class="falls"><span class="dot" aria-hidden="true"></span><span id="falls">0</span><span class="sr">falls</span></span></div>
+      <button id="recenter" type="button" aria-label="Level the table to how you hold the phone" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="2" y="8" width="20" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.2" fill="#c8ff3d"/><path d="M8.5 9v6M15.5 9v6" stroke="currentColor" stroke-width="1.5"/></svg></button>
+      <button id="pause" type="button" aria-label="Pause"><span class="bar"></span><span class="bar"></span></button>
+    </div>
+
+    <section id="loading" class="overlay">
+      <p class="title" aria-hidden="true">Sinkhole</p>
+      <p id="loading-text" class="tag">Setting the table…</p>
+    </section>
+
+    <section id="menu" class="overlay" hidden>
+      <h1 class="title">Sinkhole</h1>
+      <p class="tag">Tilt the table. Sink the marble.</p>
+      <p id="empty" class="help" hidden>No levels cleared yet. Your best time on each one is kept here.</p>
+      <button id="play" class="big" type="button">Play</button>
+      <div id="levels" class="levels"></div>
+      <div class="row">
+        <button id="controls" type="button">Controls: Tilt</button>
+        <button id="sound" type="button">Sound: On</button>
+      </div>
+      <p class="help" id="help"></p>
+    </section>
+
+    <section id="won" class="overlay" hidden>
+      <h2 id="won-title">Sunk it!</h2>
+      <p class="final" id="won-time">0:00.0</p>
+      <p id="won-best" class="badge" hidden>New best</p>
+      <p id="won-detail" class="tag"></p>
+      <button id="next" class="big" type="button">Next level</button>
+      <div class="row">
+        <button id="retry" type="button">Retry</button>
+        <button id="home" type="button">Levels</button>
+      </div>
+      <p id="saved" class="help" role="status"></p>
+    </section>
+
+    <section id="paused" class="overlay" hidden>
+      <h2>Paused</h2>
+      <button id="resume" class="big" type="button">Resume</button>
+      <div class="row">
+        <button id="restart" type="button">Restart</button>
+        <button id="quit" type="button">Levels</button>
+      </div>
+    </section>
+
+    <p id="status" role="status"></p>
+    <p id="update" hidden><button id="reload" type="button">Update ready, tap to reload</button></p>
+  </main>
+</body>
+</html>

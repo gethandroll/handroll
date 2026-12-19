@@ -36,7 +36,8 @@ import {
   routinesInput,
   slug,
 } from '../schemas';
-import { CHATGPT_SECTIONS, GUIDE_SECTIONS, guideSection, type GuideSection } from '../skills';
+import { layerNames, layerOf, resolveLayers } from '../../layers';
+import { CHATGPT_SECTIONS, GUIDE_SECTIONS, guideSection, layerGuide, type GuideSection } from '../skills';
 import { ADDS, CHANGES, READS, appOf, ok, throughChatGPT, tool } from '../tool';
 
 // Apps: looking at them, creating them, writing their files, publishing, and the changes that wait for the owner.
@@ -55,7 +56,6 @@ const SECTION_ABOUT: Record<GuideSection, string> = {
   connectors: 'a script reaching another service',
   git: 'working on an app with git',
   browser: 'libraries, WebAssembly, WebGPU, camera and sensors',
-  games: 'a game',
   expo: 'an app built with Expo',
 };
 
@@ -67,7 +67,17 @@ const guideInput = (sections: [GuideSection, ...GuideSection[]]) =>
       .describe(
         `One part of the guide in full: ${sections.map((section) => `"${section}" (${SECTION_ABOUT[section]})`).join(', ')}. Leave it out for the core guide.`,
       ),
+    layer: z.string().optional().describe('A layer\'s guide, as "games".'),
   });
+
+/** What read_guide answers: a layer's guide, one part, or the core. */
+function readGuide({ section, layer }: { section?: GuideSection; layer?: string }, git: boolean) {
+  if (layer === undefined) return { content: [{ type: 'text' as const, text: guideSection(section, git) }] };
+  if (section) throw new CoreError(422, 'invalid', 'Give "section" or "layer", not both', { field: 'layer' });
+  const found = layerOf(layer);
+  if (!found) throw new CoreError(422, 'invalid', `There is no layer "${layer}". The layers are: ${layerNames().join(', ') || 'none'}`, { field: 'layer' });
+  return { content: [{ type: 'text' as const, text: layerGuide(found) }] };
+}
 
 // A tool, because tools are the one MCP feature every client hands to its model. Clients that load skills get the same
 // text as the skill, a file at a time. An agent connected through ChatGPT gets the guide without its git parts.
@@ -80,10 +90,10 @@ tool({
   // Prose that the agent is meant to read whole: let clients that cut long results keep it in the conversation.
   // One of the three tools every Handroll conversation starts with: Claude Code loads these up front, not on demand.
   meta: { 'anthropic/maxResultSizeChars': 200_000, 'anthropic/alwaysLoad': true },
-  run: async ({ section }) => ({ content: [{ type: 'text', text: guideSection(section) }] }),
+  run: async (input) => readGuide(input, true),
   chatgpt: {
     input: guideInput(CHATGPT_SECTIONS),
-    run: async ({ section }: { section?: GuideSection }) => ({ content: [{ type: 'text', text: guideSection(section, false) }] }),
+    run: async (input: { section?: GuideSection; layer?: string }) => readGuide(input, false),
   },
 });
 
@@ -356,7 +366,7 @@ tool({
 tool({
   name: 'create_app',
   title: 'Create an app',
-  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants), its routines and, when the app has a script, what that script may do (script_grants). Give script_grants here rather than with change_script_grants afterwards: the user approves the whole app on one page. No files yet: write_app_files uploads them afterwards. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. In grants, camera, microphone and location are false unless given; the user approves them under a switch of their own, and the browser asks as well. Safari on iPhone and the Handroll iPhone app have limits: read the guide's part browser before you promise one. ${NEEDS_APPROVAL}`,
+  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants), its routines and, when the app has a script, what that script may do (script_grants). Give script_grants here rather than with change_script_grants afterwards: the user approves the whole app on one page. No files but a layer's starter: write_app_files uploads them. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. In grants, camera, microphone and location are false unless given; the user approves them under a switch of their own, and the browser asks as well. Safari on iPhone and the Handroll iPhone app have limits: read the guide's part browser before you promise one. ${NEEDS_APPROVAL}`,
   input: z.strictObject({
     slug: z
       .string()
@@ -377,19 +387,23 @@ tool({
       .describe(
         "What the app's script.js may do, exactly as change_script_grants's script_grants: approved with the app, on the same page. Leave it out when the app has no script.",
       ),
+    layers: z.array(z.string()).optional().describe('Layers, such as "games": modules, a guide and checks. The draft starts from the first one\'s starter.'),
     reason,
   }),
   output: gatedOutput,
   annotations: ADDS,
-  run: async ({ reason, routines, script_grants, ...input }, call) =>
-    gated(call, () =>
+  run: async ({ reason, routines, script_grants, layers, ...input }, call) => {
+    // Names become pins here, at the newest version, with the first layer's starter: core never reads the layers.
+    const built = layers?.length ? resolveLayers(layers) : undefined;
+    return gated(call, () =>
       apps.create(
         call.env,
         call.actor,
-        { ...input, ...(routines && { routines }), ...(script_grants && { script_grants: script_grants as ScriptGrants }) },
+        { ...input, ...built, ...(routines && { routines }), ...(script_grants && { script_grants: script_grants as ScriptGrants }) },
         reason,
       ),
-    ),
+    );
+  },
 });
 
 const PUBLISH = `Make the draft the live version the installed app serves, or with "version" make an earlier version live again. An app's first version goes live at once: approving create_app or duplicate_app was the user's yes. Every later publish: ${NEEDS_APPROVAL} The user is shown what changes file by file, and the request holds to those exact files: change the draft before they decide and you ask again.`;

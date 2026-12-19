@@ -1,0 +1,91 @@
+/* The pause screen is a flex box, which would otherwise show while hidden. */
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+/* A finger held on the screen tilts the table, so the page does not scroll, zoom, select text or open a menu under it. */
+html, body {
+  margin: 0;
+  height: 100%;
+  height: 100dvh;
+  background: #0d1630;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body {
+  font-family: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #f4f7ff;
+}
+#stage { position: relative; height: 100%; overflow: hidden; }
+canvas { display: block; width: 100%; height: 100%; }
+
+/* The name and the clock along the top */
+#hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(env(safe-area-inset-top) + 10px) 16px 0;
+  pointer-events: none;
+}
+h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; text-shadow: 0 2px 0 rgba(5, 8, 20, 0.6); }
+#clock {
+  font-size: 22px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(13, 22, 48, 0.7);
+  border: 1.5px solid rgba(160, 190, 255, 0.35);
+}
+
+/* How to play, until the first time through, and the time of the last one */
+.note {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom) + 18px);
+  margin: 0 auto;
+  max-width: 340px;
+  padding: 10px 16px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: 14px;
+  background: rgba(13, 22, 48, 0.82);
+  border: 1.5px solid rgba(160, 190, 255, 0.35);
+  pointer-events: none;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: rgba(8, 13, 32, 0.78);
+}
+h2 { margin: 0; font-size: 30px; }
+button {
+  font: inherit;
+  font-size: 18px;
+  font-weight: 800;
+  color: #1b1200;
+  background: linear-gradient(180deg, #ffc27a, #ff8a3d);
+  border: 2px solid #ffe0bd;
+  border-radius: 16px;
+  padding: 12px 44px;
+  min-height: 44px;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #a8501a;
+}
+button:active { transform: translateY(2px); box-shadow: 0 2px 0 #a8501a; }
+button:focus-visible { outline: 3px solid #ffe273; outline-offset: 3px; }

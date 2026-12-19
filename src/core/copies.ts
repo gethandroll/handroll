@@ -8,6 +8,7 @@ import {
   DEVICES,
   type InstallInput,
   type KindDef,
+  type LayerPin,
   type Owner,
 } from '../contract';
 import { isSlug, superHost } from '../host';
@@ -57,13 +58,14 @@ interface Open {
   icon: string;
   accent: string;
   grants: string;
+  layers: string;
 }
 
 /** The link a code names while it can still be used, with the giver's app as it is now. Anything else is one 404. */
 async function open(env: Env, code: unknown): Promise<Open> {
   const row = await crossing(env, 'copies.open')
     .prepare(
-      `SELECT c.id, c.owner, c.app_id, c.version, c.expires, u.username AS from_username, a.slug, a.name, a.about, a.shortcuts, a.icon, a.accent, a.grants
+      `SELECT c.id, c.owner, c.app_id, c.version, c.expires, u.username AS from_username, a.slug, a.name, a.about, a.shortcuts, a.icon, a.accent, a.grants, a.layers
      FROM copies c
      JOIN apps a ON a.id = c.app_id AND a.deleted IS NULL
      JOIN users u ON u.id = c.owner AND u.removed IS NULL AND u.username IS NOT NULL
@@ -234,6 +236,7 @@ export const copyLinks: CopiesCore = {
         accent: link.accent,
         kinds,
         grants: appGrantsOf(link.grants),
+        layers: JSON.parse(link.layers) as LayerPin[],
         // What an agent keeps doing for the app, and not how: instructions an agent wrote for one person stay theirs.
         routines: (await storedRoutines(env, link.owner, link.app_id)).map((r) => ({ ...r, instructions: '' })),
         files: { from: { app_id: link.app_id, version: link.version } },

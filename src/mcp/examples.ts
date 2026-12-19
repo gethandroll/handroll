@@ -7,15 +7,21 @@ export { examples };
 
 export const EXAMPLE_URI = 'handroll://examples/{name}';
 
+/**
+ * The app as create_app takes it: its layers as names, where app.json holds pins (`create_app` pins each name at the
+ * layer's newest version, and an example's pins are that version).
+ */
+const asCreateArguments = ({ layers, ...app }: Example['app']) => ({ ...app, ...(layers && { layers: layers.map((pin) => pin.name) }) });
+
 /** create_app's arguments ("app"), write_app_files' files ("files"), and a line on what the app is. */
-export const exampleDocument = ({ about, app, files }: Example) => ({ about, app, files });
+export const exampleDocument = ({ about, app, files }: Example) => ({ about, app: asCreateArguments(app), files });
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 /** An example without its files' text: each file's path and its size in bytes. */
 export const exampleListing = ({ about, app, files }: Example) => ({
   about,
-  app,
+  app: asCreateArguments(app),
   files: Object.entries(files).map(([path, text]) => ({ path, size: bytes(text) })),
 });
 

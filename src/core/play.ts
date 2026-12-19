@@ -1,7 +1,7 @@
 // A play: the steps of a run, played on one page of a browser, and what the page showed while they ran. It takes a
 // Playwright page and nothing of the Worker, so the same code runs in the Worker and in a test's own Chromium.
 import type { Page } from '@cloudflare/playwright';
-import { CoreError, LIMITS, type PlayInput, type PlayResult, type PlayStep } from '../contract';
+import { CoreError, LIMITS, type Check, type LayerCheck, type PlayInput, type PlayResult, type PlayStep } from '../contract';
 
 const WINDOW = { width: 390, height: 844 };
 const TAP_MS = 100; // what a tap adds to a play's length: a touch held for half of it, then the rest of the time to settle
@@ -377,6 +377,11 @@ export const player: {
   open(page: Page, url: string, input: PlayInput): Promise<{ wanted_webgl: boolean; webgl: boolean }>;
   /** Plays the steps on the open page and answers with the frames, the console and what a check page reported. */
   play(page: Page, input: PlayInput): Promise<PlayResult>;
+  /**
+   * Runs each of a layer's checks on the open page, in order, with what the play saw. A check that throws fails with
+   * the error's message.
+   */
+  runChecks(page: Page, checks: NonNullable<PlayInput['checks']>, seen: Parameters<Check>[1]): Promise<LayerCheck[]>;
 } = {
   check(input) {
     if (typeof input !== 'object' || input === null || Array.isArray(input)) throw bad('the play is an object: { page?, steps?, dark? }');
@@ -462,5 +467,26 @@ export const player: {
       refused: [...s.refused],
       sheet: await sheetOf(page, taken),
     };
+  },
+
+  async runChecks(page, checks, seen) {
+    const found: LayerCheck[] = [];
+    for (const { layer, name, check } of checks) {
+      let verdict: unknown;
+      try {
+        verdict = await check(page, seen);
+      } catch (error) {
+        verdict = error instanceof Error ? error.message : String(error);
+      }
+      // A check answers true or a sentence; anything else is a check that is wrong, and fails with what it answered.
+      const pass = verdict === true;
+      found.push({
+        layer,
+        name,
+        pass,
+        text: pass ? '' : clip(typeof verdict === 'string' && verdict !== '' ? verdict : `the check answered ${shown(verdict)}`),
+      });
+    }
+    return found;
   },
 };

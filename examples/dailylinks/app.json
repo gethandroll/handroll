@@ -4,6 +4,7 @@
   "name": "Daily Links",
   "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"82\" rx=\"40\" ry=\"11\" fill=\"#2c5b40\"/><path d=\"M52 82V12\" stroke=\"#fbf3e2\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M54 12l34 13-34 14z\" fill=\"#ff7a59\"/><circle cx=\"30\" cy=\"76\" r=\"11\" fill=\"#ffffff\"/></svg>",
   "accent": "#3f7d58",
+  "layers": [{ "name": "games", "version": "1.0.0" }],
   "kinds": [
     {
       "name": "round",

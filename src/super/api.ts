@@ -12,6 +12,7 @@ import {
   type Gates,
   type PushSubscriptionInput,
   type SignupDoor,
+  type WeekOneBody,
 } from '../contract';
 import { apps, iconVersion } from '../core/apps';
 import { approvals } from '../core/approvals';
@@ -30,6 +31,7 @@ import { scripts } from '../core/scripts';
 import { secrets } from '../core/secrets';
 import { signup } from '../core/signup';
 import { asAdmin, users } from '../core/users';
+import { weekOne } from '../core/week-one';
 import { revokeAgent } from '../mcp/grants';
 import { starterPrompt } from '../mcp/instructions';
 import * as q from './queries';
@@ -37,6 +39,7 @@ import { account } from './account';
 import { copies } from './copies';
 import { data } from './data';
 import { devices } from './devices';
+import { native } from './native';
 import { examples } from './examples';
 import { superHost } from '../host';
 
@@ -141,6 +144,8 @@ export const api = new Hono<SessionEnv>()
       approval_view: c.env.APPROVAL_VIEW as 'simple' | 'technical',
       mcp_url: `${originOf(superHost(c.env))}/mcp`,
       starter: starterPrompt(),
+      // Whether the super app shows the one-time week-one card now.
+      week_one: await weekOne.due(c.env, me.owner, Date.now()),
     });
   })
 
@@ -179,6 +184,13 @@ export const api = new Hono<SessionEnv>()
   .route('/', data)
   .route('/', account)
   .route('/', devices)
+  .route('/', native)
+
+  // The week-one card's answer, or its dismissal. Core checks the body and answers 409 once it has been answered.
+  .post('/week-one', sends.json<WeekOneBody>(), async (c) => {
+    await weekOne.answer(c.env, c.var.me.owner, c.req.valid('json'), Date.now());
+    return c.body(null, 204);
+  })
 
   .get('/apps', async (c) => c.json({ apps: await apps.list(c.env, c.var.me) }))
   .get('/apps/:ref', async (c) => c.json(await apps.get(c.env, c.var.me, c.req.param('ref'))))

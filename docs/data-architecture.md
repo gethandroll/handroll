@@ -120,7 +120,7 @@ Every table of personal data carries an `owner` or hangs off a row that does, an
 | Cache API | App files as served, and drawn PNG icons |
 | Cloudflare Artifacts (`REPOS`) | With `ARTIFACTS` on: one git repo per app, each version a commit on `main`. A mirror; `app_files` and R2 stay what is served. Off in a deploy from the template |
 | The device | Per app origin: the app's files, cached reads, the last 200 record files read, queued writes and uploads (IndexedDB, up to 7 days), refused writes not yet shown, a pending share, the installed-app token (cookie, 400 days) |
-| Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, and a sign-up's `ref` label, a device's platform or a connected agent's kind. Nothing an app holds |
+| Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, and a sign-up's `ref` label, a device's platform or a connected agent's kind; `blob6`, `blob7`: the week-one answer. Nothing an app holds |
 | Worker secrets | `SETUP_SECRET`, the VAPID pair, `SECRETS_KEY`, and when used `TURNSTILE_SECRET` and `REVIEW_CODE` |
 
 **What leaves Handroll:** Web Push to the push services of Google, Mozilla, Apple and Microsoft only; a script's AI request to Workers AI; a script's `fetch` to hosts the owner approved; a connection's token requests to the service connected; the read of an agent's client metadata document; Turnstile's check when open sign-up is on; and, with `ARTIFACTS` on, git pushes. Nothing else.
@@ -133,7 +133,7 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 
 | Table | One row per | Notable columns |
 |---|---|---|
-| `users` | Owner | `username` (unique; the `<user>` in app hosts), `admin`, `suspended`, `invited_by`, `recovery_hash`, `terms`, `joined_via`, `removed` (row stays, so the name stays taken) |
+| `users` | Owner | `username` (unique; the `<user>` in app hosts), `admin`, `suspended`, `invited_by`, `recovery_hash`, `terms`, `joined_via`, `removed` (row stays, so the name stays taken), `week_one_asked` (week-one card answered or dismissed) |
 | `passkeys` | Passkey | `public_key`, `counter`, `name` |
 | `challenges` | WebAuthn challenge | `purpose`, `expires` |
 | `sessions` | Super app session | `token_hash`, `passkey_id` (removing it ends the session), `expires` |
@@ -200,6 +200,7 @@ Connector values are sealed with AES-GCM under `SECRETS_KEY`, bound to owner, na
 | Table | One row per | Notable columns |
 |---|---|---|
 | `push_subscriptions` | Subscribed browser | `app_id` (`NULL` is the super app), `endpoint` (unique; one held elsewhere is refused), `p256dh`, `auth`, `last_ok`, `failed` |
+| `native_push_devices` | The iOS app on a device | `token` (unique; a new registration moves it), `session` (the `sessions.token_hash` it is sent to only while that session lives), `bundle_id`, `environment`, `last_ok`, `failed` |
 | `requests` | Ask typed in an ask box | `app_id` (`NULL` for a new app), `text` |
 | `feedback` | Note from an agent | `type`, `message`, `status` |
 | `tester_feedback` | Note from the super app's feedback box | `app_id`, `text`, `device`, `status` |

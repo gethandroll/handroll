@@ -1,6 +1,8 @@
 import { handroll } from '/_handroll/client.js';
 import { checkHole, courseFor, createRound } from './core.js';
 import { createScene } from './scene.js';
+import { createLoop } from '/_handroll/lib/loop@1.0.0/index.js';
+import { drag } from '/_handroll/lib/pointer@1.0.0/index.js';
 
 const $ = (s) => document.querySelector(s);
 const STEP = 1 / 60;
@@ -190,8 +192,6 @@ let single = null; // the hole record being played alone
 let prev = null;
 let curr = null;
 let hasMovers = false;
-let raf = 0;
-let last = 0;
 let followed = false;
 let holedAt = 0;
 let holed = false;
@@ -218,21 +218,15 @@ function overlayOpen() {
 }
 
 // ---------- the loop ----------
-// The physics runs at 60 steps a second whatever the screen does: each hole keeps its own clock in milliseconds, and the
-// steps due are the whole sixtieths of a second on it, so a screen of any rate runs the same steps at the same moments. The
-// ball is drawn between the last two steps. A screen as slow as 4 frames a second still plays in real time; after a pause in
-// another tab, or a frame that came later than that, no lost time is run.
-let clock = 0; // milliseconds on this hole's clock
+// The physics runs at 60 steps a second whatever the screen does, so a screen of any rate runs the same steps at the same
+// moments, and the ball is drawn between the last two. A screen as slow as 4 frames a second still plays in real time; after
+// a pause in another tab, or a frame that came more than a quarter of a second late, no lost time is run. The loop sleeps
+// when nothing moves, and the time it slept is not run either.
+const loop = createLoop(step, draw, { hz: 60, maxGap: 0.25, onHide: () => sound.roll(0) });
 let done = 0; // steps run on this hole
-const MAX_GAP = 250; // milliseconds a single frame may add to the clock
-const MAX_STEPS = 15; // steps a single frame may run; the rest are dropped, not owed
 
 function wake() {
-  if (!raf && scene) {
-    // The time since the loop stopped is not run: nothing moved in it.
-    last = performance.now();
-    raf = requestAnimationFrame(frame);
-  }
+  if (scene) loop.start();
 }
 
 function bearing() {
@@ -247,23 +241,21 @@ function announceRest() {
   say(`${plural(strokesOf(), 'stroke', 'strokes')}, par ${hole().par}. The ball lies ${m} metres from the cup, to the ${at}.`);
 }
 
-function frame(now) {
-  raf = requestAnimationFrame(frame);
-  clock += Math.max(0, Math.min(MAX_GAP, now - last));
-  last = now;
+function step() {
+  if (!round) return;
+  prev = curr;
+  round.step();
+  curr = round.state();
+  done++;
+  events();
+}
+
+function draw(alpha) {
+  const now = performance.now();
   let busy = false;
 
   if (round) {
-    const due = Math.floor((clock * 60) / 1000);
-    if (due - done > MAX_STEPS) done = due - MAX_STEPS;
-    while (done < due) {
-      prev = curr;
-      round.step();
-      curr = round.state();
-      done++;
-      events();
-    }
-    if (!followed && clock > OVERVIEW_MS && !holed && !pull) {
+    if (!followed && done * STEP * 1000 > OVERVIEW_MS && !holed && !pull) {
       followed = true;
       scene.look('follow');
     }
@@ -277,7 +269,7 @@ function frame(now) {
       }
       busy = true;
     }
-    scene.pose(prev, curr, Math.min(1, (clock * 60) / 1000 - done));
+    scene.pose(prev, curr, alpha);
     if (holed) {
       if (now - holedAt > HOLED_MS) advance();
       busy = true;
@@ -289,8 +281,7 @@ function frame(now) {
   scene.render(now);
   if (!busy && !flying) {
     sound.roll(0);
-    cancelAnimationFrame(raf);
-    raf = 0;
+    loop.stop();
   }
 }
 
@@ -324,7 +315,7 @@ function events() {
 
 function onDrop() {
   holed = true;
-  holedAt = last;
+  holedAt = performance.now();
   const n = curr.strokes;
   const par = hole().par;
   banner.textContent = `${scoreName(n, par)}, ${plural(n, 'stroke', 'strokes')}`;
@@ -362,10 +353,8 @@ function beginHole() {
   prev = curr = round.state();
   hasMovers = hole().parts.some((p) => p.type === 'windmill' || p.type === 'gate');
   scene.setHole(hole(), dark.matches);
-  // A new world has its own clock, which starts now: no time is carried over from the last hole or the screen before it.
-  clock = 0;
+  // A new world has its own count of steps: none is carried over from the last hole or the screen before it.
   done = 0;
-  last = performance.now();
   followed = false;
   holed = false;
   swing = null;
@@ -454,45 +443,45 @@ function shoot(heading, power) {
   wake();
 }
 
-stage.addEventListener('pointerdown', (e) => {
-  sound.wake();
-  if (!canShoot() || pull) return;
-  stage.setPointerCapture(e.pointerId);
-  // The camera holds still while the player pulls: the pull is read against the screen as it is.
-  pull = { id: e.pointerId, x: e.clientX, y: e.clientY, heading: 0, power: 0 };
-  wake();
-});
-
-function pullAt(e) {
-  const len = Math.hypot(e.clientX - pull.x, e.clientY - pull.y);
+function pullAt(p) {
+  const len = Math.hypot(p.dx, p.dy);
   const reach = Math.max(140, Math.min(stage.clientWidth, stage.clientHeight) * 0.5);
   pull.len = len;
   pull.power = len < DEAD ? 0 : Math.min(1, (len - FELT) / (reach - FELT));
   // The ball goes the other way from the pull, as the screen shows it at the ball.
-  const heading = scene.pullHeading(e.clientX - pull.x, e.clientY - pull.y);
+  const heading = scene.pullHeading(p.dx, p.dy);
   if (heading !== null) pull.heading = heading;
 }
-stage.addEventListener('pointermove', (e) => {
-  if (!pull || e.pointerId !== pull.id) return;
-  pullAt(e);
-  wake();
-});
-stage.addEventListener('pointerup', (e) => {
-  if (!pull || e.pointerId !== pull.id) return;
-  pullAt(e);
-  const { heading, power } = pull;
-  pull = null;
-  if (power > 0) strike(heading, power);
-  else {
-    scene.setAim(0, 0);
+// Every drag takes the pointer, but a pull begins only when a shot may be taken. The camera holds still while the player
+// pulls: the pull is read against the screen as it is. A drag the browser cancels shoots nothing.
+drag(canvas, {
+  start() {
+    sound.wake();
+    if (!canShoot()) return;
+    pull = { heading: 0, power: 0 };
     wake();
-  }
-});
-stage.addEventListener('pointercancel', (e) => {
-  if (pull && e.pointerId === pull.id) {
+  },
+  move(p) {
+    if (!pull) return;
+    pullAt(p);
+    wake();
+  },
+  end(p, cancelled) {
+    if (!pull) return;
+    if (cancelled) {
+      pull = null;
+      wake();
+      return;
+    }
+    pullAt(p);
+    const { heading, power } = pull;
     pull = null;
-    wake();
-  }
+    if (power > 0) strike(heading, power);
+    else {
+      scene.setAim(0, 0);
+      wake();
+    }
+  },
 });
 
 addEventListener('keydown', (e) => {
@@ -1088,12 +1077,9 @@ handroll.on('auth-required', () => {
 canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
 canvas.addEventListener('webglcontextrestored', wake);
 
+// The loop stops itself when the page is hidden; it starts again when the page is shown.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    cancelAnimationFrame(raf);
-    raf = 0;
-    sound.roll(0);
-  } else wake();
+  if (!document.hidden) wake();
 });
 // A new day while the first screen shows: it turns to that day's course and round. A round being played goes on as its own day's.
 setInterval(() => {
@@ -1118,12 +1104,13 @@ async function init() {
     return;
   }
   try {
-    const [THREE, rapier] = await Promise.all([
+    const [THREE, rapier, view] = await Promise.all([
       import('/_handroll/lib/three@0.187.0/index.js'),
       import('/_handroll/lib/rapier3d@0.21.0/index.js'),
+      import('/_handroll/lib/view3d@1.0.0/index.js'),
     ]);
     RAPIER = rapier;
-    scene = createScene(THREE, canvas, { dark: dark.matches, reduced });
+    scene = createScene(THREE, canvas, { dark: dark.matches, reduced, view });
   } catch (e) {
     $('#loading').hidden = true;
     $('#failed').hidden = false;

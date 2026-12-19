@@ -1,0 +1,12 @@
+{
+  "about": "A ball on a table you tilt by dragging or with the arrow keys: roll it into the one hole as fast as you can.",
+  "slug": "marble",
+  "name": "Marble",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><radialGradient id=\"m\" cx=\"0.35\" cy=\"0.3\" r=\"0.8\"><stop offset=\"0\" stop-color=\"#ffe3b8\"/><stop offset=\"0.45\" stop-color=\"#ff8a3d\"/><stop offset=\"1\" stop-color=\"#b8480f\"/></radialGradient></defs><path d=\"M8 40 L70 18 L94 62 L30 90 Z\" fill=\"#e8edfb\"/><path d=\"M30 90 L94 62 L94 71 L30 99 Z\" fill=\"#9aa7d6\"/><ellipse cx=\"68\" cy=\"52\" rx=\"13\" ry=\"8\" fill=\"#1a2147\"/><circle cx=\"33\" cy=\"52\" r=\"13\" fill=\"url(#m)\"/></svg>",
+  "accent": "#4a63d8",
+  "layers": [{ "name": "games", "version": "1.0.0" }],
+  "kinds": [],
+  "grants": {
+    "records": {}
+  }
+}

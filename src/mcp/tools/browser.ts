@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { PlayStep } from '../../contract';
+import { apps } from '../../core/apps';
 import { browser } from '../../core/browser';
+import { checksOf } from '../../layers';
 import { ADDS, appOf, ok, tool } from '../tool';
 import { slug } from '../schemas';
 
@@ -16,7 +18,7 @@ tool({
   name: 'run_preview',
   title: 'Run a draft in a browser',
   description:
-    'Run an app\'s draft in the platform\'s browser, on a phone-sized screen (390 by 844), when you cannot open the preview yourself. It plays your steps and answers with the console and a sheet of frames from the run: look at it (ChatGPT shows none: use the console and a check page). Points are CSS pixels. A check page (give its path as "page" and no steps) reports by setting its title to "pass: …" or "fail: …", and "result" holds that. The page runs on the preview\'s records, a scratch that is not the app\'s; "records" starts them again. "runs_left" says how many runs remain today.',
+    'Run an app\'s draft in the platform\'s browser, on a phone-sized screen (390 by 844), when you cannot open the preview yourself. It plays your steps and answers with the console and a sheet of frames from the run: look at it (ChatGPT shows none). Points are CSS pixels. A check page (give its path as "page" and no steps) reports by setting its title to "pass: …" or "fail: …", and "result" holds that. It runs on the preview\'s scratch records; "records" starts them again.',
   input: z.strictObject({
     app: slug,
     page: z.string().optional().describe('A path of the draft, such as "levels.html". "/" when left out.'),
@@ -31,6 +33,7 @@ tool({
       .optional()
       .describe("Start the preview's records again first: from a copy of the app's records, or with none. Leave it out to keep them as they are."),
     dark: z.boolean().optional().describe('Run in the dark colour scheme.'),
+    checks: z.boolean().optional().describe("Run the app's layer checks after the steps."),
   }),
   output: z.looseObject({
     result: z
@@ -47,12 +50,15 @@ tool({
     refused: z.array(z.string()).describe('Hosts the page asked for that the browser would not reach: only the draft is open to it.'),
     ms: z.number().int().describe('How long the run took, in milliseconds.'),
     runs_left: z.number().int().describe("Runs left in today's count."),
+    checks: z.array(z.looseObject({ layer: z.string(), name: z.string(), pass: z.boolean(), text: z.string() })),
     message: z.string(),
   }),
   // It writes nothing the owner keeps: at most it starts the preview's scratch again. It spends one of the day's runs each time.
   annotations: ADDS,
-  run: async ({ app: appSlug, steps, ...input }, { env, actor }) => {
+  run: async ({ app: appSlug, steps, checks, ...input }, { env, actor }) => {
     const app = await appOf(env, actor, appSlug);
+    // The layers' checks are read here, never in core: core is handed the functions to run.
+    if (checks) Object.assign(input, { checks: checksOf((await apps.get(env, actor, app.id)).layers) });
     // The schema stays short; core's player.check refuses a step that is not one of the five, in its own words.
     const { sheet, ...run } = await browser.run(env, actor, app.slug, { ...input, ...(steps && { steps: steps as PlayStep[] }) });
     const answer = ok(run);
