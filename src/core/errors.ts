@@ -2,7 +2,7 @@ import { CoreError } from '../contract';
 
 /**
  * What the database aborts an insert with when the row names an owner whose account is removed. The triggers in
- * migrations/0006_removed.sql raise it, so a request that was past its checks when the account went still writes nothing.
+ * migrations/0001_init.sql raise it, so a request that was past its checks when the account went still writes nothing.
  */
 const OWNER_REMOVED = 'owner removed';
 

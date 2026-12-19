@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## One migration for the whole schema
+
+`migrations/` is now one file, `0001_init.sql`, which makes every table, index, trigger and search index in the order they depend on each other. A new deploy applies it alone instead of replaying 25 migrations. The schema it builds is the one a Handroll deployed before this holds, object for object.
+
+If you deployed before this: there is nothing to do. Your database already has a migration named `0001_init.sql`, so the deploy applies nothing. You may delete the rows of the old migrations: `pnpm exec wrangler d1 execute DB --env="" --remote --command "DELETE FROM d1_migrations WHERE name != '0001_init.sql'"`.
+
 ## Layers for games, a first-week question, notifications in the iOS app
 
 An app can now be built on a layer: a set of modules, a guide, a starter and checks for one kind of app, pinned to its version. The first is `games@1.0.0`, with three new modules every app can import from `/_handroll/lib/`: `loop@1.0.0` (a fixed-step game loop that pauses when the page is hidden), `pointer@1.0.0` (touch, mouse and keys) and `view3d@1.0.0` (a 3D view fitted to the screen). A fourth, `wasm@1.0.0`, loads WebAssembly. `create_app` takes `layers`, and an app made on `games` starts from its starter; `get_app` and `get_example` answer `layers`; `run_preview` runs the pinned layers' checks after its steps; `read_guide` takes `layer` in place of the `games` section, which is gone. Duplicates, copies, installs and exports keep an app's layers. Daily Links and Marble are pinned to `games@1.0.0`, and Explore has a new example on it: Sinkhole, a marble on a tilting 3D table.

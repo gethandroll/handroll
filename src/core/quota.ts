@@ -9,7 +9,7 @@ import { owned } from './db';
 // their files, and they count until the app is deleted for good (src/core/removed-apps.ts) or the account is removed.
 //
 // The owner's live records and their bytes are not counted over the records: `record_totals` holds them, kept by
-// triggers on `records` in the transaction of each write (migrations/0014_record_totals.sql), so a guard reads one row.
+// triggers on `records` in the transaction of each write (migrations/0001_init.sql), so a guard reads one row.
 // The writes of a batch come before its guard, so the guard sees the totals they moved.
 
 /** Distinct blobs across the files of every version of the owner's apps: a file shared by versions or apps is counted once. */

@@ -1,5 +1,5 @@
 // Files on records. The bytes are in R2 at `att/<owner>/<id>`, one object a file and never shared, so a person's photo
-// can be deleted. The row is `record_files` (migrations/0011_record_files.sql): it is written before the bytes and marked
+// can be deleted. The row is `record_files` (migrations/0001_init.sql): it is written before the bytes and marked
 // `stored` after them, so a stop anywhere between leaves a row the sweep finds, and the sweep's removal deletes any
 // object written under it.
 import { ATTACHMENT_TYPES, CoreError, LIMITS, type Actor, type FileView } from '../contract';

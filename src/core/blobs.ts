@@ -1,7 +1,7 @@
 // Content-addressed bytes in R2 under blobs/<sha-256 hex>. Written once, shared by every version and app with the same content.
 //
 // Bytes no `app_files` row names are deleted by the cron's `sweep`, `BLOB_GRACE_MS` after they stopped being named. The sweep looks only at
-// `blob_marks` (migrations/0020_blob_marks.sql): `put` marks a blob before it stores it, and triggers on `app_files`
+// `blob_marks` (migrations/0001_init.sql): `put` marks a blob before it stores it, and triggers on `app_files`
 // mark one whenever a row stops naming it. So bytes written for a batch that never commits are found, and bytes a
 // batch is about to name are never deleted: the put renewed their mark, and a batch commits long before the grace
 // period runs out.

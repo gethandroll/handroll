@@ -51,7 +51,7 @@ const PRUNE_BATCH = 500;
  * The record events the cron may prune once they are old enough. A delete that was not undone is kept: the trash
  * restores a record by undoing it. Events about apps and scripts are few and small and some are read for good (the
  * latest `script.pause` says why a script stopped), so only record events and `script.run` lines, whose runs go too,
- * are pruned. migrations/0015_history.sql indexes exactly these rows by `created`; the query must repeat the terms.
+ * are pruned. migrations/0001_init.sql indexes exactly these rows by `created`; the query must repeat the terms.
  */
 const PRUNABLE = "(action LIKE 'record.%' OR action = 'script.run') AND (action != 'record.delete' OR undone_by IS NOT NULL)";
 
