@@ -2,7 +2,10 @@
 // them into web/public/_handroll/lib/, which the build serves as static files, so none is in the Worker: only the
 // list of them is, with each file's size, type and hash. An id is `<name>@<exact version>`, and the bytes under it never
 // change, so a browser may keep them without asking again.
+// It uses what only the Vite build gives (a JSON import, `import.meta.glob`), so core never imports it: the findings
+// take the libraries as an argument (src/core/findings).
 import withdrawn from '../client/lib/withdrawn.json';
+import { LIBRARY_PREFIX } from './contract';
 
 export interface LibraryFile {
   path: string;
@@ -15,8 +18,6 @@ const [list] = Object.values(
   import.meta.glob('../web/public/_handroll/lib/list.json', { import: 'default', eager: true }) as Record<string, Record<string, LibraryFile[]>>,
 );
 if (!list) throw new Error('The libraries are not made: run `pnpm build:libraries`');
-
-export const LIBRARY_PREFIX = '/_handroll/lib/';
 
 /**
  * What a path under /_handroll/lib/ is: a file of a served library, a library that was withdrawn, with the id to

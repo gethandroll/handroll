@@ -33,6 +33,7 @@ import {
   type RecordGrants,
   type RoutineDef,
   type ScriptGrants,
+  type WrittenFile,
 } from '../contract';
 import { appHost, isOutsideHost, isSlug, isTokenPath, superHost } from '../host';
 import { DEFAULT_GATES, originOf, sha256Hex } from './auth';
@@ -1305,6 +1306,13 @@ function contentTypeOf(path: string) {
   const name = path.slice(path.lastIndexOf('/') + 1);
   return (name.includes('.') && CONTENT_TYPES[name.slice(name.lastIndexOf('.') + 1).toLowerCase()]) || OCTET_STREAM;
 }
+/** A file for the findings: its text when its content type is text (core gives those a utf-8 charset) and small enough to be read, else its bytes. */
+function writtenFile(path: string, data: Uint8Array, contentType: string): WrittenFile {
+  const size = data.byteLength;
+  return contentType.includes('charset=utf-8') && size <= LIMITS.file_note_bytes
+    ? { path, text: new TextDecoder().decode(data), size }
+    : { path, bytes: data, size };
+}
 function checkNote(note: unknown) {
   if (note !== undefined && (typeof note !== 'string' || note.length > 200)) throw invalid('note', 'A note is at most 200 characters');
 }
@@ -1316,7 +1324,13 @@ const addNote = (env: Env, appId: string, version: number, note: string) =>
   ).bind(note, appId, version);
 
 /** One attempt at a draft write; `apps.writeFiles` retries it once when a concurrent upload lands first. */
-async function writeDraft(env: Env, actor: Actor, appId: string, files: Record<string, string | Uint8Array | null>, note?: string): Promise<AppDetail> {
+async function writeDraft(
+  env: Env,
+  actor: Actor,
+  appId: string,
+  files: Record<string, string | Uint8Array | null>,
+  note?: string,
+): Promise<{ app: AppDetail; sent: WrittenFile[] }> {
   assertAuthor(actor);
   const app = await loadApp(env, actor, appId);
   if (!isObject(files)) throw invalid('files', 'files maps each path to its text or bytes, or to null to delete it');
@@ -1413,7 +1427,7 @@ async function writeDraft(env: Env, actor: Actor, appId: string, files: Record<s
     }),
   );
   await commit(owned(env, actor.owner), statements);
-  return apps.get(env, actor, app.id);
+  return { app: await apps.get(env, actor, app.id), sent: written.map((f) => writtenFile(f.path, f.data, f.contentType)) };
 }
 
 /** How the app's repo stands: the newest version's commit, and why it has none when the last try failed. */
@@ -1536,13 +1550,13 @@ async function syncDraft(
   actor: Author,
   appId: string,
   note?: string,
-): Promise<{ status: 'synced' | 'unchanged'; commit: string | null; app: AppDetail }> {
+): Promise<{ status: 'synced' | 'unchanged'; commit: string | null; app: AppDetail; written: WrittenFile[] }> {
   const app = await loadApp(env, actor, appId);
   checkNote(note);
   // A version whose own commit failed goes first, so the head is never mistaken for a push.
   const known = await caughtUp(env, app.owner, app.id);
   const head = await upstream(repos.head(env, app.owner, app.id));
-  if (!head || head === known) return { status: 'unchanged', commit: head, app: await apps.get(env, actor, app.id) };
+  if (!head || head === known) return { status: 'unchanged', commit: head, app: await apps.get(env, actor, app.id), written: [] };
 
   const tree = await upstream(repos.tree(env, app.owner, app.id, head, treeRules()));
   // Bytes Handroll already has under the same git id, in any version of this app, are not read again.
@@ -1622,7 +1636,21 @@ async function syncDraft(
   statements.push(...(await quota.bytesGuard(env, actor.owner, app.id, version)));
   statements.push(event(env, actor, app.id, 'app.update', { after: { version, note: text ?? null, commit: head, files: changed } }));
   await commit(owned(env, actor.owner), statements);
-  return { status: 'synced', commit: head, app: await apps.get(env, actor, app.id) };
+  // The files this sync added or changed, for the findings. A file a sync reads is not kept in memory, so a text one is read again.
+  const sent = await Promise.all(
+    files
+      .filter((f) => before.get(f.path) !== f.blob)
+      .map(async (f): Promise<WrittenFile> => {
+        const body = f.content_type.includes('charset=utf-8') && f.size <= LIMITS.file_note_bytes ? await blobs.get(env, f.blob) : null;
+        return body ? { path: f.path, text: await new Response(body).text(), size: f.size } : { path: f.path, size: f.size };
+      }),
+  );
+  return {
+    status: 'synced',
+    commit: head,
+    app: await apps.get(env, actor, app.id),
+    written: sent,
+  };
 }
 
 /** The files of version 1 of an install, as statements for its batch. Checked, and any bytes stored in R2, first. */
@@ -1875,13 +1903,16 @@ export const apps: AppsCore = {
 
   async writeFiles(env, actor, appId, files, note) {
     // A concurrent upload that lands first trips a guard; one retry re-reads the draft, so both land or the cap refuses cleanly.
-    const written = await writeDraft(env, actor, appId, files, note).catch((error) =>
+    const { app: written, sent } = await writeDraft(env, actor, appId, files, note).catch((error) =>
       error instanceof CoreError && error.code === 'conflict' ? writeDraft(env, actor, appId, files, note) : Promise.reject(error),
     );
-    if (!artifactsOn(env)) return written;
-    // The write has succeeded whatever the repo answers: a commit that fails is noted on the app and made later.
-    await mirrorVersion(env, actor.owner, written.id, written.versions.at(-1)!);
-    return apps.get(env, actor, written.id);
+    let detail = written;
+    if (artifactsOn(env)) {
+      // The write has succeeded whatever the repo answers: a commit that fails is noted on the app and made later.
+      await mirrorVersion(env, actor.owner, written.id, written.versions.at(-1)!);
+      detail = await apps.get(env, actor, written.id);
+    }
+    return { ...detail, written: sent };
   },
 
   async entry(env, owner, appId, path, draft) {

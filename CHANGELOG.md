@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Fewer update prompts, and saving files says what will break
+
+An installed app no longer shows "update ready" after a platform release that changed nothing it runs. Its service worker stops bundling shared code whose minified names shifted on unrelated edits, and it reads the served-library list from `/_handroll/libraries.json` instead of carrying all of it, so adding a library leaves every other app's worker as it was.
+
+`write_app_files` and `git_sync` now answer with findings for the files written: `breaks` (syntax errors, paths the draft does not hold, bare or other-host imports, a `fetch` to another host, inline handlers and styles the app's policy refuses), `notes` and what was cut. Paths the host itself serves, such as `/_handroll/client.js` and `/install`, are never reported missing. The guide tells an agent whose sandbox can install packages to type-check and compile there.
+
 ## One migration for the whole schema
 
 `migrations/` is now one file, `0001_init.sql`, which makes every table, index, trigger and search index in the order they depend on each other. A new deploy applies it alone instead of replaying 25 migrations. The schema it builds is the one a Handroll deployed before this holds, object for object.

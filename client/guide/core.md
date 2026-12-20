@@ -220,8 +220,8 @@ Read a component's Composition and Usage sections at https://ui-sdk.dev/docs/web
 
 ## The preview cycle
 
-1. `create_app` first: `write_app_files` refuses an app that does not exist yet.
-2. `preview_app` gives the draft's URL on `{{PREVIEW_HOST}}`. It has no service worker or offline queue, so offline behaviour (no signal, queued writes, `update-ready`) can only be checked on the live app.
+1. `create_app` first.
+2. Fix every `findings.breaks` entry `write_app_files` answers (`notes` are files over 5 MB), then `preview_app`: the draft's URL on `{{PREVIEW_HOST}}`. It has no service worker or offline queue, so check offline behaviour (no signal, queued writes, `update-ready`) on the live app.
 3. The preview has its own copy of the app's records (a scratch), not the user's. Try every flow that writes (add, edit, delete, undo) there, on the copy and again on an empty one (`preview_app` with `records: 'empty'`): a new user meets empty screens first. `put_app_records` with `preview: true` puts sample records in the preview, none in the app; `list_app_records` with `preview: true` shows what a flow left.
 4. Run it with `run_preview`, and read its console (a CSP violation is an error) before `publish_app`. Its `steps` try the main flows on a phone-sized screen, `dark` the dark scheme, and it returns a sheet of frames to look at. Then do the checks at the end of the part `design`. A check page, which you give as `page`, reports in its title: `pass: …` or `fail: …`. ChatGPT shows no frames: rely on the console and check pages. A browser of your own is still welcome: open the `preview_app` link.
 5. Revise and reload. For a small fix, send `edits`, not the whole file.
@@ -233,7 +233,7 @@ Read a component's Composition and Usage sections at https://ui-sdk.dev/docs/web
 
 The calls the server's instructions list under Approval, and `change_app_routines` when it adds a routine or changes what the user reads of one, wait for the user's yes on a Handroll page; their phone is told a request waits.
 
-Follow a `"pending"` request with `get_approval`. A denied request changes nothing: do not resend it unchanged; ask the user what they want.
+Follow a `"pending"` request with `get_approval`. A denied request changes nothing: do not resend it unchanged; ask the user.
 
 ## Good practice
 

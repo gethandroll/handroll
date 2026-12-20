@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { CoreError, LIMITS, type Owner, type ScriptGrants } from '../../contract';
+import { CoreError, LIMITS, type AppDetail, type Findings, type Owner, type ScriptGrants, type WrittenFile } from '../../contract';
 import { apps } from '../../core/apps';
 import { approvals } from '../../core/approvals';
 import { auth, originOf } from '../../core/auth';
 import { blobs } from '../../core/blobs';
+import { check } from '../../core/findings';
 import { preferences } from '../../core/preferences';
 import { scratch } from '../../core/scratch';
 import { users } from '../../core/users';
@@ -37,6 +38,7 @@ import {
   slug,
 } from '../schemas';
 import { layerNames, layerOf, resolveLayers } from '../../layers';
+import { LIBRARY_INDEX } from '../../libraries';
 import { CHATGPT_SECTIONS, GUIDE_SECTIONS, guideSection, layerGuide, type GuideSection } from '../skills';
 import { ADDS, CHANGES, READS, appOf, ok, throughChatGPT, tool } from '../tool';
 
@@ -142,11 +144,15 @@ tool({
 /** The most bytes get_app_file returns as base64: a larger binary costs the agent more context than it is worth. */
 const BASE64_READ_BYTES = 1_000_000;
 
-type FileInput = string | { base64: string } | null;
+type FileInput = string | { base64: string; sha256?: string | undefined } | null;
 
-function fromBase64(path: string, base64: string) {
+const hex = (digest: ArrayBuffer) => Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, '0')).join('');
+
+/** The bytes of a `{ base64, sha256? }` file. A `sha256` that is not the digest of the bytes means they were damaged on the way: refuse them. */
+async function fromBase64(path: string, { base64, sha256 }: { base64: string; sha256?: string | undefined }) {
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
-    return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   } catch {
     throw new CoreError(
       422,
@@ -155,6 +161,17 @@ function fromBase64(path: string, base64: string) {
       { field: `files.${path}` },
     );
   }
+  if (sha256 !== undefined) {
+    const actual = hex(await crypto.subtle.digest('SHA-256', bytes));
+    if (actual !== sha256)
+      throw new CoreError(
+        422,
+        'invalid',
+        `files["${path}"].sha256 is ${sha256}, but the bytes received hash to ${actual}: the file was damaged on the way, or the digest is not lower-case hex. Nothing was stored. Send the file again.`,
+        { field: `files.${path}` },
+      );
+  }
+  return bytes;
 }
 
 function toBase64(bytes: Uint8Array) {
@@ -164,9 +181,11 @@ function toBase64(bytes: Uint8Array) {
 }
 
 /** What write_app_files' `files` hand to core: text as it is, base64 as bytes, null to delete. */
-const decoded = (files: Record<string, FileInput> = {}) =>
+const decoded = async (files: Record<string, FileInput> = {}) =>
   Object.fromEntries(
-    Object.entries(files).map(([path, value]) => [path, value !== null && typeof value === 'object' ? fromBase64(path, value.base64) : value]),
+    await Promise.all(
+      Object.entries(files).map(async ([path, value]) => [path, value !== null && typeof value === 'object' ? await fromBase64(path, value) : value] as const),
+    ),
   );
 
 /**
@@ -265,21 +284,42 @@ tool({
   },
 });
 
+const finding = z.object({ file: z.string(), line: z.number(), rule: z.string(), message: z.string() });
+
+/** What a write says about the files it stored: the files are stored all the same. Kept short: two tools carry it in the tool list. */
+export const findingsOutput = z
+  .object({
+    breaks: z.array(finding).describe('What will stop a page working.'),
+    notes: z.array(finding).describe('Files too big to carry well on a phone.'),
+    cut: z.number().describe('Findings left out: at most 10 a file and 50 in all.'),
+  })
+  .describe('What is wrong with the files just written, which are stored all the same. Empty lists: nothing found.');
+
+/** The findings of the files a write stored, against the draft's whole file list, so a reference to a file written earlier is found. */
+export const findingsOf = (written: WrittenFile[], app: AppDetail): Findings => check(written, new Set(app.files.map((f) => f.path)), LIBRARY_INDEX);
+
 tool({
   name: 'write_app_files',
   title: 'Write app files',
   description:
-    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Applies at once and needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
+    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. Answers "findings": "breaks" will stop the page working (syntax errors, missing paths, bare imports, what the host\'s policy refuses), so fix them before preview_app; "notes" are files over 5 MB. The files are stored all the same. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
   input: z.strictObject({
     app: slug,
     files: z
       .record(
         z.string(),
-        z.union([z.string(), z.strictObject({ base64: z.string().describe("The file's bytes in standard base64, with no data: URL prefix.") }), z.null()]),
+        z.union([
+          z.string(),
+          z.strictObject({
+            base64: z.string().describe("The file's bytes in standard base64, with no data: URL prefix."),
+            sha256: z.string().optional().describe('Lower-case hex sha-256 of the bytes: if they differ, the call is refused.'),
+          }),
+          z.null(),
+        ]),
       )
       .optional()
       .describe(
-        `Draft files by path (for example "index.html", "img/logo.png"): the file's full text as a string, {"base64": "..."} for a file that is not text (an image, a font, wasm), or null to delete it. Paths you do not name are kept. Any file type; the content type comes from the extension. At most ${MB(LIMITS.file_bytes)} per file, and ${MB(LIMITS.version_bytes)} and ${LIMITS.version_files} files for a version; one call's whole request is at most 4 MB, which is about 3 MB of bytes once they are base64, so send large files one to a call. A path is letters, digits, ".", "_", "-", "@" and "+" in segments joined by "/".`,
+        `Draft files by path (for example "index.html", "img/logo.png"): the file's full text as a string, {"base64": "...", "sha256": "..."} (sha256 optional) for a file that is not text (an image, a font, wasm), or null to delete it. Paths you do not name are kept. Any file type; the content type comes from the extension. At most ${MB(LIMITS.file_bytes)} per file, and ${MB(LIMITS.version_bytes)} and ${LIMITS.version_files} files for a version; one call's whole request is at most 4 MB, which is about 3 MB of bytes once they are base64, so send large files one to a call. A path is letters, digits, ".", "_", "-", "@" and "+" in segments joined by "/".`,
       ),
     edits: z
       .array(
@@ -295,19 +335,21 @@ tool({
       ),
     note: z.string().max(200).optional().describe('A short note on this draft, shown in the version history.'),
   }),
-  output: z.looseObject({ app: appShort }),
-  chatgpt: { output: z.looseObject({ app: appShortWithoutGit }) },
+  output: z.looseObject({ app: appShort, findings: findingsOutput }),
+  chatgpt: { output: z.looseObject({ app: appShortWithoutGit, findings: findingsOutput }) },
   // Sending the same files again leaves the same draft, and the same edit a second time changes nothing (it no longer matches).
   annotations: { ...CHANGES, idempotentHint: true },
   run: async ({ app: appSlug, files, edits, note }, { env, actor }) => {
     if (!files && !edits) throw new CoreError(400, 'bad_request', 'write_app_files needs "files" or "edits".');
     const app = await appOf(env, actor, appSlug);
-    return ok({
-      app: appShortView(
-        await apps.writeFiles(env, actor, app.id, { ...decoded(files), ...(await edited(env, actor.owner, app.id, files, edits)) }, note),
-        !throughChatGPT(),
-      ),
-    });
+    const { written, ...stored } = await apps.writeFiles(
+      env,
+      actor,
+      app.id,
+      { ...(await decoded(files)), ...(await edited(env, actor.owner, app.id, files, edits)) },
+      note,
+    );
+    return ok({ app: appShortView(stored, !throughChatGPT()), findings: findingsOf(written, stored) });
   },
 });
 

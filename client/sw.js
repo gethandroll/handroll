@@ -1,8 +1,10 @@
 // The app's service worker. The Worker serves it at /sw.js with `const MANIFEST = [{url, revision}]`
 // prepended: the live version's files and the platform files, each with its hash, so a publish or a
-// platform release changes these bytes and the browser installs the new worker.
+// release that changes a platform file changes these bytes and the browser installs the new worker. A release that
+// changes nothing the app serves leaves them as they were, so the app shows no update.
 //
-// `const LIBRARIES = {<id>: [{url, revision}]}` comes before it too: every library the platform serves, by id.
+// `const ATTACHMENT_TYPES = [...]` comes before it too (src/contract.ts). Nothing from src/ is bundled (client/build.mjs
+// refuses it): a change there would shift the minified names, and so every app's worker, with nothing it serves changed.
 //
 // Six stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
 // (last answers to GET /api/*), the `files` cache (records' files read online), the `shared` cache (a share from the
@@ -11,10 +13,9 @@
 import { matchPrecache, precacheAndRoute } from 'workbox-precaching';
 import { Queue } from 'workbox-background-sync';
 import { registerRoute } from 'workbox-routing';
-import { ATTACHMENT_TYPES } from '../src/contract';
 import { named, stale } from './sw-libraries.js';
 
-/* global MANIFEST, LIBRARIES */
+/* global MANIFEST, ATTACHMENT_TYPES */
 self.__WB_DISABLE_DEV_LOGS = true;
 
 const tell = async (msg) => {
@@ -46,6 +47,9 @@ registerRoute(
 // ---- libraries: the files of each library the app names stay on the device ----
 
 const LIBRARY_PREFIX = '/_handroll/lib/';
+// Every served library's files by id, `{<id>: [{url, revision}]}`. Asked for on each run, not written into the worker,
+// so a library added or withdrawn reaches an installed app without a new worker.
+const LIBRARY_INDEX = '/_handroll/libraries.json';
 const SCANNED = /\.(html|m?js)$/;
 
 // A library file is answered from the `libraries` cache, then the network, which fills the cache. The bytes under an id
@@ -92,7 +96,9 @@ async function keep() {
     const res = await matchPrecache(url);
     if (res) texts.push(await res.text());
   }
-  const wanted = named(texts, LIBRARIES);
+  const index = await fetch(LIBRARY_INDEX);
+  if (!index.ok) throw new Error(`library index ${index.status}`); // offline or failing: nothing is dropped
+  const wanted = named(texts, await index.json());
   const cache = await caches.open('libraries');
   const held = (await cache.keys()).map((request) => new URL(request.url).pathname);
   for (const { url } of wanted) {

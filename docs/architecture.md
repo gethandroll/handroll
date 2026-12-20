@@ -97,7 +97,7 @@ A slug is 2 to 31 lowercase letters and digits starting with a letter, so never 
 
 ### Service worker and updates
 
-- The platform generates each app's service worker with the live version and a content hash per file, the platform's own included, so any publish or release changes its bytes and Chrome fetches what changed. It is served `no-cache`.
+- Each app's service worker lists its live files and the platform's with their hashes, so its bytes change only when what it serves changes. It bundles nothing from `src/`, whose changes would shift its minified names. Served `no-cache`.
 - A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy (`src/hosting/platform.ts`), so a changed policy makes every installed app fetch them again.
 - The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, so an app can ask its host for a live answer; nothing needed offline is fetched that way.
 - A new worker waits; the page shows "Update ready, tap to reload". An open app checks for an update each time it becomes visible, because Chrome checks only on navigation. Queued writes and cached records live apart from the code cache and survive an update.
@@ -109,7 +109,7 @@ A slug is 2 to 31 lowercase letters and digits starting with a letter, so never 
 - **The lock.** Each folder's `lock.json` holds its files' sha-256; the build stops when one differs, so changed bytes take a new id.
 - **Modules.** A first-party module is a library folder whose `library.json` names no package: it imports nothing, its licence is `client/LICENSE`, and `browser.md` needs no row.
 - **Withdrawal.** An id in `client/lib/withdrawn.json` answers 410 naming its replacement.
-- **Installed apps.** The service worker keeps each library the app's `.html`, `.js` and `.mjs` files name, so it runs offline; a stopped run finishes when the app next opens; an unnamed library is dropped.
+- **Installed apps.** The service worker keeps each library, listed in `/_handroll/libraries.json`, that the app's `.html`, `.js` and `.mjs` files name; a stopped run finishes next open; an unnamed library is dropped.
 
 ### Layers
 

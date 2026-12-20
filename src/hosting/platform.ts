@@ -11,10 +11,18 @@ import { ATTACHMENT_TYPES, DEVICES, type AppGrants, type AppShortcut, type Owner
 
 const JS = 'text/javascript; charset=utf-8';
 
-const files: Record<string, { body: string; type: string }> = {
+// The files every app's service worker keeps in its precache.
+const precached: Record<string, { body: string; type: string }> = {
   '/_handroll/client.js': { body: clientJs, type: JS },
   '/_handroll/base.css': { body: baseCss, type: 'text/css; charset=utf-8' },
   '/_handroll/ui.js': { body: uiJs, type: JS },
+};
+
+// The index of every served library (src/libraries.ts) is not precached: the worker asks for it when it keeps the
+// libraries its app names, so a library added or withdrawn changes no app's worker.
+const files: Record<string, { body: string; type: string }> = {
+  ...precached,
+  '/_handroll/libraries.json': { body: JSON.stringify(LIBRARY_INDEX), type: 'application/json; charset=utf-8' },
 };
 
 let hashes: Promise<Record<string, string>> | undefined;
@@ -35,8 +43,9 @@ export const isPage = (path: string) => /\.html$/i.test(path);
  * under the policy among them: a page's, or a script's own when it is started as a worker. So their revisions have the
  * policy's hash beside the file's: when the policy changes, an installed app fetches them again, and code that stayed as
  * it was is not held to the old policy. A page's revision ends with its device grants, a letter each or a dash, because
- * the page carries them in its `Permissions-Policy` and its guard script. `LIBRARIES` lists the files of every served
- * library (src/libraries.ts), for the worker to keep those the app names.
+ * the page carries them in its `Permissions-Policy` and its guard script. `ATTACHMENT_TYPES` is given here rather than
+ * bundled into the worker, because the bundle's minified names shift with any change to `src/contract.ts`. So the
+ * bytes change only with what the app serves: its files, the platform's files, the policies, and the worker's own code.
  */
 export async function serviceWorker(env: Env, app: { owner: Owner; id: string; grants: AppGrants }) {
   const [hashes, page, script] = await Promise.all([platformHashes(), sha256Hex(appCsp('', [])), sha256Hex(fileCsp('text/javascript'))]);
@@ -45,10 +54,9 @@ export async function serviceWorker(env: Env, app: { owner: Owner; id: string; g
     isPage(f.path) ? `${f.blob}-${page}-${devices}` : /\.m?js$/.test(f.path) ? `${f.blob}-${script}` : f.blob;
   const manifest = [
     ...(await liveFiles(env, app.owner, app.id)).filter((f) => f.path !== 'script.js').map((f) => ({ url: `/${f.path}`, revision: revision(f) })),
-    ...Object.keys(files).map((p) => ({ url: p, revision: hashes[p] })),
+    ...Object.keys(precached).map((p) => ({ url: p, revision: hashes[p] })),
   ];
-  // The served libraries come first, so the worker's bytes change when one is added or withdrawn.
-  return `const LIBRARIES = ${JSON.stringify(LIBRARY_INDEX)};\nconst MANIFEST = ${JSON.stringify(manifest)};\n${swBody}`;
+  return `const MANIFEST = ${JSON.stringify(manifest)};\nconst ATTACHMENT_TYPES = ${JSON.stringify(ATTACHMENT_TYPES)};\n${swBody}`;
 }
 
 export function webManifest(app: { name: string; accent: string; grants: { share_target: boolean }; shortcuts: AppShortcut[] }, origin: string) {

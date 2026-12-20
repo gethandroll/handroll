@@ -11,11 +11,11 @@ With git kept, every app has its own repo and every version is a commit on `main
 - No symlinks and no submodules. An executable file is stored as a plain file.
 - None of the platform's paths (`api/`, `auth/`, `_handroll/`, `sw.js`, `manifest.webmanifest`, `icon.svg`, the icons).
 - Limits, as for `write_app_files`: 25 MB a file, 50 MB for all files together, 2,000 files, and 1 GB of new files an account a day (`rate_limited` past it).
-- Keep sources and build tools **outside the clone** and build into it. To keep a stray file out of git, list it in `.git/info/exclude`, which is never pushed.
+- Keep sources and build tools **outside the clone** and build into it. To keep a stray file out of git, list it in `.git/info/exclude`, never pushed.
 
 ## When to use it
 
-For many or large files (one `write_app_files` call carries about 3 MB) or tooling. `write_app_files` makes commits too: after one, `git pull` in a clone.
+For an agent with a shell that reaches Handroll, such as Claude Code: many files, a file over about 3 MB, or tooling. A chat agent does not use git: each file stays under what one `write_app_files` call carries. That call commits too: `git pull` after it.
 
 ## The cycle
 
@@ -39,15 +39,15 @@ For many or large files (one `write_app_files` call carries about 3 MB) or tooli
 `git push` succeeds for any tree. `git_sync` checks the rules: a commit that breaks one writes nothing and answers `invalid` with the file in `field`, such as `"field": "files..gitignore"` (`files` when all files together pass 50 MB). Fix it in a new commit (`git rm --cached .gitignore`, commit, push) and call `git_sync` again. Other answers:
 
 - **`invalid` with `field` `files`, saying to push in smaller commits:** one sync reads at most 300 added or changed files.
-- **`upstream`:** the git service did not answer. Call again.
+- **`upstream`:** git did not answer. Call again.
 - **`conflict`:** the draft changed while you synced. Call `git_sync` again.
-- **`conflict` from `publish_app`:** `main` holds a commit that is not the draft. `git_sync`, preview, publish. Publishing an earlier `version` is not held up.
+- **`conflict` from `publish_app`:** `main` holds a commit that is not the draft. `git_sync`, preview, publish. An earlier `version` is not held up.
 
-If `write_app_files` writes while a pushed commit is unsynced, `main` goes back to the draft's files: your commit is no longer what `main` holds. `git pull`, redo the change on top, push and `git_sync`.
+If `write_app_files` writes while a pushed commit is unsynced, `main` goes back to the draft's files, losing your commit. `git pull`, redo the change on top, push and `git_sync`.
 
 ## What `get_app` shows
 
-Each of `versions` has `commit`, the commit that holds exactly that version's files. A draft's `commit` moves with each write to it; a published version's never changes. `null` means none yet: the version predates git here, its commit failed (`git.error` says why; the version works and Handroll retries) or is still being made.
+Each of `versions` has `commit`, the commit that holds exactly that version's files; a draft's moves with each write, a published version's never changes. `null`: none yet (the version predates git here, its commit failed, with `git.error` saying why, or it is still being made).
 
 ## When this Handroll keeps no git
 

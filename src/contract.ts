@@ -380,7 +380,61 @@ export const LIMITS = {
   routine_instructions_bytes: 8_000, // one routine's instructions, as UTF-8
   // per owner
   preferences_chars: 1_500, // "How I like my apps", the owner's note every agent of theirs reads with `list_apps`
+  // what a write answers about the files it just stored (src/core/findings)
+  findings_per_file: 10, // findings one file may carry in an answer
+  findings_max: 50, // findings in one answer; `Findings.cut` counts the rest
+  file_note_bytes: 5_000_000, // a file larger than this is noted as too big to carry well on a phone
 } as const;
+
+/**
+ * The root paths an app's host serves itself, so an app that names one of them has the file even though it holds none.
+ * Core may not import src/hosting, so the list is here; a test checks it against the host's routes.
+ */
+export const HOST_SERVED_PATHS = [
+  'manifest.webmanifest',
+  'icon.svg',
+  'sw.js',
+  'icon-192.png',
+  'icon-512.png',
+  'icon-maskable-192.png',
+  'icon-maskable-512.png',
+  'apple-touch-icon.png',
+  'badge-96.png',
+  'install',
+] as const;
+
+/** Where an app's host serves the libraries every app may import: /_handroll/lib/<id>/<file>. The list of them is src/libraries.ts. */
+export const LIBRARY_PREFIX = '/_handroll/lib/';
+
+/**
+ * A file just written, for the findings. `text` is set for a file whose content type is text, however it arrived;
+ * `bytes` for any other file the call held in memory. `size` is its length in bytes either way.
+ */
+export interface WrittenFile {
+  path: string;
+  text?: string;
+  bytes?: Uint8Array;
+  size: number;
+}
+
+/** One thing wrong with, or heavy about, a file just written. `line` is 1-based; 1 when the finding has no place in the file. */
+export interface Finding {
+  file: string; // no leading slash, as in `FileEntry.path`
+  line: number;
+  rule: string; // one of the rule names in src/core/findings
+  message: string; // plain words: what is wrong and what to do
+}
+
+/**
+ * What a write says about the files it stored, without refusing them. `breaks` will stop a page working; `notes` are
+ * files too big to carry well on a phone. At most `LIMITS.findings_per_file` a file and `LIMITS.findings_max` in all:
+ * `cut` counts the findings left out.
+ */
+export interface Findings {
+  breaks: Finding[];
+  notes: Finding[];
+  cut: number;
+}
 
 // ---- versions in git -----------------------------------------------------------
 //
@@ -1245,8 +1299,16 @@ export interface AppsCore {
    * Write draft files. Starts a draft from the live version if there is none.
    * A string is stored as UTF-8, bytes as they are; null deletes the path. Any file type;
    * `LIMITS.file_bytes` per file, and `LIMITS.version_bytes` and `LIMITS.version_files` per version. The file quota is checked on the declared sizes, then each blob is in R2 before the batch that names it.
+   * Answers the app with `written`, the files just written, for the findings (src/core/findings), which never refuse a
+   * file or undo a write. The caller checks them: the served libraries they need are known only inside the Worker.
    */
-  writeFiles(env: Env, actor: Actor, appId: string, files: Record<string, string | Uint8Array | null>, note?: string): Promise<AppDetail>;
+  writeFiles(
+    env: Env,
+    actor: Actor,
+    appId: string,
+    files: Record<string, string | Uint8Array | null>,
+    note?: string,
+  ): Promise<AppDetail & { written: WrittenFile[] }>;
   /** One file's entry in the live version, or in the draft when `draft` is set. The bytes come from `blobs.get`. */
   entry(env: Env, owner: Owner, appId: string, path: string, draft: boolean): Promise<FileEntry | null>;
   /**
@@ -1274,9 +1336,15 @@ export interface AppsCore {
    * Artifacts on only. Take what was pushed to `main` as the app's draft: the head commit's tree becomes
    * the draft's whole file list (starting a draft if there is none), under every rule of `writeFiles`, with the commit
    * as the version's `commit`. `unchanged` when the head is already the newest version's commit. A commit that breaks
-   * a rule is a 422 `invalid` naming the path, and no version is written. Session or agent.
+   * a rule is a 422 `invalid` naming the path, and no version is written. Answers `written`: the files the commit added or
+   * changed, for the findings, as `writeFiles` does. Session or agent.
    */
-  syncPush(env: Env, actor: Actor, appId: string, note?: string): Promise<{ status: 'synced' | 'unchanged'; commit: string | null; app: AppDetail }>;
+  syncPush(
+    env: Env,
+    actor: Actor,
+    appId: string,
+    note?: string,
+  ): Promise<{ status: 'synced' | 'unchanged'; commit: string | null; app: AppDetail; written: WrittenFile[] }>;
   /**
    * Session only, never gated. Makes the app, its kinds, and version 1 with its files, live and published, in one
    * batch with the app and file quotas: all of it or nothing. The statements in `also` run in the same batch after the

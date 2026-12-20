@@ -9,7 +9,7 @@ const META = `{const m=document.createElement("meta");m.setAttribute("property",
 const COMPONENTS = ['dialog', 'menu', 'combobox', 'tabs', 'field', 'input', 'toast'];
 const common = { bundle: true, minify: true, target: 'es2022', logLevel: 'warning', define: { 'process.env.NODE_ENV': '"production"' } };
 
-await Promise.all([
+const [, worker] = await Promise.all([
   build({
     ...common,
     format: 'esm',
@@ -21,5 +21,11 @@ await Promise.all([
     outfile: 'client/dist/ui.js',
   }),
   // The Worker prepends `const MANIFEST = [...]` per app, so the bundle must not be a module.
-  build({ ...common, format: 'iife', entryPoints: ['client/sw.js'], outfile: 'client/dist/sw.js' }),
+  build({ ...common, format: 'iife', entryPoints: ['client/sw.js'], outfile: 'client/dist/sw.js', metafile: true }),
 ]);
+
+// Every app's worker is these bytes, so a release that changes them shows every installed app an update. A module from
+// src/ changes in most releases, and even code of it the bundle leaves out shifts the minified names: the Worker gives
+// the worker what it needs from there instead (src/hosting/platform.ts).
+const fromSrc = Object.keys(worker.metafile.inputs).filter((path) => path.startsWith('src/'));
+if (fromSrc.length) throw new Error(`client/sw.js may not import from src/: ${fromSrc.join(', ')}`);

@@ -6,7 +6,7 @@ For an app that needs more than HTML and the data client: a chart, a map, a scan
 
 1. **The browser first.** CSS, SVG, `<dialog>`, `<input capture>`, Canvas 2D and `Intl` need no download.
 2. **Then a library in the table.** It is written as its id, `name@version`, and the platform serves it: upload nothing, set nothing up. Import `/_handroll/lib/<id>/index.js`, as `import * as THREE from '/_handroll/lib/three@0.187.0/index.js'`. Rapier, Kaplay and Phaser are the default export: `import RAPIER from '/_handroll/lib/rapier3d@0.21.0/index.js'`. A browser test runs each id in Chromium and WebKit. The phone stores the whole library when the app is installed, at the size stated.
-3. **Any other library may work.** Try it in the preview before you build on it, and read the console for a refused `eval`, `blob:` worker or address. Bundle and minify it to one ES module, or take its own browser build, and upload that with its licence line kept; send a file over about 3 MB by git. Pin the version and say it in the app's notes. Every file is stored on the phone, so each must earn its size.
+3. **Any other library may work.** Try it in the preview before you build on it, and read the console for a refused `eval`, `blob:` worker or address. Bundle and minify it to one ES module, or take its own browser build, and upload that with its licence line kept. Pin the version and say it in the app's notes.
 
 | For | Use (id, size) | Note |
 |---|---|---|
@@ -39,23 +39,23 @@ Code and data come from the app's own files only.
 | Any other site, except pictures over `https:` | Upload the file; live data comes from the script |
 | `SharedArrayBuffer`, WebAssembly threads | The single-threaded build |
 
-Limits: 25 MB a file, 50 MB a version. One `write_app_files` call carries about 3 MB of binary; send a larger file by git (part `git`).
+Limits: 25 MB a file, 50 MB a version. In a chat each file stays under what one `write_app_files` call carries (about 3 MB); only a shell that reaches Handroll sends more, by git.
 
 ## WebAssembly
 
-- Use it when the code you need exists only there, or when you measured plain JavaScript and it was too slow.
-- Upload the `.wasm`; load it with `loadWasm('x.wasm', imports)` from `/_handroll/lib/wasm@1.0.0/index.js`.
+- Use it when the code exists only there, or plain JavaScript measured too slow.
+- **Only from a code sandbox that installs the tools.** Run `npm install typescript assemblyscript@=0.28.21` there first. Only if it succeeds, check your files there (`node --check`, `tsc`), compile AssemblyScript with `asc` and send the `.wasm` as `{ base64, sha256 }`. If it fails, or you have no sandbox, do not offer WebAssembly.
+- Load it with `loadWasm('x.wasm', imports)` from `/_handroll/lib/wasm@1.0.0/index.js`.
 - Run long work in a worker started from a file, so the page keeps answering.
-- An iPhone closes a page that takes too much memory, without an error. Keep one large module, free what you finish with, and try it on the user's phone.
+- An iPhone closes a page that takes too much memory, without an error: keep one large module, free what you finish with, try it on the phone.
 
 ## WebGPU
 
-**Draw with WebGL 2 or Canvas 2D. Add WebGPU only for what they cannot do:** tens of thousands of particles, simulations, image processing or a small model on the GPU.
+**Draw with WebGL 2 or Canvas 2D. Add WebGPU only for what they cannot do:** tens of thousands of particles, simulations, image processing or a small model.
 
 - It is in Chrome, and in Safari from iOS 26. Older iPhones, Firefox and many in-app browsers lack it. `navigator.gpu` can be there with no GPU behind it, so test the adapter: `const adapter = await navigator.gpu?.requestAdapter()`.
-- **The app must work without it.** three's `WebGPURenderer` and PixiJS fall back to WebGL 2 by themselves, and did on the simulator. Compute shaders do not: give a simpler version, or say what the app needs before it is made.
-- Read `adapter.limits` and ask for no more than you use. On `device.lost`, make the device and its resources again.
-- Look at both paths. Force the fallback with `new WebGPURenderer({ forceWebGL: true })`.
+- **The app must work without it.** three's `WebGPURenderer` and PixiJS fall back to WebGL 2 by themselves. Compute shaders do not: give a simpler version, or say what the app needs before it is made.
+- Ask for no more than `adapter.limits` allows and you use. On `device.lost`, make the device again.
 
 ## The phone's own features
 
@@ -86,9 +86,9 @@ An app may use each only if its `grants` hold `camera`, `microphone` or `locatio
 | Location | `navigator.geolocation.getCurrentPosition(ok, fail)` |
 
 - Without the grant, `getUserMedia` rejects with `NotAllowedError` and a position call fails with error code 1. The message names the grant. The same errors come when the person says no, because the browser asks as well.
-- On either error, show your own plain message ("Allow the camera to scan") and keep the rest of the app working.
+- On either error, show your own message ("Allow the camera to scan") and keep the rest of the app working.
 - The Handroll iPhone app does not have these yet.
-- Safari and Firefox ignore the header that holds a grant back, so a guard script on the page refuses instead. A frame the page makes escapes it in both. A window the page opens, a `blob:` page in its own tab and a page written into the offline cache escape in every browser. These are limits, not a licence.
+- Safari and Firefox ignore the header that holds a grant back, so a guard script refuses instead; a frame the page makes escapes it. A window the page opens, a `blob:` page in its own tab and a page written into the offline cache escape everywhere. These are limits, not a licence.
 - Removing a grant does not take back the browser's permission: once allowed, it may not ask again. Tell the person to clear it in the browser's settings.
 
-Only the photo input is sure to work everywhere; try the rest on the user's own phone before you build on them. Keep what they make with `handroll.files`, not in browser storage.
+Only the photo input is sure everywhere: try the rest on the user's phone first. Keep what they make with `handroll.files`, not in browser storage.
