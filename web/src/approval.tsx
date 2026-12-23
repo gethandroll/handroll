@@ -336,7 +336,10 @@ function Facts({
         {!!p.app.shortcuts?.length && <p>Long-press its icon for: {p.app.shortcuts.map((s) => s.name).join(', ')}</p>}
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
         {a.status === 'pending' && (
-          <p>Once {a.agent_name} has built it, its first version goes live without asking you again. Changes after that wait for you, as they do now.</p>
+          <p>
+            Once {a.agent_name} has built it and it starts, its first version goes live without asking you again. Changes after that wait for you, as they do
+            now.
+          </p>
         )}
         {!!p.app.routines?.length &&
           // A copy brings its source's routines with nobody to do them, whoever asked for the copy.
@@ -447,6 +450,23 @@ function Facts({
   const goingBack = app?.live_version != null && p.version < app.live_version;
   return (
     <>
+      {a.status === 'pending' && p.failed && (
+        <>
+          <p>
+            <strong>This version did not start.</strong> Handroll checked it and found a problem. If you approve, it goes on your phone as it is. If you did not
+            expect this, choose Don’t allow and ask your agent to fix it.
+          </p>
+          <details>
+            <summary>Show what failed</summary>
+            <p>Some of this may be the app’s own words (not checked by Handroll).</p>
+            <ul class="plainlist" style={{ overflowWrap: 'anywhere' }}>
+              {p.failed.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          </details>
+        </>
+      )}
       <p>{goingBack ? `${name} will go back to version ${p.version}.` : `Version ${p.version} of ${name} will become the one you use.`}</p>
       {a.status === 'pending' && diff && <Changes diff={diff} name={name} open={technical} version={p.version} commit={p.commit} />}
       {p.brief && <BriefChange a={a} app={app} brief={p.brief} name={name} />}
@@ -667,6 +687,14 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
               </span>
             </Problem>
           )}
+          {needsKeys && keys.error && (
+            <Problem>
+              <span>The keys you saved for other services could not be checked, so this cannot be approved yet. {keys.error.message}</span>
+              <button class="plain" onClick={keys.reload}>
+                Try again
+              </button>
+            </Problem>
+          )}
           {moved && (
             <Problem>
               The files of this version changed after {view.agent_name} asked, so what would go live is no longer what was asked for. It cannot be approved. Ask{' '}
@@ -679,7 +707,7 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
               disabled={act.busy || moved || (needsKeys && (!keys.data || missing.length > 0 || lapsed.length > 0))}
               onClick={() => decide(true)}
             >
-              Approve
+              {'failed' in wanted ? 'Publish anyway' : 'Approve'}
             </button>
             <button class="plain" disabled={act.busy} onClick={() => decide(false)}>
               Don’t allow

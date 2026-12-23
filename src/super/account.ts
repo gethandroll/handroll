@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { deleteCookie } from 'hono/cookie';
 import type { Actor } from '../contract';
 import { SESSION_COOKIE, requestOrigin } from '../core/auth';
+import { ASKED_COOKIE } from '../core/demos';
 import { removal } from '../core/removal';
 import { removedApps } from '../core/removed-apps';
 import { users } from '../core/users';
@@ -35,8 +36,8 @@ export const account = new Hono<{ Bindings: Env; Variables: { me: Extract<Actor,
     await revokeAllGrants(c.env, c.var.me.owner).catch((error: unknown) =>
       console.error('removal: OAuth grants could not be revoked after the account was removed', error),
     );
-    // The session went with the account; the browser forgets its cookie too.
-    deleteCookie(c, SESSION_COOKIE, { secure: true, path: '/' });
+    // The session went with the account; the browser forgets its cookie too, and what a demo asked for.
+    for (const name of [SESSION_COOKIE, ASKED_COOKIE]) deleteCookie(c, name, { secure: true, path: '/' });
     return c.json({ ok: true });
   })
 

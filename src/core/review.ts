@@ -7,9 +7,24 @@ import { directory } from './db';
 /** Every refusal is this one answer, so nothing tells a wrong code from a wrong username or an account that is gone. */
 export const noReviewer = () => new CoreError(404, 'not_found', 'That username and code do not match.');
 
-/** Case, spaces and dashes do not matter when a code is typed. Hashed, so the comparison sees equal lengths. */
-const codeDigest = async (code: string) =>
-  new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code.toLowerCase().replace(/[\s-]/g, ''))));
+const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+
+/** Case, spaces and dashes do not matter when a code is typed. */
+const normalised = (code: string) => code.toLowerCase().replace(/[\s-]/g, '');
+
+/** Hashed, so the comparison sees equal lengths. */
+const codeDigest = (code: string) => sha256(normalised(code));
+
+/**
+ * What the review code and the account it opens are now, as a hex SHA-256, or null while review is off. A session or an
+ * agent that the code opened keeps the mark it was made under, so it ends when the code or the account changes. The
+ * pair is joined as JSON, so no two pairs make the same text.
+ */
+export async function reviewMark(env: Env) {
+  const { REVIEW_OWNER, REVIEW_CODE } = env;
+  if (!REVIEW_OWNER || !REVIEW_CODE) return null;
+  return [...(await sha256(JSON.stringify([REVIEW_OWNER, normalised(REVIEW_CODE)])))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 // The cast: tsconfig has no "lib", so `crypto` resolves to the DOM type, which lacks the Workers-only timingSafeEqual.
 const subtle = crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };

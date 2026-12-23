@@ -1,7 +1,20 @@
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useState } from 'preact/hooks';
 import { SIGNED_OUT, api, call, send } from './api';
-import { Problem, useAction } from './ui';
+import { Problem, useAction, useLoad } from './ui';
+
+/** What closing the account does to the people in the person's apps: said only when there are some. */
+function Using() {
+  const { data, error } = useLoad(() => call<{ using_mine: number }>('/s/joined'));
+  const using = data?.using_mine ?? 0;
+  return (
+    <p role="status">
+      {error
+        ? 'Could not check whether other people use your apps. If they do, those apps are deleted for them too.'
+        : using > 0 && `${using === 1 ? '1 person uses' : `${using} people use`} your apps. Those apps and everything in them are deleted for everyone.`}
+    </p>
+  );
+}
 
 /**
  * Settings: "Delete my account". It takes the username typed and a passkey touch; once the server answers, the
@@ -31,6 +44,7 @@ export function RemoveAccount() {
       </p>
       {open ? (
         <form onSubmit={remove}>
+          <Using />
           <label for="remove-username">Type your username to confirm</label>
           <input id="remove-username" name="username" type="text" required autocomplete="off" autocapitalize="none" spellcheck={false} />
           <Problem>{act.error}</Problem>

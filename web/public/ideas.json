@@ -72,12 +72,12 @@
     "shelf": "daily",
     "about": "A calorie counter with no subscription: what you ate, in plain words.",
     "gets": [
-      "“Two eggs on toast and a flat white”, counted in seconds",
+      "“Two eggs on toast and a flat white”, counted for you",
       "Calories and protein against your targets, and the week as bars",
       "Every estimate yours to change, and favourites for meals you repeat"
     ],
     "devices": [],
-    "ask": "A calorie counter that takes plain words. To log a meal I type what I ate, such as \"two eggs on toast and a flat white\", and it is saved with the time. A script listens for new meals and asks the AI model for the calories and grams of protein in each, then writes them onto the meal within seconds; until then the meal says it is being counted. When several meals arrive at once, ask about them all in one request, and skip any meal that already has its numbers. Any estimate can be changed by hand, and the script leaves a number I changed alone. The first screen is today: each meal with its numbers, and the day's totals against my targets. A second screen shows this week as bars, one for each day, against the target. A meal I eat often can be starred as a favourite and logged again with one tap, numbers and all. If I give you an export from the food diary I use now, read it, work out what its columns mean rather than assuming them, and add my past meals as records, with their numbers, before anything else. Logging must work with no signal; a meal logged offline is counted once the phone is back online. Ask me first for my daily targets for calories and protein. Call it Plate. Accent #8bc34a. Icon: a cream plate with an orange wedge, between a fork and a knife, on green."
+    "ask": "A calorie counter that takes plain words. To log a meal I type what I ate, such as \"two eggs on toast and a flat white\", and it is saved with the time. Set up a routine: after breakfast, lunch and dinner each day, estimate the calories and grams of protein in every meal that has no numbers yet, and write them onto it; until then the meal says it is waiting to be counted. Any estimate can be changed by hand, and the routine leaves a number I changed alone. The first screen is today: each meal with its numbers, and the day's totals against my targets. A second screen shows this week as bars, one for each day, against the target. A meal I eat often can be starred as a favourite and logged again with one tap, numbers and all. If I give you an export from the food diary I use now, read it, work out what its columns mean rather than assuming them, and add my past meals as records, with their numbers, before anything else. Logging must work with no signal; a meal logged offline is counted in the first round after the phone is back online. Ask me first for my daily targets for calories and protein, my usual meal times and my time zone. Call it Plate. Accent #8bc34a. Icon: a cream plate with an orange wedge, between a fork and a knife, on green."
   },
   {
     "slug": "hush",
@@ -321,17 +321,18 @@
     "ask": "An app for sharing costs, kept on my phone. Each tab is a trip or a household, with its people and its currency. An expense has what it was, who paid, how much, the date, and how it is split: equally among some or all of us, by shares (such as 2 to 1), or by exact amounts. An expense in another currency is converted at a rate I enter. Balances show who is owed and who owes, and a settle-up screen works out the fewest payments that clear every debt; I mark each payment made when it happens. A summary of the tab can be shared as text, to send to the others. One person keeps the tab: the others need nothing. Keep every amount as a whole number of the smallest unit of its currency, so the sums are exact, and give any penny left over from a split to someone rather than lose it. If I give you an export from the shared-expenses app I use now, read it, work out what its columns mean rather than assuming them, and add its groups, people and expenses as records before anything else. It must work with no signal. Ask me first for my first tab: who is in it, and its currency. Call it Tab. Accent #4d6cd8. Icon: a cream receipt torn in two, on blue."
   },
   {
-    "slug": "once",
-    "name": "Once",
+    "slug": "everafter",
+    "name": "Ever After",
     "shelf": "season",
-    "about": "A bedtime story each night starring your child, with no subscription.",
+    "about": "A pop-up bedtime story each night, starring your child.",
     "gets": [
-      "A new story each evening, starring your child and what they love",
-      "Large, calm type, or read aloud in the phone’s voice",
-      "Every story kept, and the favourites starred"
+      "Paper scenery that stands up off the page as you turn it",
+      "Your child and pets as paper figures, set up in a minute",
+      "Read it aloud yourself, or let the device’s own voice do it"
     ],
     "devices": [],
-    "ask": "A bedtime story app for my child. Each evening at six a script asks the AI model for tonight's story, about 250 words long, with a title, starring my child by name, suited to their age, and drawing on their favourite things (a teddy, an animal, a place, a friend) and on anything I noted about their day, such as a first swim or a wobbly tooth. Then it sends me a notification that the story is ready, so the app needs a switch for notifications. I can note the day in a line or two at any time before six. The stories are gentle and end in sleep: no peril, nothing frightening. Each story is kept as a record. The story screen shows it in large, calm type on a dark, warm background, and can read it aloud with the phone's voice if I want. Past stories are listed by date, and I can star favourites to read again. I can change my child's details and favourite things at any time. Ask me first for my child's name and age, their favourite things, and my time zone. Call it Once. Accent #ef8354. Icon: an open storybook with a yellow star above it, on coral."
+    "ask": "A bedtime story app for my child, as a pop-up book. The book opens and paper scenery stands up off the page; turning the page folds it away and raises the next. A story is a record of four to six pages, and each page's picture is data too: a place, paper pieces with their positions, who is in it and the light, drawn from a kit, so a new scene needs no new code. I set up my child and our pets as paper figures, and they star in every story. At any time I can note a line about today, such as a first swim or a wobbly tooth. Set up a routine: each evening at half past six, write tonight's story from my notes, as writing.md in the app's files says, then send me a notification that it is ready. The stories are gentle and end in sleep, with nothing frightening. The words are large and calm, and the device's own voice can read them aloud. Every story is kept, and I can star favourites. It needs no signal to read. Ask me first for my child's name and age, what they love, our pets, and my time zone. Call it Ever After. Accent #ef8354. Icon: an open pop-up book with a night sky, a star and a moon standing up from it, on coral. Start from the example everafter: read it with get_example.",
+    "example": "everafter"
   },
   {
     "slug": "checkit",

@@ -2,6 +2,108 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## An app that does not start is not published, and reporting a shared app
+
+When an agent publishes a draft, Handroll first opens it in the browser that `run_preview` uses. A draft that does not start is refused, and the agent reads what broke, in which file and on which line. It did not start when it has no `index.html`, when `script.js` cannot be read, when a script of the page did not load, or when the page met a `SyntaxError`, `ReferenceError` or `TypeError` as it opened. If the owner wants it live as it is, the agent calls `publish_app` with `anyway: true`. The request then always waits for the owner, for a first version and with approvals switched off too; the page says that the version did not start, and its button reads "Publish anyway".
+
+A publish takes several seconds longer and uses one of the account's 100 browser runs a day. When the check cannot run, because there is no `BROWSER` binding, the runs are spent or the page is slow, the publish goes on and `check` in its answer says so. Going back to an earlier version is not checked, and neither is anything the owner does. `write_app_files` now looks at `script.js` for errors in its syntax alone, since no page loads that file, and `run_preview` also draws WebGL for a page that asks for it only after it has loaded.
+
+Someone in an app another person shared can report it. "Report this app" on its card prepares an email to the address in `ABUSE_EMAIL`, a new var, and names the app in it. The owner is not told. Leave the var empty, or out, and there is no such button.
+
+The notice of an offline change that was dropped is no longer lost when the page closes at that moment: it is kept until an open page has told the person, and given to three pages at most. So `write-failed` can fire more than once for one write, and its handler must not reload the page or save the write again. When someone else has signed in on that browser since, the notice comes without the content of the change, unless it is known to be theirs.
+
+An app whose agents are switched off no longer shows a routine as needing attention, and a tip hidden for that reason no longer holds back the next one. An app opened offline just after a sign-in knows who is signed in. On a poor connection the super app no longer reloads when a tip cannot be fetched, and no longer stacks up its 15-second checks. A second export within a few minutes gets a page that says when to try again and leads back to Settings.
+
+The steps for ChatGPT say that it works on Plus. The document that tells an agent where to sign in, `/.well-known/oauth-protected-resource/mcp`, is now also at `/.well-known/oauth-protected-resource`, where some agents look for it.
+
+Muse can be connected, by steps that a person followed to the end. It does not register itself: it asks for a Client ID, which the card shows from `MUSE_CLIENT_ID`, a new var. `docs/connect-your-agent.md` has the one command that makes an ID for your Handroll. Until the var is set, the Muse tile says that it cannot be connected yet.
+
+If you deployed before this: there is no migration and no new secret. `ABUSE_EMAIL` and `MUSE_CLIENT_ID` are new vars, and both may stay empty. Each installed app shows its update notice once. If you go back to the version before while a "Publish anyway" request waits, its page no longer says that the version did not start: decline such requests first. A page of the super app left open shows gaps in Activity until it is reloaded.
+
+## Ask your agent for the app you tried in a demo
+
+The tab on a demo asks the visitor's own agent to make the app theirs. A tile for each agent leads to connecting it: Claude's opens Claude, and on your own Handroll the others open Settings. The page that connects an agent offers a box, already ticked, to add a fresh copy of the example, and Allow adds it once. Nothing typed in a demo comes along. A cookie that holds the example's name and an id for the new app remembers for an hour what was asked for.
+
+While sign-up is open, someone with no account can make one on the page that connects an agent, by the rules of the join screen: username, passkey, robot check, daily cap and recovery code. "Make an account without one" on the demo's tab leads to the join screen and then to the app in Explore. While sign-up is closed and `POLICIES` is on, the tab says that joining takes an invite and links to `/#waitlist` on your front page. A security key now works in a browser that has no passkeys of its own.
+
+There is no migration, and no new var or secret.
+
+## Share an app, Review mode, tips, and a demo with no account
+
+An owner can let up to 5 people use one of their apps, on the same records. "Use it together" on the app's page makes a link for one person, which works once and for 7 days, and shows who is in, with a way to remove them. Joining always takes a passkey, and a link can make an account while sign-up is closed: 5 for each owner, ever. Everyone in the app sees all its records and who made or last changed each. The owner chooses, with the first link, whether their agents may use the app's records. An open shared app shows another person's change within about 15 seconds. In code, `me()` of the data client answers `me` and `people`, a record has `created_by` and `updated_by`, and `change` fires with `why: 'shared'`; `read_guide` has the part `shared`. The terms and the privacy note of the hosted service say what each person sees of the other: if you turned `POLICIES` on with pages of your own, change yours too.
+
+Review mode is a checkbox on an app's page, off until its owner turns it on. The app then shows a small tab, which opens a sheet for feedback with a picture of the screen, the last minute's steps and the errors. Each part can be left out, what a field holds is covered in the picture, and nothing is sent before Send. An agent reads a report with `list_user_requests`, where `request` gives one whole, with its picture and steps `run_preview` can play again. The picture, steps and errors go after 30 days.
+
+Someone in their first four weeks sees up to 6 tips on Apps, one at a time and about three days apart, each chosen from what they have and have not done. "Not now" puts one away, two ignored end them, and Settings has a switch. Tips come as notifications, one a week at most, only to someone who asked for that. Handroll also asks once on each device whether to turn notifications on.
+
+When a routine has a schedule and its agent has not come for it in over a day, the app shows it needs attention and the owner gets one notification, unless they switched agents off for that app. Its page can ask the agent to set it up again, give the routine to another agent, or stop expecting it. An agent should begin every scheduled run with `get_app`.
+
+`/try/checkit` opens the Check It example with no account. It runs in a sandboxed frame on an address of its own, may connect nowhere, and keeps what is added in the visitor's browser. An example has a demo when it has a `sample.json`. The username `public` is now reserved. Explore has a new example: Ever After, a pop-up bedtime story each night, which an agent writes.
+
+"Connect an agent" is now a tile for each agent: Claude, ChatGPT, Grok, Grok Bot, Muse, Gemini, Claude Code, Codex and others. Picking one shows only its steps, with a button that opens it, what to copy, and the plan or computer it needs. The card says when the agent has connected, with no reload. In Settings, "Revoke" beside an agent is now "Disconnect". The steps follow each maker's documentation, except Muse's, and the card says which have not been tried. The logos belong to their companies, so this template leaves them out and the tiles show names.
+
+`run_preview` takes `computer: true` to open a draft at 1280 by 800 with a mouse and say when the page scrolls sideways, and steps that cut the network and bring it back, so an agent can check that an app opens and saves with no signal. The guide asks for a layout that works on a phone and on a computer.
+
+Handroll knows which of its shared libraries, in which version, each app's pages and scripts name. `get_app` lists them with the newest version served, and the Admin page counts how many live apps use each version, never which. It reads the files stored so far on its first five-minute runs after the update, 50 at a time.
+
+When a version of a shared library is listed in `client/lib/retiring.json` with a safety problem, the owner of each app that names it is told in plain words, on the app's page and by at most two notifications, and `get_app` tells their agent which version to move to. An admin sees the addresses of those apps, and whether a notification went out. The list ships empty.
+
+Edits made offline build on each other. Two edits of one record made with no signal can no longer replace what another device saved: when the first is refused, those made from it are refused with it, and `write-failed` says so. `handroll.records.get` now includes edits that still wait, as `list` and `search` do. A change is sent only as the person known to have made it: while someone else is signed in on that browser it waits, unseen, and goes out when its maker is back. A change more than 7 days old is dropped and reported by `write-failed`, as before, but without its content when it could be another person's.
+
+A window in view beside the one in use keeps up. Home, an app's page and open apps ask for changes every 15 seconds, for up to 10 minutes after the window was last used, and so show what an agent did without a click. An app hears of it by `change` with `why: 'visible'`, and only when something other than itself changed.
+
+Also in this release: `/add-to-home` shows how to put any web app on a phone or computer, and an app's `/install` page uses the same steps, from the [add-to-home](https://github.com/gethandroll/add-to-home) package. The consent page says that an account has no room for another agent before you press Allow. Changing one "Ask me before" switch no longer undoes a change made on another device. `CLAUDE_LISTING` is a new var for a Handroll that is in Claude's connector directory: leave it empty, and Claude opens on its box for adding a custom connector.
+
+Paid plans, still off unless `BILLING` is `on`, are now called Free, Hobby and Pro, and limit how many people an app can be shared with instead of how many apps use AI. The keys in `STRIPE_PRICES` are `hobby:month`, `hobby:year`, `pro:month` and `pro:year`, and billing needs the new var `STRIPE_PORTAL`. With billing off, nothing is for sale and an app can have 5 people besides its owner.
+
+If you deployed before this: the migrations `0005_routine_behind.sql`, `0006_tips.sql`, `0009_sharing.sql`, `0011_blob_libraries.sql` and `0013_events_safety.sql` only add tables, columns, indexes and triggers. `0005` also starts the count of every routine at the release, so no notice comes on the first day. `0012_plan_names.sql` renames the plans of accounts that have one, and changes nothing where billing was never on. Each installed app shows its update notice once.
+
+The version before has no shared apps. To go back to it once anyone has joined one, run these five statements in this order while this version still runs, then roll back, then run all five again straight after: `UPDATE members SET ended = unixepoch() * 1000 WHERE ended IS NULL`, `UPDATE invites SET revoked = unixepoch() * 1000 WHERE kind = 'share' AND used IS NULL AND revoked IS NULL`, `UPDATE app_tokens SET revoked = unixepoch() * 1000 WHERE member IS NOT NULL AND revoked IS NULL`, `DELETE FROM grant_codes WHERE member IS NOT NULL`, and `DELETE FROM push_subscriptions WHERE member IS NOT NULL`. They end every share: when this version is back, each person needs a new link from the owner. Until then the version before cannot delete a shared app forever, or close an account whose app has had members. Try neither: both fail, after the app's git copy is already deleted.
+
+## The terms and the privacy note describe a service that is not a beta
+
+`/terms` and `/privacy` no longer call Handroll a beta. They say what can be restored and undone today, that files are not backed up, and that you should keep a copy of what matters. The 30 days' notice and the export that were promised for the end of the beta are now promised before Handroll closes. Pre-orders are no longer sold, and neither page mentions them. `TERMS_VERSION` is `2026-12-23`. Both pages still describe the hosted Handroll: write your own before you turn `POLICIES` on.
+
+## The privacy note says who can read a notification in the iOS app
+
+`/privacy` said the push service cannot read any notification. That holds in a browser, where the content is encrypted. In the iOS app Apple can read the title and text, and the note now says so. The note, `/terms` and `TERMS_VERSION` carry the date `2026-12-22`; the terms' own words are unchanged.
+
+## Notifications follow the sign-in, and one account has more limits
+
+Notifications on a browser now belong to the sign-in that turned them on. Signing out, "Sign out everywhere", removing a passkey or signing a device out of an app ends them there, and they come back when you sign in again on that browser. Nobody who is signed in has to turn them on again.
+
+What is handed out for a short time ends with what it was handed out under: a code that opens an app with the passkey that asked for it, a preview with the connection of the agent that made it, a git token with its agent or its owner's sign-ins. A suspended account's copy links are not found until the account is let back. A scheduled script runs with the grants it has when it starts.
+
+One account has limits on more of what it adds, all far above ordinary use and listed in `LIMITS` in `src/contract.ts`: 100 requests waiting for approval, 5 MB together; 50 kinds in an app, 200 kB together; and per day 50 notes, 50 more from agents, 200 asks and 100 copy links. Changes to apps, requests for approval and the file list of each new version now count in the 100 MB of history an account may write in a day. A refusal says which limit it met and what to do. Decided requests are kept for 90 days. An owner past the day's limit can still decline requests, undo changes and remove apps, and a request approved then keeps waiting for the next day.
+
+App icons are served with one policy everywhere, and new ones are checked more strictly.
+
+An install link opened on a device with no passkey now shows the normal sign-in page, with how to add a passkey there, and goes on to the app once you are signed in. A copy link you already used opens the app it made for you, instead of saying it no longer works.
+
+If you deployed before this: the migration `0010_push_signin.sql` only adds a column. A browser that has notifications on keeps them, and is tied to its sign-in the next time it opens Handroll or the app.
+
+## A script's AI decides and writes no text, and `ctx.ai.run` is gone
+
+A script with the `ai` grant now asks with `ctx.ai.decide({ state, questions })`: up to 64 questions in one request, each a yes or no, a choice from a list or a score, and each answered with its probabilities. It writes no text: no summary, story or value pulled out of a sentence. That is a routine's work, where the owner's own agent writes on a schedule. The approval page says "It can use AI to sort and decide". Handroll picks the model, now `@cf/cloudflare/clef-flash` on your Workers AI account. A grant already approved stays, and so do the limits: 50 requests a day for an app and 100 for an account.
+
+An agent can test a scheduled script as it will really run. `dry_run_script` takes `at` (the time the script sees), `answers` (what another service would reply) and `runs` (up to 168 runs of `scheduled` at its next due times, 7 when the script has `ai`), and lists each write the script would have sent to another service, without sending it. Its `GET` and AI requests are real. `run_preview` takes `at` and `timezone`, so a draft can be played at a chosen date and time in a chosen zone.
+
+Phaser 4.3.0 is served beside 4.2.1, and the guide points new apps at it. An app on 4.2.1 keeps the same files.
+
+Work is no longer lost without a word. Several `write_app_files` edits of one file sent at once all land, or are refused with the reason. A change made offline that waits more than 7 days is reported to the app as `write-failed` with the code `expired`. A slow commit can no longer put old files at the head of an app's git repository. An agent or a script can now save 100 records with ids in one call, and a script run that wrote that many can be undone; before, 99 or more failed.
+
+An app counts as opened only when one of its pages was on screen, not when the browser fetched its service worker. Changing `REVIEW_CODE` or `REVIEW_OWNER` ends the sessions and agents the code opened from this release on. A script with no `on_record` no longer costs a database read for every new event. Deleting history no longer reads all of it, so removing an account or an app is quick. A served library's files are now committed in `client/lib/` and copied by the build, byte for byte what they were. The scheduled handler waits for every job and logs each that fails, so one failure no longer cuts off the rest.
+
+Making an invite or a recovery link now asks the admin for their passkey each time: a signed-in session alone is no longer enough. Disconnecting an agent in Settings now also ends the git tokens it holds; if the git service does not answer, the agent is disconnected all the same and those tokens run out by themselves within the hour. Deleting an item forever now also clears its content from the answers kept for a repeated request; for items deleted forever before this release, those answers still go within 90 days. An app whose live pages met errors three times or more in the last 7 days shows "Needs attention" to its owner, with a button to ask their agent for a fix. When the super app cannot load, it says so and offers Try again instead of showing the sign-in page, and deleted items past the first 50 can be reached.
+
+The tables and routes for reports sent from inside an app are here. Review mode turns them on.
+
+`server.json` describes Handroll's MCP server for the [MCP Registry](https://registry.modelcontextprotocol.io): the hosted service's, and one on a domain you deploy to. The README links the hosted service, invite-only for now with a waitlist, and says that the admin can open sign-up to anyone, with a daily cap.
+
+Paid plans exist behind the new var `BILLING`, made for the hosted service. Leave it empty, the default: every account has the same limits as before and nothing is for sale. Turning it on holds every account to a plan and needs Stripe: the var `STRIPE_PRICES` and the secrets `STRIPE_KEY` and `STRIPE_WEBHOOK_SECRET`.
+
+If you deployed before this: change every script that calls `ctx.ai.run` to `ctx.ai.decide`, or its AI calls are refused with `bad_request`; there is no compatibility layer. The migrations `0002_plans.sql`, `0003_opened.sql`, `0004_event_links.sql`, `0007_reports.sql` and `0008_report_evidence_created.sql` only add tables, columns, indexes and triggers, and fill the new `apps.active` and `app_tokens.opened`. Each installed app shows its update notice once.
+
 ## Fewer update prompts, and saving files says what will break
 
 An installed app no longer shows "update ready" after a platform release that changed nothing it runs. Its service worker stops bundling shared code whose minified names shifted on unrelated edits, and it reads the served-library list from `/_handroll/libraries.json` instead of carrying all of it, so adding a library leaves every other app's worker as it was.

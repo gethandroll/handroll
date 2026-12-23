@@ -69,7 +69,7 @@ const runs = (appName: string, when: string) => `${appName} may run code ${when}
 const reading = (kinds: string[]) => `read ${listOf(kinds, 'conjunction')}`;
 const writing = (kinds: string[]) => `add, change and delete ${listOf(kinds, 'conjunction')}`;
 const NOTIFIES = `It can send you notifications (at most ${LIMITS.notifications_per_day} a day)`;
-const USES_AI = `It can use AI (at most ${LIMITS.ai_per_day} requests a day)`;
+const USES_AI = 'It can use AI to sort and decide';
 /** "read only", "read and send", "send and delete": GET reads, POST, PUT and PATCH send, DELETE deletes. */
 function reach(methods: string[] = ['GET']) {
   const does = [

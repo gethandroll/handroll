@@ -83,13 +83,39 @@ function otherHost(ref: string): boolean {
   }
 }
 
-/** The served library a bare specifier names (`three`, `three/addons/x.js`), as the path to import it by. */
+/** A library id's version as numbers, `[major, minor, patch, build]`: an id with no `-<build>` is build 1. */
+const versionOf = (id: string) => {
+  const [, major, minor, patch, build = '1'] = /@(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/.exec(id) ?? [];
+  return [major, minor, patch, build].map(Number);
+};
+
+/**
+ * Below zero when the library id `a` is an older version than `b`, above when newer, zero when the same. Ids are
+ * `<name>@<major>.<minor>.<patch>`, with `-<build>` for a rebuild of the same version, and are compared by number:
+ * 4.10.0 is newer than 4.2.1, and 4.3.0-2 newer than 4.3.0. The libraries' build scripts parse ids by the same rule,
+ * in scripts/, which the Worker may not import, since those files are not part of it.
+ */
+export function compareIds(a: string, b: string): number {
+  const [x, y] = [versionOf(a), versionOf(b)];
+  const differs = x.findIndex((part, i) => part !== y[i]);
+  return differs < 0 ? 0 : x[differs]! - y[differs]!;
+}
+
+/** The newest served id of a library, by its name, or null when none is served. */
+export function newestId(name: string, libraries: Libraries): string | null {
+  const ids = Object.keys(libraries).filter((id) => id.startsWith(`${name}@`));
+  return ids.length ? ids.reduce((newest, id) => (compareIds(id, newest) > 0 ? id : newest)) : null;
+}
+
+/**
+ * The served library a bare specifier names (`three`, `three/addons/x.js`), as the path to import it by: its newest
+ * version, which a new app should start on.
+ */
 function libraryPath(specifier: string, libraries: Libraries): string | null {
   const parts = specifier.split('/');
   const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
-  const id = Object.keys(libraries).find((candidate) => candidate.startsWith(`${name}@`));
-  if (!id) return null;
-  return `${LIBRARY_PREFIX}${id}/index.js`;
+  const id = newestId(name, libraries);
+  return id && `${LIBRARY_PREFIX}${id}/index.js`;
 }
 
 type Use = 'import' | 'fetch' | 'worker';
@@ -194,7 +220,7 @@ export const js: Rule = (file, paths, libraries) => {
         file: file.path,
         line: loc?.line ?? 1,
         rule: 'js-syntax',
-        message: `Syntax error: ${message.replace(/\s*\(\d+:\d+\)$/, '')}. The browser will not run this file until it is fixed.`,
+        message: `Syntax error: ${message.replace(/\s*\(\d+:\d+\)$/, '')}. This file will not run until it is fixed.`,
       },
     ];
   }

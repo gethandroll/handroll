@@ -13,6 +13,20 @@ import type { AppGrants } from '../contract';
 export const appCsp = (nonce: string, scriptHashes: string[]) =>
   `default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'${scriptHashes.map((h) => ` 'sha256-${h}'`).join('')}; style-src 'self' 'nonce-${nonce}'; connect-src 'self' blob:; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
+/**
+ * A demo's page, which strangers use: as `appCsp`, but it sends nothing anywhere. It may not connect, send a form, start a
+ * worker (which would come with a policy of its own) or load a picture from another host, so what a visitor adds stays in
+ * their browser even if the app has a mistake. It sits only in the page at `holder`, and frames nothing: a frame of this
+ * origin could hold an answer with a looser policy, such as an error of the network's, and run code there.
+ */
+export const demoCsp = (holder: string) => (nonce: string, scriptHashes: string[]) =>
+  appCsp(nonce, scriptHashes)
+    .replace("img-src 'self' https: data: blob:", "img-src 'self' data: blob:")
+    .replace("connect-src 'self' blob:", "connect-src 'none'")
+    .replace("worker-src 'self'", "worker-src 'none'")
+    .replace("form-action 'self'", "form-action 'none'")
+    .replace("frame-ancestors 'none'", `frame-src 'none'; object-src 'none'; frame-ancestors ${holder}`);
+
 // A file opened on its own is a document (an SVG runs its scripts; an image, a sound or a video gets the browser's
 // viewer) and a script can be started as a worker. Neither inherits the page's policy, so each file carries one.
 // - A script may reach this origin only. Started as a worker it may run WebAssembly, as the page may.

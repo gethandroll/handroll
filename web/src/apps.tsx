@@ -1,14 +1,17 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason } from '../../src/contract';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason, type JoinedApp, type TipView } from '../../src/contract';
 import { approvalHeadline } from '../../src/headline';
 import { routineAsk } from '../../src/mcp/instructions';
+import { ReviewMode, Sent } from './app-report';
 import { Examples } from './explore';
-import { api, send, get, removeRoutine, type Agent, type Me } from './api';
-import { Ask, CHANGE, NEW_APP, choices, useHandOff } from './ask';
+import { api, call, send, get, releaseRoutine, removeRoutine, type Agent, type Me } from './api';
+import { Ask, AskWho, CHANGE, NEW_APP, choices, remembered, targetOf, useHandOff } from './ask';
+import { AskThere } from './ask-there';
 import { installLink } from './install';
 import { appsChanged, inApp } from './native';
-import { usePush } from './push';
+import { NotifyAsk, wasAsked } from './notify-ask';
+import type { TipCard } from './tips';
 import { WeekOne } from './week-one';
 import {
   AgentsUnknown,
@@ -17,8 +20,11 @@ import {
   BriefView,
   Confirm,
   ConnectCard,
+  CopyBox,
+  Dialog,
   Failed,
   Heading,
+  Joined,
   Link,
   Loading,
   Problem,
@@ -27,6 +33,7 @@ import {
   go,
   useAction,
   useAgents,
+  useBeside,
   useLoad,
 } from './ui';
 import { ATTENTION_SHORT, attentionWords, cap, firstLine, insideHint, list, recordTitle, scriptOf, when, singular } from './words';
@@ -68,20 +75,19 @@ const STEPS = [
  * list of apps, so it is read next once the heading has focus (go()).
  */
 function FirstRun({
-  me,
   agents,
   ask,
   check,
   joined,
   waiting,
 }: {
-  me: Me;
   agents: Agent[] | null;
   ask: string;
   check: () => Promise<boolean>;
-  joined: string;
+  joined?: Agent;
   waiting: ComponentChildren;
 }) {
+  const app = inApp();
   const connected = !!agents?.length;
   return (
     <>
@@ -91,42 +97,44 @@ function FirstRun({
       <p class="lede">
         {connected
           ? 'Say what you wish existed. Your agent builds it, and it lands right here.'
-          : 'Start with an app as it is, and it’s on your home screen in a minute. Then connect your agent to change it, or to make one of your own.'}
+          : app
+            ? 'Connect the AI you already use, then ask it for an app. It lands right here.'
+            : 'Start with an app as it is, and it’s on your home screen in a minute. Then connect your agent to change it, or to make one of your own.'}
       </p>
       {waiting}
       {connected ? (
         <>
-          <ol class="steps">
-            {STEPS.map(([step, says], i) => (
-              <li key={step}>
-                <span aria-hidden="true">{i + 1}</span>
-                <p>
-                  <strong>{step}</strong> <span class="muted">{says}</span>
-                </p>
-              </li>
-            ))}
-          </ol>
-          <p class="muted" role="status">
-            {joined}
-          </p>
-          <Ask id="first-ask" label="What your first app should do" phrases={NEW_APP} agents={agents!} initial={ask} wide />
+          {app ? (
+            <AskThere>For your first app,</AskThere>
+          ) : (
+            <ol class="steps">
+              {STEPS.map(([step, says], i) => (
+                <li key={step}>
+                  <span aria-hidden="true">{i + 1}</span>
+                  <p>
+                    <strong>{step}</strong> <span class="muted">{says}</span>
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )}
+          <Joined agent={joined} />
+          {!app && <Ask id="first-ask" label="What your first app should do" phrases={NEW_APP} agents={agents!} initial={ask} wide />}
           <p class="center-link">
             <Link to="/explore">Not sure yet? Browse ideas</Link>
           </p>
-          <Examples title="Or start from an example" />
+          {!app && <Examples title="Or start from an example" />}
         </>
       ) : (
         <>
-          <Examples title="Start with an app" />
-          <p class="muted" role="status">
-            {joined}
-          </p>
+          {!app && <Examples title="Start with an app" />}
+          <Joined agent={joined} />
           {!agents ? (
             <AgentsUnknown check={check} />
           ) : (
             <>
-              <ConnectCard me={me} primary />
-              <p class="muted center-link">Once it’s connected, ask it to change your app or to make a new one.</p>
+              <ConnectCard />
+              {!app && <p class="muted center-link">Once it’s connected, ask it to change your app or to make a new one.</p>}
             </>
           )}
           <p class="center-link">
@@ -138,80 +146,163 @@ function FirstRun({
   );
 }
 
-const OFFER_DISMISSED = 'handroll.notify-offer';
+/**
+ * Where to report an app someone shared: an email the person sends themselves, with the app named in it. Both
+ * addresses stand as text too, because a link to an email does nothing on a device with no email app.
+ */
+const ReportApp = ({ app, onClose }: { app: JoinedApp; onClose: () => void }) => (
+  <Dialog title={`Report ${app.name}`} onClose={onClose}>
+    <p>
+      Tell us by email what is wrong. Your email goes to Handroll, not to {app.owner_name}. We do not tell {app.owner_name} who sent it.
+    </p>
+    <div class="row">
+      <a class="button" href={app.report!.link}>
+        Write the email
+      </a>
+      <button type="button" class="plain" onClick={onClose}>
+        Close
+      </button>
+    </div>
+    <p>If no email opens, write to the address below, and put this in your email: {app.url}</p>
+    <CopyBox value={app.report!.to} label="Email address" />
+  </Dialog>
+);
 
 /**
- * Once there is an app, an offer to turn on notifications for this device, so an approval an agent asks for while the
- * owner is away reaches them. It goes for good with "Not now", and it is not shown where notifications are on,
- * blocked or impossible, or inside the iPhone and iPad app, which has none yet. Settings keeps the switch.
+ * The apps of other people the person is in, under their own heading, with Leave and, where this Handroll takes reports,
+ * a way to report one. Nothing is drawn while they load, when they cannot be had or when there are none: Apps does not
+ * wait for them.
  */
-function NotifyOffer() {
-  const { state, turnOn, act } = usePush();
-  const [gone, setGone] = useState(() => {
-    try {
-      return localStorage.getItem(OFFER_DISMISSED) === '1';
-    } catch {
-      return false;
-    }
-  });
-  if (gone || inApp() || state !== 'off') return null;
-  const dismiss = () => {
-    try {
-      localStorage.setItem(OFFER_DISMISSED, '1');
-    } catch {
-      // Without storage the offer comes back next time; nothing else depends on it.
-    }
-    setGone(true);
-  };
+function Shared({ apps, reload }: { apps: JoinedApp[]; reload: () => void }) {
+  const [leaving, setLeaving] = useState<JoinedApp | null>(null);
+  const [reporting, setReporting] = useState<JoinedApp | null>(null);
+  const act = useAction();
+  if (!apps.length) return null;
+  const leave = (a: JoinedApp) =>
+    void act
+      .run(async () => {
+        await call(`/s/joined/${a.id}`, 'DELETE');
+        reload();
+      })
+      // The button goes with the app.
+      .then((ok) => ok && document.querySelector('h1')?.focus({ preventScroll: true }));
   return (
-    <section class="card" aria-labelledby="notify-offer">
-      <h2 id="notify-offer">Know when your agent needs a yes</h2>
-      <p>Get a notification on this device when an agent asks for your approval, so a new app or a change never waits on you unseen.</p>
-      <div class="row">
-        <button type="button" class="plain" disabled={act.busy} onClick={turnOn}>
-          Turn on notifications
-        </button>
-        <button type="button" class="plain" onClick={dismiss}>
-          Not now
-        </button>
-      </div>
+    <section aria-labelledby="shared-with-you">
+      <h2 id="shared-with-you">Shared with you</h2>
       <Problem>{act.error}</Problem>
+      <ul class="cards">
+        {apps.map((a) => (
+          <li key={a.id}>
+            <div>
+              <a href={a.url} class="shared-open">
+                <AppIcon src={a.icon_url} accent={a.accent} size={44} />
+                <span>
+                  <span class="hidden">Open </span>
+                  {a.name}
+                  <small class="muted">From {a.owner_name}</small>
+                </span>
+              </a>
+              {a.report && (
+                <button type="button" class="link shared-report" aria-label={`Report this app: ${a.name}`} onClick={() => setReporting(a)}>
+                  Report this app
+                </button>
+              )}
+            </div>
+            <button type="button" class="plain" disabled={act.busy} aria-label={`Leave ${a.name}`} onClick={() => setLeaving(a)}>
+              Leave
+            </button>
+          </li>
+        ))}
+      </ul>
+      {leaving && (
+        <Confirm title={`Leave ${leaving.name}?`} yes="Leave" onYes={() => leave(leaving)} onNo={() => setLeaving(null)}>
+          You can no longer open it. What you added stays with {leaving.owner_name}.
+        </Confirm>
+      )}
+      {reporting && <ReportApp app={reporting} onClose={() => setReporting(null)} />}
     </section>
   );
 }
 
-export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; ask: string }) {
-  const { data: apps, error } = useLoad(get.apps);
+export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | null | undefined; ask: string }) {
+  const { data: apps, error, refresh } = useLoad(get.apps);
+  useBeside(refresh);
+  const joinedApps = useLoad(() => call<{ apps: JoinedApp[] }>('/s/joined'));
+  const sharedApps = joinedApps.data?.apps ?? [];
   const { agents, check, joined } = useAgents(true);
+  // Home asks one thing at a time. First, once per device, whether to turn on notifications (`notify`), unless there is
+  // no app yet or an approval waits, or may; then a tip or the week-one question (`lead`). After an answer to the first, nothing
+  // takes its place until Home is opened again (`quiet`).
+  const [turn, setTurn] = useState<'wait' | 'notify' | 'lead' | 'quiet'>(wasAsked() ? 'lead' : 'wait');
+  useEffect(() => {
+    if (turn === 'wait' && apps && pending !== undefined) setTurn(apps.length && pending?.length === 0 ? 'notify' : 'lead');
+  }, [apps, pending]);
+  // The tip due now, asked for in its turn (asking records it as told) and drawn where the week-one question stands.
+  // undefined while the answer is awaited, and then the question is not drawn; null when there is none or it could not be
+  // had, and Home is as it is without tips. A tip put away leaves undefined, so nothing takes its place either. Its code
+  // is loaded only for someone in their first four weeks.
+  const [tip, setTip] = useState<{ Card: typeof TipCard; view: TipView } | null | undefined>(me.tips?.on ? undefined : null);
+  useEffect(() => {
+    if (turn === 'lead' && tip === undefined)
+      void (async () => {
+        const { TipCard: Card } = await import('./tips');
+        const { tip: view } = await send(api.tip.$post());
+        return view && { Card, view };
+      })()
+        .catch(() => null)
+        .then(setTip);
+  }, [turn]);
   // The iOS app keeps the list for its offline screen; outside it this does nothing.
   useEffect(() => {
     if (apps) appsChanged(apps);
+  }, [apps]);
+  // The first app can come while the person is still writing in the first run's box: the words, and the caret if it was
+  // there, move to the box that takes its place.
+  const moved = useRef<{ words: string; caret: number | null }>(null);
+  const first = apps?.length ? document.querySelector<HTMLTextAreaElement>('#first-ask') : null;
+  if (first) moved.current = { words: first.value, caret: first === document.activeElement ? first.selectionStart : null };
+  useLayoutEffect(() => {
+    const caret = moved.current?.caret;
+    const box = document.querySelector<HTMLTextAreaElement>('#new-app');
+    if (caret == null || !box) return;
+    moved.current!.caret = null;
+    box.focus();
+    box.setSelectionRange(caret, caret);
   }, [apps]);
   if (error) return <Failed error={error} />;
   if (!apps || agents === undefined) return <Loading />;
   const name = (id: string | null) => apps.find((a) => a.id === id)?.name;
   const hasAgent = !!agents?.length;
+  const tipGone = () => {
+    setTip(undefined);
+    // The button that had focus goes with the card.
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  };
+  const lead = turn === 'lead' && (tip === null ? <WeekOne me={me} /> : tip && <tip.Card tip={tip.view} done={tipGone} />);
+  const shared = <Shared apps={sharedApps} reload={joinedApps.reload} />;
   return (
     <>
       {apps.length === 0 ? (
         <FirstRun
-          me={me}
           agents={agents}
           ask={ask}
           check={check}
           joined={joined}
           waiting={
             <>
-              <Waiting pending={pending} name={name} />
-              <WeekOne me={me} />
+              <Waiting pending={pending ?? []} name={name} />
+              {lead}
+              {shared}
             </>
           }
         />
       ) : (
         <>
-          <Heading title="Your apps" />
-          <Waiting pending={pending} name={name} />
-          <WeekOne me={me} />
+          <Heading title={sharedApps.length ? 'Apps' : 'Your apps'} />
+          <Waiting pending={pending ?? []} name={name} />
+          {lead}
+          {shared}
+          {!!sharedApps.length && <h2>Your apps</h2>}
           <ul class="grid">
             {apps.map((a) => (
               <li key={a.id} class="app-tile">
@@ -244,7 +335,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
                 )}
               </li>
             ))}
-            {hasAgent && (
+            {hasAgent && !inApp() && (
               <li class="app-tile add-tile">
                 <a
                   href="#new-app"
@@ -264,16 +355,16 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
               </li>
             )}
           </ul>
-          <p class="muted" role="status">
-            {joined}
-          </p>
-          <NotifyOffer />
+          <Joined agent={joined} />
+          {turn === 'notify' && <NotifyAsk me={me} waits={!!pending?.length} skip={() => setTurn('lead')} done={() => setTurn('quiet')} />}
           {!agents ? (
             <AgentsUnknown check={check} />
+          ) : hasAgent && inApp() ? (
+            <AskThere>For a new app,</AskThere>
           ) : hasAgent ? (
-            <Ask id="new-app" label="Your idea for a new app" phrases={NEW_APP} agents={agents} initial={ask} />
+            <Ask id="new-app" label="Your idea for a new app" phrases={NEW_APP} agents={agents} initial={moved.current?.words ?? ask} />
           ) : (
-            <ConnectCard me={me} primary />
+            <ConnectCard />
           )}
         </>
       )}
@@ -284,69 +375,98 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[]; as
 /** The connected agents as the app's page loads them: no `data` while they load, and an `error` when they could not be. */
 export type Agents = { data?: Agent[]; error?: unknown };
 
-/** A routine nobody holds, at the top of the page: give it to a connected agent, or stop expecting it. */
-function Unheld({
+/**
+ * A routine at the top of the page that nobody does: one no agent holds, or one whose agent has stopped coming for it.
+ * Ask a connected agent to do it, or remove it. For a routine that may have stopped, the agent that holds it is asked
+ * first, to set it up again, which lets nothing go; asking another lets the routine go from the one that holds it.
+ */
+function Routine({
   app,
   reason,
   agents,
   busy,
   onStop,
+  onRelease,
 }: {
   app: AppDetail;
-  reason: Extract<AttentionReason, { reason: 'routine_unheld' }>;
+  reason: Extract<AttentionReason, { reason: 'routine_unheld' | 'routine_behind' }>;
   agents: Agents;
   busy: boolean;
   onStop: (routine: string) => void;
+  onRelease: () => void;
 }) {
-  const [choosing, setChoosing] = useState(false);
-  const { note, problem, hand } = useHandOff(app);
-  const give = useRef<HTMLButtonElement>(null);
-  const who = useId();
+  const [pick, setPick] = useState<{ id: string; behind: boolean } | null>(null);
+  const released = useRef(false);
+  const [letGo, setLetGo] = useState('');
+  const { note, problem, hand, clear } = useHandOff(app);
   const { lead, rest } = attentionWords(reason, app);
-  const noAgent = agents.data?.length === 0;
+  const { routine } = reason;
+  const behind = reason.reason === 'routine_behind';
+  const holder = behind ? app.routines.find((r) => r.name === routine)?.agent : null;
+  // The agent that holds it leads. With the agents unknown it is asked alone: a copy to paste anywhere would let the
+  // routine go without saying to whom. With the agents known and it not among them, it cannot be asked.
+  const connected = agents.data ? agents.data.find((a) => a.id === holder?.id) : holder;
+  const held = connected ? targetOf(connected) : null;
+  const others = choices(agents.data).filter((t) => t.id !== held?.id);
+  const list = held ? [held, ...(agents.data ? others : [])] : others;
+  // A choice made here is for this routine, and the ask boxes do not learn it. One made while nobody held it does not
+  // stand once an agent has it and falls behind.
+  const chosen = pick && (pick.behind || !behind) ? pick.id : held ? held.id : remembered();
+  const target = list.find((t) => t.id === chosen) ?? list[0];
+  const moves = behind && target?.id !== held?.id;
+  if (!behind) released.current = false;
   return (
     <>
       <p>
         <strong>{lead}</strong> {rest}
       </p>
-      <p>{app.routines.find((r) => r.name === reason.routine)?.does}</p>
-      {noAgent && (
+      <p>{app.routines.find((r) => r.name === routine)?.does}</p>
+      {!target && (
         <p>
           To give it to an agent, connect one in <Link to="/settings#connect">Settings</Link>.
         </p>
       )}
+      {moves && target && (
+        <p>
+          {target.label} takes it over from {reason.agent}.
+        </p>
+      )}
       <div class="row">
-        {!noAgent && (
-          <button type="button" ref={give} disabled={!agents.data && !agents.error} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
-            Give it to an agent
-          </button>
+        {target && (
+          <AskWho
+            // Two of one name are told apart: the one that has it says so.
+            list={list.map((t) => (t === held && others.some((o) => o.label === t.label) ? { ...t, label: `${t.label} (has it now)` } : t))}
+            target={target}
+            heading="Who should do it?"
+            about={behind && !moves ? `to set up ${routine} again` : `to take over ${routine}`}
+            disabled={!agents.data && !agents.error}
+            onAsk={() => {
+              setLetGo('');
+              // The hand-off opens a window, which a browser refuses after a wait: so the release is sent, not awaited, and the
+              // words are handed over in this same tap. The release takes less time than an agent does to start.
+              // It is sent once: a second, before the page has caught up, could take it back from the agent just asked.
+              if (moves && !released.current) {
+                released.current = true;
+                releaseRoutine(app.id, routine).then(onRelease, (e: Error) => {
+                  released.current = false;
+                  setLetGo(`${e.message} ${routine} is still with ${reason.agent}.`);
+                });
+              }
+              hand(target, routineAsk(behind && !moves ? 'again' : 'take', app, routine));
+            }}
+            onChoose={(t) => {
+              setPick({ id: t.id, behind });
+              // What the last tap did is not about the agent chosen now.
+              setLetGo('');
+              clear();
+            }}
+          />
         )}
-        <button type="button" class="plain" disabled={busy} onClick={() => onStop(reason.routine)}>
-          Stop expecting it
+        <button type="button" class="plain" aria-label={`Remove ${routine}`} disabled={busy} onClick={() => onStop(routine)}>
+          Remove
         </button>
       </div>
-      {choosing && !noAgent && (
-        <div role="group" aria-labelledby={who}>
-          <p id={who}>Who should take it on?</p>
-          <div class="row">
-            {choices(agents.data).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                class="plain"
-                onClick={() => {
-                  // The list goes, so focus goes back to the button that opened it.
-                  give.current?.focus();
-                  setChoosing(false);
-                  hand(t, routineAsk('take', app, reason.routine));
-                }}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      {letGo && <p role="alert">{letGo}</p>}
       {problem && <p role="alert">{problem}</p>}
       {note && <p>{note}</p>}
     </>
@@ -361,6 +481,7 @@ function Needs({
   onAsk,
   onResume,
   onStop,
+  onRelease,
 }: {
   app: AppDetail;
   agents: Agents;
@@ -368,12 +489,14 @@ function Needs({
   onAsk: (text: string) => void;
   onResume: () => void;
   onStop: (routine: string) => void;
+  onRelease: () => void;
 }) {
   const noAgent = agents.data?.length === 0;
   const script = app.script;
   const error = firstLine(script?.last_runs.find((r) => !r.ok && !r.dry_run)?.error);
   const one = (r: AttentionReason) => {
-    if (r.reason === 'routine_unheld') return <Unheld app={app} reason={r} agents={agents} busy={busy} onStop={onStop} />;
+    if (r.reason === 'routine_unheld' || r.reason === 'routine_behind')
+      return <Routine app={app} reason={r} agents={agents} busy={busy} onStop={onStop} onRelease={onRelease} />;
     const stopped = r.reason === 'script_stopped';
     const { lead, rest, link, ask } = attentionWords(r, app, stopped ? { paused: script!.paused!, error } : undefined);
     return (
@@ -394,21 +517,22 @@ function Needs({
             </Link>
           </p>
         )}
+        {ask && !noAgent && inApp() && <p>Ask your agent, in its own app, to get it {ask.done}.</p>}
         {ask && noAgent && (
           <p>
             Connect an agent in <Link to="/settings#connect">Settings</Link> to get it {ask.done}.
           </p>
         )}
-        {((ask && !noAgent) || stopped) && (
+        {((ask && !noAgent && !inApp()) || stopped) && (
           <div class="row">
-            {ask && !noAgent && (
+            {ask && !noAgent && !inApp() && (
               <button type="button" onClick={() => onAsk(ask.text)}>
                 {ask.label}
               </button>
             )}
             {/* Without a fix to ask for, Resume is the one thing to do here. */}
             {stopped && (
-              <button type="button" class={noAgent ? undefined : 'plain'} disabled={busy} onClick={onResume}>
+              <button type="button" class={noAgent || inApp() ? undefined : 'plain'} disabled={busy} onClick={onResume}>
                 Resume {scriptOf(app.name)}
               </button>
             )}
@@ -432,7 +556,7 @@ function Needs({
             </p>
             <ul class="needs">
               {reasons.map((r) => (
-                <li key={`${r.reason} ${'secret' in r ? `${r.secret} ${r.host}` : 'routine' in r ? r.routine : ''}`}>{one(r)}</li>
+                <li key={'routine' in r ? `routine ${r.routine}` : `${r.reason} ${'secret' in r ? `${r.secret} ${r.host}` : ''}`}>{one(r)}</li>
               ))}
             </ul>
           </>
@@ -448,7 +572,7 @@ let asked: { app: string; text: string } | null = null;
 /** Opens the app's page with `text` in its ask box, and focus in the box. It is for that app and that visit only. */
 export function seedAsk(app: Pick<AppDetail, 'id' | 'slug'>, text: string) {
   asked = { app: app.id, text };
-  go(`/apps/${app.slug}`);
+  go(`/apps/${app.slug}`, false, true, true); // in the page: a load would drop the words
 }
 
 const takeAsked = () => {
@@ -459,7 +583,8 @@ const takeAsked = () => {
 
 /** `onChange` is called after a change here that can settle something the app needed its owner for. */
 export function AppPage({ slug, onChange }: { slug: string; onChange?: () => void }) {
-  const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
+  const { data: app, error, reload, refresh } = useLoad(() => get.app(slug), [slug]);
+  useBeside(refresh);
   const agents = useLoad(get.agents);
   const [removing, setRemoving] = useState(false);
   // The routine the owner is being asked about before it is dropped.
@@ -468,12 +593,18 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
   // at the top, set here. The page of another app never starts with it (the router makes a new page for each app), and
   // it is gone once the page moves on, so coming back starts empty too.
   const [seed, setSeed] = useState(takeAsked);
+  // A tip's card or notification opens the page as `?tip=<tip>`, which app.tsx counts and takes off the address.
+  const [tip] = useState(() => new URLSearchParams(location.search).get('tip'));
   const act = useAction();
   const rows = useRef<HTMLUListElement>(null);
 
-  // Arriving with words from Inside, the box is where the owner goes next.
+  // Arriving with words from Inside, or for a tip that asks for a change or a routine, the box is where the owner goes
+  // next, with the routine's sentence in it. For the tip about Review mode it is that switch, which only a tap turns on.
   useEffect(() => {
-    if (app && seed?.app === app.id) scrollFocus('change');
+    if (!app) return;
+    if (tip === 'routine') setSeed({ app: app.id, text: `Once a week, look in on ${app.name} and tell me what stands out.` });
+    if (tip === 'change' || tip === 'routine' || seed?.app === app.id) scrollFocus('change');
+    if (tip === 'review') scrollFocus('review-mode');
   }, [app?.id]);
 
   if (error) return <Unavailable error={error} />;
@@ -538,7 +669,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         <details>
           <summary>What it’s for</summary>
           <BriefView brief={app.brief} H="h2" />
-          <p class="muted">Your agent wrote this and reads it before every change. To correct it, ask in the box below.</p>
+          <p class="muted">Your agent wrote this and reads it before every change. To correct it, tell your agent.</p>
         </details>
       )}
       {live && (
@@ -547,12 +678,16 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         </p>
       )}
       <Problem>{act.error}</Problem>
-      {!!app.attention.length && <Needs app={app} agents={agents} busy={act.busy} onAsk={askFix} onResume={resumeScript} onStop={setStopping} />}
+      {!!app.attention.length && (
+        <Needs app={app} agents={agents} busy={act.busy} onAsk={askFix} onResume={resumeScript} onStop={setStopping} onRelease={changed} />
+      )}
 
       {noAgent ? (
         <p class="muted">
           Connect an agent in <Link to="/settings#connect">Settings</Link> to ask for changes.
         </p>
+      ) : inApp() ? (
+        <AskThere id="change">To change {app.name},</AskThere>
       ) : (
         <Ask
           key={app.id}
@@ -566,13 +701,17 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         />
       )}
 
+      {live && <ReviewMode app={app} />}
+      <Sent app={app} />
+
       <nav aria-label={app.name}>
         <ul class="rows" ref={rows}>
           <Row to={`/apps/${app.slug}/inside`} label={`Inside ${app.name}`} hint={insideHint(app)} />
           <Row to={`/apps/${app.slug}/history`} label="History" hint={live ? `Version ${app.live_version} is live` : undefined} />
-          <Row to={`/apps/${app.slug}/copies`} label="Copies" hint={app.git ? 'Make a copy, or give one to someone' : 'Give a copy to someone'} />
+          {live && <Row to={`/apps/${app.slug}/people`} label="Use it together" />}
+          <Row to={`/apps/${app.slug}/copies`} label="Copies" hint={app.git && !inApp() ? 'Make a copy, or give one to someone' : 'Give a copy to someone'} />
           <Row to={`/apps/${app.slug}/devices`} label="Signed-in devices" />
-          <Row to={`/apps/${app.slug}/report`} label="Report a problem" />
+          <Row to={`/apps/${app.slug}/report`} label="Tell the people who run Handroll" />
         </ul>
       </nav>
 
@@ -587,28 +726,12 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         </button>
       </section>
       {stopping !== null && (
-        <Confirm
-          title={`Stop expecting ${stopping}?`}
-          yes="Stop expecting it"
-          onYes={() => {
-            setStopping(null);
-            void stopExpecting(stopping);
-          }}
-          onNo={() => setStopping(null)}
-        >
+        <Confirm title={`Remove ${stopping}?`} yes="Remove" onYes={() => void stopExpecting(stopping)} onNo={() => setStopping(null)}>
           It is taken off the list for {app.name}, and Handroll no longer expects any agent to do it.
         </Confirm>
       )}
       {removing && (
-        <Confirm
-          title={`Remove ${app.name}?`}
-          yes="Remove"
-          onYes={() => {
-            setRemoving(false);
-            void remove();
-          }}
-          onNo={() => setRemoving(false)}
-        >
+        <Confirm title={`Remove ${app.name}?`} yes="Remove" onYes={() => void remove()} onNo={() => setRemoving(false)}>
           It will disappear from your apps and stop opening on your phone. What you saved in it is deleted forever after {LIMITS.removed_app_days} days.
         </Confirm>
       )}
@@ -619,34 +742,44 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
 export function Trash({ slug }: { slug: string }) {
   const app = useLoad(() => get.app(slug), [slug]);
   const trash = useLoad(() => (app.data ? get.trash(app.data.id) : Promise.resolve(null)), [app.data?.id]);
+  // The pages read so far, less what was restored or deleted here.
+  const [shown, setShown] = useState(trash.data);
+  useEffect(() => setShown(trash.data), [trash.data]);
   const [forever, setForever] = useState<string | null>(null);
   const act = useAction();
+  const paging = useAction(); // its own, so what goes wrong is said by its button, below the whole list
+  const busy = act.busy || paging.busy; // one at a time: each sets the list from the one it saw
 
   if (app.error) return <Unavailable error={app.error} />;
   if (trash.error) return <Failed error={trash.error} />;
-  if (!app.data || !trash.data) return <Loading />;
+  if (!app.data || !shown) return <Loading />;
   const id = app.data.id;
-  const restore = (event: number) =>
+  const gone = (rid: string) => setShown({ ...shown, records: shown.records.filter((r) => r.id !== rid) });
+  const restore = (rid: string, event: number) =>
     act.run(async () => {
       await send(api.apps[':id'].undo.$post({ param: { id }, json: { event_id: event } }));
-      trash.reload();
+      gone(rid);
     });
   const purge = (rid: string) =>
     act.run(async () => {
       await send(api.apps[':id'].records[':rid'].$delete({ param: { id, rid } }));
-      setForever(null);
-      trash.reload();
+      gone(rid);
+    });
+  const more = () =>
+    paging.run(async () => {
+      const next = await get.trash(id, shown.cursor);
+      setShown({ records: [...shown.records, ...next.records], cursor: next.cursor });
     });
   return (
     <>
       <Back to={`/apps/${slug}/inside`} name={`Inside ${app.data.name}`} />
       <Heading title={`Deleted items in ${app.data.name}`}>Deleted items</Heading>
       <Problem>{act.error}</Problem>
-      {trash.data.length === 0 ? (
+      {!shown.records.length && !shown.cursor ? (
         <p>Nothing has been deleted from {app.data.name}.</p>
       ) : (
         <ul class="cards">
-          {trash.data.map((r) => (
+          {shown.records.map((r) => (
             <li key={r.id}>
               <div>
                 <strong>{recordTitle(r.data)}</strong>
@@ -656,11 +789,11 @@ export function Trash({ slug }: { slug: string }) {
               </div>
               <div class="row">
                 {r.delete_event !== null && (
-                  <button class="plain" disabled={act.busy} onClick={() => restore(r.delete_event!)}>
+                  <button class="plain" disabled={busy} onClick={() => restore(r.id, r.delete_event!)}>
                     Restore
                   </button>
                 )}
-                <button class="danger" disabled={act.busy} onClick={() => setForever(r.id)}>
+                <button class="danger" disabled={busy} onClick={() => setForever(r.id)}>
                   Delete forever
                 </button>
               </div>
@@ -668,8 +801,14 @@ export function Trash({ slug }: { slug: string }) {
           ))}
         </ul>
       )}
+      <Problem>{paging.error}</Problem>
+      {shown.cursor && (
+        <button class="plain" disabled={busy} onClick={more}>
+          Show more
+        </button>
+      )}
       {forever && (
-        <Confirm title="Delete forever?" yes="Delete forever" onYes={() => purge(forever)} onNo={() => setForever(null)}>
+        <Confirm title="Delete forever?" yes="Delete forever" onYes={() => void purge(forever)} onNo={() => setForever(null)}>
           This cannot be undone.
         </Confirm>
       )}

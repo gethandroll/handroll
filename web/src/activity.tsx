@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'preact/hooks';
-import type { EventView } from '../../src/contract';
-import { ApiError, api, send, get } from './api';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { FeedEvent } from '../../src/contract';
+import { api, send, get } from './api';
 import { Back, Confirm, Failed, Heading, Link, Loading, Problem, Text, go, openedFrom, useAction, useLoad } from './ui';
-import { cap, clock, day, lines, recordTitle, rewordings, routineLines, scriptOf, sentence, singular, type Line } from './words';
+import { clock, day, lines, rewordings, routineLines, sentence, type Line } from './words';
 
 export const UNDOABLE = new Set(['record.create', 'record.update', 'record.delete', 'record.restore']);
 
@@ -30,28 +30,8 @@ function undoState({ event, parts }: Line) {
   return { undone, can: changed && !undone };
 }
 
-/** Undo every change of one run. A refusal is said in plain words: which item got in the way, and that nothing was undone. */
-export async function undoRun(appId: string, runId: string) {
-  try {
-    await send(api.apps[':id'].runs[':run'].undo.$post({ param: { id: appId, run: runId } }));
-  } catch (e) {
-    if (!(e instanceof ApiError) || (e.status !== 409 && e.status !== 404)) throw e;
-    const detail = e.body?.error as { record_id?: string; current?: { kind: string; data: Record<string, unknown> } | null } | undefined;
-    if (e.status === 404) throw new Error('This run changed nothing that can be undone.');
-    if (detail?.record_id) {
-      const item = detail.current ? `${cap(singular(detail.current.kind))} “${recordTitle(detail.current.data)}”` : 'An item';
-      throw new Error(`${item} was changed after this run, so the run cannot be undone. Nothing was undone.`);
-    }
-    throw new Error(
-      /already undone/.test(e.message)
-        ? 'This run was already undone.'
-        : 'Something changed while this run was being undone, so nothing was undone. Try again.',
-    );
-  }
-}
-
 /** Under a run's line: what it changed and sent, what the script wrote down, and the way to take it all back. */
-function Run({ line, appName, busy, onUndo }: { line: Line; appName: string; busy: boolean; onUndo: () => void }) {
+function Run({ line, busy, onUndo }: { line: Line; busy: boolean; onUndo: () => void }) {
   const { event, parts } = line;
   const [open, setOpen] = useState(false);
   const run = useLoad(() => (open ? get.run(event.app_id!, event.run_id!) : Promise.resolve(null)), [open]);
@@ -67,7 +47,7 @@ function Run({ line, appName, busy, onUndo }: { line: Line; appName: string; bus
           <ul class="plainlist">
             {parts!.map((p) => (
               <li key={p.id}>
-                {sentence(p, appName, 'It')}
+                {sentence(p, 'It')}
                 {p.undone_by ? ' (undone)' : ''}
               </li>
             ))}
@@ -96,23 +76,32 @@ function Run({ line, appName, busy, onUndo }: { line: Line; appName: string; bus
 
 export function Activity({ app }: { app: string | null }) {
   const apps = useLoad(get.apps);
-  const [events, setEvents] = useState<EventView[] | null>(null);
+  const [events, setEvents] = useState<FeedEvent[] | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [n, setN] = useState(0);
-  const [undoing, setUndoing] = useState<EventView | null>(null);
+  const [undoing, setUndoing] = useState<FeedEvent | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [statusNote, setStatusNote] = useState('');
   const act = useAction();
   const filter = apps.data?.find((a) => a.slug === app);
 
+  // Counts the first pages asked for and shown. An answer to a request made before the last of these is dropped.
+  const page = useRef(0);
+
   // A fresh first page whenever the filter changes or something was undone.
   useEffect(() => {
     if (app && !apps.data) return;
-    get.events(filter?.id).then((r) => {
-      setEvents(r.events);
-      setCursor(r.cursor);
-    }, setError);
+    const asked = ++page.current;
+    get.events(filter?.id).then(
+      (r) => {
+        if (asked !== page.current) return;
+        page.current++;
+        setEvents(r.events);
+        setCursor(r.cursor);
+      },
+      (e) => asked === page.current && setError(e),
+    );
   }, [filter?.id, !!apps.data, n]);
 
   if (apps.error) return <Failed error={apps.error} />;
@@ -124,16 +113,19 @@ export function Activity({ app }: { app: string | null }) {
   // changes neither.
   const [, opener, screen] = /^\/apps\/([^/]+)(?:\/([^/]+))?/.exec(openedFrom()) ?? [];
   const from = apps.data.find((a) => a.slug === opener);
-  const nameOf = (e: EventView) => (e.app_id && names.get(e.app_id)) || (e.before as { name?: string } | null)?.name || 'an app';
   const more = () => {
     setStatusNote('');
     return act.run(async () => {
-      const r = await get.events(filter?.id, cursor);
+      const asked = page.current;
+      const r = await get.events(filter?.id, cursor).catch((e) => {
+        if (asked === page.current) throw e;
+      });
+      if (!r || asked !== page.current) return;
       setEvents([...events, ...r.events]);
       setCursor(r.cursor);
     });
   };
-  const undo = (e: EventView, app: string) => {
+  const undo = (e: FeedEvent, app: string) => {
     setStatusNote('');
     return act.run(async () => {
       await send(api.apps[':id'].undo.$post({ param: { id: app }, json: { event_id: e.id } }));
@@ -141,10 +133,10 @@ export function Activity({ app }: { app: string | null }) {
       setN((x) => x + 1);
     });
   };
-  const undoAll = (e: EventView) => {
+  const undoAll = (e: FeedEvent) => {
     setStatusNote('');
     return act.run(async () => {
-      await undoRun(e.app_id!, e.run_id!);
+      await send(api.apps[':id'].runs[':run'].undo.$post({ param: { id: e.app_id!, run: e.run_id! } }));
       setStatusNote('Run undone.');
       setN((x) => x + 1);
     });
@@ -217,24 +209,23 @@ export function Activity({ app }: { app: string | null }) {
           <ul class="cards">
             {d.items.map((line) => {
               const e = line.event;
-              const name = nameOf(e);
               const app = e.app_id ? names.get(e.app_id) : undefined;
               // A run's line already says when it ran.
               if (line.parts && e.app_id) {
                 return (
                   <li key={e.id}>
                     <div>
-                      <span>{sentence(e, name)}</span>
+                      <span>{sentence(e)}</span>
                       <div class="muted">{[app, undoState(line).undone && 'undone'].filter(Boolean).join(' · ')}</div>
                     </div>
-                    <Run line={line} appName={name} busy={act.busy} onUndo={() => setUndoing(e)} />
+                    <Run line={line} busy={act.busy} onUndo={() => setUndoing(e)} />
                   </li>
                 );
               }
               return (
                 <li key={e.id}>
                   <div>
-                    <span>{sentence(e, name)}</span>
+                    <span>{sentence(e)}</span>
                     {routineLines(e).length > 0 && (
                       <ul class="plainlist">
                         {routineLines(e).map((l) => (
@@ -252,7 +243,7 @@ export function Activity({ app }: { app: string | null }) {
                     <div class="muted">{[app, clock(e.created), e.undone_by && 'undone', e.undoes && 'an undo'].filter(Boolean).join(' · ')}</div>
                   </div>
                   {UNDOABLE.has(e.action) && !e.undone_by && !e.undoes && e.app_id && (
-                    <button class="plain" disabled={act.busy} aria-label={`Undo: ${sentence(e, name)}`} onClick={() => undo(e, e.app_id!)}>
+                    <button class="plain" disabled={act.busy} aria-label={`Undo: ${sentence(e)}`} onClick={() => undo(e, e.app_id!)}>
                       Undo
                     </button>
                   )}
@@ -268,17 +259,8 @@ export function Activity({ app }: { app: string | null }) {
         </button>
       )}
       {undoing && (
-        <Confirm
-          title="Undo this run?"
-          yes="Undo this run"
-          onYes={() => {
-            const e = undoing;
-            setUndoing(null);
-            void undoAll(e);
-          }}
-          onNo={() => setUndoing(null)}
-        >
-          Everything {scriptOf(nameOf(undoing))} changed in this run goes back to how it was. Notifications it sent stay sent.
+        <Confirm title="Undo this run?" yes="Undo this run" onYes={() => void undoAll(undoing)} onNo={() => setUndoing(null)}>
+          Everything {undoing.who} changed in this run goes back to how it was. Notifications it sent stay sent.
         </Confirm>
       )}
     </>

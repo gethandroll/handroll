@@ -11,7 +11,12 @@
 // error rolls the whole batch back; the caller then re-reads to explain why.
 //
 // Three kinds of caller are narrowed here, whatever the layer above let through: an installed app by its phone
-// scope, a preview to its own app, and an app's script to its own app and the kinds the owner granted it.
+// scope, a preview to its own app, and an app's script to its own app and the kinds the owner granted it. With the
+// app's agent switch off, the owner's agents reach none of its records (`keptFromAgents`).
+//
+// A record names the member who made it and the one who last changed it (`created_by`, `updated_by`), from the actor
+// alone: an installed app held by someone the owner let in. The owner's side (the owner, their agents, the app's
+// script) names no one. A member undoes only a change of their own.
 import { waitUntil } from 'cloudflare:workers';
 import {
   CoreError,
@@ -26,9 +31,10 @@ import {
   type RecordsCore,
   type ScriptGrants,
 } from '../contract';
-import { readAccess } from './access';
+import { agentsOff, keptFromAgents, readAccess } from './access';
 import { quotaRefused } from './apps';
-import { crossing, owned, type Batchable, type Handle } from './db';
+import { batchAs } from './auth';
+import { crossing, owned, type Batchable } from './db';
 import { asCoreError } from './errors';
 import { key as fileKey } from './files';
 import { historyGuard, historyRefused, jsonBytes } from './history';
@@ -52,6 +58,8 @@ export interface AppCtx {
   listens: boolean;
   /** For a script actor: what the owner granted, as stored, or the proposed set of a trial dry run (reads only). Never what the sandbox passed. */
   grants: ScriptGrants;
+  /** Whether the owner's agents may use the app's records: its agent switch. */
+  agent_records: boolean;
 }
 
 /** Load an app the actor may address: 404 if missing, another owner's, or not the app, preview or script actor's own, so
@@ -67,7 +75,24 @@ export async function loadApp(env: Env, actor: Actor, appId: string): Promise<Ap
     kinds: new Map(access.kinds.map((k) => [k.name, k])),
     listens: access.listens,
     grants: actor.type === 'script' ? (actor.trial ?? (await storedGrants(env, actor.owner, appId))) : {},
+    agent_records: access.agent_records,
   };
+}
+
+/** Refuses an agent or a preview the app's records, and their files, while its agent switch is off. */
+export function reachRecords(actor: Actor, ctx: AppCtx) {
+  if (keptFromAgents(actor, ctx.agent_records)) throw agentsOff();
+}
+
+/** The member an actor stands for, the person whose id a record's authors hold; none for the owner's side. */
+export const memberOf = (actor: Actor) => (actor.type === 'app' ? actor.member : undefined);
+
+/** `r` as a change by `actor` leaves it: a member's names them in `updated_by`, one by the owner's side names no one. */
+function changedBy(r: RecordView, actor: Actor): RecordView {
+  const next = { ...r };
+  delete next.updated_by;
+  const member = memberOf(actor);
+  return member ? { ...next, updated_by: member } : next;
 }
 
 export function access(actor: Actor, ctx: AppCtx, kind: string): RecordAccess | 'none' {
@@ -112,6 +137,8 @@ interface Row {
   created: number;
   updated: number;
   deleted: number | null;
+  created_by: string | null;
+  updated_by: string | null;
 }
 const view = (r: Row): RecordView => ({
   id: r.id,
@@ -121,6 +148,8 @@ const view = (r: Row): RecordView => ({
   created: r.created,
   updated: r.updated,
   deleted: r.deleted,
+  ...(r.created_by !== null && { created_by: r.created_by }),
+  ...(r.updated_by !== null && { updated_by: r.updated_by }),
 });
 
 /** The four tables a store works over, and whether it is the scratch. */
@@ -131,14 +160,22 @@ interface Store {
   events: string;
   idempotency: string;
 }
+/**
+ * The time a write is stamped with. Real time, except in a scratch for an actor that carries a clock: a dry run at a chosen
+ * time. The owner's records never read it. Everything that is not a stamp (the scratch's `touched`, an idempotency row,
+ * a guard's day) keeps real time, so the sweep and the limits are what they were.
+ */
+const stampOf = (s: Store, actor: Actor) => Date.now() + (s.scratch && (actor.type === 'preview' || actor.type === 'script') ? (actor.clock ?? 0) : 0);
+
 const LIVE: Store = { scratch: false, records: 'records', fts: 'records_fts', events: 'events', idempotency: 'idempotency' };
 const SCRATCH: Store = { scratch: true, records: 'scratch_records', fts: 'scratch_records_fts', events: 'scratch_events', idempotency: 'scratch_idempotency' };
 
 async function readRows(env: Env, s: Store, ctx: AppCtx, owner: string, ids: string[]): Promise<Map<string, RecordView>> {
   if (!ids.length) return new Map();
+  // CROSS JOIN keeps the ids first, so each record is looked up by its id; an IN list this shape reads all the owner's records.
   const { results } = await owned(env, owner)
-    .prepare(`SELECT * FROM ${s.records} WHERE app_id = ? AND owner = ? AND id IN (${ids.map(() => '?').join(',')})`)
-    .bind(ctx.id, owner, ...ids)
+    .prepare(`SELECT r.* FROM json_each(?) j CROSS JOIN ${s.records} r ON r.id = j.value WHERE r.app_id = ? AND r.owner = ?`)
+    .bind(JSON.stringify(ids), ctx.id, owner)
     .all<Row>();
   return new Map(results.map((r) => [r.id, view(r)]));
 }
@@ -176,8 +213,10 @@ function writeStmts(
   if (!prev)
     out.push(
       db
-        .prepare(`INSERT INTO ${s.records} (id, owner, app_id, kind, data, version, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(r.id, actor.owner, ctx.id, r.kind, data, r.version, r.created, r.updated),
+        .prepare(
+          `INSERT INTO ${s.records} (id, owner, app_id, kind, data, version, created, updated, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(r.id, actor.owner, ctx.id, r.kind, data, r.version, r.created, r.updated, r.created_by ?? null, r.updated_by ?? null),
     );
   else if (!next)
     out.push(
@@ -187,8 +226,10 @@ function writeStmts(
   else
     out.push(
       db
-        .prepare(`UPDATE ${s.records} SET data = ?, version = ?, updated = ?, deleted = ? WHERE id = ? AND owner = ? AND app_id = ? AND version = ?`)
-        .bind(data, next.version, next.updated, next.deleted, prev.id, actor.owner, ctx.id, prev.version),
+        .prepare(
+          `UPDATE ${s.records} SET data = ?, version = ?, updated = ?, deleted = ?, updated_by = ? WHERE id = ? AND owner = ? AND app_id = ? AND version = ?`,
+        )
+        .bind(data, next.version, next.updated, next.deleted, next.updated_by ?? null, prev.id, actor.owner, ctx.id, prev.version),
       db.prepare(GUARD),
     );
   if (prev && !prev.deleted) out.push(db.prepare(`DELETE FROM ${s.fts} WHERE record_id = ? AND app_id = ?`).bind(r.id, ctx.id)); // A known limit: this scans the fts table; key it by rowid if apps grow past ~100k records
@@ -218,7 +259,7 @@ function writeStmts(
         after,
         undoes,
         actor.type === 'script' ? actor.run : null,
-        Date.now(),
+        stampOf(s, actor),
       ),
   );
   return { stmts: out, bytes: jsonBytes(before) + jsonBytes(after), data: jsonBytes(data) };
@@ -327,6 +368,8 @@ async function stored<T>(env: Env, s: Store, owner: string, appId: string, key: 
   return row && JSON.parse(row.response);
 }
 
+const taken = (id: string) => new CoreError(409, 'conflict', `the id ${id} is already taken; leave id out to get a fresh one`);
+
 /**
  * A client id that a record already uses: 409, without saying whose. In the live store any record anywhere has it, so
  * it reads across people on purpose; in a scratch only the app's own scratch does, since a scratch record may keep the
@@ -334,17 +377,17 @@ async function stored<T>(env: Env, s: Store, owner: string, appId: string, key: 
  */
 async function takenIds(env: Env, s: Store, owner: string, appId: string, ids: string[]) {
   if (!ids.length) return;
-  const list = ids.map(() => '?').join(',');
+  const list = JSON.stringify(ids);
   const row = s.scratch
     ? await owned(env, owner)
-        .prepare(`SELECT id FROM ${s.records} WHERE app_id = ? AND id IN (${list}) LIMIT 1`)
-        .bind(appId, ...ids)
+        .prepare(`SELECT id FROM ${s.records} WHERE app_id = ? AND id IN (SELECT value FROM json_each(?)) LIMIT 1`)
+        .bind(appId, list)
         .first<{ id: string }>()
     : await crossing(env, 'records.taken-ids')
-        .prepare(`SELECT id FROM ${s.records} WHERE id IN (${list}) LIMIT 1`)
-        .bind(...ids)
+        .prepare(`SELECT id FROM ${s.records} WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1`)
+        .bind(list)
         .first<{ id: string }>();
-  if (row) throw new CoreError(409, 'conflict', `the id ${row.id} is already taken; leave id out to get a fresh one`);
+  if (row) throw taken(row.id);
 }
 
 /** What a batch writes, in bytes: the events' before and after JSON, and the records' data. */
@@ -372,9 +415,9 @@ async function guards(
   return [...(await quotaGuards(env, actor, changes)), historyGuard(env, actor.owner, written.history, now, refuse)];
 }
 
-/** Runs the batch; returns the ids from every `RETURNING id` statement, in order. */
-async function commit(handle: Handle<'owned'>, stmts: Batchable<'owned'>[]): Promise<number[]> {
-  const results = await handle.batch<{ id: number }>(stmts).catch((error: unknown) => {
+/** Runs the actor's batch; returns the ids from every `RETURNING id` statement, in order. */
+async function commit(env: Env, actor: Actor, appId: string, stmts: Batchable<'owned'>[]): Promise<number[]> {
+  const results = await batchAs<{ id: number }>(env, actor.owner, appId, memberOf(actor), stmts).catch((error: unknown) => {
     throw quotaRefused(error) ?? historyRefused(error) ?? scratchRefused(error) ?? asCoreError(error) ?? error;
   });
   return results.flatMap((r) => (r.results[0]?.id === undefined ? [] : [r.results[0].id]));
@@ -387,6 +430,19 @@ const REVERSE: Partial<Record<EventAction, EventAction>> = {
   'record.update': 'record.update',
   'record.delete': 'record.restore',
 };
+
+/**
+ * The record as the undo of one event leaves it, from `prev`, the record now. An undo is a change by whoever undoes, so
+ * `updated_by` names them, as any change does. `created_by` never moves: the before image an update is taken back to
+ * was made by the same person, so the record keeps its maker.
+ */
+function undone(actor: Actor, prev: RecordView, action: EventAction, before: string | null, stamp: number): RecordView {
+  const next = changedBy({ ...prev, version: prev.version + 1, updated: stamp }, actor);
+  if (action === 'record.delete') next.deleted = stamp;
+  if (action === 'record.restore') next.deleted = null;
+  if (action === 'record.update') next.data = (JSON.parse(before!) as RecordView).data;
+  return next;
+}
 
 const toLimit = (n: number | undefined) => Math.min(Math.max(Math.trunc(n ?? 50) || 50, 1), 200);
 
@@ -401,19 +457,23 @@ function kindFilter(actor: Actor, ctx: AppCtx, kind: string | undefined): string
 const inList = (col: string, kinds: string[] | null) => (kinds ? ` AND ${col} IN (${kinds.map(() => '?').join(',') || 'NULL'})` : '');
 
 /**
- * The first thing every call does. The live store answers a preview 404, before any statement: a preview's records
- * are its app's scratch. The scratch reads the app's scratch, and starts one from a copy if the app has none.
+ * The first thing every call does; answers the app as the call needs it. The live store answers a preview 404, before
+ * any statement: a preview's records are its app's scratch. The scratch reads the app's scratch, and starts one from a
+ * copy if the app has none. The live store refuses an agent while the app's agent switch is off; the scratch does not,
+ * since with it off a scratch starts empty and holds only what the owner's side put there.
  */
-async function open(env: Env, s: Store, actor: Actor, appId: string) {
+async function open(env: Env, s: Store, actor: Actor, appId: string): Promise<AppCtx> {
   if (s.scratch) await scratch.state(env, actor, appId);
   else if (actor.type === 'preview') throw new CoreError(404, 'not_found', `no app ${appId}`);
+  const ctx = await loadApp(env, actor, appId);
+  if (!s.scratch) reachRecords(actor, ctx);
+  return ctx;
 }
 
 function build(s: Store): RecordsCore {
   return {
     async list(env, actor, appId, q) {
-      await open(env, s, actor, appId);
-      const ctx = await loadApp(env, actor, appId);
+      const ctx = await open(env, s, actor, appId);
       const kinds = kindFilter(actor, ctx, q.kind);
       const limit = toLimit(q.limit);
       let sql = `SELECT * FROM ${s.records} WHERE app_id = ? AND owner = ? AND deleted IS ${q.deleted ? 'NOT NULL' : 'NULL'}${inList('kind', kinds)}`;
@@ -437,8 +497,7 @@ function build(s: Store): RecordsCore {
     },
 
     async search(env, actor, appId, q) {
-      await open(env, s, actor, appId);
-      const ctx = await loadApp(env, actor, appId);
+      const ctx = await open(env, s, actor, appId);
       const kinds = kindFilter(actor, ctx, q.kind);
       // Quote every term so FTS syntax in user input is literal; prefix-match the last.
       if (typeof q.query !== 'string') throw new CoreError(400, 'bad_request', 'query must be text');
@@ -460,8 +519,7 @@ function build(s: Store): RecordsCore {
     },
 
     async get(env, actor, appId, id) {
-      await open(env, s, actor, appId);
-      const ctx = await loadApp(env, actor, appId);
+      const ctx = await open(env, s, actor, appId);
       const r = (await readRows(env, s, ctx, actor.owner, [id])).get(id);
       if (!r) throw new CoreError(404, 'not_found', `no record ${id}`);
       need(actor, ctx, r.kind, 'read');
@@ -469,10 +527,9 @@ function build(s: Store): RecordsCore {
     },
 
     async put(env, actor, appId, input, idempotencyKey) {
-      await open(env, s, actor, appId);
+      const ctx = await open(env, s, actor, appId);
       if (!input.length || input.length > MAX_PUT) throw new CoreError(400, 'bad_request', `put takes 1 to ${MAX_PUT} records`);
       await countWrite(env, actor, input.length);
-      const ctx = await loadApp(env, actor, appId);
       const ids = input.flatMap((p) => (p.id === undefined ? [] : [p.id]));
       if (ids.some((id) => typeof id !== 'string' || !UUID.test(id)))
         throw new CoreError(400, 'bad_request', 'id must be a uuid; leave it out to get a fresh one');
@@ -506,6 +563,9 @@ function build(s: Store): RecordsCore {
         for (const p of input) {
           if (p.id === undefined) continue;
           const cur = current.get(p.id);
+          // A record of a kind the actor may not read is answered as one of another app's is, and its contents stay out of the refusal.
+          if (cur && access(actor, ctx, cur.kind) === 'none')
+            throw p.version === undefined ? taken(p.id) : new CoreError(404, 'not_found', `no record ${p.id}`);
           if (p.version === undefined) {
             if (cur) throw new CoreError(409, 'conflict', `record ${p.id} already exists`, { current: cur });
             continue;
@@ -531,13 +591,25 @@ function build(s: Store): RecordsCore {
       }
 
       const now = Date.now();
+      const stamp = stampOf(s, actor);
       const stmts: Batchable<'owned'>[] = [];
       const written: Written = { history: 0, data: 0 };
+      const member = memberOf(actor);
       const changes = input.map((p: PutRecord): [RecordView | null, RecordView] => {
         const prev = p.version === undefined ? null : current.get(p.id!)!;
+        // Built field by field, so nothing else the caller sent, such as an author, reaches the record.
         const next: RecordView = prev
-          ? { ...prev, data: p.data, version: prev.version + 1, updated: now }
-          : { id: p.id ?? crypto.randomUUID(), kind: p.kind, data: p.data, version: 1, created: now, updated: now, deleted: null };
+          ? changedBy({ ...prev, data: p.data, version: prev.version + 1, updated: stamp }, actor)
+          : {
+              id: p.id ?? crypto.randomUUID(),
+              kind: p.kind,
+              data: p.data,
+              version: 1,
+              created: stamp,
+              updated: stamp,
+              deleted: null,
+              ...(member && { created_by: member, updated_by: member }),
+            };
         const write = writeStmts(env, s, actor, ctx, prev ? 'record.update' : 'record.create', prev, next);
         stmts.push(...write.stmts);
         written.history += write.bytes;
@@ -560,11 +632,11 @@ function build(s: Store): RecordsCore {
       }
       stmts.push(...(await guards(env, s, actor, appId, changes, written, now)));
       try {
-        const event_ids = await commit(owned(env, actor.owner), stmts);
+        const event_ids = await commit(env, actor, appId, stmts);
         if (!s.scratch) kick(env, actor, ctx);
         return { records: out, event_ids };
       } catch (err) {
-        // A removed owner's rows are gone, a day's history used up and a full scratch are about no one record: re-reading would explain nothing.
+        // A removed owner's rows are gone, someone let out may not read, a day's history used up and a full scratch are about no one record: re-reading would explain nothing.
         if (err instanceof CoreError && (err.status === 401 || err.status === 429 || err.status === 413)) throw err;
         const prior = await priorOf();
         if (prior) return prior;
@@ -578,9 +650,8 @@ function build(s: Store): RecordsCore {
     },
 
     async remove(env, actor, appId, id, version, idempotencyKey) {
-      await open(env, s, actor, appId);
+      const ctx = await open(env, s, actor, appId);
       await countWrite(env, actor);
-      const ctx = await loadApp(env, actor, appId);
       const check = (cur: RecordView | undefined) => {
         if (!cur) throw new CoreError(404, 'not_found', `no record ${id}`);
         need(actor, ctx, cur.kind, 'write');
@@ -603,7 +674,9 @@ function build(s: Store): RecordsCore {
         throw err;
       }
       const now = Date.now();
-      const next = { ...prev, version: prev.version + 1, updated: now, deleted: now };
+      const stamp = stampOf(s, actor);
+      // Moving a record to the trash is a change too: its `updated_by` is what lets a member undo their own delete.
+      const next = changedBy({ ...prev, version: prev.version + 1, updated: stamp, deleted: stamp }, actor);
       const { stmts, bytes, data } = writeStmts(env, s, actor, ctx, 'record.delete', prev, next);
       if (key) {
         stmts.push(
@@ -616,7 +689,7 @@ function build(s: Store): RecordsCore {
       }
       stmts.push(...(await guards(env, s, actor, appId, [[prev, next]], { history: bytes, data }, now)));
       try {
-        const [event_id] = await commit(owned(env, actor.owner), stmts);
+        const [event_id] = await commit(env, actor, appId, stmts);
         if (!s.scratch) kick(env, actor, ctx);
         return { record: next, event_id };
       } catch (err) {
@@ -629,10 +702,9 @@ function build(s: Store): RecordsCore {
     },
 
     async undo(env, actor, appId, eventId) {
-      await open(env, s, actor, appId);
+      const ctx = await open(env, s, actor, appId);
       if (actor.type === 'script') throw new CoreError(403, 'forbidden', 'a script cannot undo');
       await countWrite(env, actor);
-      const ctx = await loadApp(env, actor, appId);
       const ev = await owned(env, actor.owner)
         .prepare(`SELECT action, record_id, kind, before, after, undone_by FROM ${s.events} WHERE id = ? AND owner = ? AND app_id = ?`)
         .bind(eventId, actor.owner, appId)
@@ -641,6 +713,11 @@ function build(s: Store): RecordsCore {
       const action = REVERSE[ev.action];
       if (!action || !ev.record_id || !ev.kind) throw new CoreError(400, 'bad_request', `${ev.action} cannot be undone`);
       need(actor, ctx, ev.kind, 'write');
+      // A member undoes only a change of their own. Every change names who made it in the record it left, `after`: the
+      // event's actor is only a passkey. With no `after` (a purge took it) nothing shows whose it was.
+      const member = memberOf(actor);
+      if (member && (!ev.after || (JSON.parse(ev.after) as RecordView).updated_by !== member))
+        throw new CoreError(403, 'forbidden', `event ${eventId} is not a change of yours: you can undo only your own`);
       if (ev.undone_by) throw new CoreError(409, 'conflict', `event ${eventId} was already undone by event ${ev.undone_by}`);
       if (!ev.after) throw new CoreError(409, 'conflict', `record ${ev.record_id} was purged, so event ${eventId} cannot be undone`);
       const after = JSON.parse(ev.after!) as RecordView;
@@ -649,10 +726,8 @@ function build(s: Store): RecordsCore {
         throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since event ${eventId}`, { current: prev ?? null });
 
       const now = Date.now();
-      const next: RecordView = { ...prev, version: prev.version + 1, updated: now };
-      if (action === 'record.delete') next.deleted = now;
-      if (action === 'record.restore') next.deleted = null;
-      if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
+      const stamp = stampOf(s, actor);
+      const next = undone(actor, prev, action, ev.before, stamp);
       const write = writeStmts(env, s, actor, ctx, action, prev, next, eventId);
       const stmts = [
         ...write.stmts,
@@ -664,7 +739,7 @@ function build(s: Store): RecordsCore {
         ...(await guards(env, s, actor, appId, [[prev, next]], { history: write.bytes, data: write.data }, now, actor.type !== 'session')),
       ];
       try {
-        const [event_id] = await commit(owned(env, actor.owner), stmts);
+        const [event_id] = await commit(env, actor, appId, stmts);
         if (!s.scratch) kick(env, actor, ctx);
         return { record: next, event_id };
       } catch (error) {
@@ -673,10 +748,10 @@ function build(s: Store): RecordsCore {
     },
 
     async undoRun(env, actor, appId, runId) {
-      await open(env, s, actor, appId);
+      // Never a member's: a run's changes are the script's.
+      const ctx = await open(env, s, actor, appId);
       if (actor.type !== 'session' && actor.type !== 'agent')
         throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can undo a script run');
-      const ctx = await loadApp(env, actor, appId);
       const { results } = await owned(env, actor.owner)
         .prepare(
           `SELECT id, action, record_id, before, after, undone_by FROM ${s.events} WHERE run_id = ? AND owner = ? AND app_id = ? AND action IN (${Object.keys(
@@ -697,6 +772,7 @@ function build(s: Store): RecordsCore {
       const at = await readRows(env, s, ctx, actor.owner, [...new Set(todo.map((ev) => ev.record_id))]);
       const walked = new Map<string, RecordView>(); // what the run's later write found: its earlier write must have left exactly that
       const now = Date.now();
+      const stamp = stampOf(s, actor);
       const stmts: Batchable<'owned'>[] = [];
       const changes: [RecordView, RecordView][] = [];
       const written: Written = { history: 0, data: 0 };
@@ -708,10 +784,7 @@ function build(s: Store): RecordsCore {
         if (!prev || expected !== after.version)
           throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since run ${runId}`, { current: prev ?? null, record_id: ev.record_id });
         const action = REVERSE[ev.action]!;
-        const next: RecordView = { ...prev, version: prev.version + 1, updated: now };
-        if (action === 'record.delete') next.deleted = now;
-        if (action === 'record.restore') next.deleted = null;
-        if (action === 'record.update') next.data = (JSON.parse(ev.before!) as RecordView).data;
+        const next = undone(actor, prev, action, ev.before, stamp);
         const write = writeStmts(env, s, actor, ctx, action, prev, next, ev.id);
         written.history += write.bytes;
         written.data += write.data;
@@ -728,7 +801,7 @@ function build(s: Store): RecordsCore {
       }
       stmts.push(...(await guards(env, s, actor, appId, changes, written, now, actor.type !== 'session')));
       try {
-        const event_ids = await commit(owned(env, actor.owner), stmts);
+        const event_ids = await commit(env, actor, appId, stmts);
         if (!s.scratch) kick(env, actor, ctx);
         return { event_ids };
       } catch (error) {
@@ -737,9 +810,8 @@ function build(s: Store): RecordsCore {
     },
 
     async purge(env, actor, appId, id) {
-      await open(env, s, actor, appId);
+      const ctx = await open(env, s, actor, appId);
       if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'only you can purge, from the super app');
-      const ctx = await loadApp(env, actor, appId);
       const prev = (await readRows(env, s, ctx, actor.owner, [id])).get(id);
       if (!prev) throw new CoreError(404, 'not_found', `no record ${id}`);
       if (!prev.deleted) throw new CoreError(409, 'conflict', `record ${id} is not in the trash`);
@@ -749,7 +821,7 @@ function build(s: Store): RecordsCore {
       // A scratch record claimed no file, so a scratch purge has none to remove.
       const db = owned(env, actor.owner);
       try {
-        await commit(db, [
+        await commit(env, actor, appId, [
           db.prepare(`DELETE FROM ${s.records} WHERE id = ? AND owner = ? AND app_id = ? AND version = ?`).bind(prev.id, actor.owner, ctx.id, prev.version),
           db.prepare(GUARD),
           ...(s.scratch
@@ -761,13 +833,27 @@ function build(s: Store): RecordsCore {
                 db.prepare('DELETE FROM record_files WHERE owner = ? AND record_id = ?').bind(actor.owner, id),
               ]),
           db.prepare(`UPDATE ${s.events} SET before = NULL, after = NULL WHERE owner = ? AND app_id = ? AND record_id = ?`).bind(actor.owner, ctx.id, id),
+          // So do the answers kept for a retry, a remove's and a put's. The keys stay: without its key, a put sent again
+          // would make the record again.
+          db
+            .prepare(
+              `UPDATE ${s.idempotency} SET response = json_set(response, '$.record.data', json('{}')) WHERE owner = ?1 AND app_id = ?2 AND instr(response, ?3) > 0 AND response ->> '$.record.id' = ?3`,
+            )
+            .bind(actor.owner, ctx.id, id),
+          db
+            .prepare(
+              `UPDATE ${s.idempotency} SET response = json_set(response, (SELECT r.fullkey || '.data' FROM json_each(response, '$.records') r WHERE r.value ->> 'id' = ?3), json('{}')) WHERE owner = ?1 AND app_id = ?2 AND instr(response, ?3) > 0 AND EXISTS (SELECT 1 FROM json_each(response, '$.records') r WHERE r.value ->> 'id' = ?3)`,
+            )
+            .bind(actor.owner, ctx.id, id),
           db
             .prepare(
               `INSERT INTO ${s.events} (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
-            .bind(actor.owner, ctx.id, actor.type, actor.id, actor.name, 'record.purge', id, prev.kind, Date.now()),
+            .bind(actor.owner, ctx.id, actor.type, actor.id, actor.name, 'record.purge', id, prev.kind, stampOf(s, actor)),
         ]);
-      } catch {
+      } catch (error) {
+        const now = (await readRows(env, s, ctx, actor.owner, [id])).get(id);
+        if (error instanceof CoreError || now?.version === prev.version) throw error;
         throw new CoreError(409, 'conflict', `record ${id} changed during the purge`);
       }
     },
@@ -776,3 +862,27 @@ function build(s: Store): RecordsCore {
 
 export const records: RecordsCore = build(LIVE);
 export const scratchRecords: RecordsCore = build(SCRATCH);
+
+/**
+ * The id of the newest record change of a kind the actor may read in the app, or 0 for none: what an open shared app
+ * asks every few seconds to learn that someone changed something. A preview asks of its scratch. The statement walks the
+ * app's events by their index from the newest and stops at the first that matches, so the history's size costs nothing.
+ */
+export async function lastChange(env: Env, actor: Actor, appId: string): Promise<number> {
+  return (await changesSince(env, actor, appId, 0, 1))[0] ?? 0;
+}
+
+/** The ids of such changes after the event `after`, the newest first and at most `limit`. */
+export async function changesSince(env: Env, actor: Actor, appId: string, after: number, limit: number): Promise<number[]> {
+  const s = actor.type === 'preview' ? SCRATCH : LIVE;
+  const ctx = await open(env, s, actor, appId);
+  const kinds = readableKinds(actor, ctx);
+  const actions = Object.keys(REVERSE);
+  const { results } = await owned(env, actor.owner)
+    .prepare(
+      `SELECT id FROM ${s.events} WHERE app_id = ? AND id > ? AND action IN (${actions.map(() => '?').join(',')})${inList('kind', kinds)} ORDER BY id DESC LIMIT ?`,
+    )
+    .bind(appId, after, ...actions, ...(kinds ?? []), limit)
+    .all<{ id: number }>();
+  return results.map((r) => r.id);
+}

@@ -1,12 +1,19 @@
+import { HEADERS } from 'add-to-home/page/headers.js';
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { SESSION_COOKIE } from '../core/auth';
+import { SESSION_COOKIE, originOf } from '../core/auth';
+import { billing } from '../core/billing';
+import { refSource } from '../core/counters';
+import { asCoreError } from '../core/errors';
+import { demoHost, demoOf } from '../examples';
 import { api } from './api';
 import { associationRoutes } from './association';
 import { authRoutes } from './auth';
+import { demoRoutes } from './demo';
 import { grantRoutes } from './grant';
 import { healthzRoutes } from './healthz';
 import { landingRequest, landingRoutes } from './landing';
+import { sharedRoutes } from './shared';
 import { superHost } from '../host';
 
 // The super host (SUPER_HOST): super app API and the built super app's static files.
@@ -17,7 +24,20 @@ superRoutes.get('/healthz', (c) => c.json({ ok: true, env: superHost(c.env), com
 superRoutes.route('/', healthzRoutes);
 superRoutes.route('/auth', authRoutes);
 superRoutes.route('/s', api);
+// Stripe's webhook. It needs no session: only a body whose signature verifies is acted on (src/core/billing.ts).
+superRoutes.post('/hooks/stripe', async (c) => {
+  try {
+    await billing.webhook(c.env, await c.req.text(), c.req.header('stripe-signature') ?? '');
+    return c.json({ received: true });
+  } catch (error) {
+    const known = asCoreError(error);
+    if (known) return c.json(known.toJSON(), known.status);
+    throw error;
+  }
+});
 superRoutes.route('/', grantRoutes);
+superRoutes.route('/', sharedRoutes);
+superRoutes.route('/', demoRoutes);
 superRoutes.route('/', landingRoutes);
 superRoutes.route('/', associationRoutes);
 // An unknown API path is a 404, never the app's page.
@@ -28,9 +48,19 @@ superRoutes.all('/auth/*', (c) =>
 );
 superRoutes.all('/s/*', noPage);
 
-// Paths the Android app must never take over: the passkey and OAuth consent pages, the agent endpoints, sign-in, and
-// these well-known files themselves. They stay in the browser, where the passkey and the agent's redirect work.
-const NOT_IN_APP = ['/grant', '/grant/*', '/oauth/*', '/mcp', '/mcp/*', '/auth/*', '/.well-known/*'];
+// The link to a demo that Handroll gives out: it opens the demo at the address it has in this environment, with the
+// label of the link the visitor came by, which is counted there.
+superRoutes.get('/try/:name', (c) => {
+  const demo = demoOf(c.req.param('name'));
+  if (!demo) return noPage(c);
+  const ref = c.req.query('ref');
+  return c.redirect(`${originOf(demoHost(c.env, demo.name))}/${ref ? `?ref=${refSource(ref)}` : ''}`, 302);
+});
+
+// Paths the Android app must never take over: the passkey and OAuth consent pages, a link to join someone's app, a
+// demo and what it leads to, the agent endpoints, sign-in, these well-known files themselves, and the page of install steps, however it is written. They
+// stay in the browser, where the passkey, the agent's redirect and an install work.
+const NOT_IN_APP = ['/grant', '/grant/*', '/shared/*', '/try/*', '/demo/*', '/oauth/*', '/mcp', '/mcp/*', '/auth/*', '/.well-known/*', '/add-to-home*'];
 
 // Digital Asset Links for the Android (Trusted Web Activity) build of the super app. With no package or fingerprint
 // configured, a self-hosted Handroll has no Android app, so there is nothing to claim.
@@ -85,27 +115,30 @@ superRoutes.all('*', async (c) => {
   // Whether the cookie is still a live session doesn't matter here: a stale one gets the super app's sign-in screen.
   const landing = landingRequest(c.req.raw, Boolean(getCookie(c, SESSION_COOKIE)));
   if (landing instanceof Response) return landing;
+  const path = new URL(c.req.url).pathname;
   const res = await c.env.ASSETS.fetch(landing ?? c.req.raw);
   const out = new Response(res.body, res);
   out.headers.set('X-Content-Type-Options', 'nosniff'); // every file, not only pages: a stylesheet or image is never sniffed into a script
   if (out.headers.get('content-type')?.startsWith('text/html')) {
-    out.headers.set('Content-Security-Policy', CSP);
+    // The page of install steps shows an address that anyone can put in its link, on the origin that holds the sign-ins.
+    // So it has a policy of its own: no connection, no form, and no string made into markup or script.
+    const headers = path === '/add-to-home' ? HEADERS : { 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer' };
+    for (const [name, value] of Object.entries(headers)) out.headers.set(name, value);
     // The page names hashed files, so it must be fresh. Not no-cache: Chrome on Android shows a stored copy unchecked
     // when it brings an installed app back, which kept "Update ready" coming back after the tap reloaded.
     out.headers.set('Cache-Control', 'no-store');
-    out.headers.set('Referrer-Policy', 'no-referrer');
     // The landing page keeps no window it did not open, and no other site's window keeps it. The super app's own pages
     // go without this: an agent's OAuth popup passes through /signin, and it would cut the popup off from the agent.
     if (landing) {
       out.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
       out.headers.set('Permissions-Policy', LANDING_PERMISSIONS);
     }
-  } else if (new URL(c.req.url).pathname === '/sw.js') {
+  } else if (path === '/sw.js') {
     // The service worker: scope `/` comes from its path, and a changed one must reach every browser at once.
     out.headers.set('Cache-Control', 'no-cache');
     // connect-src lets it fetch and cache our own files; nothing else.
     out.headers.set('Content-Security-Policy', "default-src 'none'; connect-src 'self'");
-  } else if (new URL(c.req.url).pathname.startsWith('/assets/')) {
+  } else if (path.startsWith('/assets/')) {
     out.headers.set('Cache-Control', 'public, max-age=31536000, immutable'); // file names carry a content hash
   }
   return out;

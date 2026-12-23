@@ -1,7 +1,8 @@
 // Which served libraries an installed app keeps on the device. An app imports a library by its path,
 // /_handroll/lib/<id>/index.js, so the ids it uses are found in the text of its own files.
 
-const NAMED = /\/_handroll\/lib\/([a-z0-9-]+@\d+\.\d+\.\d+(?:-\d+)?)\//g;
+/** How a file names a library. The Worker finds the same ids by it (src/core/libraries.ts). */
+export const NAMED = /\/_handroll\/lib\/([a-z0-9-]+@\d+\.\d+\.\d+(?:-\d+)?)\//g;
 
 /**
  * The files to keep for an app: every file of each library whose id one of the app's files names and the index holds.

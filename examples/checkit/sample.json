@@ -1,0 +1,8 @@
+[
+  { "kind": "item", "data": { "title": "Dune: Part Two", "category": "TV", "note": "Watch it on the big screen." } },
+  { "kind": "item", "data": { "title": "A ramen counter with no menu", "category": "Restaurants" } },
+  { "kind": "item", "data": { "title": "The Left Hand of Darkness", "category": "Books", "note": "By Ursula K. Le Guin." } },
+  { "kind": "item", "data": { "title": "Take a night train", "category": "Travel" } },
+  { "kind": "item", "data": { "title": "Severance", "category": "TV", "done": true } },
+  { "kind": "item", "data": { "title": "Piranesi", "category": "Books", "done": true } }
+]

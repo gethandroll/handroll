@@ -1,6 +1,7 @@
 import { useRef, useState } from 'preact/hooks';
 import type { AppDetail, CopyLink } from '../../src/contract';
 import { api, call, send } from './api';
+import { inApp } from './native';
 import { AppScreen, CopyBox, Failed, Loading, Problem, go, useAction, useLoad } from './ui';
 import { slugFrom, when } from './words';
 
@@ -156,12 +157,12 @@ function GiveCopy({ app }: { app: AppDetail }) {
   );
 }
 
-/** The two ways to a copy of an app: one for yourself, where its versions are also kept in git, and a link that gives one away. */
+/** The two ways to a copy of an app: one for yourself, where its versions are also kept in git and outside the iOS app, where no app is made, and a link that gives one away. */
 export const Copies = ({ slug }: { slug: string }) => (
   <AppScreen slug={slug} title="Copies" tab={(name) => `Copies of ${name}`}>
     {(app) => (
       <>
-        {app.git && <MakeCopy app={app} />}
+        {app.git && !inApp() && <MakeCopy app={app} />}
         <GiveCopy app={app} />
       </>
     )}

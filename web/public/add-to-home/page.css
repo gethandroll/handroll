@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f2ede1; --fg: #1d1b19; --muted: #5d5a55; --line: #c7c3b9; --field-line: #857f76; --surface: #eae5d9;
+  --accent: #b23425; --on-accent: #fff; --error: #a32a1c;
+  font: 17px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg); color: var(--fg);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #171513; --fg: #efe8d8; --muted: #aea99d; --line: #423f3a; --field-line: #857f76; --surface: #22201d; --error: #ff9d8c; }
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; }
+main, footer { max-width: 34rem; margin: 0 auto; padding: 2.5rem 1.25rem; }
+footer { padding-top: 0; color: var(--muted); font-size: 0.95rem; }
+h1, h2, h3 { line-height: 1.2; text-wrap: balance; margin: 0 0 0.75rem; }
+h1 { font-size: 2.1rem; }
+.host, #made-host { overflow-wrap: anywhere; }
+h1 .host { display: block; font-size: 1.5rem; }
+h2 { font-size: 1.35rem; }
+h3 { font-size: 1.15rem; }
+p { margin: 0 0 1rem; text-wrap: pretty; }
+a { color: inherit; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.muted { color: var(--muted); }
+:focus-visible { outline: 3px solid var(--fg); outline-offset: 3px; }
+[tabindex='-1']:focus { outline: none; }
+section, .add-to-home { margin-bottom: 2.5rem; }
+.add-to-home section { margin-bottom: 0; }
+.maker { border-top: 1px solid var(--line); padding-top: 2.5rem; }
+#none { margin-bottom: 0; }
+#none ~ .add-to-home[hidden] + #phone[hidden] + .maker { border: 0; padding-top: 1rem; }
+label { display: block; font-weight: 600; margin-bottom: 0.35rem; }
+input, select { width: 100%; min-height: 48px; padding: 0.6rem 0.8rem; font: inherit; color: inherit; background: var(--bg); border: 2px solid var(--field-line); border-radius: 10px; }
+input[aria-invalid] { border-color: var(--error); }
+::placeholder { color: var(--muted); opacity: 1; }
+details { margin: 1rem 0; }
+summary { cursor: pointer; padding: 0.35rem 0; }
+.error { color: var(--error); font-weight: 600; margin: 0.75rem 0; }
+.error:empty { margin: 0; }
+button, a.primary { display: inline-block; min-height: 48px; padding: 0.6rem 1.2rem; font: inherit; font-weight: 700; color: inherit; background: transparent; border: 2px solid var(--field-line); border-radius: 10px; cursor: pointer; text-decoration: none; }
+form .primary { margin-top: 1rem; }
+button.primary, a.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; margin: 1rem 0; }
+#made { margin-top: 2rem; }
+.address { font-size: 0.9rem; overflow-wrap: anywhere; }
+.code { display: block; width: 13rem; background: #fff; border-radius: 10px; fill: #000; }
+install { font: 700 17px system-ui, sans-serif; color: #fff; background: #b23425; padding: 0.8rem 1.2rem; border-radius: 10px; margin-bottom: 1rem; }
+/* The look of the steps. It takes these from the page: --fg, --bg, --surface, --line, --muted, --accent, --on-accent.
+   Sizes in the pictures stop at a share of the window, so that large text does not cut them off or push buttons together. */
+.add-to-home [hidden] { display: none !important; }
+.add-to-home .status:empty { display: none; }
+.add-to-home .checked { margin: 1.5rem 0; font-size: 0.9rem; text-align: left; }
+.add-to-home .steps { list-style: none; margin: 1.5rem 0 0; padding: 0; counter-reset: step; text-align: left; }
+.add-to-home .steps > li { counter-increment: step; position: relative; margin-bottom: 1.75rem; }
+.add-to-home .steps > li > p:first-child { margin: 0 0 0.75rem; padding: 0.3rem 0 0 3rem; min-height: 2.25rem; font-size: 1.2rem; line-height: 1.3; }
+.add-to-home .steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: var(--fg); color: var(--bg); font-size: 1.2rem; font-weight: 700; display: grid; place-items: center; }
+.add-to-home .pic { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); font-size: 1.1rem; overflow: hidden; }
+.add-to-home .pic > span { color: var(--muted); }
+.add-to-home .pic.menu { display: grid; padding: min(0.5rem, 2.2vw); }
+.add-to-home .pic.menu > span { display: flex; align-items: center; justify-content: space-between; gap: min(0.75rem, 3.3vw); padding: 0.7rem min(0.9rem, 4vw); }
+.add-to-home .pic.round { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.6rem, 1fr)); gap: 0.25rem; padding: 0.75rem 0.25rem; font-size: min(0.8rem, 5vw); text-align: center; }
+.add-to-home .pic.round > span { display: grid; justify-items: center; align-content: start; gap: 0.35rem; line-height: 1.2; }
+.add-to-home .pic.round i { width: 3rem; height: 3rem; border-radius: 50%; background: var(--line); color: var(--fg); display: grid; place-items: center; }
+.add-to-home .pic.round > .hit { background: none; color: var(--fg); outline: none; }
+.add-to-home .pic.round > .hit i { background: var(--accent); color: var(--on-accent); outline: 3px solid var(--fg); outline-offset: 2px; }
+.add-to-home .pic > .hit { background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: 10px; outline: 3px solid var(--fg); outline-offset: 2px; }
+.add-to-home .pic.address-bar { display: flex; align-items: center; gap: min(0.5rem, 2.2vw); padding: min(0.75rem, 3.3vw); }
+.add-to-home .pic.address-bar > span { min-width: min(2.75rem, 12vw); height: min(2.75rem, 12vw); display: grid; place-items: center; border-radius: 1.4rem; background: var(--line); font-size: min(1.5rem, 6.6vw); color: var(--fg); }
+.add-to-home .pic.address-bar > .address { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: min(0.5rem, 2.2vw); padding: 0 min(0.3rem, 1.3vw); font-size: min(1rem, 4.4vw); }
+.add-to-home .pic.address-bar i { flex: 1; font-style: normal; text-align: center; }
+.add-to-home .pic.address-bar b { width: min(2.3rem, 10vw); height: min(2.3rem, 10vw); border-radius: 50%; display: grid; place-items: center; }
+.add-to-home .pic.address-bar > .hit, .add-to-home .pic .hit { background: var(--accent); color: var(--on-accent); font-weight: 700; outline: 3px solid var(--fg); outline-offset: 2px; }
+.add-to-home .pic.menu > span { justify-content: flex-start; }
+.add-to-home .pic.menu > .end { justify-content: flex-end; }
+.add-to-home .pic.menu .end .hit { padding: 0.35rem 1.1rem; border-radius: 1.2rem; }
+.add-to-home .switch { flex: none; width: 3.2rem; height: 1.8rem; margin-left: auto; border-radius: 1rem; background: radial-gradient(circle at calc(100% - 0.9rem) 50%, #fff 0.7rem, #2f9e4f 0.75rem); }
+.add-to-home .steps ul { margin: 0; padding: 0 0 0 1.25rem; }
+.add-to-home .steps ul li { margin: 0.4rem 0; }
+.add-to-home .steps .hint { margin: 0.75rem 0 0; }
+.add-to-home .hint .glyph { width: 1.1rem; height: 1.1rem; vertical-align: -0.15rem; }
+.add-to-home .other-device { display: grid; gap: 0.4rem; margin: 1.5rem 0; text-align: left; }
+.add-to-home .other-device select { width: 100%; min-height: 48px; font-size: 1rem; }
+.add-to-home .glyph { width: 1.6rem; height: 1.6rem; flex: none; }
+.add-to-home .address-bar .glyph, .add-to-home .menu .glyph { width: min(1.6rem, 7vw); height: min(1.6rem, 7vw); }

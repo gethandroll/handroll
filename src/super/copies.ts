@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Actor } from '../contract';
 import { copyLinks } from '../core/copies';
+import { iconHeaders } from '../icon';
 
 // Copy links. The giver's side is `POST` and `GET /s/apps/:id/copies` and `DELETE /s/apps/:id/copies/:link`; the
 // receiver's is `GET /s/copies/:code`, its `/icon.svg` and `POST /s/copies/:code/accept`.
@@ -19,22 +20,18 @@ copies.delete('/apps/:id/copies/:link', async (c) => {
   return c.body(null, 204);
 });
 
-copies.get('/copies/:code', async (c) => c.json(await copyLinks.peek(c.env, c.req.param('code'))));
+// Whoever used the link gets the app it made, as `{ used: <slug> }`; anyone else the offer, while the link is open.
+copies.get('/copies/:code', async (c) => {
+  const code = c.req.param('code');
+  const used = await copyLinks.used(c.env, c.var.me, code);
+  return c.json(used ? { used } : await copyLinks.peek(c.env, code));
+});
 
-// The giver's icon, served as an owner's own is: it is app-written SVG, so a response that can load and run nothing,
-// for use through <img>. The giver's address answers 404 to the receiver, and the app host's is an origin the super
+// The giver's icon, served as an owner's own is. The giver's address answers 404 to the receiver, and the app host's is an origin the super
 // app's image policy refuses, so the code is what lets a receiver see it.
 copies.get(
   '/copies/:code/icon.svg',
-  async (c) =>
-    new Response(await copyLinks.icon(c.env, c.req.param('code')), {
-      headers: {
-        'Content-Type': 'image/svg+xml',
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
-        'Cache-Control': 'private, no-cache',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    }),
+  async (c) => new Response(await copyLinks.icon(c.env, c.req.param('code')), { headers: iconHeaders('private, no-cache') }),
 );
 
 copies.post('/copies/:code/accept', async (c) => {

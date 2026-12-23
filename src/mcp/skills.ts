@@ -8,6 +8,7 @@ import designSource from '../../client/guide/design.md?raw';
 import expoSource from '../../client/guide/expo.md?raw';
 import gitSource from '../../client/guide/git.md?raw';
 import scriptsSource from '../../client/guide/scripts.md?raw';
+import sharedSource from '../../client/guide/shared.md?raw';
 import { GUIDE_SKILL } from './instructions';
 import { appHost } from '../host';
 import { LAYERS, layerNames, newestLayer, type Layer } from '../layers';
@@ -36,7 +37,11 @@ const PARTS = {
     about:
       "an app's server-side `script.js`, which runs on a schedule or when records change: the file, `ctx`, grants, limits, testing, and a worked example. Read it before writing a script.",
   },
-  ai: { source: aiSource, about: 'a script asking an AI model with `ctx.ai.run`. Read it before a script uses AI.' },
+  ai: {
+    source: aiSource,
+    about:
+      'a script asking AI to sort, pick, score or answer yes or no with `ctx.ai.decide`, and what to do for writing, which it cannot. Read it before a script uses AI.',
+  },
   connectors: {
     source: connectorsSource,
     about: 'a script reaching another service with `fetch`, and the keys and connections the user saves for it. Read it before writing a fetch.',
@@ -55,6 +60,11 @@ const PARTS = {
     about:
       'an app built with Expo, for a user who already has an Expo project or wants iOS and Android builds from the same code; it needs a shell. Read it before choosing Expo.',
   },
+  shared: {
+    source: sharedSource,
+    about:
+      'an app other people use too: who they are (`people`, `created_by`), the `change` event that says another person changed something, and one record for each item. Read it before building or changing an app its owner shares or may share.',
+  },
 } as const;
 
 export type GuideSection = keyof typeof PARTS;
@@ -72,6 +82,7 @@ export const GUIDE_BUDGET: Record<'core' | GuideSection, number> = {
   git: 5_000,
   browser: 7_000,
   expo: 2_500,
+  shared: 3_000,
 };
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];
 

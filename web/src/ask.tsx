@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { askUrl } from '../../src/agents';
-import { askPointer, askPrompt } from '../../src/mcp/instructions';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { LINKED_AGENTS, askPointer, askPrompt, askUrl } from '../../src/agents';
 import { api, send as request, type Agent } from './api';
 import { Link, Problem, copyText } from './ui';
 
@@ -33,10 +33,7 @@ type App = { id: string; name: string; slug: string };
 // Web apps that take a first message in their address. An agent gets one when it was connected from that web app
 // (`opens`, recorded at consent from where the browser went back), whatever it is called. Any other agent gets the
 // prompt by copy or share.
-const LINKED: Target[] = [
-  { id: 'claude', label: 'Claude', button: 'Ask Claude', open: (t) => `https://claude.ai/new?q=${encodeURIComponent(t)}` },
-  { id: 'chatgpt', label: 'ChatGPT', button: 'Ask ChatGPT', open: (t) => `https://chatgpt.com/?q=${encodeURIComponent(t)}` },
-];
+const LINKED: Target[] = LINKED_AGENTS.map(({ id, name, open }) => ({ id, label: name, button: `Ask ${name}`, open }));
 // The same words whoever is connected: a name an agent gave itself never goes on the button.
 const COPY: Target = { id: 'copy', label: 'Copy to paste anywhere', button: 'Copy prompt' };
 const SHARE: Target = { id: 'share', label: 'Share to another app…', button: 'Share prompt' };
@@ -95,16 +92,20 @@ function send(to: Target, words: string, prompt: string, app: App | undefined, s
 export function useHandOff(app: App) {
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState('');
-  const hand = (to: Target, prompt: string) => {
+  const clear = () => {
     setNote('');
     setProblem('');
+  };
+  const hand = (to: Target, prompt: string) => {
+    clear();
     send(to, prompt, prompt, app, setNote, setProblem);
   };
-  return { note, problem, hand };
+  return { note, problem, hand, clear };
 }
 
 const PICK = 'handroll:ask-with';
-const remembered = () => {
+/** The id of who the ask box asked last: what it starts on. */
+export const remembered = () => {
   try {
     return localStorage.getItem(PICK);
   } catch {
@@ -116,6 +117,120 @@ const remember = (id: string) => {
     localStorage.setItem(PICK, id);
   } catch {}
 };
+
+/**
+ * One button that asks `target`, with an arrow that lists who else could be asked. Choosing only sets what the button
+ * does, and sends nothing: focus goes to the button, or to what `onChoose` returns, before the menu closes.
+ */
+export function AskWho({
+  list,
+  target,
+  heading,
+  about,
+  action = false,
+  wide = false,
+  disabled,
+  onAsk,
+  onChoose,
+}: {
+  list: Target[];
+  target: Target;
+  heading: ComponentChildren;
+  /** What it is asked, for screen readers, where the page has more than one of these: "to take over Morning links". */
+  about?: string;
+  action?: boolean;
+  wide?: boolean;
+  disabled?: boolean;
+  onAsk: () => void;
+  onChoose: (t: Target) => HTMLElement | null | void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
+  const split = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const who = useRef<HTMLDivElement>(null);
+  const id = useId();
+
+  // From the render that opens the menu, before it is painted: it opens below the button, or above it when below would
+  // run under the tab bar or off the screen and above it fits under the header. It closes on Escape, handing focus back
+  // to the arrow if it was in the menu, and on a tap anywhere else; listening from that render, a quick Escape is not
+  // missed.
+  useLayoutEffect(() => {
+    if (!open) return setUp(false);
+    const menu = who.current!.getBoundingClientRect();
+    const floor = (document.querySelector('nav')?.getBoundingClientRect().top ?? innerHeight) - 8;
+    const ceiling = (document.querySelector('header.bar')?.getBoundingClientRect().bottom ?? 0) + 8;
+    setUp(menu.bottom > floor && split.current!.getBoundingClientRect().top - 6 - menu.height >= ceiling);
+    const away = (e: Event) => split.current?.contains(e.target as Node) || setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (who.current?.contains(document.activeElement)) more.current?.focus();
+      setOpen(false);
+    };
+    addEventListener('pointerdown', away);
+    addEventListener('keydown', esc);
+    return () => {
+      removeEventListener('pointerdown', away);
+      removeEventListener('keydown', esc);
+    };
+  }, [open]);
+
+  return (
+    <div class={wide ? 'split wide' : 'split'} ref={split}>
+      <button
+        type="button"
+        ref={main}
+        class={action ? 'action' : undefined}
+        aria-label={about && `${target.button} ${about}`}
+        disabled={disabled}
+        onClick={() => {
+          setOpen(false);
+          onAsk();
+        }}
+      >
+        {target.button}
+      </button>
+      <button
+        type="button"
+        ref={more}
+        class={action ? 'action more' : 'more'}
+        aria-label={about ? `Choose who to ask ${about}` : 'Choose who to ask'}
+        aria-expanded={open}
+        aria-controls={id}
+        disabled={disabled}
+        onClick={() => setOpen(!open)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+      {open && (
+        <div id={id} ref={who} class={up ? 'who up' : 'who'}>
+          <p class="muted">{heading}</p>
+          <ul>
+            {list.map((t) => (
+              <li key={t.id} class={t.id === 'copy' && list[0].id !== 'copy' ? 'apart' : undefined}>
+                <button
+                  type="button"
+                  class="plain"
+                  aria-current={t.id === target.id ? 'true' : undefined}
+                  onClick={() => {
+                    (onChoose(t) ?? main.current)?.focus();
+                    setOpen(false);
+                  }}
+                >
+                  {t.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Link to="/settings#connect">Connect another agent</Link>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function Ask({
   id,
@@ -154,16 +269,10 @@ export function Ask({
 }) {
   const words = typeof initial === 'string' ? initial : initial.text;
   const [text, setText] = useState(words);
-  const [open, setOpen] = useState(false);
-  const [up, setUp] = useState(false);
   const [pick, setPick] = useState(remembered);
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
-  const split = useRef<HTMLDivElement>(null);
-  const main = useRef<HTMLButtonElement>(null);
-  const more = useRef<HTMLButtonElement>(null);
-  const who = useRef<HTMLDivElement>(null);
   const roll = useRef<HTMLSpanElement>(null);
   const seeded = useRef(words);
 
@@ -181,30 +290,6 @@ export function Ask({
     });
   }, [initial]);
 
-  // From the render that opens the menu, before it is painted: it opens below the button, or above it when below would
-  // run under the tab bar or off the screen and above it fits under the header. It closes on Escape, handing focus back
-  // to the arrow if it was in the menu, and on a tap anywhere else; listening from that render, a quick Escape is not
-  // missed.
-  useLayoutEffect(() => {
-    if (!open) return setUp(false);
-    const menu = who.current!.getBoundingClientRect();
-    const floor = (document.querySelector('nav')?.getBoundingClientRect().top ?? innerHeight) - 8;
-    const ceiling = (document.querySelector('header.bar')?.getBoundingClientRect().bottom ?? 0) + 8;
-    setUp(menu.bottom > floor && split.current!.getBoundingClientRect().top - 6 - menu.height >= ceiling);
-    const away = (e: Event) => split.current?.contains(e.target as Node) || setOpen(false);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (who.current?.contains(document.activeElement)) more.current?.focus();
-      setOpen(false);
-    };
-    addEventListener('pointerdown', away);
-    addEventListener('keydown', esc);
-    return () => {
-      removeEventListener('pointerdown', away);
-      removeEventListener('keydown', esc);
-    };
-  }, [open]);
-
   // The openers stop while focus is in the ask box or it holds words (style.css). One caught between two phrases first
   // moves on to the next, so it never stops showing half of each: the loop there shows each phrase for 3 s, still for
   // the first 2.34 s and sliding away after.
@@ -218,7 +303,6 @@ export function Ask({
   const target = list.find((t) => t.id === pick) ?? list[0];
 
   const submit = () => {
-    setOpen(false);
     setNote('');
     setProblem('');
     const words = text.trim();
@@ -229,15 +313,13 @@ export function Ask({
     }
     send(target, words, askPrompt(words, app), app, setNote, setProblem);
   };
-  // Choosing only sets what the main button does, and sends nothing: focus goes to that button, or to the box while it
-  // is empty, before the menu closes.
   const choose = (t: Target) => {
     setPick(t.id);
     remember(t.id);
     setNote('');
     setProblem('');
-    (text.trim() ? main.current : box.current)?.focus();
-    setOpen(false);
+    // An empty box is what to fill next.
+    return text.trim() ? null : box.current;
   };
 
   return (
@@ -269,39 +351,7 @@ export function Ask({
         placeholder={title ? undefined : 'Finish the thought, however it comes to you'}
         onInput={(e) => setText(e.currentTarget.value)}
       />
-      <div class={wide ? 'split wide' : 'split'} ref={split}>
-        <button type="button" ref={main} class={tone === 'action' ? 'action' : undefined} onClick={submit}>
-          {target.button}
-        </button>
-        <button
-          type="button"
-          ref={more}
-          class={tone === 'action' ? 'action more' : 'more'}
-          aria-label="Choose who to ask"
-          aria-expanded={open}
-          aria-controls={`${id}-who`}
-          onClick={() => setOpen(!open)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        </button>
-        {open && (
-          <div id={`${id}-who`} ref={who} class={up ? 'who up' : 'who'}>
-            <p class="muted">Who should build it?</p>
-            <ul>
-              {list.map((t) => (
-                <li key={t.id} class={t.id === 'copy' && list[0].id !== 'copy' ? 'apart' : undefined}>
-                  <button type="button" class="plain" aria-current={t.id === target.id ? 'true' : undefined} onClick={() => choose(t)}>
-                    {t.label}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <Link to="/settings#connect">Connect another agent</Link>
-          </div>
-        )}
-      </div>
+      <AskWho list={list} target={target} heading="Who should build it?" action={tone === 'action'} wide={wide} onAsk={submit} onChoose={choose} />
       <Problem>{problem}</Problem>
       <p class="muted" role="status">
         {note}

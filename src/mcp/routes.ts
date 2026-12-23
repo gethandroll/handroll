@@ -183,6 +183,12 @@ async function tokenLimited(request: Request, env: Env) {
 // client URL makes the Worker fetch it, so both are limited per address here, before the library sees them.
 export const mcpRoutes = {
   async fetch(request: Request, env: Env, ctx: unknown) {
+    // Some agents may look for the resource document at the root of the host, not under /mcp where our challenge points.
+    const url = new URL(request.url);
+    if (url.pathname === '/.well-known/oauth-protected-resource') {
+      url.pathname += '/mcp';
+      request = new Request(url, request);
+    }
     const path = request.method === 'POST' ? new URL(request.url).pathname : '';
     if (path === '/oauth/register' && (await overLimit(env, request, 'signup'))) {
       return Response.json(

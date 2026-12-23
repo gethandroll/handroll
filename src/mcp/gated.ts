@@ -1,6 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { waitUntil } from 'cloudflare:workers';
-import { CoreError, type AppDetail, type ApprovalView, type Gated } from '../contract';
+import { CoreError, LIMITS, type AppDetail, type ApprovalView, type Gated } from '../contract';
 import { apps } from '../core/apps';
 import { push } from '../core/push';
 import { appView, approvalShort } from './schemas';
@@ -57,10 +57,12 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /**
  * The approval as the task that follows it: working while the owner has not decided, completed once they have, with
- * the result the tool would have given. An approval is kept for good, so the task never expires.
+ * the result the tool would have given. One that waits is kept until it is
+ * decided, and then for `LIMITS.history_days`: the task's time to live, counted from its creation.
  */
 export async function taskOf(env: Env, actor: Agent, a: ApprovalView) {
-  const task = { taskId: taskIdOf(a.id), createdAt: iso(a.created), lastUpdatedAt: iso(a.decided ?? a.created), ttlMs: null };
+  const ttlMs = a.decided === null ? null : a.decided - a.created + LIMITS.history_days * 24 * 3_600_000;
+  const task = { taskId: taskIdOf(a.id), createdAt: iso(a.created), lastUpdatedAt: iso(a.decided ?? a.created), ttlMs };
   if (a.status !== 'pending')
     return {
       ...task,
@@ -83,18 +85,22 @@ export async function taskOf(env: Env, actor: Agent, a: ApprovalView) {
  * result of the tool carries one. A client that follows the task has no use for that answer; one that shows it to
  * its model has told it where the user approves; and the tool's result schema holds for every answer the tool gives.
  */
-async function created(env: Env, actor: Agent, a: ApprovalView) {
+async function created(env: Env, actor: Agent, a: ApprovalView, said: { check?: string }) {
   // The SDK's types know the result types of the core protocol; "task" is the extension's.
-  return { ...ok(await settled(env, actor, a)), resultType: 'task', ...(await taskOf(env, actor, a)) } as unknown as CallToolResult;
+  return { ...ok({ ...(await settled(env, actor, a)), ...said }), resultType: 'task', ...(await taskOf(env, actor, a)) } as unknown as CallToolResult;
 }
 
 // ---- the tool's side -----------------------------------------------------------------------------------------
 
-/** Makes one gated change and answers in the better way this request's client can take. */
-export async function gated({ env, actor, ctx }: Call, change: () => Promise<Gated<AppDetail>>): Promise<CallToolResult> {
-  const result = await change();
-  if (result.status !== 'pending') return ok(await outcome(env, actor, result));
+/**
+ * Makes one gated change and answers in the better way this request's client can take. `check` is what a publish says
+ * of the version it was given, beside whatever became of the call.
+ */
+export async function gated({ env, actor, ctx }: Call, change: () => Promise<Gated<AppDetail> & { check?: string }>): Promise<CallToolResult> {
+  const { check, ...result } = await change();
+  const said = check === undefined ? {} : { check };
+  if (result.status !== 'pending') return ok({ ...(await outcome(env, actor, result)), ...said });
   const { approval } = result;
   waitUntil(push.notifyApproval(env, actor.owner, approval)); // the owner's phone hears of it; the call does not wait
-  return followsTasks(ctx) ? created(env, actor, approval) : ok(await settled(env, actor, approval));
+  return followsTasks(ctx) ? created(env, actor, approval, said) : ok({ ...(await settled(env, actor, approval)), ...said });
 }

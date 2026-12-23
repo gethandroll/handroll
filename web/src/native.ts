@@ -6,14 +6,8 @@ type Bridge = {
   webkit?: { messageHandlers?: { handroll?: { postMessage(message: unknown): void }; handrollPush?: { postMessage(message: unknown): Promise<unknown> } } };
 };
 
-/** Whether this page runs inside the iOS app. The first page carries ?source=ios, which app.tsx remembers for the visit. */
-export function inApp(): boolean {
-  try {
-    return new URLSearchParams(location.search).get('source') === 'ios' || Boolean(sessionStorage.getItem('handroll:ios'));
-  } catch {
-    return false; // storage can be blocked: then it throws
-  }
-}
+/** Whether this page runs inside the iOS app, whose web view names it. On Android the same name comes with Android. */
+export const inApp = () => /^(?!.*Android).*HandrollApp/.test(navigator.userAgent);
 
 /** The iOS app's notifications handler, or undefined outside the app and in builds of it made before notifications. */
 export function pushHandler() {
@@ -23,22 +17,37 @@ export function pushHandler() {
 /** Whether this page runs inside a build of the iOS app that has notifications. */
 export const pushAvailable = () => Boolean(pushHandler());
 
-/** Tells the iOS app the Apps list, for its offline screen. Outside the app it posts nothing. */
-export function appsChanged(apps: AppListItem[]): void {
+/** An app's icon as a PNG in base64, its drawing on its accent, or null when it cannot be drawn. iOS cuts the corners. */
+async function drawnIcon({ icon_url, accent }: AppListItem): Promise<string | null> {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 192;
+  const at = canvas.getContext('2d');
+  const image = new Image();
+  image.src = icon_url;
+  try {
+    await image.decode();
+    if (!at) return null;
+    at.fillStyle = accent;
+    at.fillRect(0, 0, 192, 192);
+    at.drawImage(image, 38, 38, 116, 116);
+    return canvas.toDataURL('image/png').split(',')[1];
+  } catch {
+    return null;
+  }
+}
+
+let latest = 0;
+
+/** Tells the iOS app the Apps list, for its offline screen, widget and share extension. Outside the app it posts nothing. */
+export async function appsChanged(apps: AppListItem[]): Promise<void> {
   const handler = (window as Bridge).webkit?.messageHandlers?.handroll;
   if (!inApp() || !handler) return;
+  const mine = ++latest;
+  const icons = await Promise.all(apps.map(drawnIcon));
+  if (mine !== latest) return; // a newer list is on its way
   handler.postMessage({
     type: 'apps.changed',
-    // The icon is the app's own public one: the list's `icon_url` is on this host and needs the session.
     // `share` is whether the iOS app's share extension offers the app.
-    apps: apps.map(({ id, slug, name, accent, url, shares }) => ({
-      id,
-      slug,
-      name,
-      accent,
-      host: new URL(url).host,
-      icon_url: `${url}/icon-192.png`,
-      share: shares,
-    })),
+    apps: apps.map(({ id, slug, name, accent, url, shares }, i) => ({ id, slug, name, accent, host: new URL(url).host, icon: icons[i], share: shares })),
   });
 }

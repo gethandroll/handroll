@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Add to Home Screen, Dock or taskbar: steps for any web app</title>
+<meta name="description" content="Where Add to Home Screen is on an iPhone, iPad or Android phone, and how to put a web app in the Dock or taskbar of a computer. Paste an address to get a link with the steps for whoever opens it.">
+<link rel="icon" href="/add-to-home/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/add-to-home/page.css">
+</head>
+<body>
+<main>
+<section id="none">
+<h1 tabindex="-1">Add an app to your home screen</h1>
+<p class="lede">A web app goes on a phone or computer without an app store, but every browser hides the button somewhere else. Paste the app’s address to get a link. Whoever opens it sees the steps for the device they are using.</p>
+</section>
+
+<section id="app" hidden>
+<h1 id="title" tabindex="-1"><span id="verb">Install</span> <span class="host"></span> <span id="where"></span></h1>
+<div id="install-here" hidden>
+<p id="install-offer"></p>
+<div id="install-button"></div>
+<p id="install-status" role="status"></p>
+<h2>By hand</h2>
+</div>
+<div id="how">
+<p class="lede">Open the app, then follow these steps on its own page. It opens in a new tab, so you can come back here.</p>
+<p><a id="open" class="primary" target="_blank" rel="noopener noreferrer">Open <span class="host"></span></a></p>
+<p class="muted">Anyone can make a link like this, and nobody has checked this site. Check the address before you open it.</p>
+<p id="open-address" class="address muted"></p>
+</div>
+</section>
+
+<div class="add-to-home">
+
+<p class="status" role="status" tabindex="-1"></p>
+<div class="by-hand">
+<section data-set="ios27"><h2>iPhone with iOS 27, Safari</h2><ol class="steps">
+<li><p>Tap <strong>the three lines</strong> at the left of the address.</p><div class="pic address-bar" aria-hidden="true"><span>‹</span><span class="address"><b class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></b><i>example.com</i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 9A7 7 0 1 0 19 13M19 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v12H8zM16 8V4H4v12h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span></div><p class="hint muted">Is <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> <strong>Share</strong> already on the screen? Tap it and skip step 2. Has the bar shrunk? Tap the address first.</p></li>
+<li><p>Tap <strong>Share</strong>, near the top of the menu.</p><div class="pic menu" aria-hidden="true"><span class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Share</span></div></li><li><p>Tap <strong>View More</strong>, the last of the round buttons.</p>
+<div class="pic round" aria-hidden="true"><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V5a2 2 0 0 1 2-2h5l4 4v9a2 2 0 0 1-2 2h-2M6 7h5l4 4v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></i>Copy</span><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18l-5-4-5 4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></i>Add to Bookmarks</span><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 13h4M1.5 12H3M21 12h1.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></i>Add to Reading List</span><span class="hit"><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></i>View More</span></div>
+<p class="hint muted">No <strong>View More</strong>? Scroll down the list instead.</p></li>
+<li><p>Tap <strong>Add to Home Screen</strong>.</p><div class="pic menu" aria-hidden="true"><span>Add to Favorites</span><span>Find on Page</span><span class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8.5v7M8.5 12h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Add to Home Screen</span></div>
+<p class="hint muted">Not in the list? Scroll to its end, tap <strong>Edit Actions</strong> and add it. Still missing? This page is inside another app: open it in Safari.</p></li>
+<li><p>Leave <strong>Open as Web App</strong> on, and tap <strong>Add</strong>.</p>
+<div class="pic menu" aria-hidden="true"><span class="end"><b class="hit">Add</b></span><span>Open as Web App<b class="switch"></b></span></div>
+</li></ol><p class="checked muted">Compared with the maker’s guide on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20iPhone%20with%20iOS%2027%2C%20Safari%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="ios26"><h2>iPhone with iOS 26, Safari</h2><ol class="steps">
+<li><p>Tap <strong>⋯</strong> at the right of the address.</p><div class="pic address-bar" aria-hidden="true"><span>‹</span><span class="address"><i>example.com</i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 9A7 7 0 1 0 19 13M19 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="hit">⋯</span></div><p class="hint muted">Is <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> <strong>Share</strong> already on the screen? Tap it and skip step 2. Has the bar shrunk? Tap the address first.</p></li>
+<li><p>Tap <strong>Share</strong>, near the top of the menu.</p><div class="pic menu" aria-hidden="true"><span class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Share</span></div></li><li><p>Tap <strong>View More</strong>, the last of the round buttons.</p>
+<div class="pic round" aria-hidden="true"><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V5a2 2 0 0 1 2-2h5l4 4v9a2 2 0 0 1-2 2h-2M6 7h5l4 4v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></i>Copy</span><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18l-5-4-5 4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></i>Add to Bookmarks</span><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 13h4M1.5 12H3M21 12h1.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></i>Add to Reading List</span><span class="hit"><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></i>View More</span></div>
+<p class="hint muted">No <strong>View More</strong>? Scroll down the list instead.</p></li>
+<li><p>Tap <strong>Add to Home Screen</strong>.</p><div class="pic menu" aria-hidden="true"><span>Add to Favorites</span><span>Find on Page</span><span class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8.5v7M8.5 12h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Add to Home Screen</span></div>
+<p class="hint muted">Not in the list? Scroll to its end, tap <strong>Edit Actions</strong> and add it. Still missing? This page is inside another app: open it in Safari.</p></li>
+<li><p>Leave <strong>Open as Web App</strong> on, and tap <strong>Add</strong>.</p>
+<div class="pic menu" aria-hidden="true"><span class="end"><b class="hit">Add</b></span><span>Open as Web App<b class="switch"></b></span></div>
+</li></ol><p class="checked muted">Compared with the maker’s guide on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20iPhone%20with%20iOS%2026%2C%20Safari%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="share"><h2>iPad, older iPhone, or Chrome on iPhone</h2><ol class="steps">
+<li><p>Tap <strong>Share</strong>, beside the address or at the bottom of the screen.</p><div class="pic address-bar" aria-hidden="true"><span class="address"><i>example.com</i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 9A7 7 0 1 0 19 13M19 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+<p class="hint muted">Not there? Open the menu beside the address, and tap <strong>Share</strong> in it.</p></li>
+<li><p>Tap <strong>View More</strong>, the last of the round buttons.</p>
+<div class="pic round" aria-hidden="true"><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V5a2 2 0 0 1 2-2h5l4 4v9a2 2 0 0 1-2 2h-2M6 7h5l4 4v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></i>Copy</span><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18l-5-4-5 4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></i>Add to Bookmarks</span><span><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 13h4M1.5 12H3M21 12h1.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></i>Add to Reading List</span><span class="hit"><i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></i>View More</span></div>
+<p class="hint muted">No <strong>View More</strong>? Scroll down the list instead.</p></li>
+<li><p>Tap <strong>Add to Home Screen</strong>.</p><div class="pic menu" aria-hidden="true"><span>Add to Favorites</span><span>Find on Page</span><span class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8.5v7M8.5 12h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Add to Home Screen</span></div>
+<p class="hint muted">Not in the list? Scroll to its end, tap <strong>Edit Actions</strong> and add it. Still missing? This page is inside another app: open it in Safari.</p></li>
+<li><p>Leave <strong>Open as Web App</strong> on, and tap <strong>Add</strong>.</p>
+<div class="pic menu" aria-hidden="true"><span class="end"><b class="hit">Add</b></span><span>Open as Web App<b class="switch"></b></span></div>
+<p class="hint muted">An older iOS has no such switch: tap <strong>Add</strong>.</p></li></ol><p class="checked muted">Compared with the maker’s guide on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20iPad%2C%20older%20iPhone%2C%20or%20Chrome%20on%20iPhone%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="android"><h2>Android, Chrome</h2><ol class="steps">
+<li><p>Tap <strong>⋮</strong> at the top right of the screen.</p><div class="pic address-bar" aria-hidden="true"><span class="address"><i>example.com</i></span><span class="hit">⋮</span></div></li>
+<li><p>Tap <strong>Install and create shortcut</strong>.</p><div class="pic menu" aria-hidden="true"><span>Share…</span><span>Find in page</span><span class="hit">Install and create shortcut</span><span>Translate…</span></div>
+<p class="hint muted">An older Chrome calls it <strong>Install app</strong>. Neither is there? Open this page in Chrome. Inside another app, choose <strong>Open in browser</strong> from that app’s menu.</p></li>
+<li><p>Tap <strong>Install</strong>.</p><div class="pic menu" aria-hidden="true"><span class="hit">Install</span><span>Create shortcut</span></div></li></ol><p class="checked muted">Compared with the maker’s guide on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Android%2C%20Chrome%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="android-menu"><h2>Android, Samsung Internet or Firefox</h2><ol class="steps">
+<li><p>Open the browser’s menu, <strong>⋮</strong> or <strong>☰</strong>.</p><div class="pic address-bar" aria-hidden="true"><span class="address"><i>example.com</i></span><span class="hit">☰</span></div></li>
+<li><p>Tap <strong>Install</strong>. In Samsung Internet, tap <strong>Add page to</strong>, then <strong>Home screen</strong>.</p><div class="pic menu" aria-hidden="true"><span class="hit">Install</span></div></li>
+<li><p>Tap <strong>Add</strong> or <strong>Install</strong>.</p></li></ol><p class="checked muted">Compared with published guides on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Android%2C%20Samsung%20Internet%20or%20Firefox%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="any-menu"><h2>Android or Linux, any browser</h2><p>Each browser has this in another place. The surest way: <strong>Open this page in Chrome</strong>, if you are not in it.</p>
+<ol class="steps">
+<li><p>Open the browser’s menu: <strong>⋮</strong>, <strong>☰</strong> or <strong>…</strong>, at the top or bottom of the screen.</p></li>
+<li><p>Choose the one of these you find.</p>
+<ul><li><strong>Install and create shortcut</strong>, or <strong>Install app</strong></li><li><strong>Add to Home screen</strong>, or <strong>Add to phone</strong></li><li><strong>Add page to</strong>, then <strong>Home screen</strong></li><li><strong>Cast, save, and share</strong>, then <strong>Install page as app</strong></li></ul>
+<p class="hint muted">None of them? This browser may not be able to install apps. Use Chrome.</p></li>
+<li><p>Choose <strong>Install</strong> or <strong>Add</strong>.</p></li></ol><p class="checked muted">Compared with published guides on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Android%20or%20Linux%2C%20any%20browser%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="chromium"><h2>Computer, Chrome or Edge</h2><ol class="steps">
+<li><p>Click the <strong>install</strong> icon at the right end of the address bar.</p><div class="pic address-bar" aria-hidden="true"><span class="address"><i>example.com</i><b class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H3v12h18v-4M8 21h8M18 3v8M14.5 7.5 18 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></b></span><span>⋮</span></div>
+<p class="hint muted">Not there? In Chrome, open <strong>⋮</strong>, then <strong>Cast, save, and share</strong>, then <strong>Install page as app</strong>. In Edge, open <strong>…</strong>, then <strong>More tools</strong>, <strong>Apps</strong>, <strong>Install this site as an app</strong>. Neither is there? Open this page in Chrome or Edge.</p></li>
+<li><p>Click <strong>Install</strong>.</p></li></ol><p class="checked muted">Compared with the maker’s guide on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Computer%2C%20Chrome%20or%20Edge%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="mac-safari"><h2>Mac, Safari</h2><ol class="steps">
+<li><p>Click <strong>Share</strong> in the toolbar.</p><div class="pic address-bar" aria-hidden="true"><span class="address"><i>example.com</i><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 9A7 7 0 1 0 19 13M19 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>+</span><span><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v12H8zM16 8V4H4v12h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span></div></li>
+<li><p>Click <strong>Add to Dock</strong>.</p><div class="pic menu" aria-hidden="true"><span class="hit">Add to Dock</span></div>
+<p class="hint muted">Not there? It needs macOS Sonoma or later. Use Chrome instead.</p></li>
+<li><p>Click <strong>Add</strong>.</p></li></ol><p class="checked muted">Compared with the maker’s guide on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Mac%2C%20Safari%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="firefox-windows"><h2>Windows, Firefox</h2><ol class="steps">
+<li><p>Click the <strong>web app</strong> button at the right end of the address bar.</p><div class="pic address-bar" aria-hidden="true"><span class="address"><i>example.com</i><b class="hit"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H3v12h18v-4M8 21h8M18 3v8M14.5 7.5 18 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></b></span><span>☰</span></div>
+<p class="hint muted">Not there? It needs Firefox 143, or 150 from the Microsoft Store. Update Firefox, or open this page in Chrome or Edge.</p></li>
+<li><p>Click <strong>Add to taskbar</strong>.</p><div class="pic menu" aria-hidden="true"><span class="hit">Add to taskbar</span></div>
+<p class="hint muted">Agree if you are asked to pin it.</p></li></ol><p class="checked muted">Compared with published guides on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Windows%2C%20Firefox%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="none"><h2>Another browser on a computer</h2><p>This browser cannot install apps. Open this page in <strong>Chrome</strong> or <strong>Edge</strong>, or on a Mac in <strong>Safari</strong>.</p><p class="checked muted">Compared with published guides on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Another%20browser%20on%20a%20computer%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<section data-set="in-app"><h2>Inside another app</h2><p>This page opened inside another app, which cannot install it. Open that app’s menu, <strong>⋯</strong> or <strong>⋮</strong>, and choose <strong>Open in browser</strong>.</p>
+<p><a class="to-safari" hidden>Open this page in Safari</a></p><p class="checked muted">Compared with published guides on 22 December 2026. <a href="https://github.com/gethandroll/add-to-home/issues/new?title=Wrong%20install%20steps%3A%20Inside%20another%20app%20(checked%202026-12-22)" rel="noreferrer">These steps are wrong</a></p></section>
+<label class="other-device" hidden>Not your device?<select><option value="ios27">iPhone with iOS 27, Safari</option><option value="ios26">iPhone with iOS 26, Safari</option><option value="share">iPad, older iPhone, or Chrome on iPhone</option><option value="android">Android, Chrome</option><option value="android-menu">Android, Samsung Internet or Firefox</option><option value="any-menu">Android or Linux, any browser</option><option value="chromium">Computer, Chrome or Edge</option><option value="mac-safari">Mac, Safari</option><option value="firefox-windows">Windows, Firefox</option><option value="none">Another browser on a computer</option><option value="in-app">Inside another app</option></select></label>
+</div>
+</div>
+
+<section id="phone" hidden>
+<h2>On your phone instead</h2>
+<p>Scan this with your phone’s camera to see its steps there.</p>
+<svg id="phone-code" class="code" role="img" aria-label="QR code for this page"><path/></svg>
+</section>
+
+<section class="maker">
+<h2>Make a link for an app</h2>
+<form id="form" novalidate>
+<label for="url">The web app’s address</label>
+<input id="url" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="https://example.com" aria-describedby="error">
+<details id="more">
+<summary>One-click install in Chrome and Edge</summary>
+<p id="about-manifest">If you made the app, add the address of its manifest. Chrome and Edge on a computer can then install it straight from this page. Anyone must be able to open the manifest without signing in.</p>
+<label for="manifest">The manifest’s address, if you know it</label>
+<input id="manifest" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="https://example.com/manifest.webmanifest" aria-describedby="about-manifest error">
+</details>
+<p id="error" class="error" role="alert"></p>
+<button type="submit" class="primary">Make the link</button>
+</form>
+<div id="made" hidden>
+<h3 id="made-title" tabindex="-1">Your link for <span id="made-host"></span></h3>
+<label for="link">Send this to anyone</label>
+<input id="link" type="text" readonly>
+<p class="row"><button id="copy" type="button">Copy the link</button><a id="see">See what they see</a><span id="copied" role="status"></span></p>
+<svg id="made-code" class="code" role="img" aria-label="QR code for the link"><path/></svg>
+</div>
+</section>
+</main>
+<footer><p>This page stores nothing. A link made here keeps the app’s address after a #, which browsers never send to this page’s server. A link with ?url= does send it, as part of asking for this page. If your browser shows an install button here, pressing it makes the browser ask the app’s own host for the app’s details.</p><p>Made by <a href="/">Handroll</a>, a home for the small apps your AI agent makes you.</p></footer>
+<script type="module" src="/add-to-home/page.js"></script>
+</body>
+</html>

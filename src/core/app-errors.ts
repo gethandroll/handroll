@@ -50,6 +50,9 @@ export const appErrors: AppErrorsCore = {
           ),
       );
     }
+    // A member's page is answered as the owner's is, and nothing is kept: an error's text is the page's to choose, and
+    // so can carry what a member wrote to the agents that read these.
+    if (actor.type === 'app' && actor.member) return;
     await db.batch([
       ...upserts,
       db

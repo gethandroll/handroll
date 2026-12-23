@@ -1,0 +1,4 @@
+# A library's served/ is kept byte for byte, as its lock.json hashes it: git never converts line endings in it.
+# The files are not marked `binary` or `-diff`, because gitleaks reads history through git's diffs and would pass
+# over a file whose diff git does not show.
+*/served/** -text

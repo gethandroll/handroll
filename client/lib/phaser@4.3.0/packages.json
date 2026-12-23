@@ -1,0 +1,8 @@
+{
+  "served": [
+    "phaser@4.3.0"
+  ],
+  "installed": [
+    "eventemitter3@5.0.4"
+  ]
+}

@@ -1,11 +1,16 @@
 import { Hono, type Context } from 'hono';
-import { ATTACHMENT_TYPES, CoreError, type PushSubscriptionInput } from '../contract';
+import { ATTACHMENT_TYPES, CoreError, LIMITS, type PushSubscriptionInput } from '../contract';
 import { appErrors } from '../core/app-errors';
 import { appUsage } from '../core/app-usage';
 import { apps } from '../core/apps';
+import { appCookie, auth, sha256Hex } from '../core/auth';
 import { files, type ByteRange } from '../core/files';
+import { idle, staleOpen } from '../core/idle';
 import { push } from '../core/push';
-import { records, scratchRecords } from '../core/records';
+import { changesSince, lastChange, records, scratchRecords } from '../core/records';
+import { reports } from '../core/reports';
+import { sharing } from '../core/sharing';
+import { readRunCookie } from '../preview-run';
 import type { HostingEnv } from './routes';
 
 // /api on an app host: a thin layer over the records core. The core enforces scope.
@@ -24,10 +29,23 @@ const store = (c: Context<HostingEnv>) => (c.get('actor').type === 'preview' ? s
 apiRoutes.use('*', async (c, next) => {
   const actor = actorOf(c);
   if (!actor) throw new CoreError(401, 'unauthenticated', 'Open the app and confirm with your passkey first');
-  c.set('actor', actor);
+  // A played preview's clock stamps its writes in the scratch. Only the preview actor of this host gets one.
+  const { clock } = actor.type === 'preview' ? readRunCookie(c.req.raw) : { clock: 0 };
+  c.set('actor', actor.type === 'preview' && clock ? { ...actor, clock } : actor);
+  // Who this cookie stands for, so the service worker knows whose changes wait on the device. One it sends later names
+  // who made it, and is refused when somebody else has signed in there since.
+  const person = (actor.type === 'app' && actor.member) || actor.owner;
+  const by = c.req.header('handroll-by');
+  if (by !== undefined && by !== person) {
+    c.header('handroll-person', person);
+    return c.json(new CoreError(409, 'conflict', 'Somebody else is signed in on this device now').toJSON(), 409);
+  }
   await next();
+  c.header('handroll-person', person);
   // A file sets its own: its id is its content, so a browser keeps it.
   if (!c.res.headers.has('cache-control')) c.header('cache-control', 'no-store');
+  // Someone besides the owner is in the app now, as read with the token: the data client then asks for changes.
+  if (c.get('open')?.shared) c.header('handroll-shared', '1');
 });
 
 const body = (c: { req: { json<T>(): Promise<T> } }) => c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
@@ -48,14 +66,20 @@ async function write<T>(c: Context<HostingEnv>, kind: unknown, run: () => Promis
   }
 }
 
+// `people` names whose ids a record's `created_by` and `updated_by` hold: the owner first, whose id is null, then everyone
+// who has been in the app, those who left marked so. `me` is the one holding this cookie.
 apiRoutes.get('/me', async (c) => {
   const actor = c.get('actor');
-  const app = await apps.get(c.env, actor, c.get('app').id);
+  const [app, members] = await Promise.all([apps.get(c.env, actor, c.get('app').id), sharing.names(c.env, c.get('app').id)]);
+  const people = [{ id: null, name: c.get('address').user, left: false }, ...members];
+  const member = actor.type === 'app' ? actor.member : undefined;
   return c.json({
     name: app.name,
     slug: app.slug,
     accent: app.accent,
     actor: { type: actor.type, name: actor.name },
+    me: member ? { id: member, name: members.find((p) => p.id === member)?.name ?? '' } : { id: null, name: people[0]!.name },
+    people,
     // `apps.get` already keeps from an installed app the kinds its grants do not name.
     kinds: app.kinds.map((k) => ({
       name: k.name,
@@ -111,6 +135,17 @@ apiRoutes.delete('/records/:id', async (c) => {
   return c.json(await write(c, undefined, () => store(c).remove(c.env, c.get('actor'), c.get('app').id, c.req.param('id'), version, key(c))));
 });
 
+// The newest record change the app may read, by its event's id, which only rises: an open shared app asks every few
+// seconds and reads again when it did. With `after`, the number it knows, `ids` are the changes since,
+// so that it tells its own from others'. With `LIMITS.changes_ids` or more there are none, and it reads again.
+apiRoutes.get('/changes', async (c) => {
+  const after = num(c.req.query('after'));
+  if (after === undefined) return c.json({ last: await lastChange(c.env, c.get('actor'), c.get('app').id) });
+  if (!Number.isSafeInteger(after) || after < 0) throw new CoreError(422, 'invalid', 'after is the number an earlier answer gave', { field: 'after' });
+  const ids = await changesSince(c.env, c.get('actor'), c.get('app').id, after, LIMITS.changes_ids);
+  return c.json({ last: ids[0] ?? after, ...(ids.length < LIMITS.changes_ids && { ids }) });
+});
+
 apiRoutes.post('/undo', async (c) => {
   const { event_id } = await body(c);
   if (typeof event_id !== 'number') throw new CoreError(422, 'invalid', 'event_id is the number a write returned', { field: 'event_id' });
@@ -123,16 +158,45 @@ apiRoutes.post('/errors', async (c) => {
   return c.body(null, 204);
 });
 
+// The page came into view, said by the data client on each load and each return: the app was opened. Only this counts it,
+// and only this wakes an app that sleeps. A preview, mostly an agent checking its work, does neither. The answer says whether
+// the owner has the app in Review mode, which is never so for a preview or for a member, who sends no report. Its `last`
+// is the newest change as the page reads its records, which what GET /changes says later is compared with.
+apiRoutes.post('/opened', async (c) => {
+  const app = c.get('app');
+  const open = c.get('open');
+  const now = Date.now();
+  const [last] = await Promise.all([
+    lastChange(c.env, c.get('actor'), app.id),
+    auth.opened(c.env, appCookie(c.req.raw)!, app.id), // the actor came from this cookie
+  ]);
+  if (c.get('actor').type === 'app' && open && staleOpen(open, now)) await idle.wake(c.env, app.owner, app.id, now);
+  const actor = c.get('actor');
+  return c.json({ review_mode: actor.type === 'app' && !actor.member && actor.access?.review_mode === true, last });
+});
+
+// What the owner sends from the app in Review mode (src/core/reports.ts).
+apiRoutes.post('/reports', async (c) => c.json(await reports.add(c.env, c.get('actor'), c.get('app').id, await body(c)), 201));
+
 // Uses the app's pages name with handroll.count, for the owner's agents (src/core/app-usage.ts).
 apiRoutes.post('/usage', async (c) => {
   await appUsage.count(c.env, c.get('actor'), c.get('app').id, (await body(c)).counts);
   return c.body(null, 204);
 });
 
-// Notifications for this app on this device. The installed-app token only: a preview has no service worker, so core refuses it.
+// Notifications for this app on this device. The installed-app token only: a preview has no notifications, so core refuses it.
 apiRoutes.get('/push', async (c) => c.json({ public_key: c.env.VAPID_PUBLIC_KEY, devices: await push.list(c.env, c.get('actor'), c.get('app').id) }));
 apiRoutes.post('/push', async (c) =>
-  c.json(await push.subscribe(c.env, c.get('actor'), c.get('app').id, (await body(c)) as unknown as PushSubscriptionInput), 201),
+  c.json(
+    await push.subscribe(
+      c.env,
+      c.get('actor'),
+      c.get('app').id,
+      (await body(c)) as unknown as PushSubscriptionInput,
+      await sha256Hex(appCookie(c.req.raw)!), // the actor came from this cookie
+    ),
+    201,
+  ),
 );
 apiRoutes.delete('/push', async (c) => {
   await push.unsubscribe(c.env, c.get('actor'), c.get('app').id, (await body(c)).endpoint as string);

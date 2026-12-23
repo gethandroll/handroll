@@ -2,16 +2,23 @@ import { Hono } from 'hono';
 import { parseHost } from './host';
 import { superRoutes } from './super/routes';
 import { hostingRoutes } from './hosting/routes';
+import { demoRoutes } from './hosting/public';
 import { mcpRoutes } from './mcp/routes';
 import { auth } from './core/auth';
 import { repos } from './core/git';
 import { scripts } from './core/scripts';
 import { blobs } from './core/blobs';
+import { libraries } from './core/libraries';
 import { files } from './core/files';
 import { appUsage } from './core/app-usage';
 import { history } from './core/history';
 import { removedApps } from './core/removed-apps';
 import { scratch } from './core/scratch';
+import { behind } from './core/behind';
+import { idle } from './core/idle';
+import { reports } from './core/reports';
+import { plans } from './core/plans';
+import { tips } from './core/tips';
 import { SMOKE_PATH, smoke } from './scripts';
 
 // Entrypoints the Worker binds to itself through `ctx.exports`: a script's one binding, and the door its outbound requests go through.
@@ -51,7 +58,12 @@ const app = new Hono<{ Bindings: Env }>();
 app.all('*', (c) => {
   const host = parseHost(new URL(c.req.url).host, c.env);
   if (host.kind === 'super' && c.req.path === SMOKE_PATH) return smoke(c.req.raw, c.env); // only local, or where app hosts carry a suffix (ENV_SUFFIX)
-  const router = host.kind === 'app' ? hostingRoutes : host.kind === 'unknown' ? null : MCP_PATH.test(c.req.path) ? mcpRoutes : superRoutes;
+  const router = {
+    app: hostingRoutes,
+    public: host.kind === 'public' && host.frame ? demoRoutes.frame : demoRoutes.outer,
+    super: MCP_PATH.test(c.req.path) ? mcpRoutes : superRoutes,
+    unknown: null,
+  }[host.kind];
   return router ? router.fetch(c.req.raw, c.env, c.executionCtx) : c.notFound();
 });
 
@@ -59,20 +71,39 @@ export default {
   fetch: async (req: Request, env: Env, ctx: ExecutionContext) => withHsts(req, await app.fetch(req, env, ctx)),
   // The script tick, every 5 minutes: due schedules, and any app whose record events were left undelivered.
   // The handler's own promise, not a `waitUntil`: a tick can outlast one run's wall-clock limit many times over, and the
-  // runtime waits for this promise for a cron invocation's full 15 minutes.
+  // runtime waits for this promise for a cron invocation's full 15 minutes. So it settles only once every job has: one
+  // that fails must not cut off those still at work. Then it rejects, so the run shows as failed.
   // The same tick repairs app repos whose last commit failed (`repos.repair` never rejects and does nothing with Artifacts off),
-  // deletes app tokens that ended long enough ago, deletes app-file bytes no version names any more, prunes the change
-  // history and apps' counts past their retention, deletes removed apps whose time is up, and deletes scratches nobody has touched for a while.
-  scheduled: async (controller, env) =>
-    void (await Promise.all([
+  // deletes app tokens that ended long enough ago, deletes app-file bytes no version names any more, reads which libraries new files name, prunes the change
+  // history and apps' counts past their retention, deletes removed apps whose time is up, deletes scratches nobody has touched for a while,
+  // deletes what old reports carried, tells the owners whose apps name a library with a known problem,
+  // puts to sleep the apps of free accounts nobody has opened for a while, and the first time it finds billing on, gives
+  // the accounts there are their plan (both only with billing on). It settles the tips of the first four weeks, empties what
+  // they kept from day 32 of an account on, and sends the one that is due to those who asked for notifications. On the first
+  // tick of each hour it marks the routines whose agent has not come for them in over a day.
+  scheduled: async (controller, env) => {
+    const jobs = [
       scripts.tick(env, controller.scheduledTime),
       repos.repair(env),
       auth.purgeTokens(env, controller.scheduledTime),
       files.sweep(env, controller.scheduledTime),
       blobs.sweep(env, controller.scheduledTime),
+      libraries.sweep(env),
+      libraries.tell(env, controller.scheduledTime),
       history.prune(env, controller.scheduledTime),
       appUsage.prune(env, controller.scheduledTime),
       removedApps.sweep(env, controller.scheduledTime),
       scratch.sweep(env, controller.scheduledTime),
-    ])),
+      idle.sweep(env, controller.scheduledTime),
+      behind.sweep(env, controller.scheduledTime),
+      plans.start(env, controller.scheduledTime),
+      reports.sweep(env, controller.scheduledTime),
+      tips.sweep(env, controller.scheduledTime),
+    ];
+    // Logged as each fails, since a job that runs into the limit ends the run before the last line.
+    const errors: unknown[] = [];
+    const failed = (error: unknown) => (errors.push(error), console.error('scheduled job failed', error));
+    await Promise.all(jobs.map((job: Promise<unknown>) => job.catch(failed)));
+    if (errors.length) throw new AggregateError(errors, `${errors.length} of ${jobs.length} scheduled jobs failed`);
+  },
 } satisfies ExportedHandler<Env>;

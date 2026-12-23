@@ -3,6 +3,7 @@ import { CoreError, REMOVE_PURPOSE, type Actor, type RemovalCore } from '../cont
 import { rpId } from '../host';
 import { guard } from './apps';
 import { auth } from './auth';
+import { billing } from './billing';
 import { repos } from './git';
 import { crossing, directory, owned } from './db';
 import { key as fileKey } from './files';
@@ -43,6 +44,7 @@ const OWNED = [
   'feedback',
   'push_subscriptions',
   'native_push_devices',
+  'report_evidence',
   'requests',
   'scripts',
   'script_runs',
@@ -52,6 +54,7 @@ const OWNED = [
   'oauth_flows',
   'app_repos',
   'invites',
+  'members',
   'grant_codes',
   'copies',
   'tester_feedback',
@@ -64,7 +67,11 @@ const OWNED = [
   'scratches',
   'records',
   'kinds',
+  'plans',
 ] as const;
+
+/** Tables that name a person in someone else's app. Its records stay, naming nobody: a name is looked up, never written there. */
+const BY_MEMBER = ['app_tokens', 'grant_codes', 'push_subscriptions', 'members'] as const;
 
 const expired = () => new CoreError(400, 'bad_request', 'The passkey challenge expired or was already used. Start again.');
 
@@ -126,6 +133,10 @@ export const removal: RemovalCore = {
   async remove(env, session, input) {
     const challengeId = await check(env, session, input);
     const owner = session.owner;
+    // A removed account must not go on being charged. Stripe cannot be in the batch, so its subscription is cancelled
+    // first; if Stripe refuses, nothing is removed. If the batch then fails, the account stays, cancelled, with its plan
+    // until it ends, and removing it again works, since a subscription already cancelled counts as cancelled.
+    const cancelled = await billing.cancel(env, owner);
 
     const before = await owned(env, owner).prepare('SELECT id FROM apps WHERE owner = ?').bind(owner).all<{ id: string }>();
     const appIds = new Set(before.results.map((a) => a.id));
@@ -144,6 +155,8 @@ export const removal: RemovalCore = {
         now,
         owner,
       ),
+      // A checkout that finished after the cancel left a subscription nobody cancelled: start again, and it is.
+      guard(across, 'NOT EXISTS (SELECT 1 FROM plans WHERE owner = ?1 AND subscription IS NOT NULL AND subscription IS NOT ?2)', owner, cancelled),
       across.prepare('DELETE FROM challenges WHERE id = ?').bind(challengeId),
       across.prepare('UPDATE users SET removed = ?, recovery_hash = NULL WHERE id = ?').bind(now, owner),
       // A link another owner gave stays spent, pointing at no app; a join invite the owner used stays used, by nobody.
@@ -158,6 +171,7 @@ export const removal: RemovalCore = {
         .prepare('INSERT OR REPLACE INTO file_removals (key, at) SELECT ?1 || id, ?2 FROM record_files WHERE owner = ?3')
         .bind(fileKey(owner, ''), now, owner),
       ...OWNED.map((t) => across.prepare(`DELETE FROM ${t} WHERE owner = ?`).bind(owner)),
+      ...BY_MEMBER.map((t) => across.prepare(`DELETE FROM ${t} WHERE member = ?`).bind(owner)),
       across.prepare(`DELETE FROM app_versions WHERE app_id IN (${OWNER_APPS})`).bind(owner),
       across.prepare('DELETE FROM apps WHERE owner = ? RETURNING id').bind(owner),
     ];

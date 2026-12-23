@@ -1,8 +1,7 @@
 import { Hono, type Context } from 'hono';
-import { getCookie } from 'hono/cookie';
 import type { Actor, NativeDeviceInput } from '../contract';
 import { apns } from '../core/apns';
-import { SESSION_COOKIE, sha256Hex } from '../core/auth';
+import { sessionHash } from '../core/auth';
 
 type Session = Extract<Actor, { type: 'session' }>;
 type SessionEnv = { Bindings: Env; Variables: { me: Session } };
@@ -12,7 +11,7 @@ type SessionEnv = { Bindings: Env; Variables: { me: Session } };
 export const native = new Hono<SessionEnv>();
 
 /** The caller as a device is registered under it: its owner, and the hash of its cookie as `sessions` holds it. */
-const sessionOf = async (c: Context<SessionEnv>) => ({ owner: c.var.me.owner, hash: await sha256Hex(getCookie(c, SESSION_COOKIE) ?? '') });
+const sessionOf = async (c: Context<SessionEnv>) => ({ owner: c.var.me.owner, hash: (await sessionHash(c.env, c.req.raw)) ?? '' });
 
 native.post('/push/native', async (c) => {
   const body = await c.req.json<unknown>().catch(() => ({}));

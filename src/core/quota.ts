@@ -1,6 +1,8 @@
-import { CoreError, LIMITS, type QuotaCore } from '../contract';
+import { CoreError, LIMITS, type Batchable, type Handle, type Owner, type QuotaCore, type Store } from '../contract';
 import { quotaGuard, quotaRefused } from './apps';
 import { owned } from './db';
+import { untilMidnight } from './history';
+import { plans } from './plans';
 
 // Per-owner quotas. Each guard is a statement for the caller's batch that counts after the writes before it, so two
 // writes racing at a limit cannot both pass it: D1 runs one batch at a time. A removed app's place and its app files,
@@ -22,7 +24,8 @@ const FILE_BYTES_AFTER = `SELECT COALESCE(SUM(size), 0) FROM (SELECT MAX(size) A
     AND NOT (f.app_id = ?2 AND f.version IS ?3 AND (?4 IS NULL OR f.path IN (SELECT value FROM json_each(?4))))
   UNION ALL SELECT value ->> 'blob', value ->> 'size' FROM json_each(?5)) GROUP BY blob)`;
 
-const DAY_MS = 24 * 3_600_000;
+/** `FILE_BYTES_AFTER`, or 0 for a write that leaves no more bytes than there are: an owner already over the limit may still make things smaller. */
+const FILE_BYTES_ADDED = `SELECT CASE WHEN after <= before THEN 0 ELSE after END FROM (SELECT (${FILE_BYTES_AFTER}) AS after, (${FILE_BYTES}) AS before)`;
 
 /**
  * The blobs in ?3 that are new to the owner (?1) on the UTC day ?2: no file of theirs names one, in any app, removed
@@ -49,22 +52,62 @@ const COUNTED_BEFORE = `DELETE FROM usage WHERE app_id = 'owner:' || ?1 AND day 
 /** The 429 for the daily limit on new app files, when that is what failed; else null. It waits until midnight UTC. */
 function storedRefused(error: unknown, now = Date.now()): CoreError | null {
   if (!/stored:\d+/.test(String(error))) return null;
-  const seconds = Math.max(1, Math.ceil((DAY_MS - (now % DAY_MS)) / 1000));
-  const hours = Math.ceil(seconds / 3600);
-  return new CoreError(
-    429,
-    'rate_limited',
-    `This account has added ${LIMITS.user_stored_bytes_per_day / 1_000_000_000} GB of new app files today, the most one account may add in a day, and these files would go past it. Nothing was saved. It starts again at midnight UTC, in ${hours} ${hours === 1 ? 'hour' : 'hours'}.`,
-    { retry_after: seconds },
+  return untilMidnight(
+    `This account has added ${LIMITS.user_stored_bytes_per_day / 1_000_000_000} GB of new app files today, the most one account may add in a day, and these files would go past it. Nothing was saved.`,
+    now,
   );
 }
 
-export const quota: QuotaCore = {
-  appGuard: async (env, owner) => [
-    quotaGuard(owned(env, owner), 'apps', LIMITS.user_apps, 'SELECT COUNT(*) FROM apps WHERE owner = ?1 AND deleted IS NULL', owner),
+/** Rows a person or their agents add by hand, each with its limit for a UTC day and the refusal past it. */
+const DAILY = {
+  feedback: [LIMITS.user_feedback_per_day, (n: number) => `You have sent ${n} notes today, the most one account may send in a day. This one was not sent.`],
+  agent_feedback: [
+    LIMITS.user_feedback_per_day,
+    (n: number) => `This account's agents have sent ${n} notes today, the most they may send in a day. This one was not sent. Go on without it.`,
   ],
+  asks: [LIMITS.user_asks_per_day, (n: number) => `You have asked for ${n} things today, the most one account may ask for in a day. This one was not saved.`],
+  copy_links: [LIMITS.user_links_per_day, (n: number) => `You have made ${n} copy links today, the most one account may make in a day. No link was made.`],
+  share_links: [
+    LIMITS.user_links_per_day,
+    (n: number) => `You have made ${n} links to share apps today, the most one account may make in a day. No link was made.`,
+  ],
+} as const;
 
-  bytesGuard: async (env, owner) => [quotaGuard(owned(env, owner), 'file_bytes', LIMITS.user_file_bytes, FILE_BYTES, owner)],
+/**
+ * Runs `insert`, which adds one row or none, and counts the row against the owner's limit for the UTC day in the same
+ * transaction. Past the limit both are undone and the call is refused with 429. Answers whether a row was added.
+ */
+export async function addDaily<S extends Store>(handle: Handle<S>, owner: Owner, counter: keyof typeof DAILY, insert: Batchable<S>): Promise<boolean> {
+  const now = Date.now();
+  const [limit, refusal] = DAILY[counter];
+  const counted = handle
+    .prepare(
+      `INSERT INTO usage (app_id, day, counter, n) SELECT ?1, ?2, ?3, 1 WHERE changes() = 1
+       ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1
+       RETURNING CASE WHEN n <= ?4 THEN 1 ELSE json_extract('{}', 'daily:' || n) END AS within`,
+    )
+    .bind(`owner:${owner}`, new Date(now).toISOString().slice(0, 10), counter, limit);
+  const [added] = await handle.batch([insert, counted as unknown as Batchable<S>]).catch((error: unknown) => {
+    throw /daily:\d+/.test(String(error)) ? untilMidnight(refusal(limit), now) : error;
+  });
+  return added!.meta.changes > 0;
+}
+
+export const quota: QuotaCore = {
+  // With billing on the limits are the owner's plan's, and the guards' names say so, so the refusal speaks of the plan.
+  appGuard: async (env, owner) => {
+    const { plan, apps } = await plans.limits(env, owner);
+    return [quotaGuard(owned(env, owner), plan === null ? 'apps' : 'plan_apps', apps, 'SELECT COUNT(*) FROM apps WHERE owner = ?1 AND deleted IS NULL', owner)];
+  },
+
+  bytesGuard: async (env, owner) => {
+    const { plan, file_bytes } = await plans.limits(env, owner);
+    const db = owned(env, owner);
+    if (plan === null) return [quotaGuard(db, 'file_bytes', file_bytes, FILE_BYTES, owner)];
+    // A plan that ended can leave an owner over the limit: then only a write that adds bytes to what they have now is refused.
+    const before = await db.prepare(`SELECT (${FILE_BYTES}) AS n`).bind(owner).first<number>('n');
+    return [quotaGuard(db, 'plan_file_bytes', file_bytes, `SELECT CASE WHEN n <= ?2 THEN 0 ELSE n END FROM (SELECT (${FILE_BYTES}) AS n)`, owner, before)];
+  },
 
   // Bytes are stored before the batch that names them, so a write the batch would refuse is refused here first, or
   // every refused upload would leave its bytes in R2 until the sweep. The quota and the day's count of new bytes are
@@ -75,9 +118,20 @@ export const quota: QuotaCore = {
     const db = owned(env, owner);
     const now = Date.now();
     const day = new Date(now).toISOString().slice(0, 10);
+    const { plan, file_bytes } = await plans.limits(env, owner);
     await db
       .batch([
-        quotaGuard(db, 'file_bytes', LIMITS.user_file_bytes, FILE_BYTES_AFTER, owner, replacing.appId, replacing.version, paths, JSON.stringify(adding)),
+        quotaGuard(
+          db,
+          plan === null ? 'file_bytes' : 'plan_file_bytes',
+          file_bytes,
+          plan === null ? FILE_BYTES_AFTER : FILE_BYTES_ADDED,
+          owner,
+          replacing.appId,
+          replacing.version,
+          paths,
+          JSON.stringify(adding),
+        ),
         db.prepare(STORED_TODAY).bind(owner, day, JSON.stringify(stores)),
         db.prepare(COUNTED_TODAY).bind(owner, day, JSON.stringify(stores)),
         db.prepare(COUNTED_BEFORE).bind(owner, day),
@@ -94,6 +148,17 @@ export const quota: QuotaCore = {
       ? [quotaGuard(owned(env, owner), 'records', LIMITS.user_records, 'SELECT COALESCE((SELECT records FROM record_totals WHERE owner = ?1), 0)', owner)]
       : []),
     quotaGuard(owned(env, owner), 'record_bytes', LIMITS.user_record_bytes, 'SELECT COALESCE((SELECT bytes FROM record_totals WHERE owner = ?1), 0)', owner),
+  ],
+
+  approvalsGuard: (env, owner) => [
+    quotaGuard(owned(env, owner), 'approvals', LIMITS.user_pending_approvals, "SELECT COUNT(*) FROM approvals WHERE owner = ?1 AND status = 'pending'", owner),
+    quotaGuard(
+      owned(env, owner),
+      'approval_bytes',
+      LIMITS.user_pending_approval_bytes,
+      "SELECT COALESCE(SUM(octet_length(payload)), 0) FROM approvals WHERE owner = ?1 AND status = 'pending'",
+      owner,
+    ),
   ],
 
   attachmentsGuard: async (env, owner) => [

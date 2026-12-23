@@ -1,27 +1,40 @@
 // A play: the steps of a run, played on one page of a browser, and what the page showed while they ran. It takes a
 // Playwright page and nothing of the Worker, so the same code runs in the Worker and in a test's own Chromium.
 import type { Page } from '@cloudflare/playwright';
-import { CoreError, LIMITS, type Check, type LayerCheck, type PlayInput, type PlayResult, type PlayStep } from '../contract';
+import { CoreError, LIBRARY_PREFIX, LIMITS, type Broken, type Check, type LayerCheck, type PlayInput, type PlayResult, type PlayStep } from '../contract';
 
-const WINDOW = { width: 390, height: 844 };
+type Size = { width: number; height: number };
+const PHONE: Size = { width: 390, height: 844 };
+const COMPUTER: Size = { width: 1280, height: 800 };
+/** What the browser is while it plays: a phone with a touch screen, or a computer with a mouse and none. */
+export const deviceOf = (computer = false) =>
+  computer ? { viewport: COMPUTER, isMobile: false, hasTouch: false } : { viewport: PHONE, isMobile: true, hasTouch: true };
 const TAP_MS = 100; // what a tap adds to a play's length: a touch held for half of it, then the rest of the time to settle
 const FRAME_EVERY_MS = 500;
 const TAIL_MS = 1_000; // frames go on this long after the last step, so what the steps did is seen
+const COMPUTER_FRAMES = 4; // a computer's frame is wide: more of them, in the bytes of one sheet, and its text cannot be read
 const QUIET_MS = 2_000; // a run with no steps and no page: the front page is given this long to draw
 const POLL_MS = 100;
 const FIND_MS = 1_000; // how long a tap by name looks for its control
 const MOVE_EVERY_MS = 25; // one touchMove at least this often in a drag
+const WORKER_MS = 10_000; // how long a play with an offline step waits for the service worker to control the page
+const BROKEN_MAX = 20; // why a page did not start, as many reasons as are kept of each kind
 const ROLES = ['button', 'link', 'textbox', 'tab', 'checkbox'] as const;
 
 // The in-page code is strings, not functions: this file is bundled for the Worker, and a bundler may rewrite a function's
 // body (a helper call added for its name) in a way that does not exist in the page it is sent to.
 
 // Runs before any page script, in the top frame. `window.__handroll` is what `play` reads back: the page's own
-// requestAnimationFrame count, the first title that reported a check, and whether `getContext` was asked for WebGL and
-// answered with a context.
+// requestAnimationFrame count, the first title that reported a check, whether `getContext` was asked for WebGL and
+// answered with a context, where each uncaught error was, and each script that did not load. A missing static import
+// raises no error of its own: only the `error` event of the script tag that asked for it tells, and it does not bubble.
 const INIT_SCRIPT = `(() => {
   if (window.top !== window) return;
-  const s = (window.__handroll = { frames: 0, born: performance.now(), report: null, wanted: false, got: false });
+  const s = (window.__handroll = { frames: 0, born: performance.now(), report: null, wanted: false, got: false, errors: [], unloaded: [] });
+  addEventListener('error', (e) => {
+    if (e.target instanceof HTMLScriptElement) s.unloaded.length < ${BROKEN_MAX} && s.unloaded.push(e.target.src);
+    else if (e instanceof ErrorEvent && s.errors.length < ${BROKEN_MAX}) s.errors.push({ text: e.message, url: e.filename, line: e.lineno });
+  }, true);
   const tick = () => { s.frames++; requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
   const read = () => { if (!s.report && /^(pass|fail):/.test(document.title)) s.report = document.title; };
@@ -41,7 +54,7 @@ const INIT_SCRIPT = `(() => {
 
 // Lays the frames out on a canvas, each with its time, and encodes it: the best quality that fits, at the largest scale
 // that has one. Evaluated in a second page, which has a canvas and the page's own JPEG encoder.
-const SHEET_SCRIPT = `async ({ frames, times, tile, cols, qualities, scales, max }) => {
+const SHEET_SCRIPT = `async ({ frames, times, mark, tile, cols, qualities, scales, max }) => {
   const images = await Promise.all(frames.map(async (b64) => {
     const image = new Image();
     image.src = 'data:image/jpeg;base64,' + b64;
@@ -59,15 +72,16 @@ const SHEET_SCRIPT = `async ({ frames, times, tile, cols, qualities, scales, max
     const c = canvas.getContext('2d');
     c.fillStyle = '#fff';
     c.fillRect(0, 0, canvas.width, canvas.height);
-    c.font = 'bold ' + Math.max(7, Math.round(w * 0.07)) + 'px sans-serif';
+    c.font = 'bold ' + Math.max(7, Math.round(Math.min(w, h) * mark)) + 'px sans-serif';
     c.textBaseline = 'top';
     images.forEach((image, i) => {
       const x = (i % cols) * w, y = Math.floor(i / cols) * h;
       c.drawImage(image, x, y, w, h);
+      if (images.length === 1) return; // its time tells nothing, and would cover the page
       const label = (times[i] / 1000).toFixed(1) + 's';
-      const pad = Math.max(2, w * 0.015);
+      const pad = Math.max(2, (w * mark) / 5);
       c.fillStyle = 'rgba(0,0,0,0.75)';
-      c.fillRect(x, y, c.measureText(label).width + 2 * pad, w * 0.07 + 2 * pad);
+      c.fillRect(x, y, c.measureText(label).width + 2 * pad, Math.min(w, h) * mark + 2 * pad);
       c.fillStyle = '#fff';
       c.fillText(label, x + pad, y + pad);
     });
@@ -81,6 +95,16 @@ const SHEET_SCRIPT = `async ({ frames, times, tile, cols, qualities, scales, max
   return null;
 }`;
 
+// How wide the page is when a person can scroll it sideways, or null. The window takes its overflow from <html>, or from
+// <body> when <html> sets none; with <html> set, <body> may be a scroller of its own. A row inside that scrolls is no fault.
+const SIDEWAYS_SCRIPT = `(() => {
+  const root = document.documentElement, body = document.body;
+  const overflow = (el) => getComputedStyle(el).overflowX;
+  const own = overflow(root) !== 'visible';
+  if (root.scrollWidth > root.clientWidth && !/hidden|clip/.test(overflow(own ? root : body))) return root.scrollWidth;
+  return own && body.scrollWidth > body.clientWidth && /auto|scroll/.test(overflow(body)) ? body.scrollWidth : null;
+})()`;
+
 const bad = (message: string) => new CoreError(400, 'bad_request', message);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const sleepUntil = (at: number) => sleep(at - Date.now());
@@ -89,18 +113,32 @@ const shown = (value: unknown) => {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 };
 
-const isPoint = (p: unknown): p is [number, number] =>
+const isPoint = (p: unknown, window: Size): p is [number, number] =>
   Array.isArray(p) &&
   p.length === 2 &&
   p.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
   p[0] >= 0 &&
-  p[0] <= WINDOW.width &&
+  p[0] <= window.width &&
   p[1] >= 0 &&
-  p[1] <= WINDOW.height;
+  p[1] <= window.height;
 const isMs = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
-const STEP_KEYS = { tap: [], drag: ['ms'], key: ['ms'], type: [], wait: [] } as const;
-const STEP_WORDS = 'tap, drag, key, type or wait';
+const STEP_KEYS = { tap: [], drag: ['ms'], key: ['ms'], type: [], wait: [], offline: [], open: [] } as const;
+const STEP_WORDS = 'tap, drag, key, type, wait, offline or open';
+
+/** A path of the app such as "/levels.html", with a slash in front. `what` names it in the refusal: `"page"`, or the step that holds it. */
+function checkPath(path: string, what: string): string {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('//') || path.includes('\\'))
+    throw bad(`${what} is a path of the app such as "/levels.html", not an address: ${shown(path)}`);
+  let decoded = path;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    // an escape that does not decode is left as written; the path is still checked as written
+  }
+  if (path.includes('..') || decoded.includes('..')) throw bad(`${what} must not contain "..": ${shown(path)}; give the path from the app's root`);
+  return path.startsWith('/') ? path : `/${path}`;
+}
 
 /** A step's length in ms, as `LIMITS.play_ms` counts it. */
 const lengthOf = (step: PlayStep): number => {
@@ -111,7 +149,7 @@ const lengthOf = (step: PlayStep): number => {
   return 0;
 };
 
-function checkStep(raw: unknown, n: number): PlayStep {
+function checkStep(raw: unknown, n: number, window: Size): PlayStep {
   const at = `step ${n}`;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw bad(`${at} is ${shown(raw)}: a step is an object with one of ${STEP_WORDS}`);
   const step = raw as Record<string, unknown>;
@@ -121,16 +159,16 @@ function checkStep(raw: unknown, n: number): PlayStep {
   const extra = Object.keys(step).find((k) => k !== kind && !(STEP_KEYS[kind] as readonly string[]).includes(k));
   if (extra !== undefined) throw bad(`${at} has "${extra}", which a ${kind} step does not take`);
   const off = (what: string) =>
-    bad(`${at}: ${what} is outside the ${WINDOW.width} by ${WINDOW.height} window; give x from 0 to ${WINDOW.width} and y from 0 to ${WINDOW.height}`);
+    bad(`${at}: ${what} is outside the ${window.width} by ${window.height} window; give x from 0 to ${window.width} and y from 0 to ${window.height}`);
   switch (kind) {
     case 'tap':
       if (typeof step.tap === 'string' && step.tap !== '') return { tap: step.tap };
-      if (isPoint(step.tap)) return { tap: step.tap };
+      if (isPoint(step.tap, window)) return { tap: step.tap };
       if (Array.isArray(step.tap) && step.tap.length === 2 && step.tap.every((v) => typeof v === 'number')) throw off(`the point ${shown(step.tap)}`);
       throw bad(`${at}: tap takes a point [x, y] or the name of a control such as "Save", not ${shown(step.tap)}`);
     case 'drag': {
       if (!Array.isArray(step.drag) || step.drag.length < 2) throw bad(`${at}: drag takes at least two points, [[x, y], [x, y], …]`);
-      const bounds = step.drag.find((p) => !isPoint(p));
+      const bounds = step.drag.find((p) => !isPoint(p, window));
       if (bounds !== undefined) {
         if (Array.isArray(bounds) && bounds.length === 2 && bounds.every((v) => typeof v === 'number')) throw off(`the point ${shown(bounds)}`);
         throw bad(`${at}: ${shown(bounds)} is not a point; a drag is [[x, y], [x, y], …]`);
@@ -148,16 +186,34 @@ function checkStep(raw: unknown, n: number): PlayStep {
     case 'wait':
       if (!isMs(step.wait)) throw bad(`${at}: wait takes a number of milliseconds`);
       return { wait: step.wait };
+    case 'offline':
+      if (typeof step.offline !== 'boolean') throw bad(`${at}: offline is true to cut the network or false to restore it, not ${shown(step.offline)}`);
+      return { offline: step.offline };
+    case 'open':
+      if (typeof step.open !== 'string' || step.open === '') throw bad(`${at}: open takes a path of the app such as "/levels.html", not ${shown(step.open)}`);
+      return { open: checkPath(step.open, `${at}: open`) };
   }
 }
 
 /** What a page has shown since `open`: kept beside the page, since `open` and `play` are separate calls. */
 interface Seen {
+  /** The draft's origin: where an `open` step goes. */
+  origin: string;
+  /** Whether the play has cut the network and not yet restored it. */
+  cut: boolean;
+  /** The frame being taken or the page being opened: the two take turns, see `inTurn`. */
+  turn: Promise<unknown>;
   lines: { level: string; text: string }[];
   total: number;
   refused: Set<string>;
   /** The first uncaught error's message. */
   threw: string | null;
+  /** The uncaught errors that say the page's own code is wrong. */
+  faults: Error[];
+  /** What Handroll failed to answer: the page itself, or something the page asked it for. */
+  unserved: 'page' | 'file' | null;
+  /** What Handroll answered for each library it has withdrawn: which it was, and what to import instead. */
+  withdrawn: Promise<string>[];
 }
 const seen = new WeakMap<Page, Seen>();
 
@@ -174,8 +230,78 @@ const hostOf = (url: string) => {
   }
 };
 
-function watch(page: Page): Seen {
-  const s: Seen = { lines: [], total: 0, refused: new Set(), threw: null };
+/**
+ * Whether an uncaught error says that the page's own code is wrong: a name that does not exist, an import its module
+ * does not export, `null` used as an element. A `TypeError` that starts "Failed to" is the network's or the platform's
+ * (a fetch, a service worker, a caught import), but for a module specifier that is no path. A `SyntaxError` about JSON is
+ * a wrong answer, not wrong code; the words are V8's for JSON, so code that only names JSON still counts. Nor is what
+ * works on a phone and not here: full screen, which wants a tap, and sharing, which this browser lacks.
+ */
+function isFault({ name, message }: Error): boolean {
+  if (message === 'Permissions check failed' || /^navigator\.(?:share|canShare) is not a function/.test(message)) return false;
+  if (name === 'TypeError') return !message.startsWith('Failed to ') || message.startsWith('Failed to resolve module specifier');
+  if (name === 'SyntaxError') return !/\b(?:valid JSON|JSON input|(?:in|after) JSON)\b/.test(message);
+  return name === 'ReferenceError';
+}
+
+/** The path an address on the page's own origin names; null for any other. */
+function fileOf(url: string, origin: string): string | null {
+  if (!url.startsWith(`${origin}/`)) return null;
+  try {
+    const path = decodeURIComponent(new URL(url).pathname.slice(1));
+    return path === '' || path.endsWith('/') ? `${path}index.html` : path;
+  } catch {
+    return null;
+  }
+}
+
+/** Where an error's stack says it was thrown: the first line in a file of the app's own, else the first there is. */
+function thrownAt(stack: string | undefined): { url: string; line: number } | null {
+  const frames = [...(stack ?? '').matchAll(/(https?:\/\/[^\s()]+?):(\d+):\d+/g)].map((m) => ({ url: m[1]!, line: Number(m[2]) }));
+  return frames.find((f) => !f.url.includes('/_handroll/')) ?? frames[0] ?? null;
+}
+
+/** `PlayResult.broken`: the faults, then the scripts that did not load, after any withdrawn library. The page can write to `__handroll`, so what is read there is held to its type. */
+async function brokenOf(page: Page, s: Seen): Promise<Broken[] | null> {
+  const heard = (await page.evaluate(`(() => { const s = window.__handroll; return { errors: s.errors, unloaded: s.unloaded }; })()`).catch(() => null)) as {
+    errors: unknown;
+    unloaded: unknown;
+  } | null;
+  const listed = (value: unknown): unknown[] => (Array.isArray(value) ? value.slice(0, BROKEN_MAX) : []);
+  const errors = listed(heard?.errors).map((e) => {
+    const { text, url, line } = (e ?? {}) as Record<string, unknown>;
+    return { text: typeof text === 'string' ? text : '', url: typeof url === 'string' ? url : '', line: Number.isInteger(line) ? (line as number) : null };
+  });
+  const faults = s.faults.map((error) => {
+    // A syntax error has no stack; the window heard where it was.
+    const at = thrownAt(error.stack) ?? errors.find((e) => e.text.endsWith(error.message));
+    const file = at ? fileOf(at.url, s.origin) : null;
+    return { file, line: file === null ? null : at!.line, error: clip(`${error.name}: ${error.message}`) };
+  });
+  const unloaded = listed(heard?.unloaded)
+    .filter((src) => typeof src === 'string')
+    .map((src) => ({ file: fileOf(src || page.url(), s.origin), line: null, error: null }));
+  const broken = [...faults, ...unloaded];
+  if (s.unserved === 'page' || (s.unserved && broken.length)) return null;
+  // A page that starts without the library has no need of it.
+  if (!broken.length) return broken;
+  const withdrawn = (await Promise.all(s.withdrawn)).filter(Boolean).map((error) => ({ file: null, line: null, error: clip(error) }));
+  return [...withdrawn, ...broken];
+}
+
+function watch(page: Page, origin: string): Seen {
+  const s: Seen = {
+    origin,
+    cut: false,
+    turn: Promise.resolve(),
+    lines: [],
+    total: 0,
+    refused: new Set(),
+    threw: null,
+    faults: [],
+    unserved: null,
+    withdrawn: [],
+  };
   seen.set(page, s);
   page.on('console', (message) => {
     // Chromium also logs a failed load without its address; the request events below say it with the address.
@@ -184,6 +310,7 @@ function watch(page: Page): Seen {
   });
   page.on('pageerror', (error) => {
     s.threw ??= error.message;
+    if (isFault(error) && s.faults.length < BROKEN_MAX) s.faults.push(error);
     record(s, 'error', `uncaught: ${error.message}`);
   });
   page.on('dialog', (dialog) => {
@@ -193,7 +320,9 @@ function watch(page: Page): Seen {
   page.on('requestfailed', (request) => {
     const why = request.failure()?.errorText ?? 'failed';
     if (why.includes('ERR_ABORTED')) return; // the page itself stopped it
+    if (s.cut && why.includes('ERR_INTERNET_DISCONNECTED')) return; // the browser's own line for the network the play cut
     record(s, 'error', `request failed: ${request.url()} (${why})`);
+    if (request.url().startsWith(`${origin}/`) && !/BLOCKED|csp/i.test(why)) s.unserved ??= 'file';
     if (why.includes('BLOCKED')) {
       const host = hostOf(request.url());
       if (host) s.refused.add(host);
@@ -201,6 +330,11 @@ function watch(page: Page): Seen {
   });
   page.on('response', (response) => {
     if (response.status() < 400) return;
+    if (response.url().startsWith(`${origin}/`)) {
+      // Who may ask, how often, and every 5xx are Handroll's to answer for. Any other answer to a script is about what the page asked for.
+      if (response.status() >= 500 || ([401, 403, 429].includes(response.status()) && response.request().resourceType() === 'script')) s.unserved ??= 'file';
+      if (response.status() === 410 && response.url().startsWith(`${origin}${LIBRARY_PREFIX}`)) s.withdrawn.push(response.text().catch(() => ''));
+    }
     if (response.status() === 403 && response.headers()['cf-mitigated'] === 'guardrails') {
       record(s, 'error', `refused: ${response.url()}`);
       const host = hostOf(response.url());
@@ -240,15 +374,16 @@ const ratePerSecond = (from: Awaited<ReturnType<typeof sample>>, to: Awaited<Ret
   return ms > 0 ? Math.round((frames / ms) * 10_000) / 10 : 0;
 };
 
-/** The ms from the first step at which frames are taken: every 0.5 s, or `LIMITS.play_frames` evenly spaced over the same span. */
-function frameTimes(stepsMs: number, hasSteps: boolean): number[] {
+/** The ms from the first step at which frames are taken: every 0.5 s, or `most` evenly spaced over the same span. */
+function frameTimes(stepsMs: number, hasSteps: boolean, most: number): number[] {
   if (!hasSteps) return [0];
   const span = stepsMs + TAIL_MS;
-  const n = Math.min(LIMITS.play_frames, Math.floor(span / FRAME_EVERY_MS) + 1);
+  const n = Math.min(most, Math.floor(span / FRAME_EVERY_MS) + 1);
   return Array.from({ length: n }, (_, i) => (n === 1 ? 0 : (i * span) / (n - 1)));
 }
 
-type Touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number, y?: number) => Promise<unknown>;
+/** Puts the finger or the mouse button down at a point, moves it there, or lets it go. */
+type Press = { down(x: number, y: number): Promise<unknown>; move(x: number, y: number): Promise<unknown>; up(): Promise<unknown> };
 
 async function findControl(page: Page, name: string): Promise<{ x: number; y: number }> {
   const until = Date.now() + FIND_MS;
@@ -268,17 +403,32 @@ async function findControl(page: Page, name: string): Promise<{ x: number; y: nu
   }
 }
 
-async function perform(page: Page, touch: Touch, step: PlayStep): Promise<void> {
+/** Runs `work` once the last frame or `open` step is over: Chromium may never answer a screenshot that a navigation overtakes. */
+function inTurn<T>(s: Seen, work: () => Promise<T>): Promise<T> {
+  const mine = s.turn.then(work);
+  s.turn = mine.catch(() => {});
+  return mine;
+}
+
+async function perform(page: Page, s: Seen, press: Press, step: PlayStep): Promise<void> {
   const start = Date.now();
-  if ('tap' in step) {
+  if ('offline' in step) {
+    await page.context().setOffline(step.offline);
+    s.cut = step.offline;
+    // The page's network is back before its worker's, so the `online` the page heard asked for the queue to be sent too
+    // early, and the worker does not try again. On a device both are back at once: say it again now that they are.
+    if (!step.offline) await page.evaluate("void dispatchEvent(new Event('online'))");
+  } else if ('open' in step) {
+    await inTurn(s, () => page.goto(`${s.origin}${step.open}`, { waitUntil: 'load' }));
+  } else if ('tap' in step) {
     const { x, y } = typeof step.tap === 'string' ? await findControl(page, step.tap) : { x: step.tap[0], y: step.tap[1] };
-    await touch('touchStart', x, y);
+    await press.down(x, y);
     await sleep(TAP_MS / 2);
-    await touch('touchEnd');
+    await press.up();
   } else if ('drag' in step) {
     const [first, ...rest] = step.drag;
     const each = step.ms / rest.length;
-    await touch('touchStart', first[0], first[1]);
+    await press.down(first[0], first[1]);
     let from = first;
     for (const [i, to] of rest.entries()) {
       // Each segment takes an equal share of `ms`, in moves at least MOVE_EVERY_MS apart.
@@ -286,12 +436,12 @@ async function perform(page: Page, touch: Touch, step: PlayStep): Promise<void> 
       for (let m = 1; m <= moves; m++) {
         await sleepUntil(start + i * each + (m / moves) * each);
         const f = m / moves;
-        await touch('touchMove', from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f);
+        await press.move(from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f);
       }
       from = to;
     }
     await sleepUntil(start + step.ms);
-    await touch('touchEnd');
+    await press.up();
   } else if ('key' in step) {
     await page.keyboard.down(step.key);
     await sleepUntil(start + (step.ms ?? 0));
@@ -304,15 +454,19 @@ async function perform(page: Page, touch: Touch, step: PlayStep): Promise<void> 
 }
 
 /** Plays the steps from `t0`: each starts at its planned time, or at once when the one before ran late. */
-async function playSteps(page: Page, s: Seen, steps: PlayStep[], t0: number): Promise<void> {
+async function playSteps(page: Page, s: Seen, steps: PlayStep[], t0: number, computer: boolean): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
-  const touch: Touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined || y === undefined ? [] : [{ x, y }] });
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const press: Press = computer
+    ? { down: (x, y) => page.mouse.move(x, y).then(() => page.mouse.down()), move: (x, y) => page.mouse.move(x, y), up: () => page.mouse.up() }
+    : { down: (x, y) => touch('touchStart', { x, y }), move: (x, y) => touch('touchMove', { x, y }), up: () => touch('touchEnd') };
   try {
     let planned = t0;
     for (const [i, step] of steps.entries()) {
       await sleepUntil(planned);
       try {
-        await perform(page, touch, step);
+        await perform(page, s, press, step);
       } catch (error) {
         record(s, 'error', `play: step ${i + 1} failed: ${(error instanceof Error ? error.message : String(error)).split('\n')[0]}`);
       }
@@ -330,25 +484,28 @@ async function shoot(page: Page): Promise<string> {
 }
 
 /** Screenshots at their planned times from `t0`; each is stamped with the time it was really taken. */
-async function takeFrames(page: Page, t0: number, times: number[]): Promise<{ at: number; image: string }[]> {
+async function takeFrames(page: Page, s: Seen, t0: number, times: number[]): Promise<{ at: number; image: string }[]> {
   const taken: { at: number; image: string }[] = [];
   for (const planned of times) {
     await sleepUntil(t0 + planned);
-    const at = Date.now() - t0;
-    taken.push({ at: Math.round(at), image: await shoot(page) });
+    await inTurn(s, async () => {
+      const at = Date.now() - t0;
+      taken.push({ at: Math.round(at), image: await shoot(page) });
+    });
   }
   return taken;
 }
 
 /** One JPEG of the frames, at most `LIMITS.play_sheet_bytes`, drawn in a second page of the browser. */
-async function sheetOf(page: Page, taken: { at: number; image: string }[]): Promise<Uint8Array> {
+async function sheetOf(page: Page, taken: { at: number; image: string }[], computer: boolean): Promise<Uint8Array> {
   const n = taken.length;
-  const [tile, cols] = n <= 3 ? [390, 3] : n <= 8 ? [292, 4] : [195, 6];
+  const [tile, cols] = computer ? (n === 1 ? [1280, 1] : [640, 2]) : n <= 3 ? [390, 3] : n <= 8 ? [292, 4] : [195, 6];
   const other = await page.context().newPage();
   try {
     const arg = {
       frames: taken.map((f) => f.image),
       times: taken.map((f) => f.at),
+      mark: computer ? 0.03 : 0.07, // the time's height in a frame: a computer's top left is where its tabs and title are
       tile,
       cols,
       qualities: [0.8, 0.65, 0.5, 0.35, 0.2],
@@ -369,14 +526,24 @@ const seenOn = (page: Page): Seen => {
   return s;
 };
 
+const webglOf = async (page: Page) =>
+  (await page.evaluate(`(() => { const s = window.__handroll; return { wanted_webgl: !!(s && s.wanted), webgl: !!(s && s.got) }; })()`)) as {
+    wanted_webgl: boolean;
+    webgl: boolean;
+  };
+
 /** An object, so a test replaces a method. */
 export const player: {
   /** The input, checked before any browser opens: 400 for a step, a length or an address a play cannot take. */
   check(input: unknown): PlayInput;
   /** Sets the colour scheme, opens `url` and says whether the page asked for a WebGL context and whether it got one. */
   open(page: Page, url: string, input: PlayInput): Promise<{ wanted_webgl: boolean; webgl: boolean }>;
+  /** The same of the open page now, since a page may ask only after it loaded. One that cannot say, as it moves to another page, asked for none. */
+  webgl(page: Page): Promise<{ wanted_webgl: boolean; webgl: boolean }>;
   /** Plays the steps on the open page and answers with the frames, the console and what a check page reported. */
   play(page: Page, input: PlayInput): Promise<PlayResult>;
+  /** How wide the page is, in px, when it scrolls sideways; null when it does not. */
+  sideways(page: Page): Promise<number | null>;
   /**
    * Runs each of a layer's checks on the open page, in order, with what the play saw. A check that throws fails with
    * the error's message.
@@ -384,27 +551,22 @@ export const player: {
   runChecks(page: Page, checks: NonNullable<PlayInput['checks']>, seen: Parameters<Check>[1]): Promise<LayerCheck[]>;
 } = {
   check(input) {
-    if (typeof input !== 'object' || input === null || Array.isArray(input)) throw bad('the play is an object: { page?, steps?, dark? }');
-    const { page, steps, dark } = input as Record<string, unknown>;
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) throw bad('the play is an object: { page?, steps?, dark?, computer? }');
+    const { page, steps, dark, computer } = input as Record<string, unknown>;
     const checked: PlayInput = {};
+    if (computer !== undefined) {
+      if (typeof computer !== 'boolean') throw bad(`"computer" is true or false, not ${shown(computer)}`);
+      checked.computer = computer;
+    }
     if (page !== undefined && page !== '') {
       if (typeof page !== 'string') throw bad(`"page" is a path of the app such as "/levels.html", not ${shown(page)}`);
-      if (/^[a-z][a-z0-9+.-]*:/i.test(page) || page.startsWith('//') || page.includes('\\'))
-        throw bad(`"page" is a path of the app such as "/levels.html", not an address: ${shown(page)}`);
-      let decoded = page;
-      try {
-        decoded = decodeURIComponent(page);
-      } catch {
-        // an escape that does not decode is left as written; the path is still checked as written
-      }
-      if (page.includes('..') || decoded.includes('..')) throw bad(`"page" must not contain "..": ${shown(page)}; give the path from the app's root`);
-      checked.page = page.startsWith('/') ? page : `/${page}`;
+      checked.page = checkPath(page, '"page"');
     }
     if (steps !== undefined) {
-      if (!Array.isArray(steps)) throw bad('"steps" is a list of steps, each one of tap, drag, key, type or wait');
+      if (!Array.isArray(steps)) throw bad(`"steps" is a list of steps, each one of ${STEP_WORDS}`);
       if (steps.length > LIMITS.play_steps)
         throw bad(`${steps.length} steps is too many: a play has at most ${LIMITS.play_steps}; join waits and drop steps that do not matter`);
-      checked.steps = steps.map((step, i) => checkStep(step, i + 1));
+      checked.steps = steps.map((step, i) => checkStep(step, i + 1, deviceOf(checked.computer).viewport));
       const ms = checked.steps.reduce((sum, step) => sum + lengthOf(step), 0);
       if (ms > LIMITS.play_ms) {
         throw bad(
@@ -420,17 +582,31 @@ export const player: {
   },
 
   async open(page, url, input) {
-    watch(page);
-    await page.setViewportSize(WINDOW);
+    const s = watch(page, new URL(url).origin);
+    await page.setViewportSize(deviceOf(input.computer).viewport);
     await page.emulateMedia({ colorScheme: input.dark ? 'dark' : 'light' });
     await page.addInitScript(INIT_SCRIPT);
-    await page.goto(url, { waitUntil: 'load' });
-    const asked = (await page.evaluate(`(() => { const s = window.__handroll; return { wanted: !!(s && s.wanted), got: !!(s && s.got) }; })()`)) as {
-      wanted: boolean;
-      got: boolean;
-    };
-    return { wanted_webgl: asked.wanted, webgl: asked.got };
+    if ((await page.goto(url, { waitUntil: 'load' }))?.status() !== 200) s.unserved = 'page';
+    if (input.steps?.some((step) => 'offline' in step)) {
+      // A page the worker did not control reads from the network, and what it read is not kept. A person's second visit is
+      // the first one the worker answers, so a play that goes offline starts there.
+      // Asked with `evaluate`, over and over: `waitForFunction` runs its text with `eval`, which the page's policy refuses.
+      const until = Date.now() + WORKER_MS;
+      let controlled = false;
+      while (!(controlled = Boolean(await page.evaluate('!!(navigator.serviceWorker && navigator.serviceWorker.controller)'))) && Date.now() < until)
+        await sleep(POLL_MS);
+      if (!controlled)
+        throw new CoreError(
+          502,
+          'upstream',
+          `The app's service worker did not take control of the page within ${WORKER_MS / 1000} s, so the play could not test offline. The worker keeps every file of the draft before it starts: remove files the app does not load, or shrink large ones, and run again.`,
+        );
+      await page.goto(url, { waitUntil: 'load' });
+    }
+    return webglOf(page);
   },
+
+  webgl: (page) => webglOf(page).catch(() => ({ wanted_webgl: false, webgl: false })),
 
   async play(page, input) {
     const s = seenOn(page);
@@ -443,8 +619,9 @@ export const player: {
       const times = frameTimes(
         steps.reduce((sum, step) => sum + lengthOf(step), 0),
         true,
+        input.computer ? COMPUTER_FRAMES : LIMITS.play_frames,
       );
-      [, taken] = await Promise.all([playSteps(page, s, steps, t0), takeFrames(page, t0, times)]);
+      [, taken] = await Promise.all([playSteps(page, s, steps, t0, Boolean(input.computer)), takeFrames(page, s, t0, times)]);
       result = await verdict(page, s);
     } else {
       // A check page reports in its title, so the run waits for that; the front page is only given time to draw.
@@ -454,7 +631,7 @@ export const player: {
         if (result === null)
           record(s, 'error', `play: the page never reported: its title did not start with "pass:" or "fail:" in ${LIMITS.check_ms / 1000} s`);
       } else await sleep(QUIET_MS);
-      taken = await takeFrames(page, Date.now(), [0]);
+      taken = await takeFrames(page, s, Date.now(), [0]);
       taken[0].at = Date.now() - t0;
     }
     const after = await sample(page);
@@ -465,8 +642,13 @@ export const player: {
       frames: taken.map((f) => f.at),
       frames_per_second: ratePerSecond(before, after),
       refused: [...s.refused],
-      sheet: await sheetOf(page, taken),
+      broken: await brokenOf(page, s),
+      sheet: await sheetOf(page, taken, Boolean(input.computer)),
     };
+  },
+
+  async sideways(page) {
+    return (await page.evaluate(SIDEWAYS_SCRIPT)) as number | null;
   },
 
   async runChecks(page, checks, seen) {

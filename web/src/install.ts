@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { inApp } from './native';
 
 // Installing the super app from the browser. Chrome offers it through `beforeinstallprompt`, which comes early and
 // once, so it is caught here at startup and kept until Settings asks for it.
@@ -7,12 +8,12 @@ type Offer = Event & { prompt(): Promise<unknown> };
 let offer: Offer | null = null;
 let changed = () => {};
 
-// Already an app: opened from the home screen, or inside the Android app (`twa`) or the iOS app (`ios`). The first page
-// carries ?source=<name>, which app.tsx remembers for the visit after this module has run, so both are read. Storage
+// Already an app: opened from the home screen, or inside the Android app or the iOS app. The first page the Android app
+// opens carries ?source=twa, which app.tsx remembers for the visit after this module has run, so both are read. Storage
 // can be blocked: then it throws.
-const inside = (name: 'twa' | 'ios') => {
+const inside = () => {
   try {
-    return location.search.includes(`source=${name}`) || Boolean(sessionStorage.getItem(`handroll:${name}`));
+    return location.search.includes('source=twa') || Boolean(sessionStorage.getItem('handroll:twa'));
   } catch {
     return false;
   }
@@ -35,6 +36,12 @@ export function androidApp() {
 }
 
 /**
+ * Inside the Android or the iOS app, where a store's rules hold: such a page shows no price and nothing to buy. The
+ * Android app also opens links to Settings, an app or an approval directly, with no ?source=twa: its referrer tells.
+ */
+export const inStoreApp = () => inside() || inApp() || androidApp() !== null;
+
+/**
  * Where a link to an app's install page points. Inside the Android app, other sites open in an in-app browser, which
  * never offers an install, and Chrome will not hand a link to itself, so the app's own activity opens the page in the
  * person's default browser instead. Chrome launches that activity only from a tap on the link itself: a page that sets
@@ -48,7 +55,7 @@ export function installLink(page: string) {
     : page;
 }
 
-let installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://') || inside('twa') || inside('ios');
+let installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://') || inside() || inApp();
 // The manifest names the Android app, so Chrome can say whether it is on this phone already.
 (navigator as any).getInstalledRelatedApps?.().then(
   (apps: unknown[]) => apps.length && ((installed = true), changed()),

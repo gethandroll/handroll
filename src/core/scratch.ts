@@ -34,7 +34,9 @@ async function assertApp(env: Env, owner: Owner, appId: string) {
  * second first use at once fails on the key and rolls back; a start replaces the row and clears what the scratch held.
  * `copy` takes the app's records outside the trash, newest first, up to `LIMITS.scratch_records` and
  * `LIMITS.scratch_bytes` of their data, with their search text, all inside the database: no record passes through the
- * Worker. The running sum of each record's data bytes makes the cut a prefix of the newest.
+ * Worker. The running sum of each record's data bytes makes the cut a prefix of the newest. While the app's agent switch
+ * is off a scratch starts empty whatever was asked, since a scratch is what the owner's agents and previews read: the
+ * switch is read inside the batch, and the copy follows the source the batch stored.
  */
 function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty', now: number, replace: boolean): Batchable<'owned'>[] {
   const db = owned(env, owner);
@@ -44,7 +46,8 @@ function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty'
     db
       .prepare(
         `${replace ? 'INSERT OR REPLACE' : 'INSERT'} INTO scratches (app_id, owner, source, records, of, created, touched, written)
-         VALUES (?1, ?2, ?3, 0, (SELECT count(*) FROM records WHERE app_id = ?1 AND owner = ?2 AND deleted IS NULL), ?4, ?4, 0)`,
+         VALUES (?1, ?2, CASE WHEN ?3 = 'copy' AND (SELECT agent_records FROM apps WHERE id = ?1 AND owner = ?2) = 1 THEN 'copy' ELSE 'empty' END,
+                 0, (SELECT count(*) FROM records WHERE app_id = ?1 AND owner = ?2 AND deleted IS NULL), ?4, ?4, 0)`,
       )
       .bind(appId, owner, from, now),
   );
@@ -52,11 +55,11 @@ function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty'
     stmts.push(
       db
         .prepare(
-          `INSERT INTO scratch_records (id, owner, app_id, kind, data, version, created, updated)
-           SELECT id, owner, app_id, kind, data, version, created, updated FROM (
+          `INSERT INTO scratch_records (id, owner, app_id, kind, data, version, created, updated, created_by, updated_by)
+           SELECT id, owner, app_id, kind, data, version, created, updated, created_by, updated_by FROM (
              SELECT *, ROW_NUMBER() OVER (ORDER BY updated DESC, id DESC) AS n, SUM(length(CAST(data AS BLOB))) OVER (ORDER BY updated DESC, id DESC) AS bytes
              FROM records WHERE app_id = ?1 AND owner = ?2 AND deleted IS NULL
-           ) WHERE n <= ?3 AND bytes <= ?4`,
+           ) WHERE n <= ?3 AND bytes <= ?4 AND EXISTS (SELECT 1 FROM scratches WHERE app_id = ?1 AND source = 'copy')`,
         )
         .bind(appId, owner, LIMITS.scratch_records, LIMITS.scratch_bytes),
       db

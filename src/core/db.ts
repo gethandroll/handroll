@@ -8,7 +8,7 @@ import type { Batchable, Crossing, Handle, Owner, Statement, Store } from '../co
  * and runs, so a mistake here costs a log line and never a request.
  */
 
-export type { Batchable, Crossing, Handle, Raw, Statement, Store } from '../contract';
+export type { Batchable, Crossing, Handle, Statement, Store } from '../contract';
 
 const DIRECTORY = [
   'users',
@@ -16,6 +16,8 @@ const DIRECTORY = [
   'challenges',
   'sessions',
   'invites',
+  // Who is in an app that is not theirs (src/core/sharing.ts): read to know whether a token still works.
+  'members',
   'waitlist',
   'app_tokens',
   'grant_codes',
@@ -37,8 +39,11 @@ const OWNED = [
   // Blobs that may be named by no app file, for the cron's sweep of R2 (src/core/blobs.ts). One blob may be shared by
   // apps of several owners, so it has no owner column and is read and written only through a crossing.
   'blob_marks',
+  // Which libraries each stored page and script names (src/core/libraries.ts): a blob's, so no owner's, as the marks.
+  'blob_libraries',
   // The one row of the sweep's pass over the bucket and its stop switch: no owner's, read and written through a crossing.
   'blob_sweep',
+  'billing_start',
   'apps',
   'connector_keys',
   'egress_log',
@@ -49,10 +54,14 @@ const OWNED = [
   'file_removals',
   'idempotency',
   'kinds',
+  // An account's plan (src/core/plans.ts), and the one row that says billing was turned on, which is no owner's.
+  'plans',
   'record_files',
   'record_totals',
   'records',
   'records_fts',
+  // What a report from an app in Review mode carried beside its words (src/core/reports.ts).
+  'report_evidence',
   'requests',
   'routines',
   'runs_in_flight',

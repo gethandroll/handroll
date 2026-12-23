@@ -60,7 +60,7 @@ The agent calls `list_apps`, reads the authoring guide (skill `build-a-handroll-
 
 | Who | Does |
 |---|---|
-| Agent | `create_app` with `slug`, `name`, `icon` (SVG), `accent`, `kinds`, `grants` (`{"records": {"<kind>": "read" or "write"}, "share_target"?: true}`; a kind left out is out of the pages' reach), a `reason`, and optionally `about`, `shortcuts`, `routines` and `script_grants` (what its script may do, approved on the same page) |
+| Agent | `create_app` with `slug`, `name`, `icon` (SVG), `accent`, `kinds`, `grants` (`{"records": {"<kind>": "read" or "write"}, "share_target"?: true}`; a kind left out is out of the pages' reach), a `reason`, and optionally `about`, `brief`, `layers`, `shortcuts`, `routines` and `script_grants` (what its script may do, approved on the same page) |
 | Handroll | Validates the change, stores it in `approvals`, pushes the headline to the owner's phone, and answers at once (see "How a gated call is answered"). Nothing has changed yet |
 | Owner | Opens `/approvals/<id>` in a passkey session. Handroll writes the screen from the change itself ("Claude wants to create an app called Recipes", then what it keeps); the agent's reason is shown apart, as a quote |
 | Handroll | On approve, validates again and applies the change in one batch. The app exists, with no files and nothing live |
@@ -72,7 +72,7 @@ Nothing here reaches an installed app.
 - **Files.** `write_app_files` uploads browser-ready files (non-text as base64), or `edits` replaces one exact passage. With git on, `git_token`, a push to `main` and `git_sync` do the same. Each write updates the draft version, started from the live version when there is none.
 - **Data.** `put_app_records` imports or seeds, up to 100 records a call.
 - **Preview.** `preview_app` returns a link to `<slug>--<user>--preview.example.com`, a separate origin. The agent opens it in a browser it controls and does not send it to the owner. The first open trades the link for a cookie that lasts the hour, so the link is worthless afterwards. The preview acts as the agent on the app's scratch, its own copy of the records: what it adds, edits or deletes there changes nothing the owner keeps, and publishing deletes the scratch.
-- **Iterate.** The agent checks the console (a CSP violation is an error), a phone-sized window and the dark scheme, fixes and reloads. The preview has no service worker, so offline behaviour shows only on the live app.
+- **Iterate.** The agent checks the console (a CSP violation is an error), a phone-sized window and the dark scheme, fixes and reloads. A `preview_app` link has no service worker; `run_preview` with an `offline` step runs the platform's over the draft, to see the app open, queue a write and open a deep link with no signal.
 
 ## 5. A script, when the app needs one
 
@@ -80,7 +80,7 @@ The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends 
 
 ## 6. Publish
 
-`publish_app` makes the draft live. An app's first version goes live at once, since approving `create_app` covered it; later publishes wait by default. The request is pinned to the draft's exact files (and commit, with git on), and approval is refused if the draft changed since, so what was reviewed is what goes live. The owner sees what changes file by file. An open app then shows "Update ready, tap to reload". The agent sends the app's brief with `create_app`, and with a `publish_app` that changes what the app is for.
+`publish_app` opens the draft and makes it live. One that does not start is refused, or waits for the owner on request; with no browser free it goes on unopened. A first version goes live at once, as approving `create_app` covered it; later ones wait by default. The request is pinned to the draft's exact files (and commit, with git on), and refused if they change. The owner sees each file's changes. An open app then shows "Update ready, tap to reload". The app's brief comes with `create_app`, and with a `publish_app` that changes it.
 
 `publish_app` with an earlier `version` is a rollback, through the same gate. An app has at most one draft and one live version; every version is kept.
 
@@ -88,7 +88,7 @@ The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends 
 
 Only the owner can install, and no device reaches the app's records until they do.
 
-1. The owner opens `<slug>--<user>.example.com/install`. With no cookie, the app sends the browser to the super app's `/grant`, where the owner confirms (at once if signed in, else with their passkey).
+1. The owner opens `<slug>--<user>.example.com/install`. With no cookie, the app sends the browser to the super app's `/grant`, which answers at once if the owner is signed in there, and otherwise asks them to sign in first.
 2. Handroll returns the browser to the app's host with a one-time code, good only in that browser, and swaps it for an installed-app token: a host-only, HttpOnly `__Host-app` cookie for 400 days, limited to the app's `grants`.
 3. The owner installs the page to the home screen. When Chrome's prompt is slow, dismissed or never offered, the page shows the steps. From Add to the installed icon, system taps included, it took 7 taps on Android (a Pixel emulator with an older Chrome) and 6 on an iPad in Safari, against a target of 3.
 

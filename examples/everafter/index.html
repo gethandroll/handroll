@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Ever After</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Ever After</h1>
+    <nav aria-label="Your book">
+      <button type="button" data-open="stories">Stories</button>
+      <button type="button" data-open="family">Family</button>
+      <button type="button" data-open="tomorrow">Tomorrow</button>
+    </nav>
+  </header>
+
+  <main>
+    <canvas id="book" role="img" aria-label="A pop-up book, shut"></canvas>
+    <div id="stage"></div>
+    <section id="sheet" aria-label="The story">
+      <div class="paper">
+        <div id="tell">
+          <h2 id="title"></h2>
+          <p id="byline"></p>
+          <div id="words" aria-live="polite"></div>
+          <div id="empty" hidden>
+            <p id="empty-say"></p>
+            <button type="button" id="empty-do"></button>
+          </div>
+        </div>
+        <div id="changes" hidden>
+          <h2 id="changes-title" tabindex="-1">Try a change</h2>
+          <div id="change-list"></div>
+          <p>These are ready-made. Your own copy takes any request: tell your agent what you would like, in your own words.</p>
+          <button type="button" id="changes-done">Back to the story</button>
+        </div>
+        <p id="said" role="status"></p>
+        <div id="turning" role="group" aria-label="Turning pages">
+          <button type="button" id="back" aria-label="Back a page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 L7.5 12 L14.5 19"/></svg></button>
+          <button type="button" id="next" class="primary">Turn the page</button>
+          <button type="button" id="aloud" aria-pressed="false">Read aloud</button>
+        </div>
+        <div id="extras">
+          <span id="count"></span>
+          <button type="button" id="try" class="quiet">Try a change</button>
+          <button type="button" id="star" class="quiet" aria-pressed="false" hidden>Favourite</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="stories" aria-labelledby="stories-title">
+    <div class="bar"><h2 id="stories-title">Stories</h2><button type="button" data-close>Close</button></div>
+    <p class="problem" role="alert" hidden></p>
+    <section id="own" hidden>
+      <button type="button" id="only-starred" aria-pressed="false" hidden>Favourites only</button>
+      <ul id="own-list" class="shelf" aria-label="Your stories"></ul>
+      <p id="none-starred" hidden>No favourites yet. Mark a story as a favourite while you read it, or here.</p>
+    </section>
+    <section id="with" aria-labelledby="with-title">
+      <h3 id="with-title">Come with Ever After</h3>
+      <ul id="with-list" class="shelf" aria-labelledby="with-title"></ul>
+    </section>
+  </dialog>
+
+  <dialog id="family" aria-labelledby="family-title">
+    <div class="bar"><h2 id="family-title">Family</h2><button type="button" data-close>Close</button></div>
+    <p class="problem" role="alert" hidden></p>
+    <div id="figures">
+      <p id="figures-say"></p>
+      <ul id="figure-list" aria-label="Paper figures"></ul>
+      <div class="row">
+        <button type="button" id="add-person" class="primary">Add a child</button>
+        <button type="button" id="add-pet">Add a pet</button>
+      </div>
+      <p class="small">Names and notes stay in your Handroll. Your agent reads them when it writes a story.</p>
+    </div>
+    <form id="editor" hidden>
+      <canvas id="preview" width="400" height="460" role="img" aria-label="The paper figure"></canvas>
+      <div id="fields"></div>
+      <div class="row">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="editor-cancel">Cancel</button>
+        <button type="button" id="editor-remove" class="quiet" hidden>Remove</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="tomorrow" aria-labelledby="tomorrow-title">
+    <div class="bar"><h2 id="tomorrow-title">Tomorrow</h2><button type="button" data-close>Close</button></div>
+    <p class="problem" role="alert" hidden></p>
+    <form id="note-form">
+      <label for="note">What happened today, or what would you like a story about?</label>
+      <textarea id="note" rows="2" maxlength="600" placeholder="Lost a tooth on the bus"></textarea>
+      <button type="submit" class="primary">Keep this note</button>
+    </form>
+    <ul id="notes" aria-label="Notes for the next story"></ul>
+    <section aria-labelledby="nightly-title">
+      <h3 id="nightly-title">A new story every night</h3>
+      <p>Your own agent writes the new stories: the assistant you have connected to Handroll, such as Claude or ChatGPT. Choose a time, then give it these words. Handroll asks you before the nightly story is set up.</p>
+      <label for="time">Ready by</label>
+      <input id="time" type="time" value="18:30" required>
+      <label for="ask">Words for your agent</label>
+      <textarea id="ask" rows="6" readonly></textarea>
+      <button type="button" id="copy">Copy the words</button>
+      <p class="small">With no agent, no new stories come, and the ones that came with Ever After are here to read whenever you like.</p>
+    </section>
+    <section aria-labelledby="tell-title">
+      <h3 id="tell-title">Tell me when it is ready</h3>
+      <button type="button" id="push" aria-pressed="false">Notify this device</button>
+      <p id="push-say" class="small"></p>
+    </section>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <button type="button" id="reload" hidden>A new version is here. Tap to reload.</button>
+</body>
+</html>

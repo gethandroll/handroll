@@ -1,18 +1,33 @@
 import { AuthorizationError, CimdFetchError, type ConsentDescription } from '@cloudflare/workers-oauth-provider';
 import { Hono } from 'hono';
-import { getCookie } from 'hono/cookie';
+import { generateCookie, getCookie } from 'hono/cookie';
 import { html, raw } from 'hono/html';
 import type { Context } from 'hono';
 // The package ships its browser build only as a UMD file outside its export map, hence the path.
 import webauthnBrowser from '../../node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js?raw';
-import { CoreError } from '../contract';
+import { CoreError, LIMITS, TERMS_VERSION, type Actor, type SignupDoor } from '../contract';
+import { MARK } from '../mark';
 import { approvals } from '../core/approvals';
 import { SESSION_COOKIE, auth, requestOrigin, sha256Hex } from '../core/auth';
-import { agentClient } from '../core/counters';
+import { agentClient, demoKept } from '../core/counters';
+import { ASKED_COOKIE, ASKED_OPTIONS, addOnce, askedFor } from '../core/demos';
+import { asCoreError } from '../core/errors';
 import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
-import { review } from '../core/review';
+import { review, reviewMark } from '../core/review';
+import { doorOf, signup } from '../core/signup';
 import { GATE_LABELS } from '../headline';
-import type { AgentProps } from './grants';
+import {
+  CANNOT,
+  CHECK_FAILED,
+  FULL_LEAD,
+  INVITE_ONLY_LEAD,
+  MAKE_ACCOUNT_BUTTON,
+  PASSKEY_KEPT,
+  RECOVERY_LEAD,
+  USERNAME_RULE,
+  WAITLIST_BUTTON,
+} from '../../web/src/account-words';
+import { isSharedClient, type AgentProps } from './grants';
 import { oauthApi } from './routes';
 
 type C = Context<{ Bindings: Env }>;
@@ -50,7 +65,7 @@ consentRoutes.get('/oauth/webauthn.js', (c) =>
 /** Ties the form to this session and this request: only a page we rendered for this session can know it. */
 const csrfToken = (c: C, handle: string) => sha256Hex(`${getCookie(c, SESSION_COOKIE)}:${handle}`);
 
-// Sumi on washi; vermilion on the sticky bar and the one action (Allow, or Sign in); errors amber. The error's '!'
+// Sumi on washi; vermilion on the sticky bar and the one action (Allow, Make an account or Sign in); errors amber. The error's '!'
 // gets empty alternative text where the browser knows the syntax, so the alert is read as its message alone.
 const STYLE = `
   :root {
@@ -89,31 +104,27 @@ const STYLE = `
   .facts > :last-child { margin-bottom: 0; }
   .facts ul { margin: 0.5rem 0 0.75rem; padding-left: 1.2rem; display: grid; gap: 0.35rem; }
   label { display: block; font-weight: 600; margin: 1.25rem 0 1rem; }
-  input[type=text] { display: block; width: 100%; min-height: 48px; padding: 10px 12px; margin-top: 0.35rem; font: inherit; font-weight: 400; background: var(--surface); color: var(--text); border: 2px solid var(--field-line); border-radius: var(--radius); }
+  input:is([type=text], [type=email]) { display: block; width: 100%; min-height: 48px; padding: 10px 12px; margin-top: 0.35rem; font: inherit; font-weight: 400; background: var(--surface); color: var(--text); border: 2px solid var(--field-line); border-radius: var(--radius); }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 1.25rem 0 0.75rem; }
   button { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 20px; font: inherit; font-weight: 600; border: 2px solid var(--text); border-radius: var(--radius); background: transparent; color: var(--text); cursor: pointer; }
   button:disabled { opacity: 0.55; cursor: default; }
-  #allow, #signin { background: var(--action); border-color: var(--action); color: var(--on-action); }
+  .under { margin: -0.5rem 0 1rem; }
+  .check { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; margin: 0.5rem 0; padding: 8px 0; font-weight: 400; }
+  .check input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--text); }
+  .second { border-top: 1px solid var(--line); margin-top: 1.75rem; padding-top: 1.25rem; }
+  .second h2 { font-size: 1.1rem; margin: 0; }
+  .code { padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font: 600 1.15rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+  h1:focus { outline: none; }
+  .action, #allow { background: var(--action); border-color: var(--action); color: var(--on-action); }
   @media (hover: hover) {
-    button:not(#allow, #signin, :disabled):hover { background: var(--surface-hover); }
-    #allow:not(:disabled):hover, #signin:not(:disabled):hover { background: var(--action-hover); border-color: var(--action-hover); }
+    button:not(.action, #allow, :disabled):hover { background: var(--surface-hover); }
+    button:is(.action, #allow):not(:disabled):hover { background: var(--action-hover); border-color: var(--action-hover); }
   }
   button:not(:disabled):active { transform: translateY(1px); }
   #out { margin: 0; }
   #out:not(:empty) { display: flex; gap: 10px; align-items: flex-start; margin: 1rem 0; padding: 10px 12px; border-left: 4px solid var(--error-rule); border-radius: var(--radius); background: var(--error-bg); color: #1d1b19; font-weight: 600; }
   #out:not(:empty)::before { content: '!'; content: '!' / ''; flex: none; display: grid; place-items: center; width: 1.4em; height: 1.4em; margin-top: 0.05em; border-radius: 50%; background: var(--error-icon); color: var(--error-bg); font-weight: 800; line-height: 1; }
 `;
-
-// The folded-h mark, the same polygons as web/src/mark.tsx draws: a change to the mark is made in every copy.
-const MARK = html`<svg class="mark" viewBox="16 10 32 44" aria-hidden="true">
-  <polygon class="crease" points="16,47 26,32.6 16,54" />
-  <polygon class="crease" points="36.3,34 41,24 38,34" />
-  <polygon class="crease" points="38,34 48,34 38,39" />
-  <polygon class="paper" points="16,10 26,10 26,32.6 16,47" />
-  <polygon class="paper" points="16,54 27,54 41,24 30,24" />
-  <polygon class="paper" points="41,24 48,34 38,34" />
-  <polygon class="paper" points="38,39 48,34 48,54 38,54" />
-</svg>`;
 
 // What went wrong, in a sentence of ours, for both scripts below. Handroll's own refusals already say what to do next. A
 // request that got no answer is the connection, not the passkey. The browser's and the library's wording, for a
@@ -122,6 +133,10 @@ const MARK = html`<svg class="mark" viewBox="16 10 32 44" aria-hidden="true">
 const SAY = `
   const reach = (path, init) => fetch(path, init).catch(() => { throw Object.assign(new Error(), { name: 'Offline' }); });
   const refused = (text) => Object.assign(new Error(text), { name: 'Refused' });
+  // As on the join screen (web/src/signin.tsx): a browser with no passkeys at all is told before anything is sent.
+  const capable = () => {
+    if (!window.PublicKeyCredential) throw refused(${JSON.stringify(CANNOT)});
+  };
   const say = (error, asked) => {
     const name = error && error.name;
     return name === 'Refused' ? error.message
@@ -147,6 +162,8 @@ const ALLOW = `
     event.preventDefault();
     button.focus();
   });
+  // So would Enter on the box that adds a demo's app, which is there only when one was asked for. There it does nothing.
+  form.elements.namedItem('demo')?.addEventListener('keydown', (event) => event.key === 'Enter' && event.preventDefault());
   const again = (text) => {
     button.disabled = false;
     button.focus();
@@ -188,6 +205,7 @@ const SIGN_IN = `
     const post = (path, body) => reach(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     let asked = 0;
     try {
+      capable();
       const answer = await post('/auth/login/options', {});
       // A refusal from Handroll (too many tries, say) carries its own sentence.
       if (!answer.ok) {
@@ -211,6 +229,78 @@ const SIGN_IN = `
       button.disabled = false;
       button.focus();
       out.textContent = say(error, asked);
+    }
+  });
+`;
+
+const TURNSTILE = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
+
+// Joining, on this very page: the calls and the browser check are the join screen's (web/src/account.tsx). The way back is
+// a reload, so no address is carried along that a link could change. The recovery code is shown this once, before it.
+const JOIN = `
+  const join = document.getElementById('join');
+  let token, answered, check;
+  // What Cloudflare's check gives, or a promise of it while there is none.
+  const awaitToken = () => { token = new Promise((resolve) => { answered = resolve; }); };
+  awaitToken();
+  // Cloudflare's check is loaded once someone starts the form, not for everyone who is signed out: most only sign in.
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    const script = document.createElement('script');
+    script.src = '${TURNSTILE}';
+    script.onload = () => {
+      check = turnstile.render(document.getElementById('check'), { sitekey: join.dataset.sitekey, action: 'join', callback: (made) => { answered(made); token = made; } });
+    };
+    script.onerror = () => { started = false; answered(); awaitToken(); }; // a press loads it again, and waits for it
+    document.head.append(script);
+  };
+  let touched = false;
+  for (const kind of ['focusin', 'input']) join.addEventListener(kind, () => { if (!touched) start(); touched = true; });
+  join.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const out = document.getElementById('out');
+    const button = document.getElementById('make');
+    const username = join.elements.username.value;
+    const post = async (path, body) => {
+      const answer = await reach(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (answer.ok) return answer.json();
+      const { error = {} } = (await answer.json().catch(() => null)) || {};
+      throw Object.assign(refused(error.message || 'Something went wrong. Try again.'), { status: answer.status, ...error, name: 'Refused' });
+    };
+    out.textContent = '';
+    button.disabled = true;
+    let asked = 0;
+    try {
+      capable();
+      start();
+      // Someone quick is ahead of the check. After ten seconds the server says that this browser was not checked.
+      const passed = await Promise.race([token, new Promise((resolve) => setTimeout(resolve, 10000))]);
+      const { challenge_id, options } = await post('/auth/join/options', { username, turnstile: passed });
+      asked = Date.now();
+      const response = await SimpleWebAuthnBrowser.startRegistration({ optionsJSON: options });
+      const { recovery_code } = await post('/auth/join/verify', { username, challenge_id, response, terms: join.dataset.terms });
+      document.getElementById('code').textContent = recovery_code.replace(/[^a-z0-9]/gi, '').match(/.{1,4}/g).join(' ');
+      document.getElementById('start').hidden = true;
+      const made = document.getElementById('made');
+      made.hidden = false;
+      made.querySelector('h1').focus();
+      document.getElementById('copy').addEventListener('click', () =>
+        navigator.clipboard.writeText(recovery_code).then(
+          () => { document.getElementById('copied').textContent = 'Copied.'; },
+          () => { document.getElementById('copied').textContent = 'Could not copy. Select the code and copy it.'; },
+        ));
+      document.getElementById('on').addEventListener('click', () => location.reload());
+    } catch (error) {
+      // Full for the day, or closed, since the page loaded: the page as it is now says so.
+      if (error.code === 'signup_full' || error.status === 404) return location.reload();
+      // The token is spent, or was refused, so the next try waits for a fresh one.
+      awaitToken();
+      if (check) turnstile.reset(check);
+      button.disabled = false;
+      (error.field === 'username' ? join.elements.username : button).focus();
+      out.textContent = error.code === 'turnstile' ? '${CHECK_FAILED}' : say(error, asked);
     }
   });
 `;
@@ -277,11 +367,15 @@ const shell = (nonce: string, title: string, main: unknown) =>
       </body>
     </html>`;
 
-/** The consent page and its failure pages, under a CSP that admits only this response's own style and scripts. */
-function respond(headers: Headers, nonce: string, title: string, main: unknown, status = 200) {
+/**
+ * The consent page and its failure pages, under a CSP that admits only this response's own style and scripts. `joins`:
+ * someone can make an account on it, so it may load Cloudflare's browser check, as the join screen may.
+ */
+function respond(headers: Headers, nonce: string, title: string, main: unknown, status = 200, joins = false) {
+  const check = 'https://challenges.cloudflare.com';
   headers.set(
     'Content-Security-Policy',
-    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    `default-src 'none'; script-src 'nonce-${nonce}'${joins ? ` ${check}; frame-src ${check}` : ''}; style-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   );
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', 'no-store');
@@ -298,15 +392,133 @@ function problem(status: number, text: string) {
 }
 
 /**
- * The consent page, or the passkey sign-in in front of it when `form` is null. `asks` is what the agent will have
- * to ask the owner first, from the owner's approval rules as they are now. `reviewer`: the session is the review
- * account's, so Allow takes the review code. Signed out, `reviewing` puts the reviewer's sign-in on the page.
+ * In place of the consent page when the account has no room for another agent. The code exchange would refuse it, but
+ * only after Allow, and an agent's client need not show the owner why.
+ */
+function full(clientName: string) {
+  const main = html`<h1>No room for another agent</h1>
+    <p>You have ${LIMITS.user_agents} agents connected, which is the most one account may have, so <strong id="client">${clientName}</strong> cannot connect yet.</p>
+    <p>Disconnect one in <a href="/settings" target="_blank">Settings</a>, under <strong>Who builds your apps</strong>, then <a href="">try again</a>.</p>`;
+  return respond(new Headers(), crypto.randomUUID(), 'No room for another agent', main, 409);
+}
+
+/** What someone signed out may do here. `door`: whether they may make an account now. `site_key` is the browser check's. */
+interface Entrance {
+  door: SignupDoor;
+  site_key: string;
+  policies: boolean;
+  reviewing: boolean;
+}
+
+type Asked = ReturnType<typeof askedFor>;
+
+/**
+ * The page for someone signed out. While sign-up is open, making an account comes first and signing in second, since a
+ * directory sends strangers here; else signing in comes first, and then the waitlist. The account is made on this page,
+ * which then loads again with its session, as signing in does.
+ */
+function entrance(nonce: string, who: unknown, { door, site_key, policies, reviewing }: Entrance, asked: Asked) {
+  const open = door === 'open';
+  const signIn = html`<div class="actions">
+    <button type="button" id="signin" ${raw(open ? '' : 'class="action"')}>Sign in with passkey</button>
+  </div>`;
+  const review = reviewing
+    ? html`<form id="review" hidden>
+        <p>Enter the username and code you were given for reviewing Handroll.</p>
+        <label
+          >Username
+          <input type="text" name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"
+        /></label>
+        <label>Code <input type="text" name="code" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+        <div class="actions">
+          <button type="submit" id="review-signin">Reviewer sign-in</button>
+        </div>
+      </form>`
+    : '';
+  const out = html`<p id="out" role="alert"></p>`;
+  const main = open
+    ? html`<div id="start">
+          <h1>Make an account to connect ${who}</h1>
+          <p>
+            Handroll keeps the apps your agent makes for you.
+            ${asked ? html`A fresh <strong>${asked.demo.app.name}</strong> will be waiting in your account once it is connected.` : ''}
+          </p>
+          <form id="join" data-sitekey="${site_key}" data-terms="${TERMS_VERSION}">
+            <label
+              >Pick a username
+              <input
+                type="text"
+                name="username"
+                required
+                autocomplete="username"
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck="false"
+                aria-describedby="rule"
+            /></label>
+            <p class="note under" id="rule">${USERNAME_RULE}</p>
+            <div id="check"></div>
+            ${
+              policies
+                ? html`<label class="check"
+                    ><input type="checkbox" required /><span
+                      >I am 18 or older, accept the <a href="/terms" target="_blank">terms</a> and have read the
+                      <a href="/privacy" target="_blank">privacy note</a>.</span
+                    ></label
+                  >`
+                : ''
+            }
+            <div class="actions"><button id="make" class="action">${MAKE_ACCOUNT_BUTTON}</button></div>
+            <p class="note">
+              Your phone or computer asks for your fingerprint, face or screen lock. There is no email and no password. After that you decide whether to let
+              the agent in.
+            </p>
+          </form>
+          ${out}
+          <section class="second">
+            <h2>Already have an account?</h2>
+            ${signIn} ${review}
+          </section>
+        </div>
+        <div id="made" hidden>
+          <h1 tabindex="-1">Your recovery code</h1>
+          <p>${RECOVERY_LEAD}</p>
+          <p class="code"><code id="code"></code></p>
+          <div class="actions"><button type="button" id="copy">Copy code</button></div>
+          <p class="note" id="copied" role="status"></p>
+          <p>${PASSKEY_KEPT}</p>
+          ${asked ? '' : html`<p class="note">Did you try an app in a demo? Ask your agent for it: “Add Check It from Handroll’s examples.”</p>`}
+          <div class="actions"><button type="button" id="on" class="action">Continue</button></div>
+        </div>`
+    : html`<h1>Sign in to connect ${who}</h1>
+        <p>An agent is asking to connect to your Handroll. Sign in with your passkey to decide.</p>
+        ${signIn} ${review} ${out}
+        <section class="second">
+          <h2>New to Handroll?</h2>
+          <form method="post" action="/waitlist">
+            <p>${door === 'full' ? FULL_LEAD : INVITE_ONLY_LEAD}</p>
+            <label>Email <input type="email" name="email" required autocomplete="email" /></label>
+            <div class="actions"><button>${WAITLIST_BUTTON}</button></div>
+          </form>
+        </section>`;
+  return html`${main}
+    <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
+    <script nonce="${nonce}">
+      ${raw(SAY + SIGN_IN + (reviewing ? REVIEW_SIGN_IN : '') + (open ? JOIN : ''))}
+    </script>`;
+}
+
+/**
+ * The consent page, or what stands in front of it for someone signed out, an `Entrance`. `asks` is what the agent will
+ * have to ask the owner first, from the owner's approval rules as they are now. `reviewer`: the session is the review
+ * account's, so Allow takes the review code. `asked`: the app this browser asked for in a demo. Allow adds it, so the
+ * form carries it: what is added is what the page the owner answered said, whatever the cookie holds by then.
  */
 function page(
   details: ConsentDescription,
   headers: Headers,
-  form: { handle: string; csrf: string; asks: string[]; reviewer: boolean } | null,
-  reviewing = false,
+  form: { handle: string; csrf: string; asks: string[]; reviewer: boolean } | Entrance,
+  asked: Asked,
 ) {
   const nonce = crypto.randomUUID();
   // hono/html escapes every interpolated value; the client's name and redirect host are the client's own claims.
@@ -316,8 +528,16 @@ function page(
   const from = details.clientDomain
     ? html`It is published by <strong id="domain">${details.clientDomain}</strong>.`
     : html`The name is what the agent calls itself; Handroll has not verified it.`;
-  const body = form
-    ? html`<h1>Connect ${who} to Handroll?</h1>
+  if ('door' in form) return respond(headers, nonce, 'Connect an agent to Handroll', entrance(nonce, who, form, asked), 200, form.door === 'open');
+  // Ticked, since they asked for it in the demo, and theirs to untick: an agent may be let in without the app.
+  const adds = asked
+    ? html`<label class="check"
+        ><input type="checkbox" name="demo" value="${asked.text}" checked /><span
+          >Add a fresh <strong>${asked.demo.app.name}</strong>, the app you tried, to my apps</span
+        ></label
+      >`
+    : '';
+  const body = html`<h1>Connect ${who} to Handroll?</h1>
         <p class="note">${from} It will send you back to <strong id="redirect">${details.redirectHost}</strong>.</p>
         ${
           details.redirectIsLoopback
@@ -335,7 +555,7 @@ function page(
               : html`<p><strong>It does not ask you first</strong>, because you turned off every approval.</p>`
           }
           <p>
-            You can revoke its access anytime in Settings, under <strong>Who builds your apps</strong>. You choose what it asks about in Settings, under
+            You can disconnect it anytime in Settings, under <strong>Who builds your apps</strong>. You choose what it asks about in Settings, under
             <strong>For builders</strong>.
           </p>
         </div>
@@ -346,6 +566,7 @@ function page(
               html`<form method="post" action="/oauth/authorize" id="form">
                   <input type="hidden" name="handle" value="${form.handle}" />
                   <input type="hidden" name="csrf" value="${form.csrf}" />
+                  ${adds}
                   <label>Name this agent <input type="text" name="name" maxlength="60" value="${details.clientName}" /></label>
                   <label
                     >Review code
@@ -360,6 +581,7 @@ function page(
             : html`<form method="post" action="/oauth/authorize" id="form">
                   <input type="hidden" name="handle" value="${form.handle}" />
                   <input type="hidden" name="csrf" value="${form.csrf}" />
+                  ${adds}
                   <input type="hidden" name="challenge_id" value="" />
                   <input type="hidden" name="assertion" value="" />
                   <label>Name this agent <input type="text" name="name" maxlength="60" enterkeyhint="done" value="${details.clientName}" /></label>
@@ -374,34 +596,7 @@ function page(
                 <script nonce="${nonce}">
                   ${raw(SAY + ALLOW)}
                 </script>`
-        }`
-    : html`<h1>Sign in to connect ${who}</h1>
-        <p>An agent is asking to connect to your Handroll. Sign in with your passkey to decide.</p>
-        <div class="actions">
-          <button type="button" id="signin">Sign in with passkey</button>
-        </div>
-        ${
-          reviewing
-            ? html`<form id="review" hidden>
-                <p>Enter the username and code you were given for reviewing Handroll.</p>
-                <label
-                  >Username
-                  <input type="text" name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"
-                /></label>
-                <label
-                  >Code <input type="text" name="code" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
-                /></label>
-                <div class="actions">
-                  <button type="submit" id="review-signin">Reviewer sign-in</button>
-                </div>
-              </form>`
-            : ''
-        }
-        <p id="out" role="alert"></p>
-        <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
-        <script nonce="${nonce}">
-          ${raw(SAY + SIGN_IN + (reviewing ? REVIEW_SIGN_IN : ''))}
-        </script>`;
+        }`;
   return respond(headers, nonce, 'Connect an agent to Handroll', body);
 }
 
@@ -412,13 +607,20 @@ consentRoutes.get('/oauth/authorize', async (c) => {
   const request = await api.parseAuthRequest(c.req.raw);
   const details = await api.describeConsent(request);
   const session = await auth.session(c.env, c.req.raw);
-  if (!session) return page(details, new Headers(), null, review.enabled(c.env));
+  const asked = askedFor(getCookie(c, ASKED_COOKIE));
+  if (!session) {
+    const state = await signup.state(c.env);
+    const entrance = { door: doorOf(state), site_key: c.env.TURNSTILE_SITE_KEY, policies: c.env.POLICIES === 'true', reviewing: review.enabled(c.env) };
+    return page(details, new Headers(), entrance, asked);
+  }
+  const client = { owner: session.owner, clientId: request.clientId, redirectUri: request.redirectUri, shared: isSharedClient(request.clientId) };
+  if (await auth.agentsFull(c.env, client)) return full(details.clientName);
   const consent = await api.beginConsent(request);
   // What waits is the owner's own approval rules.
   const gates = await approvals.gates(c.env, session.owner);
   const asks = GATE_LABELS.filter(([gate]) => gates[gate]).map(([, label]) => label);
   const reviewer = review.enabled(c.env) && session.owner === c.env.REVIEW_OWNER;
-  return page(details, consent.headers, { handle: consent.handle, csrf: await csrfToken(c, consent.handle), asks, reviewer });
+  return page(details, consent.headers, { handle: consent.handle, csrf: await csrfToken(c, consent.handle), asks, reviewer }, asked);
 });
 
 // The challenge for the passkey touch behind Allow, bound to this consent request and this session's form.
@@ -447,9 +649,11 @@ consentRoutes.post('/oauth/authorize', async (c) => {
   const api = oauthApi(c.env);
   if (form.get('decision') !== 'allow') {
     const denied = await api.denyConsent(c.req.raw, handle);
+    denied.headers.append('Set-Cookie', FORGET);
     return leave(denied.headers, denied.headers.get('Location')!);
   }
   const untouched = () => problem(401, 'Allow needs a fresh touch of your passkey. Go back and try again.');
+  let mark: string | undefined;
   if (form.has('review_code')) {
     // The review account holds no passkey: the review code is its second proof, and it is that account's alone.
     // Sent with any other session, or where the review sign-in is off, it is refused like a failed touch.
@@ -461,6 +665,7 @@ consentRoutes.post('/oauth/authorize', async (c) => {
       },
     );
     if (!confirmed) return untouched();
+    mark = (await reviewMark(c.env)) ?? undefined;
   } else {
     // A fresh passkey touch, for this request, by the owner whose session this is.
     let assertion: unknown = null;
@@ -491,19 +696,39 @@ consentRoutes.post('/oauth/authorize', async (c) => {
       opens,
       client: agentClient(clientName, redirectHost),
       redirectUri: approved.request.redirectUri,
+      review: mark,
     } satisfies AgentProps,
   });
-  return leave(approved.headers, redirectTo);
+  approved.headers.append('Set-Cookie', FORGET);
+  const asked = askedFor(form.get('demo')); // nothing when the box was unticked
+  return leave(approved.headers, redirectTo, asked ? await missed(c, session, asked) : '');
 });
+
+/** Either answer settles what a demo asked for: the next agent to connect is not offered it again. */
+const FORGET = generateCookie(ASKED_COOKIE, '', { ...ASKED_OPTIONS, maxAge: 0 });
+
+/** Adds the app that was asked for in a demo, and says why when it could not. The agent is connected either way. */
+async function missed(c: C, session: Extract<Actor, { type: 'session' }>, { demo, id }: NonNullable<Asked>): Promise<string> {
+  try {
+    if (await addOnce(c.env, session, demo, id)) demoKept(c.env, demo.name);
+    return '';
+  } catch (error) {
+    const known = asCoreError(error);
+    if (!known) console.error('a demo was not added', error);
+    return `${demo.app.name} was not added. ${known?.message ?? 'Something went wrong.'} You can add it later from Explore in Handroll.`;
+  }
+}
 
 /**
  * Sends the browser back to the agent with a page that navigates, not a redirect. Chromium applies the consent
  * page's form-action to every redirect that follows the form, so a redirect would be blocked as soon as the
  * agent's callback forwards to another origin of its own. It is the same Handroll page as the others, for the
- * moment it shows, or for good where the script does not run and the link is the way on.
+ * moment it shows, or for good where the script does not run and the link is the way on. With something to `say`
+ * first, the person goes on by the link.
  */
-function leave(headers: Headers, to: string) {
+function leave(headers: Headers, to: string, say = '') {
   const nonce = crypto.randomUUID();
+  const title = say ? 'Your agent is connected' : 'Returning to your agent';
   headers.delete('Location');
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', 'no-store');
@@ -512,10 +737,15 @@ function leave(headers: Headers, to: string) {
     'Content-Security-Policy',
     `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
   );
-  const main = html`<h1>Returning to your agent</h1>
+  const main = html`<h1>${title}</h1>
+    ${say ? html`<p role="alert">${say}</p>` : ''}
     <p><a id="continue" href="${to}">Continue to your agent</a></p>
-    <script nonce="${nonce}">
-      location.replace(document.getElementById('continue').href);
-    </script>`;
-  return new Response(shell(nonce, 'Returning to your agent', main).toString(), { headers });
+    ${
+      say
+        ? ''
+        : html`<script nonce="${nonce}">
+            location.replace(document.getElementById('continue').href);
+          </script>`
+    }`;
+  return new Response(shell(nonce, title, main).toString(), { headers });
 }

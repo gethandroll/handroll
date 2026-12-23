@@ -1,0 +1,31 @@
+{
+  "served": [
+    "maplibre-gl@6.21.0"
+  ],
+  "installed": [
+    "@mapbox/jsonlint-lines-primitives@2.0.3",
+    "@mapbox/point-geometry@1.1.0",
+    "@mapbox/tiny-sdf@2.3.0",
+    "@mapbox/unitbezier@1.0.0",
+    "@mapbox/vector-tile@3.0.0",
+    "@maplibre/geojson-vt@7.0.1",
+    "@maplibre/maplibre-gl-style-spec@27.1.0",
+    "@maplibre/mlt@1.4.0",
+    "@maplibre/vt-pbf@4.3.3",
+    "@types/geojson@7946.0.16",
+    "bidi-js@1.1.0",
+    "earcut@3.2.4",
+    "gl-matrix@3.4.4",
+    "json-stringify-pretty-compact@4.0.0",
+    "kdbush@4.1.0",
+    "minimist@1.2.8",
+    "murmurhash-js@1.0.0",
+    "pbf@5.2.1",
+    "potpack@2.1.0",
+    "protocol-buffers-schema@3.6.1",
+    "quickselect@3.0.0",
+    "require-from-string@2.0.2",
+    "tinyqueue@3.0.0",
+    "zustand@5.1.0"
+  ]
+}

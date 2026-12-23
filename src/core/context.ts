@@ -1,14 +1,14 @@
 // What an app host needs before it does any work: the app at the address, who the cookie's token is, and what the app
 // lets that actor reach. They are read in one D1 batch, one call where three were.
 import type { Actor, Platform } from '../contract';
-import { accessBySlug, accessOf, type AccessRow } from './access';
+import { accessBySlug, accessOf, type AccessRow, type OpenRow } from './access';
 import { appGrantsOf, appBySlugStatement, appBySlug, appOfRow } from './apps';
 import { appTokenBySlug, sha256Hex, usedAppToken, type AppTokenRow } from './auth';
 import { crossing } from './db';
 
 type AppRow = Parameters<typeof appOfRow>[1];
 export type HostedApp = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
-export type AppContext = { app: HostedApp; actor: Extract<Actor, { type: 'app' | 'preview' }> | null };
+export type AppContext = { app: HostedApp; actor: Extract<Actor, { type: 'app' | 'preview' }>; open: OpenRow } | { app: HostedApp; actor: null };
 
 /**
  * How long a Cloudflare location keeps the app it found at an address, or that it found none. Only the app's own row
@@ -40,7 +40,8 @@ async function keep(slug: string, username: string, app: HostedApp | null) {
 
 /**
  * The app at `<slug>--<username>` and the actor the app cookie's `token` stands for. Null when there is no such app,
- * or its owner is suspended. The actor is null for a token that is revoked, expired or another app's. Called only
+ * or its owner is suspended. The actor is null for a token that is revoked, expired or another app's, and for a member's
+ * once they are out of the app (`memberIn` in src/core/auth.ts). Called only
  * with a cookie: a request with none is a stranger, and what is stored is not read for a stranger.
  *
  * The app comes from this location's kept lookup when there is one (see APP_LOOKUP_TTL_MS), else it is read in the
@@ -58,7 +59,7 @@ export async function appContext(env: Env, token: string, slug: string, username
       accessBySlug(env, slug, username),
     ]);
     const row = tokenResult!.results[0] as AppTokenRow | undefined;
-    const accessRow = accessResult!.results[0] as AccessRow | undefined;
+    const accessRow = accessResult!.results[0] as (AccessRow & OpenRow) | undefined;
     const access = accessOf(accessRow);
     if (!row || !accessRow || !access) return known.app && { app: known.app, actor: null };
     // The grants come with the access, never from the kept row: a phone that updated to the new worker within the time
@@ -67,6 +68,7 @@ export async function appContext(env: Env, token: string, slug: string, username
       return {
         app: { ...known.app, grants: appGrantsOf(accessRow.grants) },
         actor: { ...(await usedAppToken(env, hash, known.app.id, row, platform)), access },
+        open: accessRow,
       };
   }
   const [appResult, tokenResult, accessResult] = await crossing(env, 'context.app').batch([
@@ -79,7 +81,8 @@ export async function appContext(env: Env, token: string, slug: string, username
   if (!app || app.live_version !== null) await keep(slug, username, app);
   if (!app) return null;
   const row = tokenResult!.results[0] as AppTokenRow | undefined;
-  const access = accessOf(accessResult!.results[0] as AccessRow | undefined);
-  if (!row || !access) return { app, actor: null };
-  return { app, actor: { ...(await usedAppToken(env, hash, app.id, row, platform)), access } };
+  const accessRow = accessResult!.results[0] as (AccessRow & OpenRow) | undefined;
+  const access = accessOf(accessRow);
+  if (!row || !accessRow || !access) return { app, actor: null };
+  return { app, actor: { ...(await usedAppToken(env, hash, app.id, row, platform)), access }, open: accessRow };
 }

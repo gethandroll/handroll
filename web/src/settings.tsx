@@ -1,30 +1,31 @@
 import type { FunctionComponent } from 'preact';
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ClientAuth, Gates } from '../../src/contract';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { LIMITS, type ClientAuth, type Gates } from '../../src/contract';
 import { GATE_LABELS, scriptGrantsOf } from '../../src/headline';
 import { api, call, get, send, type Agent, type Me, type Passkey, type SavedKey } from './api';
 import { useInstall } from './install';
-import { BLOCKED, usePush } from './push';
+import { BLOCKED, BLOCKED_IOS, TIPS_PUSH, chooseTips, timeZone, usePush } from './push';
 import { inApp, pushAvailable } from './native';
+import { PlanSection } from './settings-plan';
 import { addPasskey } from './signin';
-import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, Row, go, useAction, useLoad } from './ui';
+import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, Row, go, stepsShow, useAction, useBeside, useLoad } from './ui';
 import { EMPTY, hint, nextStep, settle, type Facts, type Form, type Moment, type Need, type Note } from './keys-step';
 import { FEEDBACK_TYPE, bareAddress, list, when } from './words';
 
 function AskBefore() {
   const { data, error } = useLoad(get.gates);
-  const [shown, setShown] = useState<Gates | null>(null);
+  const [shown, setShown] = useState<Gates>();
   const act = useAction();
   const gates = shown ?? data;
   if (error) return <Failed error={error} />;
   if (!gates) return <Loading />;
-  // The switch moves at once; it moves back if the change could not be saved.
-  const toggle = async (key: keyof Gates) => {
-    const next = { ...gates, [key]: !gates[key] };
-    setShown(next);
+  // The switch moves at once; it moves back if the change could not be saved. The answer is every rule as it is now, so
+  // a screen open since before another device's change puts itself right.
+  const toggle = async (gate: keyof Gates, on: boolean) => {
+    setShown({ ...gates, [gate]: on });
     // Turning one off takes the passkey again, as saving a key does.
-    const put = async () => send(api.settings.gates.$put({ json: { ...next, ...(gates[key] && (await touch('nothing was changed'))) } }));
+    const put = async () => setShown(await send(api.settings.gates.$put({ json: { gate, on, ...(!on && (await touch('nothing was changed'))) } })));
     if (!(await act.run(put))) setShown(gates);
   };
   return (
@@ -32,8 +33,8 @@ function AskBefore() {
       <legend>Ask me before an agent does any of these</legend>
       {GATE_LABELS.map(([key, label]) => (
         <label class="check" key={key}>
-          {/* Each save sends every switch, so the next one waits for it. `disabled` would drop the keyboard's place. */}
-          <input type="checkbox" checked={gates[key]} aria-disabled={act.busy} onClick={(e) => (act.busy ? e.preventDefault() : toggle(key))} />
+          {/* Each answer sets every switch, so the next change waits for it. `disabled` would drop the keyboard's place. */}
+          <input type="checkbox" checked={gates[key]} aria-disabled={act.busy} onClick={(e) => (act.busy ? e.preventDefault() : toggle(key, !gates[key]))} />
           {label}
         </label>
       ))}
@@ -46,12 +47,52 @@ function AskBefore() {
   );
 }
 
-function Notifications() {
+/**
+ * Tips in a new person's first four weeks, under the device's switch, while `me.tips` says they are in them: whether to
+ * show them on Home, and, only while those are on and this device's notifications are too, whether to send them as
+ * notifications as well. Each box moves at once and moves back if it could not be saved; `me.tips` follows what was.
+ */
+function TipsChoice({ me, deviceOn }: { me: Me; deviceOn: boolean }) {
+  const [shown, setShown] = useState(me.tips);
+  const act = useAction();
+  if (!shown) return null;
+  const save = async (next: { on: boolean; push: boolean }) => {
+    setShown(next);
+    if (await act.run(() => chooseTips(next.on, next.push ? timeZone() : null))) me.tips = next;
+    else setShown(shown);
+  };
+  return (
+    <>
+      <label class="check">
+        <input type="checkbox" checked={shown.on} disabled={act.busy} onChange={(e) => void save({ on: e.currentTarget.checked, push: false })} />
+        Show me tips in my first four weeks
+      </label>
+      {shown.on && deviceOn && (
+        <>
+          <label class="check">
+            <input type="checkbox" checked={shown.push} disabled={act.busy} onChange={(e) => void save({ on: true, push: e.currentTarget.checked })} />
+            {TIPS_PUSH}
+          </label>
+          <p class="muted">Between 10 in the morning and 6 in the evening, your time.</p>
+        </>
+      )}
+      <Problem>{act.error}</Problem>
+    </>
+  );
+}
+
+function Notifications({ me }: { me: Me }) {
   const { state, turnOn, turnOff, act } = usePush();
   return (
     <>
-      {state === 'unsupported' && <p>This browser cannot show notifications. On an iPhone, add Handroll to your Home Screen and open it from there.</p>}
-      {state === 'blocked' && <p>{BLOCKED}</p>}
+      {state === 'unsupported' && (
+        <p>
+          {inApp()
+            ? 'Update Handroll to get notifications on this device.'
+            : 'This browser cannot show notifications. On an iPhone, add Handroll to your Home Screen and open it from there.'}
+        </p>
+      )}
+      {state === 'blocked' && <p>{inApp() ? BLOCKED_IOS : BLOCKED}</p>}
       {(state === 'off' || state === 'on' || state === 'checking') && (
         <label class="check">
           <input
@@ -69,6 +110,7 @@ function Notifications() {
         </p>
       )}
       <Problem>{act.error}</Problem>
+      <TipsChoice me={me} deviceOn={state === 'on'} />
     </>
   );
 }
@@ -92,7 +134,7 @@ function InstallHere() {
   );
 }
 
-/** What stops when an agent is revoked: the routines it holds, grouped by app. Two apps of one name are two groups. */
+/** What stops when an agent is disconnected: the routines it holds, grouped by app. Two apps of one name are two groups. */
 function goesQuiet({ name, routines }: Agent) {
   const apps = new Map<string, Agent['routines']>();
   for (const r of routines) apps.set(r.app_id, [...(apps.get(r.app_id) ?? []), r]);
@@ -106,13 +148,31 @@ function goesQuiet({ name, routines }: Agent) {
 
 /**
  * The connected agents, and how to connect one. The steps fold away under "Connect another agent" only once the list
- * shows one; while it loads, or when it fails, nobody knows whether any is connected, so they stay open.
+ * shows one; while it loads, or when it fails, nobody knows whether any is connected, so they stay open. With no room for
+ * another, that is said in the open too.
  * `/settings#connect`, where other screens send someone to connect an agent, opens the steps and brings them into view
  * with focus on their heading, once the list above them is in; the address is then made plain again. Until then the
  * screen's own heading leaves focus where it was (Heading), so focus moves once, to the steps.
  */
-function Agents({ me }: { me: Me }) {
-  const { data, error, reload } = useLoad(get.agents);
+function Agents() {
+  const { data, error, reload, refresh } = useLoad(get.agents);
+  useBeside(refresh, stepsShow);
+  // An agent that was not in the list before this one connected while the page was open.
+  const before = useRef<string[]>(undefined);
+  const [news, setNews] = useState<string>();
+  useLayoutEffect(() => {
+    const came = before.current && data?.find((a) => !before.current!.includes(a.id));
+    if (came) setNews(came.id);
+    if (data) before.current = data.map((a) => a.id);
+  }, [data]);
+  const card = {
+    joined: data?.find((a) => a.id === news),
+    again: () => {
+      setNews(undefined);
+      document.getElementById('connect-title')!.focus();
+    },
+    full: !!data && data.length >= LIMITS.user_agents,
+  };
   const act = useAction();
   const [revoking, setRevoking] = useState<Agent | null>(null);
   const revoke = (id: string) =>
@@ -148,34 +208,29 @@ function Agents({ me }: { me: Me }) {
                 <strong>{a.name}</strong>
                 <div class="muted">Connected {when(a.created)}</div>
               </div>
-              <button class="danger" disabled={act.busy} aria-label={`Revoke ${a.name}`} onClick={() => setRevoking(a)}>
-                Revoke
+              <button class="danger" disabled={act.busy} aria-label={`Disconnect ${a.name}`} onClick={() => setRevoking(a)}>
+                Disconnect
               </button>
             </li>
           ))}
         </ul>
       )}
       {revoking && (
-        <Confirm
-          title={`Revoke ${revoking.name}?`}
-          yes="Revoke"
-          onYes={() => {
-            setRevoking(null);
-            void revoke(revoking.id);
-          }}
-          onNo={() => setRevoking(null)}
-        >
+        <Confirm title={`Disconnect ${revoking.name}?`} yes="Disconnect" onYes={() => void revoke(revoking.id)} onNo={() => setRevoking(null)}>
           {revoking.routines.length ? goesQuiet(revoking) : 'It loses access at once. To use it again you connect it again.'}
         </Confirm>
       )}
       <Problem>{act.error}</Problem>
-      {data?.length ? (
+      <p class="hidden" role="status">
+        {card.joined && `${card.joined.name} is connected`}
+      </p>
+      {data?.length && !card.full ? (
         <details>
           <summary>Connect another agent</summary>
-          <ConnectCard me={me} />
+          <ConnectCard {...card} />
         </details>
       ) : (
-        <ConnectCard me={me} />
+        <ConnectCard {...card} />
       )}
     </>
   );
@@ -300,15 +355,7 @@ function PasskeyList() {
       </p>
       <Problem>{act.error}</Problem>
       {removing && (
-        <Confirm
-          title={`Remove ${removing.name}?`}
-          yes="Remove with your passkey"
-          onYes={() => {
-            setRemoving(null);
-            remove(removing);
-          }}
-          onNo={() => setRemoving(null)}
-        >
+        <Confirm title={`Remove ${removing.name}?`} yes="Remove with your passkey" onYes={() => remove(removing)} onNo={() => setRemoving(null)}>
           It can no longer sign in or open your apps, and anywhere it signed in is signed out.
         </Confirm>
       )}
@@ -748,15 +795,7 @@ function Keys({ onChange }: { onChange?: () => void }) {
         </form>
       </details>
       {removing && (
-        <Confirm
-          title={`Remove the ${removing.name} ${noun(removing)}?`}
-          yes="Remove"
-          onYes={() => {
-            setRemoving(null);
-            void remove(removing);
-          }}
-          onNo={() => setRemoving(null)}
-        >
+        <Confirm title={`Remove the ${removing.name} ${noun(removing)}?`} yes="Remove" onYes={() => void remove(removing)} onNo={() => setRemoving(null)}>
           {removing.used_by.length
             ? `${list(removing.used_by)} ${removing.used_by.length === 1 ? 'uses' : 'use'} it. Without it, what ${removing.used_by.length === 1 ? 'it asks' : 'they ask'} of ${removing.host} will be refused until you ${removing.connection ? 'connect a service' : 'save a key'} with this name again.`
             : `No app uses it. Handroll forgets it for good.`}
@@ -827,27 +866,12 @@ function SignOutEverywhere() {
       </p>
       <Problem>{act.error}</Problem>
       {asking && (
-        <Confirm
-          title="Sign out everywhere?"
-          yes="Sign out everywhere"
-          onYes={() => {
-            setAsking(false);
-            end();
-          }}
-          onNo={() => setAsking(false)}
-        >
+        <Confirm title="Sign out everywhere?" yes="Sign out everywhere" onYes={end} onNo={() => setAsking(false)}>
           Every other browser signed in to your Handroll is signed out. This one stays signed in.
         </Confirm>
       )}
     </>
   );
-}
-
-// The iOS app's switch is its own code, which a browser never downloads.
-function InAppNotifications() {
-  const { data, error } = useLoad(() => import('./native-push'));
-  if (data) return <data.NativePush />;
-  return error ? <Problem>Could not load notifications. Check your connection and try again.</Problem> : <Loading />;
 }
 
 export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
@@ -859,15 +883,16 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
       <Heading title="Settings" />
       <section aria-labelledby="s-agents">
         <h2 id="s-agents">Who builds your apps</h2>
-        <Agents me={me} />
+        <Agents />
       </section>
       <InstallHere />
       <section aria-labelledby="s-notify">
         <h2 id="s-notify" tabIndex={-1}>
           Notifications
         </h2>
-        {pushAvailable() ? <InAppNotifications /> : inApp() ? <p>Update Handroll to get notifications on this device.</p> : <Notifications />}
+        <Notifications me={me} />
       </section>
+      <PlanSection me={me} />
       <section aria-labelledby="s-yours">
         <h2 id="s-yours">Your stuff</h2>
         <ul class="rows">
@@ -894,7 +919,9 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           onClick={() =>
             act.run(async () => {
               // The device's notifications stop with the session anyway, so a failure here does not hold up signing out.
-              if (pushAvailable()) await import('./native-push').then((m) => m.beforeSignOut()).catch(() => {});
+              try {
+                if (pushAvailable()) await (await import('./native-push')).beforeSignOut();
+              } catch {}
               await call('/auth/logout', 'POST');
               await self.caches?.delete('apps');
               onSignOut();
@@ -903,6 +930,7 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         >
           Sign out
         </button>
+        {inApp() && <p class="muted">Your browser stays signed in to Handroll and your apps.</p>}
       </section>
       {me.policies && (
         <p class="muted">

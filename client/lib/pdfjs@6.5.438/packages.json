@@ -1,0 +1,8 @@
+{
+  "served": [
+    "pdfjs-dist@6.5.438"
+  ],
+  "installed": [
+    "@napi-rs/canvas@1.2.1"
+  ]
+}

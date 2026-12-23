@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "app.handroll/handroll",
+  "title": "Handroll",
+  "description": "Ask your agent for an app, approve it with a passkey, and it lands on your phone's home screen.",
+  "version": "2.0.0",
+  "websiteUrl": "https://handroll.app",
+  "repository": {
+    "url": "https://github.com/gethandroll/handroll",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://handroll.app/brand/app-icon-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://handroll.app/mcp"
+    },
+    {
+      "type": "streamable-http",
+      "url": "https://{domain}/mcp",
+      "variables": {
+        "domain": {
+          "description": "The domain of a Handroll you deployed yourself",
+          "isRequired": true
+        }
+      }
+    }
+  ]
+}

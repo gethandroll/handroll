@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { LIMITS } from '../../src/contract';
 import { api, send } from './api';
 import { Back, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
@@ -12,6 +12,7 @@ export function Preferences() {
   const act = useAction();
   const [text, setText] = useState<string | null>(null);
   const [saved, setSaved] = useState('');
+  const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (data) setText(data.preferences);
   }, [data]);
@@ -21,8 +22,11 @@ export function Preferences() {
   const save = (e: Event) => {
     e.preventDefault();
     setSaved('');
+    const sent = box.current!.value;
     void act.run(async () => {
-      const stored = (await send(api.settings.preferences.$put({ json: { preferences: text ?? '' } }))).preferences;
+      const stored = (await send(api.settings.preferences.$put({ json: { preferences: sent } }))).preferences;
+      // Words typed while the save was on its way are not saved yet: they stay, and nothing says they were.
+      if (box.current?.value !== sent) return;
       setText(stored);
       setSaved(stored ? 'Saved. Your agents read it the next time they look at your apps.' : 'Saved. You have no note now.');
     });
@@ -47,6 +51,7 @@ export function Preferences() {
           <label for="preferences-text">Your note</label>
           <textarea
             id="preferences-text"
+            ref={box}
             rows={8}
             value={text}
             aria-describedby="preferences-hint preferences-count"

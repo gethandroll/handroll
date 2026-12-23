@@ -1,9 +1,34 @@
-import { CoreError, INVITE_TTL_MS, TERMS_VERSION, type Enrolled, type InviteView, type Owner, type PersonView, type UsersCore } from '../contract';
+import {
+  CoreError,
+  INVITE_TTL_MS,
+  LIMITS,
+  TERMS_VERSION,
+  type Enrolled,
+  type InviteView,
+  type Owner,
+  type PersonView,
+  type PlanKey,
+  type UsersCore,
+} from '../contract';
 import { RESERVED_USERNAMES, superHost } from '../host';
-import { DEFAULT_GATES, dropPasskey, originOf, passkeyAdded, registrationOptions, sessionHash, sha256Hex, takeChallenge, verifiedPasskey } from './auth';
+import {
+  DEFAULT_GATES,
+  auth,
+  dropPasskey,
+  freshTouch,
+  originOf,
+  passkeyAdded,
+  registrationOptions,
+  sessionHash,
+  sha256Hex,
+  takeChallenge,
+  verifiedPasskey,
+} from './auth';
 import { guard } from './apps';
 import { platformOf, refSource, signedUp } from './counters';
 import { crossing, directory, type Handle } from './db';
+import { dropUnsigned } from './push';
+import { ACCOUNTS_MADE, joinRefusal, mostIn, openShare, sharing, tellOwner, type OpenShare } from './sharing';
 import { OPEN_TODAY, signup, utcDayStart } from './signup';
 import { verifyTurnstile } from './turnstile';
 
@@ -81,6 +106,36 @@ async function liveInvite(env: Env, code: unknown, kind: 'join' | 'recover') {
   return row;
 }
 
+const unlessUnknown = (error: unknown) => {
+  if (error instanceof CoreError && error.status === 404) return null;
+  throw error;
+};
+
+/**
+ * What a code typed to join names: a live join invite, or a live link an owner made to share an app, whose owner then
+ * invites the account. Anything else is one 404, whichever it was.
+ */
+async function liveJoin(env: Env, code: unknown) {
+  const invite = await liveInvite(env, code, 'join').catch(unlessUnknown);
+  if (invite) return { id: invite.id, invited_by: invite.created_by, share: null };
+  const share = await openShare(env, code).catch(unlessUnknown);
+  if (!share) throw noInvite();
+  return { id: share.id, invited_by: share.owner, share };
+}
+
+const accountsFull = () =>
+  new CoreError(409, 'conflict', 'This link has made all the accounts it can. If you have an account, sign in and open the link again.');
+
+/** The accounts an owner's links have made, and whether they may make another. */
+const madeBy = async (env: Env, owner: Owner) => (await directory(env).prepare(`SELECT ${ACCOUNTS_MADE} AS n`).bind(owner).first<number>('n')) ?? 0;
+
+/** Why a join by a link of an app rolled back, read again. */
+async function shareRefusal(env: Env, share: OpenShare, code: unknown, owner: Owner) {
+  const refusal = await joinRefusal(env, code, owner);
+  if (refusal.status === 404) return noInvite();
+  return (await madeBy(env, share.owner)) >= LIMITS.share_accounts ? accountsFull() : refusal;
+}
+
 /** Spends an invite inside a batch; the guard rolls the batch back if another use got there first. */
 const spendInvite = (db: Handle<'directory'>, id: string, owner: Owner, now: number) => [
   db.prepare('UPDATE invites SET used = ?, used_by = ? WHERE id = ? AND used IS NULL AND revoked IS NULL AND expires > ?').bind(now, owner, id, now),
@@ -136,7 +191,7 @@ export async function joinVerify(env: Env, req: Request, body: Parameters<UsersC
   const challenge = await takeChallenge(env, body.challenge_id);
   const m = (body.code === undefined ? /^open:([^:]+):()(.+)$/ : /^join:([^:]+):([^:]+):(.+)$/).exec(challenge.purpose);
   if (!m) throw notThisSignUp();
-  const invite = body.code === undefined ? null : await liveInvite(env, body.code, 'join');
+  const invite = body.code === undefined ? null : await liveJoin(env, body.code);
   // Another live invite's code is refused as an unknown one is, so the answer says nothing about it.
   if (invite && invite.id !== m[2]) throw noInvite();
   const username = await checkUsername(env, body.username);
@@ -151,18 +206,37 @@ export async function joinVerify(env: Env, req: Request, body: Parameters<UsersC
     .batch([
       db
         .prepare('INSERT INTO users (id, username, created, invited_by, recovery_hash, terms, joined_via) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(owner, username, now, invite?.created_by ?? null, await codeHash(recovery_code), TERMS_VERSION, invite ? 'invite' : 'open'),
+        .bind(
+          owner,
+          username,
+          now,
+          invite?.invited_by ?? null,
+          await codeHash(recovery_code),
+          TERMS_VERSION,
+          invite ? (invite.share ? 'share' : 'invite') : 'open',
+        ),
       db.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?)').bind(owner, JSON.stringify(DEFAULT_GATES)),
       passkey.insert,
-      ...(invite ? spendInvite(directory(env), invite.id, owner, now) : [withinDoor(directory(env), now)]),
+      // A link of an app is spent, and the account made its member, in this batch; the owner's links may have made at most
+      // `LIMITS.share_accounts` accounts, this one counted.
+      ...(invite?.share
+        ? [
+            guard(directory(env), `${ACCOUNTS_MADE} <= ${LIMITS.share_accounts}`, invite.share.owner),
+            ...sharing.joinStatements(directory(env), invite.share, owner, await mostIn(env, invite.share.owner), now),
+          ]
+        : invite
+          ? spendInvite(directory(env), invite.id, owner, now)
+          : [withinDoor(directory(env), now)]),
     ])
     .catch(async (error) => {
       if (!String(error).includes('malformed JSON')) return nameRace(error);
       // The guard rolled the batch back: a spent invite, or a door that closed or filled since the options.
+      if (invite?.share) throw await shareRefusal(env, invite.share, body.code, owner);
       if (invite || !(await signup.state(env)).open) throw noInvite();
       throw signupFull();
     });
   signedUp(env, owner, typeof body.ref === 'string' && body.ref !== '' ? refSource(body.ref) : '', platformOf(req));
+  if (invite?.share) await tellOwner(env, invite.share, owner);
   return { owner: owner, recovery_code, passkeyId: passkey.id };
 }
 
@@ -205,7 +279,8 @@ export const users: UsersCore = {
 
   async joinOptions(env, _req, input) {
     if (input.code !== undefined) {
-      const invite = await liveInvite(env, input.code, 'join');
+      const invite = await liveJoin(env, input.code);
+      if (invite.share && (await madeBy(env, invite.share.owner)) >= LIMITS.share_accounts) throw accountsFull();
       const username = await checkUsername(env, input.username);
       const owner = crypto.randomUUID();
       // The owner and the name ride in the purpose, so the passkey's user handle, its name and the users row agree; the
@@ -233,7 +308,7 @@ export const users: UsersCore = {
   recoverVerify,
 
   invites: {
-    async create(env, admin, input) {
+    async create(env, admin, input, assertion) {
       await asAdmin(env, admin);
       if (input?.kind !== 'join' && input?.kind !== 'recover')
         throw new CoreError(422, 'invalid', 'An invite is to join or to recover an account.', { field: 'kind' });
@@ -251,6 +326,7 @@ export const users: UsersCore = {
             .first<string>('id')) ?? null;
         if (!owner) throw new CoreError(422, 'invalid', 'Choose whose account the invite recovers.', { field: 'owner' });
       }
+      await freshTouch(env, admin.owner, assertion);
       const code = inviteCode();
       await directory(env)
         .prepare('INSERT INTO invites (id, code_hash, kind, owner, created_by, note, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -264,7 +340,7 @@ export const users: UsersCore = {
       await asAdmin(env, admin);
       const { results } = await directory(env)
         .prepare(
-          'SELECT i.id, i.kind, i.note, i.created, i.expires, i.used, u.username AS used_by_username, i.revoked FROM invites i LEFT JOIN users u ON u.id = i.used_by ORDER BY i.created DESC',
+          "SELECT i.id, i.kind, i.note, i.created, i.expires, i.used, u.username AS used_by_username, i.revoked FROM invites i LEFT JOIN users u ON u.id = i.used_by WHERE i.kind <> 'share' ORDER BY i.created DESC",
         )
         .all<InviteView>();
       return results;
@@ -273,8 +349,12 @@ export const users: UsersCore = {
     async revoke(env, admin, id) {
       await asAdmin(env, admin);
       const db = directory(env);
-      const done = await db.prepare('UPDATE invites SET revoked = ? WHERE id = ? AND revoked IS NULL AND used IS NULL').bind(Date.now(), id).run();
-      if (!done.meta.changes && !(await db.prepare('SELECT 1 FROM invites WHERE id = ?').bind(id).first()))
+      // An owner's share links are theirs: the admin neither sees nor cancels them.
+      const done = await db
+        .prepare("UPDATE invites SET revoked = ? WHERE id = ? AND kind <> 'share' AND revoked IS NULL AND used IS NULL")
+        .bind(Date.now(), id)
+        .run();
+      if (!done.meta.changes && !(await db.prepare("SELECT 1 FROM invites WHERE id = ? AND kind <> 'share'").bind(id).first()))
         throw new CoreError(404, 'not_found', 'No such invite');
     },
   },
@@ -287,25 +367,49 @@ export const users: UsersCore = {
         .prepare(
           `SELECT u.id, u.username, u.admin, u.suspended, u.created, u.removed, u.joined_via, i.username AS invited_by_username,
            (SELECT COUNT(*) FROM apps a WHERE a.owner = u.id AND a.deleted IS NULL) AS apps,
-           (SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT f.blob, f.size FROM app_files f JOIN apps a ON a.id = f.app_id WHERE a.owner = u.id)) AS storage_bytes
-         FROM users u LEFT JOIN users i ON i.id = u.invited_by ORDER BY u.created`,
+           (SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT f.blob, f.size FROM app_files f JOIN apps a ON a.id = f.app_id WHERE a.owner = u.id)) AS storage_bytes,
+           p.plan AS plan_key, p.until AS plan_until, p.source AS plan_source, p.note AS plan_note
+         FROM users u LEFT JOIN users i ON i.id = u.invited_by LEFT JOIN plans p ON p.owner = u.id ORDER BY u.created`,
         )
-        .all<Omit<PersonView, 'admin' | 'suspended' | 'username'> & { admin: number; suspended: number | null; username: string | null }>();
-      return results.map((r) => ({ ...r, username: r.username ?? '', admin: r.admin === 1, suspended: r.suspended !== null }));
+        .all<
+          Omit<PersonView, 'admin' | 'suspended' | 'username' | 'plan'> & {
+            admin: number;
+            suspended: number | null;
+            username: string | null;
+            plan_key: PlanKey | null;
+            plan_until: number | null;
+            plan_source: 'stripe' | 'grant' | null;
+            plan_note: string | null;
+          }
+        >();
+      return results.map(({ plan_key, plan_until, plan_source, plan_note, ...r }) => ({
+        ...r,
+        username: r.username ?? '',
+        admin: r.admin === 1,
+        suspended: r.suspended !== null,
+        plan: plan_key && plan_until !== null && plan_source ? { plan: plan_key, until: plan_until, source: plan_source, note: plan_note ?? '' } : null,
+      }));
     },
 
     async suspend(env, admin, owner, on) {
       await asAdmin(env, admin);
       if (owner === admin.owner) throw new CoreError(409, 'conflict', 'You cannot suspend your own account.');
       const now = Date.now();
-      const db = directory(env);
+      const db = crossing(env, 'users.suspend');
       const [done] = await db.batch([
         on
           ? db.prepare('UPDATE users SET suspended = COALESCE(suspended, ?) WHERE id = ?').bind(now, owner)
           : db.prepare('UPDATE users SET suspended = NULL WHERE id = ?').bind(owner),
-        ...(on ? [db.prepare('UPDATE app_tokens SET revoked = ? WHERE owner = ? AND revoked IS NULL').bind(now, owner)] : []),
+        // Their agents could not come while suspended, so their routines are counted from now (src/core/behind.ts).
+        on
+          ? db.prepare('UPDATE app_tokens SET revoked = ?1 WHERE (owner = ?2 OR member = ?2) AND revoked IS NULL').bind(now, owner)
+          : db.prepare('UPDATE routines SET since = ? WHERE owner = ?').bind(now, owner),
+        // Every device of their apps, and theirs in apps they joined, is signed out, so it hears nothing after the suspension is lifted either.
+        ...(on ? [dropUnsigned(db, '((owner = ?1 AND app_id IS NOT NULL) OR member = ?1)', owner)] : []),
       ]);
       if (!done!.meta.changes) throw new CoreError(404, 'not_found', 'No such person');
+      // A repo checks its tokens itself, so theirs are ended there too.
+      if (on) await auth.endGitTokens(env, owner);
     },
 
     async releaseUsername(env, admin, owner) {
@@ -329,10 +433,12 @@ export const users: UsersCore = {
 
   sessions: {
     async endAll(env, session, req) {
-      await directory(env)
-        .prepare('DELETE FROM sessions WHERE owner = ? AND token_hash IS NOT ?')
-        .bind(session.owner, await sessionHash(req))
-        .run();
+      const db = directory(env);
+      await db.batch([
+        db.prepare('DELETE FROM sessions WHERE owner = ? AND token_hash IS NOT ?').bind(session.owner, await sessionHash(env, req)),
+        dropUnsigned(db, 'owner = ? AND app_id IS NULL', session.owner),
+      ]);
+      await auth.endGitTokens(env, session.owner, session.owner); // those the owner made, in whichever session
     },
   },
 };

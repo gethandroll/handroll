@@ -36,7 +36,8 @@ import {
   type WrittenFile,
 } from '../contract';
 import { appHost, isOutsideHost, isSlug, isTokenPath, superHost } from '../host';
-import { DEFAULT_GATES, originOf, sha256Hex } from './auth';
+import { ICON_POLICY } from '../icon';
+import { DEFAULT_GATES, auth, originOf, sha256Hex } from './auth';
 import { riskyPattern } from './redos';
 import { blobs } from './blobs';
 import { artifactsOn, gitOff, repos } from './git';
@@ -46,6 +47,7 @@ import { nextDue, scheduleWords, scriptState } from './scripts';
 import { NO_USAGE, appUsage } from './app-usage';
 import { asCoreError } from './errors';
 import { count } from './counters';
+import { FILE_ROW, historyGuard, historyRefused, jsonBytes, versionGuard } from './history';
 import { crossing, directory, owned, type Batchable, type Handle, type Store } from './db';
 import { attention } from './attention';
 import { quota } from './quota';
@@ -79,6 +81,7 @@ type AppRow = {
   draft_version: number | null;
   copied_from: Owner | null; // whose copy link made it, or a duplicate of such an app
   layers: string; // JSON LayerPin[]
+  review_mode: number; // 1 while on
 };
 type KindRow = { name: string; schema: string; search_fields: string; file_fields: string };
 export type ApprovalRow = Omit<ApprovalView, 'payload' | 'schedule_words' | 'result' | 'url' | 'app_url'> & {
@@ -144,10 +147,32 @@ function assertAuthor(actor: Actor): asserts actor is Author {
   if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'Only the owner or a connected agent can change an app');
 }
 
-export function event(env: Env, actor: Actor, appId: string, action: EventAction, x: { kind?: string; before?: unknown; after?: unknown }) {
-  return owned(env, actor.owner)
-    .prepare('INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, kind, before, after, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(actor.owner, appId, actor.type, actor.id, actor.name, action, x.kind ?? null, json(x.before), json(x.after), Date.now());
+/** What an event's row takes beside its before and after, its indexes too. */
+const EVENT_ROW = 200;
+/** An owner's own small events have room past the day's limit, so one whose agents used the day up can still go back a version. */
+const SMALL_EVENT = 1_000;
+const OWNER_SPARE = 10_000_000;
+
+/** The statements that log an event about an app and count its bytes towards the owner's history for the day (src/core/history.ts), with `row`: the bytes the change stores and the event does not hold. */
+export function event(
+  env: Env,
+  actor: Actor,
+  appId: string,
+  action: EventAction,
+  x: { kind?: string; before?: unknown; after?: unknown; row?: number },
+): Batchable<'owned'>[] {
+  const [before, after, now] = [json(x.before), json(x.after), Date.now()];
+  const size = EVENT_ROW + jsonBytes(before) + jsonBytes(after) + (x.row ?? 0);
+  const spare = actor.type === 'session' && size <= SMALL_EVENT ? OWNER_SPARE : 0;
+  return [
+    owned(env, actor.owner)
+      .prepare(
+        'INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, kind, before, after, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(actor.owner, appId, actor.type, actor.id, actor.name, action, x.kind ?? null, before, after, now),
+    // An app is removed once, so its owner always can.
+    historyGuard(env, actor.owner, size, now, action !== 'app.remove', spare),
+  ];
 }
 
 const taken = (slug: string) => new CoreError(409, 'conflict', `The name "${slug}" is already taken`, { field: 'slug' });
@@ -176,8 +201,15 @@ const OVER_QUOTA: Record<string, (limit: number) => string> = {
   file_bytes: (limit) => `Your apps' files would pass ${limit / 1_000_000} MB, which is the most one account may keep. Remove an app or some files first.`,
   records: (limit) => `Your apps would hold more than ${limit} records, which is the most one account may keep. Delete some first.`,
   record_bytes: (limit) => `Your records would pass ${limit / 1_000_000} MB, which is the most one account may keep. Delete some first.`,
+  approvals: (limit) =>
+    `${limit} requests already wait for the user's approval, which is the most one account may have, so this one was not made. Ask the user to approve or decline some in Handroll, then ask again.`,
+  approval_bytes: (limit) =>
+    `The requests waiting for the user's approval would pass ${limit / 1_000_000} MB, which is the most one account may have, so this one was not made. Ask the user to approve or decline some in Handroll, then ask again.`,
   attachment_bytes: (limit) =>
     `Your records' files would pass ${limit / 1_000_000} MB, which is the most one account may keep. Delete some records and empty their trash first.`,
+  // An agent reads these and a store app shows them, and both forbid selling there: each says the limit and what makes room.
+  plan_apps: (limit) => `Your plan holds ${limit} ${limit === 1 ? 'app' : 'apps'}, and you have that many. Remove one first.`,
+  plan_file_bytes: (limit) => `Your apps' files would pass ${limit / 1_000_000} MB, which is the most your plan keeps. Remove an app or some files first.`,
   agents: (limit) => `You have ${limit} agents connected, which is the most one account may have. Disconnect one in Settings and connect again.`,
 };
 
@@ -197,7 +229,7 @@ export async function commit<S extends Store>(handle: Handle<S>, statements: Bat
   try {
     await handle.batch(statements);
   } catch (error) {
-    const refused = quotaRefused(error) ?? asCoreError(error);
+    const refused = quotaRefused(error) ?? historyRefused(error) ?? asCoreError(error);
     if (refused) throw refused;
     // Someone else took the slug between the check and the write.
     if (String(error).includes('apps.slug')) throw taken('');
@@ -212,8 +244,8 @@ export async function commit<S extends Store>(handle: Handle<S>, statements: Bat
 /** Where an owner's app with this slug lives: its own host under `BASE_HOST`, named by the slug and the owner's username. */
 export const appOrigin = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, slug: string, username: string) => originOf(appHost(env, slug, username));
 
-/** Where the super app loads an app's icon from. The hash makes a changed icon a new address, so the answer can be kept long. */
-export const iconVersion = async (icon: string) => (await sha256Hex(icon)).slice(0, 12);
+/** Where the super app loads an app's icon from. The hash makes a changed icon, or a changed policy for icons, a new address, so the answer can be kept long. */
+export const iconVersion = async (icon: string) => (await sha256Hex(ICON_POLICY + icon)).slice(0, 12);
 
 const summary = async (env: Env, row: AppRow, username: string): Promise<AppSummary> => ({
   id: row.id,
@@ -230,7 +262,8 @@ const summary = async (env: Env, row: AppRow, username: string): Promise<AppSumm
 /** The owner's app by id or slug, not in the trash; 404 for anything else, an app token's other apps included: to the
  * token they do not exist. */
 export async function loadApp(env: Env, actor: Actor, ref: string) {
-  const row = await env.DB.prepare('SELECT * FROM apps WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL')
+  const row = await owned(env, actor.owner)
+    .prepare('SELECT * FROM apps WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL')
     .bind(actor.owner, ref, ref)
     .first<AppRow>();
   if (!row) throw new CoreError(404, 'not_found', `No app "${ref}"`);
@@ -238,19 +271,20 @@ export async function loadApp(env: Env, actor: Actor, ref: string) {
   return row;
 }
 
-const loadKinds = async (env: Env, appId: string) =>
-  (await env.DB.prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ? ORDER BY name').bind(appId).all<KindRow>()).results.map(
-    (k) => ({
-      name: k.name,
-      schema: JSON.parse(k.schema) as Record<string, unknown>,
-      search_fields: JSON.parse(k.search_fields) as string[],
-      file_fields: JSON.parse(k.file_fields) as string[],
-    }),
-  );
+const loadKinds = async (env: Env, owner: Owner, appId: string) =>
+  (
+    await owned(env, owner).prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ? ORDER BY name').bind(appId).all<KindRow>()
+  ).results.map((k) => ({
+    name: k.name,
+    schema: JSON.parse(k.schema) as Record<string, unknown>,
+    search_fields: JSON.parse(k.search_fields) as string[],
+    file_fields: JSON.parse(k.file_fields) as string[],
+  }));
 
 /** The active app with this slug in the owner's namespace. */
 export const ownedAppBySlug = (env: Env, owner: Owner, slug: string) =>
-  env.DB.prepare('SELECT id, slug, name, draft_version FROM apps WHERE owner = ? AND slug = ? AND deleted IS NULL')
+  owned(env, owner)
+    .prepare('SELECT id, slug, name, draft_version FROM apps WHERE owner = ? AND slug = ? AND deleted IS NULL')
     .bind(owner, slug)
     .first<Pick<AppRow, 'id' | 'slug' | 'name' | 'draft_version'>>();
 
@@ -258,9 +292,9 @@ type HostedApp = AppSummary & { owner: Owner; icon: string; grants: AppGrants; s
 
 /** The statement that finds an app by its address, for a caller that runs it in a batch with others. `appOfRow` reads its first row. */
 export const appBySlugStatement = (env: Env, slug: string, username: string) =>
-  env.DB.prepare(
-    'SELECT a.* FROM apps a JOIN users u ON u.id = a.owner WHERE a.slug = ? AND u.username = ? AND a.deleted IS NULL AND u.suspended IS NULL',
-  ).bind(slug, username);
+  crossing(env, 'apps.host')
+    .prepare('SELECT a.* FROM apps a JOIN users u ON u.id = a.owner WHERE a.slug = ? AND u.username = ? AND a.deleted IS NULL AND u.suspended IS NULL')
+    .bind(slug, username);
 
 /** What `appBySlug` answers for the first row of `appBySlugStatement`, or null for none. */
 export const appOfRow = async (env: Env, row: AppRow | null | undefined, username: string): Promise<HostedApp | null> =>
@@ -273,19 +307,25 @@ export async function appBySlug(env: Env, slug: string, username: string): Promi
   return appOfRow(env, await appBySlugStatement(env, slug, username).first<AppRow>(), username);
 }
 
-/** Paths and blobs of the live version: the hosting layer's service worker precache list, before auth. */
-export const liveFiles = async (env: Env, owner: Owner, appId: string) =>
+const filesAt = async (env: Env, owner: Owner, appId: string, version: string) =>
   (
-    await env.DB.prepare(
-      'SELECT f.path, f.blob FROM apps a JOIN app_files f ON f.app_id = a.id AND f.version = a.live_version WHERE a.id = ? AND a.deleted IS NULL ORDER BY f.path',
-    )
+    await owned(env, owner)
+      .prepare(
+        `SELECT f.path, f.blob FROM apps a JOIN app_files f ON f.app_id = a.id AND f.version = ${version} WHERE a.id = ? AND a.deleted IS NULL ORDER BY f.path`,
+      )
       .bind(appId)
       .all<{ path: string; blob: string }>()
   ).results;
 
+/** Paths and blobs of the live version: the hosting layer's service worker precache list, before auth. */
+export const liveFiles = (env: Env, owner: Owner, appId: string) => filesAt(env, owner, appId, 'a.live_version');
+
+/** Paths and blobs of the draft, or of the live version when no draft is in progress, as `entry` reads a preview's files. */
+export const draftFiles = (env: Env, owner: Owner, appId: string) => filesAt(env, owner, appId, 'COALESCE(a.draft_version, a.live_version)');
+
 export const gatesOf = async (env: Env, owner: Owner): Promise<Gates> => ({
   ...DEFAULT_GATES,
-  ...JSON.parse((await env.DB.prepare('SELECT gates FROM settings WHERE owner = ?').bind(owner).first<string>('gates')) ?? '{}'),
+  ...JSON.parse((await owned(env, owner).prepare('SELECT gates FROM settings WHERE owner = ?').bind(owner).first<string>('gates')) ?? '{}'),
 });
 
 /**
@@ -382,8 +422,29 @@ function checkRefs(node: unknown, root: unknown, field: string) {
 
 const isText = (p: unknown) => isObject(p) && (p.type === 'string' || (p.type === 'array' && isObject(p.items) && p.items.type === 'string'));
 
+/** The bytes of a kind's definition: what its row stores. */
+const kindBytes = ({ schema, search_fields, file_fields }: Omit<KindDef, 'name'>) => bytes(JSON.stringify([schema, search_fields, file_fields]));
+
+/** The kinds an app would have with `kinds` added or changed, against the limits on one app's kinds. One that is over them can still get smaller. */
+function checkKindsFit(kinds: KindDef[], existing: KindDef[] = []) {
+  const all = [...existing.filter((k) => !kinds.some((kind) => kind.name === k.name)), ...kinds];
+  if (all.length > Math.max(LIMITS.app_kinds, existing.length))
+    throw invalid(
+      'kinds',
+      `The app would have ${all.length} kinds; an app has at most ${LIMITS.app_kinds} kinds. Use one kind for records of the same shape, with a field that tells them apart.`,
+    );
+  const size = (list: KindDef[]) => list.reduce((sum, kind) => sum + kindBytes(kind), 0);
+  const total = size(all);
+  if (total > Math.max(LIMITS.app_kinds_bytes, size(existing)))
+    throw invalid(
+      'kinds',
+      `The definitions of the app's kinds would be ${total} bytes; together they are at most ${LIMITS.app_kinds_bytes / 1_000} kB. Make the schemas you send shorter, their descriptions and lists first, and keep long text in records or files.`,
+    );
+}
+
 function checkKinds(kinds: unknown): Required<KindDef>[] {
   if (!Array.isArray(kinds)) throw invalid('kinds', 'kinds must be a list');
+  checkKindsFit(kinds.filter(isObject) as unknown as KindDef[]); // before any schema is compiled
   const seen = new Set<string>();
   return kinds.map((kind: KindDef, i) => {
     const field = `kinds[${i}]`;
@@ -553,8 +614,10 @@ function setBrief(env: Env, actor: Author, app: AppRow, next: AppBrief | null): 
   const stored = app.brief ? (JSON.parse(app.brief) as AppBrief) : null;
   if (JSON.stringify(stored) === JSON.stringify(next)) return [];
   return [
-    env.DB.prepare('UPDATE apps SET brief = ? WHERE id = ? AND owner = ?').bind(next && JSON.stringify(next), app.id, actor.owner),
-    event(env, actor, app.id, 'brief.change', briefChange(stored, next)),
+    owned(env, actor.owner)
+      .prepare('UPDATE apps SET brief = ? WHERE id = ? AND owner = ?')
+      .bind(next && JSON.stringify(next), app.id, actor.owner),
+    ...event(env, actor, app.id, 'brief.change', briefChange(stored, next)),
   ];
 }
 /** An app's long-press shortcuts: at most `LIMITS.shortcuts`, each a one-line name and a path on the app's own host. */
@@ -574,7 +637,16 @@ function checkAccent(accent: unknown): asserts accent is string {
 function checkIcon(icon: unknown): asserts icon is string {
   if (typeof icon !== 'string' || bytes(icon) > MAX_ICON || !/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(icon))
     throw invalid('icon', 'icon is SVG source of at most 20 kB');
-  if (/<script|<foreignObject|\bon[a-z]+\s*=|javascript:/i.test(icon)) throw invalid('icon', 'An icon cannot carry scripts, event handlers or foreignObject');
+  // Read as an XML parser would: a character may be written as its number, and a name may carry a prefix.
+  const text = icon.replace(/&#(?:x([0-9a-f]+)|([0-9]+));/gi, (_, hex?: string, dec?: string) => {
+    const code = hex ? parseInt(hex, 16) : Number(dec);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : '';
+  });
+  if (/<(?:[^\s<>/]+:)?(?:script|foreignObject)|\bon[a-z]+\s*=|javascript:|www\.w3\.org\/1999\/xhtml/i.test(text))
+    throw invalid(
+      'icon',
+      'An icon is a drawing only: it cannot carry scripts, event handlers, foreignObject or HTML (the namespace http://www.w3.org/1999/xhtml)',
+    );
 }
 
 type CopyOf = { app_id: string; name: string; version: number };
@@ -651,9 +723,10 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
         );
   const script_grants = Object.keys(checked).length ? checked : undefined;
   if (await ownedAppBySlug(env, actor.owner, slug)) throw taken(slug);
+  const db = owned(env, actor.owner);
   // A copy: the source must still be there, with the version that was shown.
   const source = from && (await loadApp(env, actor, from.app_id));
-  if (source && !(await env.DB.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?').bind(source.id, from.version).first()))
+  if (source && !(await db.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?').bind(source.id, from.version).first()))
     throw new CoreError(404, 'not_found', `"${source.name}" has no version ${from.version}`);
 
   const id = crypto.randomUUID();
@@ -682,71 +755,67 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     },
     statements: [
       // A duplicate of a copy still runs the giver's code, so it keeps who that was.
-      env.DB.prepare(
-        'INSERT INTO apps (id, owner, slug, name, about, brief, shortcuts, icon, accent, grants, layers, created, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      ).bind(
-        id,
-        actor.owner,
-        slug,
-        name.trim(),
-        about,
-        brief && JSON.stringify(brief),
-        JSON.stringify(shortcuts),
-        icon,
-        accent.toLowerCase(),
-        JSON.stringify(grants),
-        JSON.stringify(layers),
-        now,
-        source ? source.copied_from : null,
-      ),
-      ...kinds.map((k) =>
-        env.DB.prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
+      db
+        .prepare(
+          'INSERT INTO apps (id, owner, slug, name, about, brief, shortcuts, icon, accent, grants, layers, created, active, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .bind(
           id,
-          k.name,
           actor.owner,
-          JSON.stringify(k.schema),
-          JSON.stringify(k.search_fields),
-          JSON.stringify(k.file_fields),
+          slug,
+          name.trim(),
+          about,
+          brief && JSON.stringify(brief),
+          JSON.stringify(shortcuts),
+          icon,
+          accent.toLowerCase(),
+          JSON.stringify(grants),
+          JSON.stringify(layers),
           now,
           now,
+          source ? source.copied_from : null,
         ),
+      ...kinds.map((k) =>
+        db
+          .prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, k.name, actor.owner, JSON.stringify(k.schema), JSON.stringify(k.search_fields), JSON.stringify(k.file_fields), now, now),
       ),
       ...routines.map((r) => insertRoutine(env, id, actor.owner, r, declared ? actor.id : null)),
-      event(env, actor, id, 'app.create', { after: { slug, name: name.trim(), accent, kinds, grants, ...(from && { from }) } }),
+      ...event(env, actor, id, 'app.create', {
+        after: { slug, name: name.trim(), accent, kinds, grants, ...(from && { from }) },
+        row: jsonBytes(JSON.stringify([icon, brief, routines])),
+      }),
       ...(script_grants
         ? [
-            event(env, actor, id, 'script.change', { before: {}, after: script_grants }),
+            ...event(env, actor, id, 'script.change', { before: {}, after: script_grants }),
             // As `change_script_grants` starts a script: its cursor at the newest event, so it never replays history.
-            env.DB.prepare('INSERT INTO scripts (app_id, owner, grants, cursor, next_run) VALUES (?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM events), ?)').bind(
-              id,
-              actor.owner,
-              JSON.stringify(script_grants),
-              nextDue(script_grants.schedule, now),
-            ),
+            db
+              .prepare('INSERT INTO scripts (app_id, owner, grants, cursor, next_run) VALUES (?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM events), ?)')
+              .bind(id, actor.owner, JSON.stringify(script_grants), nextDue(script_grants.schedule, now)),
           ]
         : []),
       ...(await quota.appGuard(env, actor.owner)),
       // Version 1 of a copy is a draft with the source version's files. The blobs are shared: nothing is copied in R2.
       ...(source
         ? [
-            env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)').bind(id, note, now, actor.name),
-            env.DB.prepare(
-              'INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?',
-            ).bind(id, source.id, from.version),
-            env.DB.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
+            db.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)').bind(id, note, now, actor.name),
+            db
+              .prepare(
+                'INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?',
+              )
+              .bind(id, source.id, from.version),
+            versionGuard(env, actor.owner, id, 1, now),
+            db.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
           ]
         : []),
       // Version 1 of an app with a starter is a draft with exactly the starter's files.
       ...(starterFiles
         ? [
-            env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)').bind(
-              id,
-              `Starter of ${layers[0]!.name}@${layers[0]!.version}`,
-              now,
-              actor.name,
-            ),
+            db
+              .prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)')
+              .bind(id, `Starter of ${layers[0]!.name}@${layers[0]!.version}`, now, actor.name),
             ...starterFiles,
-            env.DB.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
+            db.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
             ...(await quota.bytesGuard(env, actor.owner, id, 1)),
           ]
         : []),
@@ -785,7 +854,9 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
   const app = await loadApp(env, actor, appId);
   const kinds = checkKinds(input);
   if (!kinds.length) throw invalid('kinds', 'Name at least one kind to add or change');
-  const rows = (await env.DB.prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ?').bind(app.id).all<KindRow>()).results;
+  const rows = (
+    await owned(env, actor.owner).prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ?').bind(app.id).all<KindRow>()
+  ).results;
   const existing = new Map(
     rows.map((k) => [
       k.name,
@@ -798,6 +869,7 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
       },
     ]),
   );
+  checkKindsFit(kinds, [...existing.values()]);
   // The installed app's access rides along only for kinds this change adds; an existing kind's access is a change of grants.
   const added =
     records === undefined
@@ -837,18 +909,22 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
             ...reindexStmts(env, actor.owner, 'scratch_records', 'scratch_records_fts', app.id, kind.name, kind.search_fields),
           ]
         : []),
-      env.DB.prepare(
-        `INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      owned(env, actor.owner)
+        .prepare(
+          `INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (app_id, name) DO UPDATE SET schema = excluded.schema, search_fields = excluded.search_fields, file_fields = excluded.file_fields, updated = excluded.updated WHERE kinds.owner = excluded.owner`,
-      ).bind(app.id, kind.name, app.owner, JSON.stringify(kind.schema), JSON.stringify(kind.search_fields), JSON.stringify(kind.file_fields), now, now),
-      event(env, actor, app.id, 'kind.change', { kind: kind.name, before: before ?? null, after: kind }),
+        )
+        .bind(app.id, kind.name, app.owner, JSON.stringify(kind.schema), JSON.stringify(kind.search_fields), JSON.stringify(kind.file_fields), now, now),
+      ...event(env, actor, app.id, 'kind.change', { kind: kind.name, before: before ?? null, after: kind }),
     ];
   });
   if (Object.keys(added).length) {
     const before = appGrantsOf(app.grants);
     statements.push(
-      env.DB.prepare('UPDATE apps SET grants = json_patch(grants, ?) WHERE id = ? AND owner = ?').bind(JSON.stringify({ records: added }), app.id, actor.owner),
-      event(env, actor, app.id, 'grants.change', { before, after: { ...before, records: { ...before.records, ...added } } }),
+      owned(env, actor.owner)
+        .prepare('UPDATE apps SET grants = json_patch(grants, ?) WHERE id = ? AND owner = ?')
+        .bind(JSON.stringify({ records: added }), app.id, actor.owner),
+      ...event(env, actor, app.id, 'grants.change', { before, after: { ...before, records: { ...before.records, ...added } } }),
     );
   }
   return { appId: app.id, statements };
@@ -858,7 +934,7 @@ async function planGrants(env: Env, actor: Author, appId: string, input: AppGran
   const app = await loadApp(env, actor, appId);
   const grants = checkAppGrants(
     input,
-    (await loadKinds(env, app.id)).map((k) => k.name),
+    (await loadKinds(env, actor.owner, app.id)).map((k) => k.name),
   );
   const before = appGrantsOf(app.grants);
   return {
@@ -867,8 +943,8 @@ async function planGrants(env: Env, actor: Author, appId: string, input: AppGran
     statements: [
       // Checked against the grants this was compared with: a change committed meanwhile makes this one a 409, so a removal never turns into an unapproved addition.
       guard(owned(env, actor.owner), '(SELECT grants FROM apps WHERE id = ?) IS ?', app.id, app.grants),
-      env.DB.prepare('UPDATE apps SET grants = ? WHERE id = ? AND owner = ?').bind(JSON.stringify(grants), app.id, actor.owner),
-      event(env, actor, app.id, 'grants.change', { before, after: grants }),
+      owned(env, actor.owner).prepare('UPDATE apps SET grants = ? WHERE id = ? AND owner = ?').bind(JSON.stringify(grants), app.id, actor.owner),
+      ...event(env, actor, app.id, 'grants.change', { before, after: grants }),
     ],
   };
 }
@@ -881,7 +957,7 @@ async function planRoutines(env: Env, actor: Author, appId: string, input: Routi
     actor,
     app,
     input,
-    (await loadKinds(env, app.id)).map((k) => k.name),
+    (await loadKinds(env, actor.owner, app.id)).map((k) => k.name),
   );
   return { appId: app.id, grants: { payload: { type: 'change_routines', routines: change.next }, adds: change.adds }, statements: change.statements };
 }
@@ -913,16 +989,10 @@ async function planIdentity(env: Env, actor: Author, appId: string, input: AppId
   return {
     appId: app.id,
     statements: [
-      env.DB.prepare('UPDATE apps SET name = ?, about = ?, shortcuts = ?, icon = ?, accent = ? WHERE id = ? AND owner = ?').bind(
-        next.name,
-        next.about,
-        next.shortcuts,
-        next.icon,
-        next.accent,
-        app.id,
-        actor.owner,
-      ),
-      event(env, actor, app.id, 'identity.change', { before: changed(app), after: changed(next) }),
+      owned(env, actor.owner)
+        .prepare('UPDATE apps SET name = ?, about = ?, shortcuts = ?, icon = ?, accent = ? WHERE id = ? AND owner = ?')
+        .bind(next.name, next.about, next.shortcuts, next.icon, next.accent, app.id, actor.owner),
+      ...event(env, actor, app.id, 'identity.change', { before: changed(app), after: changed(next) }),
     ],
   };
 }
@@ -1064,13 +1134,18 @@ export function addsGrants(before: ScriptGrants, after: ScriptGrants) {
 
 // Read here, not through `secrets`: only the names and hosts are needed, to hold a grant's `secret` to the host its key was saved for.
 const savedKeys = async (env: Env, owner: Owner) =>
-  (await env.DB.prepare('SELECT name, host, broken, oauth IS NOT NULL AS connection FROM connector_keys WHERE owner = ?').bind(owner).all<SavedKey>()).results;
+  (
+    await owned(env, owner)
+      .prepare('SELECT name, host, broken, oauth IS NOT NULL AS connection FROM connector_keys WHERE owner = ?')
+      .bind(owner)
+      .all<SavedKey>()
+  ).results;
 
 /** A proposed grant set, checked against the app's kinds exactly as a change of grants is. */
 export async function checkScriptGrants(env: Env, owner: Owner, appId: string, input: unknown) {
   return checkGrants(
     input,
-    (await loadKinds(env, appId)).map((k) => k.name),
+    (await loadKinds(env, owner, appId)).map((k) => k.name),
     env,
     await savedKeys(env, owner),
   );
@@ -1079,7 +1154,7 @@ export async function checkScriptGrants(env: Env, owner: Owner, appId: string, i
 async function planScript(env: Env, actor: Author, appId: string, input: ScriptGrants): Promise<Plan> {
   const app = await loadApp(env, actor, appId);
   const grants = await checkScriptGrants(env, app.owner, app.id, input);
-  const raw = await env.DB.prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(app.id).first<string>('grants');
+  const raw = await owned(env, actor.owner).prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(app.id).first<string>('grants');
   const before: ScriptGrants = raw === null ? {} : JSON.parse(raw);
   const sameSchedule = stable(grants.schedule) === stable(before.schedule);
   const listens = !before.on_record?.length && !!grants.on_record?.length;
@@ -1089,15 +1164,17 @@ async function planScript(env: Env, actor: Author, appId: string, input: ScriptG
     statements: [
       // Checked against the grants this was compared with: a change committed meanwhile makes this one a 409, so a removal never turns into an unapproved addition.
       guard(owned(env, actor.owner), '(SELECT grants FROM scripts WHERE app_id = ?) IS ?', app.id, raw),
-      event(env, actor, app.id, 'script.change', { before, after: grants }),
+      ...event(env, actor, app.id, 'script.change', { before, after: grants }),
       // The cursor starts at the newest event, and again when on_record is first granted, so a script never replays history.
       // An unchanged schedule keeps its next_run: the tick may have moved it since it was read.
-      env.DB.prepare(
-        `INSERT INTO scripts (app_id, owner, grants, cursor, next_run) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(id), 0) FROM events), ?4)
+      owned(env, actor.owner)
+        .prepare(
+          `INSERT INTO scripts (app_id, owner, grants, cursor, next_run) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(id), 0) FROM events), ?4)
          ON CONFLICT (app_id) DO UPDATE SET grants = excluded.grants,
            cursor = CASE WHEN ?5 THEN excluded.cursor ELSE cursor END,
            next_run = CASE WHEN ?6 THEN next_run ELSE excluded.next_run END WHERE scripts.owner = excluded.owner`,
-      ).bind(app.id, app.owner, JSON.stringify(grants), nextDue(grants.schedule, Date.now()), +listens, +sameSchedule),
+        )
+        .bind(app.id, app.owner, JSON.stringify(grants), nextDue(grants.schedule, Date.now()), +listens, +sameSchedule),
     ],
   };
 }
@@ -1105,20 +1182,24 @@ async function planScript(env: Env, actor: Author, appId: string, input: ScriptG
 /** The manifest of one version, by path. */
 export const filesOf = async (env: Env, owner: Owner, appId: string, version: number) =>
   (
-    await env.DB.prepare('SELECT path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ? ORDER BY path')
+    await owned(env, owner)
+      .prepare('SELECT path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ? ORDER BY path')
       .bind(appId, version)
       .all<FileEntry>()
   ).results;
 
 /** The git commit of one version, or null. */
-const commitOf = (env: Env, appId: string, version: number) =>
-  env.DB.prepare('SELECT "commit" FROM app_versions WHERE app_id = ? AND version = ?').bind(appId, version).first<string | null>('commit');
+const commitOf = (env: Env, owner: Owner, appId: string, version: number) =>
+  owned(env, owner).prepare('SELECT "commit" FROM app_versions WHERE app_id = ? AND version = ?').bind(appId, version).first<string | null>('commit');
 
 /** path → blob (sha-256) of each file in one version. */
-const fileBlobs = async (env: Env, appId: string, version: number) =>
+const fileBlobs = async (env: Env, owner: Owner, appId: string, version: number) =>
   Object.fromEntries(
     (
-      await env.DB.prepare('SELECT path, blob FROM app_files WHERE app_id = ? AND version = ?').bind(appId, version).all<{ path: string; blob: string }>()
+      await owned(env, owner)
+        .prepare('SELECT path, blob FROM app_files WHERE app_id = ? AND version = ?')
+        .bind(appId, version)
+        .all<{ path: string; blob: string }>()
     ).results.map((f) => [f.path, f.blob]),
   );
 
@@ -1139,16 +1220,16 @@ async function planPublish(
   const app = await loadApp(env, actor, appId);
   if (!Number.isInteger(version)) throw invalid('version', 'version is a whole number');
   if (version === app.live_version) throw new CoreError(409, 'conflict', `Version ${version} is already live`);
-  if (!(await env.DB.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?').bind(app.id, version).first()))
+  if (!(await owned(env, actor.owner).prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?').bind(app.id, version).first()))
     throw new CoreError(404, 'not_found', `This app has no version ${version}`);
-  if (pinned && stable(await fileBlobs(env, app.id, version)) !== stable(pinned)) {
+  if (pinned && stable(await fileBlobs(env, actor.owner, app.id, version)) !== stable(pinned)) {
     throw new CoreError(
       409,
       'conflict',
       `The files of version ${version} changed after this publish was requested, so what was reviewed is not what would go live. Ask for a new publish.`,
     );
   }
-  if (commit && (await commitOf(env, app.id, version)) !== commit) {
+  if (commit && (await commitOf(env, actor.owner, app.id, version)) !== commit) {
     throw new CoreError(
       409,
       'conflict',
@@ -1176,11 +1257,13 @@ async function planPublish(
         : []),
       ...(commit ? [guard(owned(env, actor.owner), '(SELECT "commit" FROM app_versions WHERE app_id = ? AND version = ?) IS ?', app.id, version, commit)] : []),
       // Publishing the draft ends it; rolling back to an older version leaves a draft in progress alone.
-      env.DB.prepare(
-        'UPDATE apps SET live_version = ?1, draft_version = CASE WHEN draft_version = ?1 THEN NULL ELSE draft_version END WHERE id = ?2 AND owner = ?3',
-      ).bind(version, app.id, actor.owner),
-      env.DB.prepare('UPDATE app_versions SET published = COALESCE(published, ?) WHERE app_id = ? AND version = ?').bind(now, app.id, version),
-      event(env, actor, app.id, 'app.publish', { before: { live_version: app.live_version }, after: { live_version: version } }),
+      owned(env, actor.owner)
+        .prepare(
+          'UPDATE apps SET live_version = ?1, draft_version = CASE WHEN draft_version = ?1 THEN NULL ELSE draft_version END WHERE id = ?2 AND owner = ?3',
+        )
+        .bind(version, app.id, actor.owner),
+      owned(env, actor.owner).prepare('UPDATE app_versions SET published = COALESCE(published, ?) WHERE app_id = ? AND version = ?').bind(now, app.id, version),
+      ...event(env, actor, app.id, 'app.publish', { before: { live_version: app.live_version }, after: { live_version: version } }),
       // The preview's records were for the draft just published, or for one a rollback leaves behind: either way a new
       // preview starts its scratch afresh. Dropped in this batch, so a publish that is refused or waiting leaves it.
       ...scratch.dropStmts(env, actor.owner, app.id),
@@ -1244,14 +1327,20 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
   // `duplicate_app` was the owner's yes to the app, and asking again once it is built is a second trip for the same
   // decision. Nobody but the owner has the app yet, and later versions keep their own approval. A first version made
   // live meanwhile is caught by the guard in `applyFirst`.
+  // A version that did not start is the exception to both: it waits for the owner whatever their switch says.
+  const broken = payload.type === 'publish' && !!payload.failed;
   const first = payload.type === 'publish' && (await loadApp(env, actor, change.appId)).live_version === null;
   const gate = first ? null : GATE_OF[payload.type];
   const gates = actor.type === 'agent' && adds && gate ? await gatesOf(env, actor.owner) : null;
   // The switch for the sensitive grants overlaps the one for this type of request: either holds it.
-  if (actor.type === 'agent' && gates && gate && (gates[gate] || (change.grants?.sensitive && gates.sensitive_grants))) {
+  if (actor.type === 'agent' && (broken || (gates && gate && (gates[gate] || (change.grants?.sensitive && gates.sensitive_grants))))) {
     if (change.grants) payload = change.grants.payload;
     if (payload.type === 'publish')
-      payload = { ...payload, files: await fileBlobs(env, change.appId, payload.version), commit: await commitOf(env, change.appId, payload.version) };
+      payload = {
+        ...payload,
+        files: payload.files ?? (await fileBlobs(env, actor.owner, change.appId, payload.version)),
+        commit: await commitOf(env, actor.owner, change.appId, payload.version),
+      };
     const row: ApprovalRow = {
       id: crypto.randomUUID(),
       owner: actor.owner,
@@ -1266,9 +1355,18 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
       created: Date.now(),
       decided: null,
     };
-    await env.DB.prepare('INSERT INTO approvals (id, owner, agent_id, agent_name, type, app_id, payload, reason, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(row.id, row.owner, row.agent_id, row.agent_name, row.type, row.app_id, row.payload, row.reason, row.created)
-      .run();
+    const db = owned(env, actor.owner);
+    await commit(db, [
+      // What was decided longer ago than the history goes back is kept no longer. The index on (owner, status) finds it.
+      db
+        .prepare("DELETE FROM approvals WHERE owner = ? AND status IN ('approved', 'denied') AND decided < ?")
+        .bind(row.owner, row.created - LIMITS.history_days * 24 * 3_600_000),
+      db
+        .prepare('INSERT INTO approvals (id, owner, agent_id, agent_name, type, app_id, payload, reason, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(row.id, row.owner, row.agent_id, row.agent_name, row.type, row.app_id, row.payload, row.reason, row.created),
+      ...quota.approvalsGuard(env, row.owner),
+      historyGuard(env, row.owner, jsonBytes(row.payload), row.created),
+    ]);
     return { status: 'pending', approval: await approvalView(env, row, await users.usernameOf(env, row.owner)) };
   }
   await commit(owned(env, actor.owner), first ? applyFirst(env, actor.owner, change) : change.statements);
@@ -1302,12 +1400,12 @@ function checkTotal(total: number) {
   if (total > LIMITS.version_bytes)
     throw invalid('files', `The version would be ${total} bytes; all files together are at most ${LIMITS.version_bytes / 1e6} MB`);
 }
-function contentTypeOf(path: string) {
+export function contentTypeOf(path: string) {
   const name = path.slice(path.lastIndexOf('/') + 1);
   return (name.includes('.') && CONTENT_TYPES[name.slice(name.lastIndexOf('.') + 1).toLowerCase()]) || OCTET_STREAM;
 }
 /** A file for the findings: its text when its content type is text (core gives those a utf-8 charset) and small enough to be read, else its bytes. */
-function writtenFile(path: string, data: Uint8Array, contentType: string): WrittenFile {
+export function writtenFile(path: string, data: Uint8Array, contentType: string): WrittenFile {
   const size = data.byteLength;
   return contentType.includes('charset=utf-8') && size <= LIMITS.file_note_bytes
     ? { path, text: new TextDecoder().decode(data), size }
@@ -1317,19 +1415,25 @@ function checkNote(note: unknown) {
   if (note !== undefined && (typeof note !== 'string' || note.length > 200)) throw invalid('note', 'A note is at most 200 characters');
 }
 /** Adds a note to a draft that has some: notes of one draft are joined, and the oldest text falls off past 200 characters. */
-const addNote = (env: Env, appId: string, version: number, note: string) =>
+const addNote = (db: Handle<'owned'>, appId: string, version: number, note: string) =>
   // A known limit: one note per version. A notes table, if history comes to matter.
-  env.DB.prepare(
-    "UPDATE app_versions SET note = substr(CASE WHEN note IS NULL OR note = ?1 THEN ?1 ELSE note || ' · ' || ?1 END, -200) WHERE app_id = ?2 AND version = ?3",
-  ).bind(note, appId, version);
+  db
+    .prepare(
+      "UPDATE app_versions SET note = substr(CASE WHEN note IS NULL OR note = ?1 THEN ?1 ELSE note || ' · ' || ?1 END, -200) WHERE app_id = ?2 AND version = ?3",
+    )
+    .bind(note, appId, version);
 
-/** One attempt at a draft write; `apps.writeFiles` retries it once when a concurrent upload lands first. */
+/**
+ * One attempt at a draft write; `apps.writeFiles` retries it once when a concurrent upload lands first. `from` holds, for
+ * a file whose new text was made from its old one, the blob that was read: a 409 `conflict` when the draft holds another.
+ */
 async function writeDraft(
   env: Env,
   actor: Actor,
   appId: string,
   files: Record<string, string | Uint8Array | null>,
   note?: string,
+  from: Record<string, string> = {},
 ): Promise<{ app: AppDetail; sent: WrittenFile[] }> {
   assertAuthor(actor);
   const app = await loadApp(env, actor, appId);
@@ -1337,12 +1441,14 @@ async function writeDraft(
   checkNote(note);
 
   const base = app.draft_version ?? app.live_version;
+  const db = owned(env, actor.owner);
   const sizes = new Map(
     (
-      await env.DB.prepare('SELECT path, size FROM app_files WHERE app_id = ? AND version = ?').bind(app.id, base).all<{ path: string; size: number }>()
+      await db.prepare('SELECT path, size FROM app_files WHERE app_id = ? AND version = ?').bind(app.id, base).all<{ path: string; size: number }>()
     ).results.map((f) => [f.path, f.size]),
   );
   const written: { path: string; data: Uint8Array; contentType: string }[] = [];
+  const added = Object.entries(files).filter(([path, content]) => content !== null && !sizes.has(path)).length;
   for (const [path, content] of Object.entries(files)) {
     if (content === null) {
       sizes.delete(path);
@@ -1372,69 +1478,90 @@ async function writeDraft(
 
   let version = app.draft_version;
   // The draft read above must still be the draft: not started by a concurrent upload, not published meanwhile.
-  const statements: D1PreparedStatement[] = [guard(owned(env, actor.owner), '(SELECT draft_version FROM apps WHERE id = ?) IS ?', app.id, app.draft_version)];
+  const statements: Batchable<'owned'>[] = [guard(db, '(SELECT draft_version FROM apps WHERE id = ?) IS ?', app.id, app.draft_version)];
   if (version === null) {
-    version = ((await env.DB.prepare('SELECT MAX(version) AS v FROM app_versions WHERE app_id = ?').bind(app.id).first<number>('v')) ?? 0) + 1;
+    version = ((await db.prepare('SELECT MAX(version) AS v FROM app_versions WHERE app_id = ?').bind(app.id).first<number>('v')) ?? 0) + 1;
     statements.push(
-      env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, ?, ?, ?, ?)').bind(
-        app.id,
-        version,
-        note ?? null,
-        Date.now(),
-        actor.name,
-      ),
-      env.DB.prepare(
-        'INSERT INTO app_files (app_id, version, path, blob, size, content_type, git) SELECT app_id, ?, path, blob, size, content_type, git FROM app_files WHERE app_id = ? AND version = ?',
-      ).bind(version, app.id, app.live_version),
-      env.DB.prepare('UPDATE apps SET draft_version = ? WHERE id = ? AND owner = ?').bind(version, app.id, actor.owner),
+      db
+        .prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, ?, ?, ?, ?)')
+        .bind(app.id, version, note ?? null, Date.now(), actor.name),
+      db
+        .prepare(
+          'INSERT INTO app_files (app_id, version, path, blob, size, content_type, git) SELECT app_id, ?, path, blob, size, content_type, git FROM app_files WHERE app_id = ? AND version = ?',
+        )
+        .bind(version, app.id, app.live_version),
+      versionGuard(env, actor.owner, app.id, version, Date.now()),
+      db.prepare('UPDATE apps SET draft_version = ? WHERE id = ? AND owner = ?').bind(version, app.id, actor.owner),
     );
   } else {
     // The draft's files are about to change, so the commit it had no longer names them. The commit after this batch sets the new one.
-    statements.push(env.DB.prepare('UPDATE app_versions SET "commit" = NULL WHERE app_id = ? AND version = ?').bind(app.id, version));
-    if (note !== undefined) statements.push(addNote(env, app.id, version, note));
+    statements.push(db.prepare('UPDATE app_versions SET "commit" = NULL WHERE app_id = ? AND version = ?').bind(app.id, version));
+    if (note !== undefined) statements.push(addNote(db, app.id, version, note));
   }
+  for (const [path, blob] of Object.entries(from))
+    statements.push(guard(db, '(SELECT blob FROM app_files WHERE app_id = ? AND version = ? AND path = ?) IS ?', app.id, version, path, blob));
   for (const [path, content] of Object.entries(files)) {
-    if (content === null) statements.push(env.DB.prepare('DELETE FROM app_files WHERE app_id = ? AND version = ? AND path = ?').bind(app.id, version, path));
+    if (content === null) statements.push(db.prepare('DELETE FROM app_files WHERE app_id = ? AND version = ? AND path = ?').bind(app.id, version, path));
   }
   for (const f of stored) {
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO app_files (app_id, version, path, blob, size, content_type) VALUES (?, ?, ?, ?, ?, ?)
+      db
+        .prepare(
+          `INSERT INTO app_files (app_id, version, path, blob, size, content_type) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (app_id, version, path) DO UPDATE SET git = CASE WHEN blob = excluded.blob THEN git END, blob = excluded.blob, size = excluded.size, content_type = excluded.content_type`,
-      ).bind(app.id, version, f.path, f.blob, f.size, f.contentType),
+        )
+        .bind(app.id, version, f.path, f.blob, f.size, f.contentType),
     );
   }
   // Checked again inside the batch: uploads that each fit can still overflow together.
   statements.push(
-    guard(
-      owned(env, actor.owner),
-      '(SELECT COALESCE(SUM(size), 0) FROM app_files WHERE app_id = ? AND version = ?) <= ?',
-      app.id,
-      version,
-      LIMITS.version_bytes,
-    ),
-    guard(owned(env, actor.owner), '(SELECT COUNT(*) FROM app_files WHERE app_id = ? AND version = ?) <= ?', app.id, version, LIMITS.version_files),
+    guard(db, '(SELECT COALESCE(SUM(size), 0) FROM app_files WHERE app_id = ? AND version = ?) <= ?', app.id, version, LIMITS.version_bytes),
+    guard(db, '(SELECT COUNT(*) FROM app_files WHERE app_id = ? AND version = ?) <= ?', app.id, version, LIMITS.version_files),
     ...(await quota.bytesGuard(env, actor.owner, app.id, version)),
   );
 
   statements.push(
-    event(env, actor, app.id, 'app.update', {
+    ...event(env, actor, app.id, 'app.update', {
       after: {
         version,
         note: note ?? null,
         files: Object.fromEntries(Object.entries(files).map(([path, content]) => [path, content === null ? 'deleted' : 'written'])),
       },
+      row: added * FILE_ROW,
     }),
   );
-  await commit(owned(env, actor.owner), statements);
+  await commit(db, statements);
   return { app: await apps.get(env, actor, app.id), sent: written.map((f) => writtenFile(f.path, f.data, f.contentType)) };
 }
 
+/** `apps.writeFiles`, and for a caller that edits files, `from`: the blob each edited file was read as (see `writeDraft`). */
+export async function writeFiles(
+  env: Env,
+  actor: Actor,
+  appId: string,
+  files: Record<string, string | Uint8Array | null>,
+  note?: string,
+  from?: Record<string, string>,
+): Promise<AppDetail & { written: WrittenFile[] }> {
+  // A concurrent upload that lands first trips a guard; one retry re-reads the draft, so both land or the cap refuses cleanly.
+  const { app: written, sent } = await writeDraft(env, actor, appId, files, note, from).catch((error) =>
+    error instanceof CoreError && error.code === 'conflict' ? writeDraft(env, actor, appId, files, note, from) : Promise.reject(error),
+  );
+  let detail = written;
+  if (artifactsOn(env)) {
+    // The write has succeeded whatever the repo answers: a commit that fails is noted on the app and made later.
+    await mirrorVersion(env, actor.owner, written.id, written.versions.at(-1)!);
+    detail = await apps.get(env, actor, written.id);
+  }
+  return { ...detail, written: sent };
+}
+
 /** How the app's repo stands: the newest version's commit, and why it has none when the last try failed. */
-async function gitState(env: Env, appId: string): Promise<GitState> {
-  const row = await env.DB.prepare(
-    'SELECT (SELECT "commit" FROM app_versions WHERE app_id = ?1 ORDER BY version DESC LIMIT 1) AS head, (SELECT error FROM app_repos WHERE app_id = ?1) AS error',
-  )
+async function gitState(env: Env, owner: Owner, appId: string): Promise<GitState> {
+  const row = await owned(env, owner)
+    .prepare(
+      'SELECT (SELECT "commit" FROM app_versions WHERE app_id = ?1 ORDER BY version DESC LIMIT 1) AS head, (SELECT error FROM app_repos WHERE app_id = ?1) AS error',
+    )
     .bind(appId)
     .first<GitState>();
   return { head: row?.head ?? null, error: row?.head ? null : (row?.error ?? null) };
@@ -1453,8 +1580,8 @@ const upstream = <T>(call: Promise<T>): Promise<T> =>
   });
 
 type VersionRow = { version: number; note: string | null; commit: string | null };
-const newestVersion = (env: Env, appId: string) =>
-  env.DB.prepare('SELECT version, note, "commit" FROM app_versions WHERE app_id = ? ORDER BY version DESC LIMIT 1').bind(appId).first<VersionRow>();
+const newestVersion = (env: Env, owner: Owner, appId: string) =>
+  owned(env, owner).prepare('SELECT version, note, "commit" FROM app_versions WHERE app_id = ? ORDER BY version DESC LIMIT 1').bind(appId).first<VersionRow>();
 const messageOf = (v: VersionRow) => v.note ?? `Version ${v.version}`;
 
 /**
@@ -1472,14 +1599,14 @@ async function mirrorVersion(env: Env, owner: Owner, appId: string, v: VersionRo
  * the caller is about to hand out the repo, or to read it, and must not do so while it holds half a version.
  */
 async function caughtUp(env: Env, owner: Owner, appId: string) {
-  const newest = await newestVersion(env, appId);
+  const newest = await newestVersion(env, owner, appId);
   if (!newest || newest.commit) return newest?.commit ?? null;
   const commit = await mirrorVersion(env, owner, appId, newest, LIMITS.commit_ms + 5_000);
   if (!commit)
     throw new CoreError(
       502,
       'upstream',
-      `The app's git repo could not be brought up to version ${newest.version}: ${(await gitState(env, appId)).error ?? 'it did not answer'}. Try again in a moment.`,
+      `The app's git repo could not be brought up to version ${newest.version}: ${(await gitState(env, owner, appId)).error ?? 'it did not answer'}. Try again in a moment.`,
     );
   return commit;
 }
@@ -1492,9 +1619,9 @@ async function caughtUp(env: Env, owner: Owner, appId: string) {
  * with no repo, going back to an earlier version, and approving a request that was already asked for. When Artifacts
  * does not answer the publish goes through: the working product comes first, and the Worker's log says so.
  */
-async function assertSynced(env: Env, owner: Owner, appId: string, draft: number) {
+export async function assertSynced(env: Env, owner: Owner, appId: string, draft: number) {
   if (!artifactsOn(env)) return;
-  const commit = await commitOf(env, appId, draft);
+  const commit = await commitOf(env, owner, appId, draft);
   if (!commit) return;
   const head = await repos.head(env, owner, appId).catch((error) => {
     console.warn(`publish of app ${appId}: its repo did not answer, so the draft was published without checking for a push that was not synced`, error);
@@ -1560,7 +1687,9 @@ async function syncDraft(
 
   const tree = await upstream(repos.tree(env, app.owner, app.id, head, treeRules()));
   // Bytes Handroll already has under the same git id, in any version of this app, are not read again.
-  const seen = await env.DB.prepare('SELECT DISTINCT git, blob, size FROM app_files WHERE app_id = ? AND git IN (SELECT value FROM json_each(?))')
+  const db = owned(env, actor.owner);
+  const seen = await db
+    .prepare('SELECT DISTINCT git, blob, size FROM app_files WHERE app_id = ? AND git IN (SELECT value FROM json_each(?))')
     .bind(app.id, JSON.stringify([...new Set(tree.map((f) => f.git))]))
     .all<{ git: string; blob: string; size: number }>();
   const stored = new Map(seen.results.map((f) => [f.git, { blob: f.blob, size: f.size }]));
@@ -1602,40 +1731,40 @@ async function syncDraft(
   const text = note ?? ((await upstream(repos.subject(env, app.owner, app.id, head))).slice(0, 200) || undefined);
 
   let version = app.draft_version;
-  const statements: D1PreparedStatement[] = [guard(owned(env, actor.owner), '(SELECT draft_version FROM apps WHERE id = ?) IS ?', app.id, app.draft_version)];
+  const statements: Batchable<'owned'>[] = [guard(db, '(SELECT draft_version FROM apps WHERE id = ?) IS ?', app.id, app.draft_version)];
   if (version === null) {
-    version = ((await env.DB.prepare('SELECT MAX(version) AS v FROM app_versions WHERE app_id = ?').bind(app.id).first<number>('v')) ?? 0) + 1;
+    version = ((await db.prepare('SELECT MAX(version) AS v FROM app_versions WHERE app_id = ?').bind(app.id).first<number>('v')) ?? 0) + 1;
     statements.push(
-      env.DB.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by, "commit") VALUES (?, ?, ?, ?, ?, ?)').bind(
-        app.id,
-        version,
-        text ?? null,
-        Date.now(),
-        actor.name,
-        head,
-      ),
-      env.DB.prepare('UPDATE apps SET draft_version = ? WHERE id = ? AND owner = ?').bind(version, app.id, actor.owner),
+      db
+        .prepare('INSERT INTO app_versions (app_id, version, note, created, created_by, "commit") VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(app.id, version, text ?? null, Date.now(), actor.name, head),
+      db.prepare('UPDATE apps SET draft_version = ? WHERE id = ? AND owner = ?').bind(version, app.id, actor.owner),
     );
   } else {
     statements.push(
-      env.DB.prepare('UPDATE app_versions SET "commit" = ? WHERE app_id = ? AND version = ?').bind(head, app.id, version),
-      ...(text === undefined ? [] : [addNote(env, app.id, version, text)]),
-      env.DB.prepare('DELETE FROM app_files WHERE app_id = ? AND version = ?').bind(app.id, version),
+      db.prepare('UPDATE app_versions SET "commit" = ? WHERE app_id = ? AND version = ?').bind(head, app.id, version),
+      ...(text === undefined ? [] : [addNote(db, app.id, version, text)]),
+      db.prepare('DELETE FROM app_files WHERE app_id = ? AND version = ?').bind(app.id, version),
     );
   }
   // The draft's whole file list is the commit's tree. A statement carries 500 files, so a large tree stays a small batch.
   for (let i = 0; i < files.length; i += 500) {
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO app_files (app_id, version, path, blob, size, content_type, git)
+      db
+        .prepare(
+          `INSERT INTO app_files (app_id, version, path, blob, size, content_type, git)
          SELECT ?1, ?2, value ->> 'path', value ->> 'blob', value ->> 'size', value ->> 'content_type', value ->> 'git' FROM json_each(?3)`,
-      ).bind(app.id, version, JSON.stringify(files.slice(i, i + 500))),
+        )
+        .bind(app.id, version, JSON.stringify(files.slice(i, i + 500))),
     );
   }
+  // A new draft's list is counted whole, and a draft there already by the files it gains.
+  const added = app.draft_version === null ? 0 : files.filter((f) => !before.has(f.path)).length;
+  if (app.draft_version === null) statements.push(versionGuard(env, actor.owner, app.id, version, Date.now()));
   // A push is the other way a file arrives, and it counts toward the owner's file quota as an upload does.
   statements.push(...(await quota.bytesGuard(env, actor.owner, app.id, version)));
-  statements.push(event(env, actor, app.id, 'app.update', { after: { version, note: text ?? null, commit: head, files: changed } }));
-  await commit(owned(env, actor.owner), statements);
+  statements.push(...event(env, actor, app.id, 'app.update', { after: { version, note: text ?? null, commit: head, files: changed }, row: added * FILE_ROW }));
+  await commit(db, statements);
   // The files this sync added or changed, for the findings. A file a sync reads is not kept in memory, so a text one is read again.
   const sent = await Promise.all(
     files
@@ -1654,21 +1783,29 @@ async function syncDraft(
 }
 
 /** The files of version 1 of an install, as statements for its batch. Checked, and any bytes stored in R2, first. */
-async function installFiles(env: Env, owner: Owner, appId: string, files: InstallInput['files']): Promise<D1PreparedStatement[]> {
+// Only `from` reads another person's files; `write` makes the owner's own, so a caller that passes `write` gets owned statements.
+function installFiles(env: Env, owner: Owner, appId: string, files: { write: Record<string, string | Uint8Array> }): Promise<Batchable<'owned'>[]>;
+function installFiles(env: Env, owner: Owner, appId: string, files: InstallInput['files']): Promise<Batchable<'crossing'>[]>;
+async function installFiles(env: Env, owner: Owner, appId: string, files: InstallInput['files']): Promise<Batchable<'crossing'>[]> {
   if (!isObject(files)) throw invalid('files', 'files is {"from": {"app_id", "version"}} or {"write": {"<path>": "<text or bytes>"}}');
   if ('from' in files) {
     const { app_id, version } = isObject(files.from) ? files.from : ({} as Record<string, unknown>);
+    // `from` may name another person's app, so its version is read, and its files copied, across owners.
+    const across = crossing(env, 'apps.install');
     if (
-      !(await env.DB.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?')
+      !(await across
+        .prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?')
         .bind(app_id ?? null, version ?? null)
         .first())
     )
       throw new CoreError(404, 'not_found', 'The version to copy is not there any more');
     // The blobs are shared: nothing is copied in R2. Their git ids belong to the source's repo, so they are not taken.
     return [
-      env.DB.prepare(
-        'INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?',
-      ).bind(appId, app_id, version),
+      across
+        .prepare(
+          'INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?',
+        )
+        .bind(appId, app_id, version),
     ];
   }
   if (!isObject(files.write)) throw invalid('files', 'files.write maps each path to its text or bytes');
@@ -1692,13 +1829,15 @@ async function installFiles(env: Env, owner: Owner, appId: string, files: Instal
   );
   const stored = await Promise.all(named.map(async (f) => ({ path: f.path, ...(await blobs.put(env, f.data, f.blob)), content_type: contentTypeOf(f.path) })));
   // A statement carries 500 files, so a large version stays a small batch.
-  const statements: D1PreparedStatement[] = [];
+  const statements: Batchable<'crossing'>[] = [];
   for (let i = 0; i < stored.length; i += 500) {
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO app_files (app_id, version, path, blob, size, content_type)
+      owned(env, owner)
+        .prepare(
+          `INSERT INTO app_files (app_id, version, path, blob, size, content_type)
          SELECT ?1, 1, value ->> 'path', value ->> 'blob', value ->> 'size', value ->> 'content_type' FROM json_each(?2)`,
-      ).bind(appId, JSON.stringify(stored.slice(i, i + 500))),
+        )
+        .bind(appId, JSON.stringify(stored.slice(i, i + 500))),
     );
   }
   return statements;
@@ -1739,44 +1878,46 @@ async function install(
   const files = await installFiles(env, session.owner, id, input.files);
 
   const now = Date.now();
-  const statements = [
-    env.DB.prepare(
-      'INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, layers, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).bind(
-      id,
-      session.owner,
-      slug,
-      name.trim(),
-      about,
-      JSON.stringify(shortcuts),
-      icon,
-      accent.toLowerCase(),
-      JSON.stringify(grants),
-      JSON.stringify(layers),
-      now,
-    ),
-    ...kinds.map((k) =>
-      env.DB.prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
+  const db = owned(env, session.owner);
+  const statements: Batchable<'crossing'>[] = [
+    db
+      .prepare(
+        'INSERT INTO apps (id, owner, slug, name, about, shortcuts, icon, accent, grants, layers, created, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
         id,
-        k.name,
         session.owner,
-        JSON.stringify(k.schema),
-        JSON.stringify(k.search_fields),
-        JSON.stringify(k.file_fields),
+        slug,
+        name.trim(),
+        about,
+        JSON.stringify(shortcuts),
+        icon,
+        accent.toLowerCase(),
+        JSON.stringify(grants),
+        JSON.stringify(layers),
         now,
         now,
       ),
+    ...kinds.map((k) =>
+      db
+        .prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, k.name, session.owner, JSON.stringify(k.schema), JSON.stringify(k.search_fields), JSON.stringify(k.file_fields), now, now),
     ),
     ...routines.map((r) => insertRoutine(env, id, session.owner, r, null)),
-    env.DB.prepare('INSERT INTO app_versions (app_id, version, created, created_by, published) VALUES (?, 1, ?, ?, ?)').bind(id, now, session.name, now),
+    db.prepare('INSERT INTO app_versions (app_id, version, created, created_by, published) VALUES (?, 1, ?, ?, ?)').bind(id, now, session.name, now),
     ...files,
-    env.DB.prepare('UPDATE apps SET live_version = 1 WHERE id = ? AND owner = ?').bind(id, session.owner),
-    event(env, session, id, 'app.create', { after: { slug, name: name.trim(), accent, kinds, grants, live_version: 1 } }),
+    db.prepare('UPDATE apps SET live_version = 1 WHERE id = ? AND owner = ?').bind(id, session.owner),
+    ...event(env, session, id, 'app.create', {
+      after: { slug, name: name.trim(), accent, kinds, grants, live_version: 1 },
+      row: jsonBytes(JSON.stringify([icon, routines])),
+    }),
+    versionGuard(env, session.owner, id, 1, now),
   ];
   const guards = [...(await quota.appGuard(env, session.owner)), ...(await quota.bytesGuard(env, session.owner, id, 1))];
-  // One batch either way: with `also`, on the crossing that made its statements.
+  // One batch either way: with `also`, on the crossing that made its statements. Without it, `files.from` may have
+  // copied another person's files, so the batch is a crossing of its own.
   if (also) await commit(also.on, [...statements, ...also.statements, ...guards]);
-  else await commit(owned(env, session.owner), [...statements, ...guards]);
+  else await commit(crossing(env, 'apps.install'), [...statements, ...guards]);
   count(env, 'app_created', session.owner, id);
   // The repo's first commit is this version, as for any version written. It never rejects.
   if (artifactsOn(env)) await mirrorVersion(env, session.owner, id, { version: 1, note: null, commit: null });
@@ -1787,12 +1928,16 @@ async function install(
 const reasons = async (env: Env, actor: Actor, appIds: string[]) =>
   actor.type === 'app' || actor.type === 'preview' ? new Map<string, AttentionReason[]>() : attention.forApps(env, actor.owner, appIds);
 
-/** How many devices the app is installed on (installed tokens that still work) and how many have its notifications on. */
+/**
+ * How many of the owner's own devices the app is installed on (installed tokens that still work) and how many have its
+ * notifications on. The devices of people the owner let in are theirs, and are left out.
+ */
 const deviceCounts = async (env: Env, owner: string, appId: string) =>
   (await directory(env)
     .prepare(
-      `SELECT (SELECT COUNT(*) FROM app_tokens WHERE app_id = ?1 AND owner = ?2 AND type = 'installed' AND revoked IS NULL AND (expires IS NULL OR expires > ?3)) AS installed,
-              (SELECT COUNT(*) FROM push_subscriptions WHERE app_id = ?1 AND owner = ?2) AS notifications`,
+      `SELECT (SELECT COUNT(*) FROM app_tokens WHERE app_id = ?1 AND owner = ?2 AND member IS NULL AND type = 'installed' AND revoked IS NULL
+                 AND (expires IS NULL OR expires > ?3)) AS installed,
+              (SELECT COUNT(*) FROM push_subscriptions WHERE app_id = ?1 AND owner = ?2 AND member IS NULL) AS notifications`,
     )
     .bind(appId, owner, Date.now())
     .first<AppDetail['devices']>())!;
@@ -1831,14 +1976,14 @@ export const apps: AppsCore = {
     const [app, username] = await Promise.all([loadApp(env, actor, ref), users.usernameOf(env, actor.owner)]);
     // A session sees every pending approval, an agent its own, an app token none.
     const asker = actor.type === 'session' ? null : actor.type === 'agent' ? actor.id : '';
-    const [counts, versions, files, pending] = await env.DB.batch([
-      env.DB.prepare('SELECT kind, COUNT(*) AS n FROM records WHERE app_id = ? AND deleted IS NULL GROUP BY kind').bind(app.id),
-      env.DB.prepare('SELECT version, note, created, created_by, published, "commit" FROM app_versions WHERE app_id = ? ORDER BY version').bind(app.id),
-      env.DB.prepare('SELECT path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ? ORDER BY path').bind(
-        app.id,
-        app.draft_version ?? app.live_version,
-      ),
-      env.DB.prepare("SELECT * FROM approvals WHERE app_id = ?1 AND status = 'pending' AND (?2 IS NULL OR agent_id = ?2) ORDER BY created").bind(app.id, asker),
+    const db = owned(env, actor.owner);
+    const [counts, versions, files, pending] = await db.batch([
+      db.prepare('SELECT kind, COUNT(*) AS n FROM records WHERE app_id = ? AND deleted IS NULL GROUP BY kind').bind(app.id),
+      db.prepare('SELECT version, note, created, created_by, published, "commit" FROM app_versions WHERE app_id = ? ORDER BY version').bind(app.id),
+      db
+        .prepare('SELECT path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ? ORDER BY path')
+        .bind(app.id, app.draft_version ?? app.live_version),
+      db.prepare("SELECT * FROM approvals WHERE app_id = ?1 AND status = 'pending' AND (?2 IS NULL OR agent_id = ?2) ORDER BY created").bind(app.id, asker),
     ]);
     const count = new Map((counts.results as { kind: string; n: number }[]).map((c) => [c.kind, c.n]));
     const grants = appGrantsOf(app.grants);
@@ -1849,21 +1994,22 @@ export const apps: AppsCore = {
       brief: (actor.type === 'session' || actor.type === 'agent') && app.brief ? (JSON.parse(app.brief) as AppBrief) : null,
       ...(await summary(env, app, username)),
       attention: (await reasons(env, actor, [app.id])).get(app.id) ?? [],
+      review_mode: app.review_mode === 1,
       icon: app.icon,
-      kinds: (await loadKinds(env, app.id)).filter((k) => visible(k.name)).map((k) => ({ ...k, record_count: count.get(k.name) ?? 0 })),
+      kinds: (await loadKinds(env, app.owner, app.id)).filter((k) => visible(k.name)).map((k) => ({ ...k, record_count: count.get(k.name) ?? 0 })),
       grants,
       versions: versions.results as AppDetail['versions'],
       files: files.results as AppDetail['files'],
       // What the script may touch names kinds, so an installed app, which is kept from some, is not told.
-      script: actor.type === 'app' ? null : await scriptState(env, app.owner, app),
-      git: actor.type === 'app' || !artifactsOn(env) ? null : await gitState(env, app.id),
+      script: actor.type === 'app' ? null : await scriptState(env, actor, app),
+      git: actor.type === 'app' || !artifactsOn(env) ? null : await gitState(env, app.owner, app.id),
       pending_approvals: await Promise.all((pending.results as ApprovalRow[]).map((row) => approvalView(env, row, username))),
       // An agent's instructions are for the owner and their agents, not for the app's own pages.
       routines: actor.type === 'session' || actor.type === 'agent' ? await routineViews(env, app.owner, app.id) : [],
       devices: await deviceCounts(env, app.owner, app.id),
       shortcuts: JSON.parse(app.shortcuts) as AppShortcut[],
       // What its pages met is for the owner and their agents, as routines are.
-      usage: actor.type === 'session' || actor.type === 'agent' ? await appUsage.view(env, app.owner, app.id) : NO_USAGE,
+      usage: actor.type === 'session' || actor.type === 'agent' ? await appUsage.view(env, actor, app.id) : NO_USAGE,
       copied_from: await copiedFrom(env, app.copied_from),
       layers: JSON.parse(app.layers) as LayerPin[],
     };
@@ -1876,6 +2022,17 @@ export const apps: AppsCore = {
 
   changeGrants: (env, actor, appId, grants, reason) => gated(env, actor, { type: 'change_grants', grants: grants as AppGrants }, appId, reason),
 
+  // No event: the switch changes nothing an app does or holds.
+  async setReviewMode(env, session, appId, on) {
+    if (session.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can turn Review mode on or off');
+    if (typeof on !== 'boolean') throw invalid('on', 'on is true or false');
+    const done = await owned(env, session.owner)
+      .prepare('UPDATE apps SET review_mode = ? WHERE id = ? AND owner = ? AND deleted IS NULL')
+      .bind(+on, appId, session.owner)
+      .run();
+    if (!done.meta.changes) throw new CoreError(404, 'not_found', 'No such app');
+  },
+
   changeIdentity: (env, actor, appId, identity, reason) =>
     gated(
       env,
@@ -1887,7 +2044,7 @@ export const apps: AppsCore = {
 
   changeRoutines: (env, actor, ref, routines, reason) => gated(env, actor, { type: 'change_routines', routines }, ref, reason),
 
-  async publish(env, actor, appId, version, reason, brief) {
+  async publish(env, actor, appId, version, reason, brief, pinned) {
     assertAuthor(actor);
     const app = await loadApp(env, actor, appId);
     // The request keeps the brief as checked, so the owner reads what approving it stores.
@@ -1897,31 +2054,21 @@ export const apps: AppsCore = {
       return gated(env, actor, { type: 'change_brief', brief: checked }, appId, reason);
     const target = version ?? app.draft_version;
     if (target == null) throw new CoreError(409, 'conflict', 'There is no draft to publish. Upload files first, or name a version to go back to.');
-    if (target === app.draft_version) await assertSynced(env, app.owner, app.id, target);
-    return gated(env, actor, { type: 'publish', version: target, ...(checked && { brief: checked }) }, appId, reason);
+    // The publish check has asked this already, before it opened the files that are pinned here.
+    if (target === app.draft_version && !pinned) await assertSynced(env, app.owner, app.id, target);
+    return gated(env, actor, { type: 'publish', version: target, ...(checked && { brief: checked }), ...pinned }, appId, reason);
   },
 
-  async writeFiles(env, actor, appId, files, note) {
-    // A concurrent upload that lands first trips a guard; one retry re-reads the draft, so both land or the cap refuses cleanly.
-    const { app: written, sent } = await writeDraft(env, actor, appId, files, note).catch((error) =>
-      error instanceof CoreError && error.code === 'conflict' ? writeDraft(env, actor, appId, files, note) : Promise.reject(error),
-    );
-    let detail = written;
-    if (artifactsOn(env)) {
-      // The write has succeeded whatever the repo answers: a commit that fails is noted on the app and made later.
-      await mirrorVersion(env, actor.owner, written.id, written.versions.at(-1)!);
-      detail = await apps.get(env, actor, written.id);
-    }
-    return { ...detail, written: sent };
-  },
+  writeFiles: (env, actor, appId, files, note) => writeFiles(env, actor, appId, files, note),
 
   async entry(env, owner, appId, path, draft) {
     // A preview with no draft in progress shows the live version rather than nothing.
-    return env.DB.prepare(
-      `SELECT f.path, f.blob, f.size, f.content_type FROM apps a JOIN app_files f ON f.app_id = a.id
+    return owned(env, owner)
+      .prepare(
+        `SELECT f.path, f.blob, f.size, f.content_type FROM apps a JOIN app_files f ON f.app_id = a.id
          AND f.version = ${draft ? 'COALESCE(a.draft_version, a.live_version)' : 'a.live_version'}
        WHERE a.id = ? AND a.deleted IS NULL AND f.path = ?`,
-    )
+      )
       .bind(appId, path)
       .first<FileEntry>();
   },
@@ -1946,7 +2093,7 @@ export const apps: AppsCore = {
       ...(source.shortcuts !== '[]' && { shortcuts: JSON.parse(source.shortcuts) as AppShortcut[] }),
       icon: icon ?? source.icon,
       accent: accent ?? source.accent,
-      kinds: await loadKinds(env, source.id),
+      kinds: await loadKinds(env, source.owner, source.id),
       grants: appGrantsOf(source.grants),
       layers: JSON.parse(source.layers) as LayerPin[],
       ...(routines.length ? { routines } : {}),
@@ -1963,7 +2110,12 @@ export const apps: AppsCore = {
     if (scope !== 'read' && scope !== 'write') throw invalid('scope', 'scope is "read" or "write"');
     // A clone made with this token checks out the newest version's files.
     const head = await caughtUp(env, app.owner, app.id);
-    return { ...(await upstream(repos.token(env, app.owner, app.id, scope))), scope, branch: 'main', head };
+    const { id, ...access } = await upstream(repos.token(env, app.owner, app.id, scope));
+    if (!(await auth.keepGitToken(env, actor, app.id, { id, expires: access.expires }))) {
+      await repos.endTokens(env, app.owner, app.id, [id]);
+      throw new CoreError(403, 'forbidden', actor.type === 'agent' ? 'This agent was disconnected' : 'This account is suspended');
+    }
+    return { ...access, scope, branch: 'main', head };
   },
 
   async syncPush(env, actor, appId, note) {
@@ -1978,18 +2130,17 @@ export const apps: AppsCore = {
   async remove(env, actor, appId) {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can remove an app');
     const app = await loadApp(env, actor, appId);
-    await commit(owned(env, actor.owner), [
-      env.DB.prepare('UPDATE apps SET deleted = ? WHERE id = ? AND owner = ?').bind(Date.now(), app.id, actor.owner),
-      event(env, actor, app.id, 'app.remove', { before: { slug: app.slug, name: app.name } }),
-      env.DB.prepare('DELETE FROM push_subscriptions WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // a removed app has nobody to notify
-      env.DB.prepare('DELETE FROM scripts WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // and no script left to run
+    const db = owned(env, actor.owner);
+    // `push_subscriptions` is a directory table beside the owner's, so the batch is a crossing.
+    await commit(crossing(env, 'apps.remove'), [
+      db.prepare('UPDATE apps SET deleted = ? WHERE id = ? AND owner = ?').bind(Date.now(), app.id, actor.owner),
+      ...event(env, actor, app.id, 'app.remove', { before: { slug: app.slug, name: app.name } }),
+      directory(env).prepare('DELETE FROM push_subscriptions WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // a removed app has nobody to notify
+      db.prepare('DELETE FROM scripts WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // and no script left to run
       removeRoutines(env, app.id, actor.owner), // and nothing for an agent to keep doing
-      env.DB.prepare("UPDATE approvals SET status = 'denied', result = ?, decided = ? WHERE app_id = ? AND owner = ? AND status = 'pending'").bind(
-        JSON.stringify(new CoreError(404, 'not_found', 'The app was removed').toJSON()),
-        Date.now(),
-        app.id,
-        actor.owner,
-      ),
+      db
+        .prepare("UPDATE approvals SET status = 'denied', result = ?, decided = ? WHERE app_id = ? AND owner = ? AND status = 'pending'")
+        .bind(JSON.stringify(new CoreError(404, 'not_found', 'The app was removed').toJSON()), Date.now(), app.id, actor.owner),
     ]);
     await repos.remove(env, app.owner, app.id); // which ends every git token for it; a failure is left on its app_repos row
   },

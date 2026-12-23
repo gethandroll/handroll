@@ -7,6 +7,12 @@ import { HOST_METHODS, LIMITS, type AppDetail, type ApprovalView, type ScriptSta
 
 export const MB = (bytes: number) => `${bytes / 1e6} MB`;
 
+export function toBase64(bytes: Uint8Array) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
 // ---- inputs --------------------------------------------------------------------------------------------------
 
 export const slug = z.string().describe('The app\'s slug: the short lowercase name in its URL, as list_apps returns it (for example "recipes").');
@@ -41,7 +47,7 @@ export const shareTarget = z.boolean().describe("Whether the installed app appea
 export const appGrants = z
   .strictObject({
     records: recordGrants.describe(
-      `What the app's own pages may do with each kind. ${recordGrants.description} Give every kind the pages use. Agents are not limited by it, and the app's script has script_grants of its own.`,
+      'What the app\'s own pages may do with each kind: "read", or "write" (which includes reading). Give every kind the pages use: one left out gets no access. Agents are not limited by it, and the app\'s script has script_grants of its own.',
     ),
     share_target: shareTarget.optional().describe(`${shareTarget.description} False when left out.`),
     camera: z.boolean().optional().describe('Whether the app may ask for the camera. The browser asks too. False when left out.'),
@@ -129,13 +135,15 @@ export const scriptGrants = z.looseObject({
   ),
   records: recordGrants
     .optional()
-    .describe(`What the script may do with each kind: "read", or "write" to also create, change and delete its records. ${recordGrants.description}`),
+    .describe('What the script may do with each kind: "read", or "write" to also create, change and delete its records. A kind left out gets no access.'),
   notify: z.boolean().optional().describe('Whether the script may send notifications with ctx.notify.'),
   // Untyped here, so that anything but true or false reaches core and is refused there by field name.
   ai: z
     .unknown()
     .optional()
-    .describe(`true or false: whether the script may ask an AI model with ctx.ai.run, at most ${LIMITS.ai_per_day} requests a day for the app.`),
+    .describe(
+      `true or false: whether the script may ask AI to decide with ctx.ai.decide (yes or no, a choice, a score; it writes no text), at most ${LIMITS.ai_per_day} requests a day for the app.`,
+    ),
   hosts: z
     .array(
       z.looseObject({
@@ -201,13 +209,11 @@ const git = z
     error: z
       .string()
       .nullable()
-      .describe(
-        'Why the newest version has no commit yet, when the last try failed. Handroll tries again by itself; the version is saved and works all the same.',
-      ),
+      .describe('Why the newest version has no commit yet, when the last try failed. Handroll tries again by itself; the version is saved and works.'),
   })
   .nullable()
   .describe(
-    'Null when this Handroll does not keep versions in git: duplicate_app is then refused, and everything else works as usual. "head" and "error" both null right after a write means the commit is still being made: ask again in a few seconds.',
+    'Null when this Handroll does not keep versions in git: duplicate_app is then refused, and all else works. "head" and "error" both null means the commit is still being made: ask again in a few seconds.',
   );
 
 const appGrantsOut = z
@@ -228,12 +234,12 @@ const approval = z.looseObject({
     .string()
     .describe('What was asked: create_app, change_kinds, change_grants, change_identity, change_script_grants, change_routines, change_brief or publish.'),
   status: z.enum(['pending', 'approved', 'denied']),
-  url: z.string().describe('The page where the user decides. Only they can, signed in with their passkey.'),
+  url: z.string().describe('Where the user decides. Only they can, with their passkey.'),
   reason: z.string().describe('Your words, as the user reads them on that page.'),
   app_id: z.string().nullable(),
   agent_id: z.string(),
   agent_name: z.string().describe('What the user called you when they connected you.'),
-  result: z.unknown().optional().describe('For a request that could no longer be applied when the user approved it: the error. Null otherwise.'),
+  result: z.unknown().optional().describe('The error, when an approved request could no longer be applied.'),
   created: time,
   decided: time.nullable(),
 });
@@ -241,7 +247,7 @@ const approval = z.looseObject({
 /** An approval as a gated tool names it: what identifies it and where it stands. get_approval declares the rest. */
 const approvalRef = z.looseObject({
   id: approval.shape.id,
-  type: approval.shape.type,
+  type: z.string(),
   status: approval.shape.status,
   url: approval.shape.url,
   result: approval.shape.result,
@@ -288,8 +294,10 @@ const scriptWithRuns = z
           dry_run: z.boolean(),
           ok: z.boolean(),
           error: z.string().nullable(),
-          logs: z.array(z.string()).describe(`The last ${RUN_LOG_LINES} lines; a manual run returns its logs in full.`),
-          logs_cut: count.describe('How many earlier lines were left out.'),
+          logs: z
+            .array(z.string())
+            .describe(`The last ${RUN_LOG_LINES} lines; a manual run returns its logs in full. None, and no error, with the agent switch off.`),
+          logs_cut: count.describe('Earlier lines left out.'),
           usage: z.looseObject({ calls: count, writes: count, notifications: count }),
           started: time,
           ms: z.number(),
@@ -304,11 +312,16 @@ export const appDetail = z.looseObject({
   brief: briefOut.nullable().describe('What the app is for. Read it first. Null when none was written.'),
   ...appSummary.shape,
   attention: z.array(z.looseObject({ reason: z.string() })).describe('Why it needs its user, if it does: see the guide.'),
+  review_mode: z
+    .boolean()
+    .describe(
+      "Review mode: whether the owner sends you reports from the app (list_user_requests reads them). Only they turn it on, on the app's page in Handroll. When something goes wrong that you cannot see, suggest it: a report shows the steps, errors and screen. With the agent switch off, only the words they typed reach you.",
+    ),
   icon: z.string().describe('SVG source.'),
   kinds: z.array(
     z.looseObject({
       name: z.string(),
-      schema: z.record(z.string(), z.unknown()).describe("The JSON Schema of one record's data."),
+      schema: z.record(z.string(), z.unknown()).describe("JSON Schema of one record's data."),
       search_fields: z.array(z.string()).optional(),
       file_fields: z.array(z.string()).optional(),
       record_count: count,
@@ -317,16 +330,22 @@ export const appDetail = z.looseObject({
   grants: appGrantsOut,
   shortcuts: appShortcuts.describe(`${appShortcuts.description} Empty when the app has none.`),
   versions: versions.describe('Oldest first.'),
-  files: z.array(fileEntry).describe('The files of the draft, or of the live version when there is no draft.'),
+  files: z.array(fileEntry).describe('Of the draft, or of the live version when there is none.'),
   script: scriptWithRuns,
   git,
   routines: z.array(routineView).describe("Agents' ongoing work: see the guide."),
   pending_approvals: z.array(approval).describe('Your requests for this app that still wait for the user.'),
   copied_from: z.string().nullable().describe('Who gave the user this app as a copy: they wrote its code, schemas and routines.'),
   layers: z.array(z.looseObject({ name: z.string(), version: z.string() })),
+  libraries: z
+    .array(z.looseObject({ id: z.string() }))
+    .nullable()
+    .describe(
+      'Handroll libraries the files name, each with the `newest` id served and, for a known problem, `retiring`: move the app to its `to`. Null while new files wait to be read.',
+    ),
   devices: z
     .looseObject({ installed: count, notifications: count })
-    .describe('Devices the app is installed on, and devices with its notifications on. A notification reaches only the second.'),
+    .describe('Devices with the app installed, and with its notifications on. A notification reaches only the second.'),
   usage: z
     .looseObject({
       errors: z
@@ -346,7 +365,7 @@ export const appDetail = z.looseObject({
       empty_searches: z.array(z.looseObject({ kind: z.string(), count })),
       actions: z.record(z.string(), count),
     })
-    .describe(`What its pages met, and counts of the last ${LIMITS.usage_days} days: see the guide.`),
+    .describe(`What its pages met, and counts of the last ${LIMITS.usage_days} days: see the guide. Errors and actions are empty with the agent switch off.`),
 });
 
 /** The app as get_app gives it to an agent connected through ChatGPT, which is told nothing of git. */
@@ -388,7 +407,7 @@ export const record = z.looseObject({
 });
 
 /**
- * The app inside a gated answer. The value is the whole app, exactly as get_app returns it, and this names only what
+ * The app inside a gated answer. The value is the whole app, as get_app returns it but for `libraries`, and this names only what
  * identifies it: eight tools answer with one, and spelling the whole shape out in each made two thirds of the tool list.
  */
 const appAfter = z.looseObject({ id: z.string(), slug: z.string(), name: z.string(), live_version: count.nullable(), draft_version: count.nullable() });
@@ -397,9 +416,9 @@ const appAfter = z.looseObject({ id: z.string(), slug: z.string(), name: z.strin
 export const gated = z.looseObject({
   status: z
     .enum(['applied', 'pending', 'denied'])
-    .describe('"applied": done, "value" is the app. "pending": nothing has changed yet; the user decides at approval.url. "denied": not applied.'),
-  value: appAfter.optional().describe('Only when applied: the app after the change, whole, with every field get_app returns (its result schema names them).'),
-  approval: approvalRef.optional().describe('The request to the user. get_approval has the rest of it. Only when pending or denied.'),
+    .describe('"applied": "value" is the app. "pending": nothing changed yet; the user decides at approval.url. "denied": not applied.'),
+  value: appAfter.optional().describe('When applied: the whole app, as get_app returns it.'),
+  approval: approvalRef.optional().describe('When pending or denied: the request. get_approval has the rest of it.'),
   message: z.string().optional().describe('What to do next.'),
 });
 

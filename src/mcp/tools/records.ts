@@ -1,14 +1,39 @@
 import { z } from 'zod';
 import { CoreError } from '../../contract';
+import { agentsOff } from '../../core/access';
+import { visit } from '../../core/behind';
 import { records, scratchRecords } from '../../core/records';
 import { record, slug } from '../schemas';
-import { CHANGES, READS, appOf, ok, tool } from '../tool';
+import { CHANGES, READS, appOf, ok, tool, type Agent } from '../tool';
 
 // Records: the data an app keeps. Every tool names one app, so no call reads, joins or changes data across apps.
 
 const preview = z.boolean().optional().describe("true: use the preview's scratch records instead of the app's.");
 /** The store a call reads and writes: the app's records, or with preview the scratch a draft's preview uses. */
 const store = (preview?: boolean) => (preview ? scratchRecords : records);
+
+/**
+ * Runs a live call of the agent's, which is also the agent coming to the app: a prompt that carries its own routine's
+ * instructions never calls get_app, and this is the only sign it was here. A call the app's agent switch refused is not
+ * a visit: the work it came for was not done.
+ */
+export async function visiting<T>(env: Env, actor: Agent, appId: string, call: () => Promise<T>) {
+  let refused = false;
+  try {
+    return await call();
+  } catch (error) {
+    refused = error instanceof CoreError && error.message === agentsOff().message;
+    throw error;
+  } finally {
+    if (!refused) visit(env, actor, appId, false);
+  }
+}
+
+/** Runs `call` on the app a call is about. The preview's records are building, not routine work, so they are no visit. */
+async function onApp<T>(env: Env, actor: Agent, slug: string, preview: boolean | undefined, call: (appId: string) => Promise<T>) {
+  const { id } = await appOf(env, actor, slug);
+  return preview ? call(id) : visiting(env, actor, id, () => call(id));
+}
 
 const kind = z.string().optional().describe('Only records of this kind. Kind names are in get_app.');
 
@@ -26,7 +51,7 @@ tool({
   }),
   output: z.looseObject({ records: z.array(record), cursor: z.string().nullable().describe('Pass it back to get the next page. Null: there are no more.') }),
   annotations: READS,
-  run: async ({ app, preview, ...q }, { env, actor }) => ok(await store(preview).list(env, actor, (await appOf(env, actor, app)).id, q)),
+  run: async ({ app, preview, ...q }, { env, actor }) => ok(await onApp(env, actor, app, preview, (id) => store(preview).list(env, actor, id, q))),
 });
 
 tool({
@@ -43,7 +68,7 @@ tool({
   }),
   output: z.looseObject({ records: z.array(record) }),
   annotations: READS,
-  run: async ({ app, preview, ...q }, { env, actor }) => ok(await store(preview).search(env, actor, (await appOf(env, actor, app)).id, q)),
+  run: async ({ app, preview, ...q }, { env, actor }) => ok(await onApp(env, actor, app, preview, (id) => store(preview).search(env, actor, id, q))),
 });
 
 tool({
@@ -54,7 +79,7 @@ tool({
   input: z.strictObject({ app: slug, id: z.string().describe("The record's id."), preview }),
   output: record,
   annotations: READS,
-  run: async ({ app, id, preview }, { env, actor }) => ok(await store(preview).get(env, actor, (await appOf(env, actor, app)).id, id)),
+  run: async ({ app, id, preview }, { env, actor }) => ok(await onApp(env, actor, app, preview, (appId) => store(preview).get(env, actor, appId, id))),
 });
 
 tool({
@@ -97,7 +122,7 @@ tool({
   // Open world: a change to a record can start the app's onRecord script, whose requests go to hosts on the public internet.
   annotations: { ...CHANGES, openWorldHint: true },
   run: async ({ app, records: input, idempotency_key, preview }, { env, actor }) =>
-    ok(await store(preview).put(env, actor, (await appOf(env, actor, app)).id, input, idempotency_key)),
+    ok(await onApp(env, actor, app, preview, (id) => store(preview).put(env, actor, id, input, idempotency_key))),
 });
 
 tool({
@@ -114,7 +139,8 @@ tool({
   // The same call again finds the version moved on and changes nothing.
   // Open world: a change to a record can start the app's onRecord script, whose requests go to hosts on the public internet.
   annotations: { ...CHANGES, idempotentHint: true, openWorldHint: true },
-  run: async ({ app, id, version, preview }, { env, actor }) => ok(await store(preview).remove(env, actor, (await appOf(env, actor, app)).id, id, version)),
+  run: async ({ app, id, version, preview }, { env, actor }) =>
+    ok(await onApp(env, actor, app, preview, (appId) => store(preview).remove(env, actor, appId, id, version))),
 });
 
 tool({

@@ -1,7 +1,8 @@
-import { hc } from 'hono/client';
+import type { hc } from 'hono/client';
 // Made by `pnpm typecheck` (tsc), from the Worker's routes in src/super/api.ts.
 import type { SuperApi } from '../../.types/src/super/api';
 import { counted } from './build';
+import { JSON_BODY, route } from './route';
 
 export class ApiError extends Error {
   constructor(
@@ -19,8 +20,11 @@ export const SIGNED_OUT = 'handroll:signed-out';
 // Every request that changes something is counted while it is on its way, so the page is not loaded afresh under it.
 const write = counted((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
 
+/** What Hono's typed client takes, less what `route` does not do: its URL helpers and WebSockets. */
+type Client<T> = { [K in keyof T as K extends '$url' | '$path' | '$ws' ? never : K]: K extends `$${string}` ? T[K] : Client<T[K]> };
+
 /** The super app's API, typed by its routes: a wrong path, method, body or field of the answer does not compile. */
-export const api = hc<SuperApi>('/s', { fetch: write });
+export const api: Client<ReturnType<typeof hc<SuperApi>>> = route(write, '/s');
 
 /** The body of a successful answer from `api`. */
 type Answer<R> = R extends { json(): Promise<infer T> } ? T : never;
@@ -47,7 +51,7 @@ export const call = <T = unknown>(path: string, method = 'GET', body?: unknown):
   send(
     write(path, {
       method,
-      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      headers: body === undefined ? undefined : JSON_BODY,
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
   ) as Promise<T>;
@@ -61,7 +65,7 @@ export const get = {
   approval: (id: string) => send(api.approvals[':id'].$get({ param: { id } })),
   events: (app?: string | null, cursor?: number | null) =>
     send(api.events.$get({ query: { limit: '50', app: app || undefined, cursor: cursor ? String(cursor) : undefined } })),
-  trash: (id: string) => send(api.apps[':id'].trash.$get({ param: { id } })).then((r) => r.records),
+  trash: (id: string, cursor?: string | null) => send(api.apps[':id'].trash.$get({ param: { id }, query: { cursor: cursor || undefined } })),
   gates: () => send(api.settings.gates.$get()),
   agents: () => send(api.agents.$get()).then((r) => r.agents),
   push: () => send(api.push.$get()),
@@ -73,13 +77,14 @@ export const get = {
   feedback: () => send(api.feedback.$get()).then((r) => r.feedback),
 };
 
-/** "Stop expecting it": the owner removes one of an app's routines, by its name. */
+/** "Remove": the owner removes one of an app's routines, by its name. */
 export const removeRoutine = (app: string, routine: string) => send(api.apps[':id'].routines.remove.$post({ param: { id: app }, json: { routine } }));
+/** Another agent asked to do it: the owner takes a routine from its agent, so any agent may claim it. */
+export const releaseRoutine = (app: string, routine: string) => send(api.apps[':id'].routines.release.$post({ param: { id: app }, json: { routine } }));
 
 type Loaded<F extends (...args: any[]) => Promise<unknown>> = Awaited<ReturnType<F>>;
 /** `username` is '' for an account that has yet to pick one. `first_run`: there is no user yet. */
 export type Me = Extract<Loaded<typeof get.me>, { signed_in: true }>;
-export type TrashedRecord = Loaded<typeof get.trash>[number];
 /**
  * `opens`: the web app that takes a first message in its address, by where the agent was connected from. `routines`:
  * what it holds, each with its app's id to group by and its name to show.

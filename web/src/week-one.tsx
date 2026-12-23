@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { WeekOneBody } from '../../src/contract';
 import { api, send, type Me } from './api';
+import { inApp } from './native';
 import { Problem, useAction } from './ui';
 import { WEEK_ONE, WEEK_ONE_LEAD, type WeekOneAnswer } from './words';
 
@@ -13,7 +14,7 @@ export function WeekOne({ me }: { me: Me }) {
   // The choices so far, by the field each is posted as. Setting it also redraws the card once it has gone.
   const [chosen, choose] = useState<Partial<WeekOneAnswer>>({});
   const act = useAction();
-  if (!me.week_one) return null;
+  if (!me.week_one || inApp()) return null; // it names a price, which the iOS app may not
   const post = (json: WeekOneBody) =>
     act.run(async () => {
       await send(api['week-one'].$post({ json }));

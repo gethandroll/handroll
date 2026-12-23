@@ -2,9 +2,11 @@
 import { useState } from 'preact/hooks';
 import type { InviteView, PersonView, SignupState } from '../../src/contract';
 import { FeedbackInbox } from './admin-feedback';
+import { Libraries } from './admin-libraries';
+import { PlanLine } from './admin-plan';
 import { RemovedAccounts } from './admin-removed';
 import { CAP_HINT, CAP_LABEL, DOOR_CLOSED, DOOR_LABEL, DOOR_OPEN, howJoined, inviteState, joinedToday, ofCap } from './admin-words';
-import { ApiError, api, send } from './api';
+import { ApiError, api, send, type Me } from './api';
 import { touch, type Proof } from './settings';
 import { Back, Confirm, CopyBox, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
 import { fileSize, when } from './words';
@@ -97,7 +99,7 @@ function Invites({ made: count }: { made: number }) {
     const note = (new FormData(form).get('note') as string).trim();
     setLink('');
     void act.run(async () => {
-      const made = await send(api.admin.invites.$post({ json: { kind: 'join', note } }));
+      const made = await send(api.admin.invites.$post({ json: { kind: 'join', note, ...(await touch('no invite was made')) } }));
       setLink(new URL(made.url, location.origin).href);
       form.reset();
       reload();
@@ -175,14 +177,16 @@ function Invites({ made: count }: { made: number }) {
   );
 }
 
-function People({ onInvite }: { onInvite: () => void }) {
+function People({ billing, onInvite }: { billing: boolean; onInvite: () => void }) {
   const { data, error, reload } = useLoad(() => send(api.admin.users.$get()));
   const act = useAction();
   const [recovery, setRecovery] = useState<{ username: string; url: string } | null>(null);
   const recover = (p: PersonView) => {
     setRecovery(null);
     void act.run(async () => {
-      const made = await send(api.admin.invites.$post({ json: { kind: 'recover', note: `Recovery for ${p.username}`, owner: p.id } }));
+      const made = await send(
+        api.admin.invites.$post({ json: { kind: 'recover', note: `Recovery for ${p.username}`, owner: p.id, ...(await touch('no recovery link was made')) } }),
+      );
       setRecovery({ username: p.username, url: new URL(made.url, location.origin).href });
       onInvite();
     });
@@ -212,6 +216,7 @@ function People({ onInvite }: { onInvite: () => void }) {
                 <div class="muted">
                   {p.apps} {p.apps === 1 ? 'app' : 'apps'} · {fileSize(p.storage_bytes)} stored
                 </div>
+                {billing && !p.removed && <PlanLine person={p} onChange={reload} />}
               </div>
               {!p.removed && (
                 <div class="row">
@@ -260,7 +265,7 @@ function People({ onInvite }: { onInvite: () => void }) {
   );
 }
 
-export function Admin() {
+export function Admin({ me }: { me: Me }) {
   // Counts the recovery links made under People, so the invites above are read again.
   const [made, setMade] = useState(0);
   return (
@@ -277,9 +282,10 @@ export function Admin() {
       </section>
       <section aria-labelledby="s-people">
         <h2 id="s-people">People</h2>
-        <People onInvite={() => setMade((n) => n + 1)} />
+        <People billing={!!me.plan} onInvite={() => setMade((n) => n + 1)} />
       </section>
       <FeedbackInbox />
+      <Libraries />
       <RemovedAccounts />
     </>
   );

@@ -22,6 +22,7 @@ import { key } from './files';
 import { preferences } from './preferences';
 import { scriptState } from './scripts';
 import { secrets } from './secrets';
+import { sharing } from './sharing';
 import { users } from './users';
 
 const PAGE = 50;
@@ -66,6 +67,8 @@ async function* object(fields: [string, Text | Iterable<string>][]): Text {
 }
 
 const json = (value: unknown): [string] => [JSON.stringify(value)];
+/** A field of `items`, none when there are none: an account nobody shares with has no such fields. */
+const unlessEmpty = (name: string, items: unknown[]): [string, [string]][] => (items.length ? [[name, json(items)]] : []);
 
 /** Base64 of a stream of bytes, in pieces, holding at most the bytes of one read of it and a remainder of two. */
 export async function* base64(body: ReadableStream<Uint8Array>): Text {
@@ -132,7 +135,7 @@ async function* attachmentsOf(env: Env, owner: Owner, appId: string): Text {
 
 type Session = Parameters<ExportCore['stream']>[1];
 
-type RecordRow = Omit<RecordView, 'data'> & { owner: string; data: string };
+type RecordRow = Omit<RecordView, 'data' | 'created_by' | 'updated_by'> & { owner: string; data: string; created_by: string | null; updated_by: string | null };
 
 /** Every record of the app, trashed ones too, newest first. Read from the table, so an app in the trash is covered. */
 async function* recordsOf(env: Env, owner: string, appId: string) {
@@ -144,7 +147,8 @@ async function* recordsOf(env: Env, owner: string, appId: string) {
       )
       .bind(appId, owner, after?.[0] ?? null, after?.[1] ?? '', PAGE)
       .all<RecordRow>();
-    for (const { owner: _owner, ...r } of results) yield { ...r, data: JSON.parse(r.data) } as RecordView;
+    for (const { owner: _owner, created_by, updated_by, ...r } of results)
+      yield { ...r, ...(created_by && { created_by }), ...(updated_by && { updated_by }), data: JSON.parse(r.data) } as RecordView;
     if (results.length < PAGE) return;
     const last = results[results.length - 1]!;
     after = [last.updated, last.id];
@@ -212,15 +216,16 @@ type AppRow = {
   live_version: number | null;
   draft_version: number | null;
   deleted: number | null;
+  review_mode: number;
 };
 
 /**
  * An app in the trash as its page showed it before it was removed. `apps.get` refuses it, but its versions, files,
  * records and events are still the owner's, so they are exported. It has no pending approvals, no devices, no repository state and no giver.
  */
-async function removedDetail(env: Env, owner: Owner, row: AppRow, username: string): Promise<AppDetail> {
+async function removedDetail(env: Env, session: Session, row: AppRow, username: string): Promise<AppDetail> {
   const shown = row.draft_version ?? row.live_version;
-  const db = owned(env, owner);
+  const db = owned(env, session.owner);
   const [kinds, counts, versions, files] = await db.batch([
     db.prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ? ORDER BY name').bind(row.id),
     db.prepare('SELECT kind, COUNT(*) AS n FROM records WHERE app_id = ? AND deleted IS NULL GROUP BY kind').bind(row.id),
@@ -240,6 +245,7 @@ async function removedDetail(env: Env, owner: Owner, row: AppRow, username: stri
     live_version: row.live_version,
     draft_version: row.draft_version,
     attention: [],
+    review_mode: row.review_mode === 1,
     icon: row.icon,
     kinds: (kinds!.results as { name: string; schema: string; search_fields: string; file_fields: string }[]).map((k) => ({
       name: k.name,
@@ -251,13 +257,13 @@ async function removedDetail(env: Env, owner: Owner, row: AppRow, username: stri
     grants: appGrantsOf(row.grants),
     versions: versions!.results as AppDetail['versions'],
     files: files!.results as AppDetail['files'],
-    script: await scriptState(env, owner, row),
+    script: await scriptState(env, session, row),
     git: null,
     pending_approvals: [],
     devices: { installed: 0, notifications: 0 },
     routines: [],
     shortcuts: JSON.parse(row.shortcuts) as AppDetail['shortcuts'],
-    usage: await appUsage.view(env, owner, row.id),
+    usage: await appUsage.view(env, session, row.id),
     copied_from: null,
     layers: JSON.parse(row.layers) as LayerPin[],
   };
@@ -270,13 +276,15 @@ async function* appsOf(env: Env, session: Session): Text {
   const rows = (
     await owned(env, owner)
       .prepare(
-        'SELECT id, slug, name, about, brief, shortcuts, icon, accent, grants, layers, live_version, draft_version, deleted FROM apps WHERE owner = ? ORDER BY deleted IS NOT NULL, name, id',
+        'SELECT id, slug, name, about, brief, shortcuts, icon, accent, grants, layers, live_version, draft_version, deleted, review_mode FROM apps WHERE owner = ? ORDER BY deleted IS NOT NULL, name, id',
       )
       .bind(owner)
       .all<AppRow>()
   ).results;
   yield* array(rows, async function* (row) {
-    const app = row.deleted === null ? await apps.get(env, session, row.id) : await removedDetail(env, session.owner, row, username);
+    const app = row.deleted === null ? await apps.get(env, session, row.id) : await removedDetail(env, session, row, username);
+    // The people who have been in the app, whose ids `created_by` and `updated_by` name; left out when nobody has.
+    const people = await sharing.names(env, app.id);
     yield* object([
       ['app', json(app)],
       ['files', files(env, owner, app.id)],
@@ -285,11 +293,38 @@ async function* appsOf(env: Env, session: Session): Text {
       ['events', array(eventsOf(env, owner, app.id))],
       ['runs', array(runsOf(env, owner, app.id))],
       ['egress', array(egressOf(env, owner, app.id))],
+      ...unlessEmpty('people', people),
     ]);
   });
 }
 
 const rows = async <T>(handle: Pick<Handle<Store>, 'prepare'>, sql: string, owner: string) => (await handle.prepare(sql).bind(owner).all<T>()).results;
+
+type RequestRow = { id: string; text: string; source: 'ask' | 'app'; app_id: string | null; created: number; evidence: string | null; pictured: number };
+
+/**
+ * Every request of the owner, newest first, a report's evidence beside it while it is kept. Each picture is read when
+ * its turn comes, so the export holds one at a time.
+ */
+async function* requestsOf(env: Env, owner: Owner): Text {
+  const db = owned(env, owner);
+  const found = await rows<RequestRow>(
+    db,
+    `SELECT r.id, r.text, r.source, r.app_id, r.created, e.evidence, e.picture IS NOT NULL AS pictured
+       FROM requests r LEFT JOIN report_evidence e ON e.request_id = r.id AND e.owner = r.owner
+      WHERE r.owner = ? ORDER BY r.created DESC, r.rowid DESC`,
+    owner,
+  );
+  yield* array(found, async function* ({ evidence, pictured, ...r }) {
+    const picture = pictured
+      ? await db
+          .prepare('SELECT picture FROM report_evidence WHERE request_id = ? AND owner = ?')
+          .bind(r.id, owner)
+          .first<ArrayBuffer | number[] | null>('picture')
+      : null;
+    yield JSON.stringify({ ...r, evidence: evidence === null ? null : JSON.parse(evidence), picture: picture ? new Uint8Array(picture).toBase64() : null });
+  });
+}
 
 async function* account(env: Env, session: Session, now: number): Text {
   const { owner } = session;
@@ -297,20 +332,22 @@ async function* account(env: Env, session: Session, now: number): Text {
     .prepare('SELECT username, created FROM users WHERE id = ?')
     .bind(owner)
     .first<{ username: string | null; created: number }>();
+  // The apps of other people the owner is in, named and not their records, which are those owners' to export.
+  const joined = (await sharing.joined(env, session)).apps.map(({ name, url, owner_name }) => ({ name, url, owner_name }));
   yield* object([
     ['exported', json(now)],
     ['user', json({ username: user?.username ?? '', created: user?.created ?? 0 })],
     ['apps', appsOf(env, session)],
+    ...unlessEmpty('joined_apps', joined),
     ['approvals', json(await approvals.list(env, session))],
-    [
-      'requests',
-      json(await rows(owned(env, owner), 'SELECT id, text, app_id, created FROM requests WHERE owner = ? ORDER BY created DESC, rowid DESC', owner)),
-    ],
+    ['requests', requestsOf(env, owner)],
     ['agents', json(await rows(owned(env, owner), 'SELECT name, created, revoked FROM agents WHERE owner = ? ORDER BY created', owner))],
     ['passkeys', json(await rows(directory(env), 'SELECT name, created, last_used FROM passkeys WHERE owner = ? ORDER BY created', owner))],
     ['connector_keys', json(await secrets.list(env, session))],
     ['gates', json(await gatesOf(env, owner))],
     ['preferences', json(await preferences.get(env, session))],
+    // The plan, without Stripe's ids: those are Stripe's, and say nothing the owner needs.
+    ['plan', json(await owned(env, owner).prepare('SELECT plan, until, source FROM plans WHERE owner = ?').bind(owner).first())],
     [
       'feedback',
       json(

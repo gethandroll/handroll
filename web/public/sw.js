@@ -11,9 +11,10 @@ const OFFLINE = ['/offline', '/offline.css', '/brand/mark.svg'];
 // What the Apps screen reads: the apps, and whether an agent is connected to ask for more.
 const APPS_SCREEN = ['/s/apps', '/s/agents'];
 
-// Sign-in, agent consent and the agent endpoints, and the files a browser or Android reads about the site. A worker
-// in the way could hand back a stale or redirected answer, so these always go straight to the server.
-const UNTOUCHED = /^\/(auth\/|oauth\/|grant|mcp|\.well-known\/|manifest\.webmanifest$)/;
+// Sign-in, agent consent and the agent endpoints, the page about installing any app, which is no part of this one, and
+// the files a browser or Android reads about the site. A worker in the way could hand back a stale or redirected answer,
+// so these always go straight to the server.
+const UNTOUCHED = /^\/(auth\/|oauth\/|grant|mcp|add-to-home|\.well-known\/|manifest\.webmanifest$)/;
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

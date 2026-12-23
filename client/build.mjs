@@ -1,5 +1,6 @@
 // Builds the platform files that need bundling into client/dist, which the Worker imports as text.
-// client.js and base.css are served as written; ui.js and sw.js bundle npm packages.
+// client.js, visitor.js and base.css are served as written; ui.js and sw.js bundle npm packages, and report.js and demo.js
+// their own parts, the tab among them (report/tab.js).
 import { build } from 'esbuild';
 
 // UI SDK writes its behaviour CSS as <style> tags, which `style-src 'self'` blocks. A nonce-less
@@ -9,7 +10,7 @@ const META = `{const m=document.createElement("meta");m.setAttribute("property",
 const COMPONENTS = ['dialog', 'menu', 'combobox', 'tabs', 'field', 'input', 'toast'];
 const common = { bundle: true, minify: true, target: 'es2022', logLevel: 'warning', define: { 'process.env.NODE_ENV': '"production"' } };
 
-const [, worker] = await Promise.all([
+const [, , , worker] = await Promise.all([
   build({
     ...common,
     format: 'esm',
@@ -20,6 +21,8 @@ const [, worker] = await Promise.all([
     },
     outfile: 'client/dist/ui.js',
   }),
+  build({ ...common, format: 'esm', entryPoints: ['client/report/index.js'], outfile: 'client/dist/report.js' }),
+  build({ ...common, format: 'esm', entryPoints: ['client/demo.js'], outfile: 'client/dist/demo.js' }),
   // The Worker prepends `const MANIFEST = [...]` per app, so the bundle must not be a module.
   build({ ...common, format: 'iife', entryPoints: ['client/sw.js'], outfile: 'client/dist/sw.js', metafile: true }),
 ]);

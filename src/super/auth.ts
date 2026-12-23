@@ -7,6 +7,7 @@ import { ENROLL_PURPOSE, SESSION_COOKIE, SESSION_TTL_MS, auth, createSession, en
 import { asCoreError } from '../core/errors';
 import { review } from '../core/review';
 import { joinVerify, recoverVerify, users } from '../core/users';
+import { ASKED_COOKIE } from '../core/demos';
 
 type C = Context<{ Bindings: Env }>;
 
@@ -40,14 +41,17 @@ async function body(c: C): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
-async function signIn(c: C, owner: string, passkeyId?: string) {
-  setCookie(c, SESSION_COOKIE, await createSession(c.env, owner, passkeyId), {
+/** Starts a session for `owner` in this browser, and ends any it had. The caller has the person's proof. */
+export async function signIn(c: C, owner: string, passkeyId?: string, review = false) {
+  const token = await createSession(c.env, owner, passkeyId, review);
+  setCookie(c, SESSION_COOKIE, token, {
     httpOnly: true,
     secure: true,
     sameSite: 'Lax',
     path: '/',
     maxAge: SESSION_TTL_MS / 1000,
   });
+  await endSession(c.env, c.req.raw, token); // the one the request came with
 }
 
 /** RATE_JOIN, per address, on what takes a code: an invited join's start, recovery, setup and the reviewer. */
@@ -126,12 +130,13 @@ authRoutes.post('/review', async (c) => {
   if (await joinLimited(c)) return tooMany();
   const { username, code } = await body(c);
   const { owner } = await review.signIn(c.env, { username, code });
-  await signIn(c, owner);
+  await signIn(c, owner, undefined, true);
   return c.body(null, 204);
 });
 
 authRoutes.post('/logout', async (c) => {
   await endSession(c.env, c.req.raw);
-  deleteCookie(c, SESSION_COOKIE, { secure: true, path: '/' });
+  // The app asked for in a demo goes too: on a shared browser it is not for whoever signs in next.
+  for (const name of [SESSION_COOKIE, ASKED_COOKIE]) deleteCookie(c, name, { secure: true, path: '/' });
   return c.json({ ok: true });
 });

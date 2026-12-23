@@ -1,0 +1,18 @@
+{
+  "served": [
+    "@xmldom/xmldom@0.8.15",
+    "colord@2.14.1",
+    "earcut@3.2.4",
+    "eventemitter3@5.0.4",
+    "ismobilejs@1.1.1",
+    "parse-svg-path@0.2.0",
+    "pixi.js@8.23.0",
+    "tiny-lru@11.4.7"
+  ],
+  "installed": [
+    "@types/earcut@3.2.4",
+    "@webgpu/types@0.1.74",
+    "gifuct-js@2.1.2",
+    "js-binary-schema-parser@2.0.3"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "served": [
+    "mediabunny@1.66.5"
+  ],
+  "installed": [
+    "@types/dom-mediacapture-transform@0.1.12",
+    "@types/dom-webcodecs@0.1.13"
+  ]
+}

@@ -6,6 +6,7 @@ import { api, get, send } from './api';
 import { seedAsk, type Agents } from './apps';
 import { targetOf, useHandOff } from './ask';
 import { devicesSaid } from './device-line';
+import { inApp } from './native';
 import { Back, Failed, Heading, Link, Loading, Problem, Text, Unavailable, useAction, useLoad } from './ui';
 import { cap, connectionNames, fields, firstLine, plural, requestLine, requestOutcome, scriptOf, tally, when, youCan } from './words';
 
@@ -248,7 +249,7 @@ export function Inside({ slug, onChange }: { slug: string; onChange?: () => void
       <Back to={`/apps/${slug}`} name={app.name} />
       <Heading title={`Inside ${app.name}`} />
       <Keeps app={app} />
-      {app.script && <Script key={app.id} app={app} onChange={changed} onAskFix={noAgent ? undefined : (text) => seedAsk(app, text)} />}
+      {app.script && <Script key={app.id} app={app} onChange={changed} onAskFix={noAgent || inApp() ? undefined : (text) => seedAsk(app, text)} />}
       {app.routines.length > 0 && <Routines key={app.id} app={app} agents={agents} />}
     </>
   );

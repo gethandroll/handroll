@@ -11,6 +11,7 @@ import {
   JOIN_LEAD,
   PASSKEY_KEPT,
   RECOVER_LEAD,
+  RECOVERY_LEAD,
   SECOND_PASSKEY_BUTTON,
   SECOND_PASSKEY_HINT,
   WAITLIST_BUTTON,
@@ -33,7 +34,7 @@ function Recovery({ code, joined, onDone }: { code: string; joined?: boolean; on
   return (
     <Screen>
       <Heading title="Your recovery code" />
-      <p>If you ever lose your passkey, this code and your username get you back in, so keep it somewhere safe: it is not shown again.</p>
+      <p>{RECOVERY_LEAD}</p>
       <p class="recovery">
         <code>{shown}</code>
       </p>
@@ -246,7 +247,7 @@ export function Recover({ invite, onDone }: { invite: string | null; onDone: () 
         </button>
       </form>
       <p class="center-link">
-        <Link to="/">Back to sign in</Link>
+        <Link to={`/signin${location.search}`}>Back to sign in</Link>
       </p>
     </Screen>
   );

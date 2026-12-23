@@ -1,0 +1,255 @@
+{
+  "about": "A pop-up bedtime story each night, starring your child, drawn as paper scenery that stands up off the page.",
+  "slug": "everafter",
+  "name": "Ever After",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M14 72V37a11 11 0 0 1 17-9 13 13 0 0 1 19-9 13 13 0 0 1 19 9 11 11 0 0 1 17 9v35z\" fill=\"#203a7c\"/><path d=\"M29 72a21 21 0 0 1 42 0z\" fill=\"#4a72b8\"/><circle cx=\"66\" cy=\"42\" r=\"8\" fill=\"#ffd23f\"/><path d=\"M33 34l2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.6-4.8 2.6 1-5.4-4-3.8 5.4-.7z\" fill=\"#ffd23f\"/><path d=\"M4 90l9-20h74l9 20z\" fill=\"#fdf8ec\"/><path d=\"M50 70v20\" stroke=\"#d9c9a6\" stroke-width=\"3\"/><path d=\"M4 90h92v6H4z\" fill=\"#c23a24\"/></svg>",
+  "accent": "#ef8354",
+  "kinds": [
+    {
+      "name": "story",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "description": "The evening it is for, YYYY-MM-DD."
+          },
+          "lang": {
+            "type": "string",
+            "description": "The language of the words, such as en or es."
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "description": "What is read aloud: 12 to 75 words."
+                },
+                "scene": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "The picture. writing.md in the app’s files says how to write one.",
+                  "properties": {
+                    "place": {
+                      "type": "string",
+                      "description": "Where it is: sea, underwater, woods, meadow, town, snow, sky or room."
+                    },
+                    "light": {
+                      "type": "string",
+                      "description": "day, dusk, night or dawn."
+                    },
+                    "weather": {
+                      "type": "string",
+                      "description": "clear, snow, rain, leaves, fireflies or bubbles."
+                    },
+                    "pieces": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "piece": {
+                            "type": "string",
+                            "description": "A paper piece from the list in writing.md."
+                          },
+                          "at": {
+                            "type": "number",
+                            "description": "From 0, the left edge, to 10, the right."
+                          },
+                          "row": {
+                            "type": "string",
+                            "description": "back, middle, front or sky. Leave it out for the piece’s own."
+                          },
+                          "size": {
+                            "type": "number",
+                            "description": "0.6 to 1.5; 1 is its own size."
+                          },
+                          "colour": {
+                            "type": "string",
+                            "description": "A paper colour from writing.md."
+                          },
+                          "glow": {
+                            "type": "boolean",
+                            "description": "Gives it a lamp."
+                          },
+                          "asleep": {
+                            "type": "boolean",
+                            "description": "An animal with its eyes shut."
+                          },
+                          "flip": {
+                            "type": "boolean",
+                            "description": "Faces the other way."
+                          }
+                        },
+                        "required": [
+                          "piece"
+                        ]
+                      }
+                    },
+                    "who": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "description": "A figure’s name, or child or pet for whoever stars."
+                          },
+                          "pose": {
+                            "type": "string",
+                            "description": "stand, wave, cheer, point, sit or sleep."
+                          },
+                          "on": {
+                            "type": "string",
+                            "description": "A piece that carries someone, such as boat or bed."
+                          },
+                          "at": {
+                            "type": "number",
+                            "description": "From 0 to 10, for someone on foot."
+                          },
+                          "row": {
+                            "type": "string",
+                            "description": "front unless you say so."
+                          },
+                          "flip": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "text"
+              ]
+            },
+            "description": "Four to eight pages. The last one ends asleep or at rest."
+          },
+          "noted": {
+            "type": "string",
+            "description": "What the parent noted or asked for that this story uses, in their words."
+          },
+          "starred": {
+            "type": "boolean"
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "It came with the app."
+          }
+        },
+        "required": [
+          "title",
+          "pages"
+        ]
+      },
+      "search_fields": [
+        "title",
+        "noted"
+      ]
+    },
+    {
+      "name": "figure",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "child, baby, grown-up, cat, dog, rabbit, guinea pig, bird, tortoise or goldfish."
+          },
+          "age": {
+            "type": "string"
+          },
+          "loves": {
+            "type": "string",
+            "description": "What they love, in the parent’s words."
+          },
+          "skin": {
+            "type": "string"
+          },
+          "hair": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "wear": {
+            "type": "string"
+          },
+          "glasses": {
+            "type": "boolean"
+          },
+          "coat": {
+            "type": "string"
+          },
+          "coat2": {
+            "type": "string"
+          },
+          "mark": {
+            "type": "string"
+          },
+          "sample": {
+            "type": "boolean",
+            "description": "It came with the app."
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "note",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Something about today, or a wish for the next story, in the parent’s words."
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD."
+          },
+          "used": {
+            "type": "boolean",
+            "description": "True once a story has drawn on it."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "search_fields": [
+        "text"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "story": "write",
+      "figure": "write",
+      "note": "write"
+    }
+  }
+}

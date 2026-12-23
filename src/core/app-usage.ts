@@ -3,7 +3,7 @@
 // name with `handroll.count`. Each is a row of `usage` keyed by app, UTC day and count, holding labels only: a kind, a
 // field and a code, never a value, a search's words or anything else a record holds. All SQL for them is here.
 import { CoreError, LIMITS, type Actor, type AppUsage, type AppUsageCore } from '../contract';
-import { readAccess } from './access';
+import { keptFromAgents, readAccess } from './access';
 import { appErrors } from './app-errors';
 import { crossing, owned } from './db';
 
@@ -36,9 +36,9 @@ function add(env: Env, owner: string, appId: string, type: 'refused' | 'empty' |
 }
 
 /**
- * The statement that counts one more device opening the app today, for the batch that writes an installed token's
- * first use of a UTC day: it adds only when the statement before it in the batch changed a row, so two requests from
- * one device that race count once.
+ * The statement that counts one more device opening the app today, for the batch that writes the first time in a UTC
+ * day that a page of the app says it came into view on an installed device (`auth.opened`): it adds only when the
+ * statement before it in the batch changed a row, so two requests from one device that race count once.
  */
 export const openedStatement = (db: ReturnType<typeof crossing>, appId: string, now: number) =>
   db
@@ -98,10 +98,19 @@ export const appUsage: AppUsageCore = {
     await owned(env, actor.owner).batch(entries.map(([name, n]) => add(env, actor.owner, appId, 'action', name, n as number, now)));
   },
 
-  async view(env, owner, appId, now = Date.now()) {
+  async view(env, actor, appId, now = Date.now()) {
+    const { owner } = actor;
     const since = dayOf(now - (LIMITS.usage_days - 1) * DAY_MS);
+    // With the app's agent switch off an agent is shown no page error and no use a page named: both are text a page
+    // chooses, and so can carry what a member wrote. Only an agent asks whether it is.
+    const kept =
+      actor.type === 'agent' &&
+      keptFromAgents(
+        actor,
+        (await owned(env, owner).prepare('SELECT agent_records FROM apps WHERE id = ? AND owner = ?').bind(appId, owner).first<number>('agent_records')) === 1,
+      );
     const [errors, { results }] = await Promise.all([
-      appErrors.list(env, owner, appId),
+      kept ? [] : appErrors.list(env, owner, appId),
       owned(env, owner)
         .prepare(
           `SELECT u.day, u.counter, u.n FROM usage u JOIN apps a ON a.id = u.app_id
@@ -130,7 +139,7 @@ export const appUsage: AppUsageCore = {
         const row = empty.get(kind) ?? { kind, count: 0 };
         row.count += n;
         empty.set(kind, row);
-      } else {
+      } else if (!kept) {
         const name = rest.join(':');
         usage.actions[name] = (usage.actions[name] ?? 0) + n;
       }

@@ -16,6 +16,7 @@ import { appGrantsOf, apps, guard } from './apps';
 import { originOf, sha256Hex } from './auth';
 import { storedRoutines } from './routines';
 import { crossing, directory, owned } from './db';
+import { addDaily } from './quota';
 
 // Copy links: one person gives another a copy of one version of an app, files only. A link is single use and pinned to
 // the version that was live when it was made. What else the copy has (name, sentence, shortcuts, icon, accent, kinds, phone scope, and its
@@ -31,7 +32,7 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 const newCode = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 const codeHash = (code: unknown) => sha256Hex(typeof code === 'string' ? code : '');
 
-const noLink = () => new CoreError(404, 'not_found', 'This copy link does not work. Ask for a new one.');
+const noLink = () => new CoreError(404, 'not_found', "This copy link can't be used any more. Ask for a new one.");
 const noApp = () => new CoreError(404, 'not_found', 'No such app');
 
 /** The giver's app, when `owner` has it and it is not in the trash. */
@@ -68,7 +69,7 @@ async function open(env: Env, code: unknown): Promise<Open> {
       `SELECT c.id, c.owner, c.app_id, c.version, c.expires, u.username AS from_username, a.slug, a.name, a.about, a.shortcuts, a.icon, a.accent, a.grants, a.layers
      FROM copies c
      JOIN apps a ON a.id = c.app_id AND a.deleted IS NULL
-     JOIN users u ON u.id = c.owner AND u.removed IS NULL AND u.username IS NOT NULL
+     JOIN users u ON u.id = c.owner AND u.removed IS NULL AND u.suspended IS NULL AND u.username IS NOT NULL
      WHERE c.code_hash = ? AND c.used IS NULL AND c.revoked IS NULL AND c.expires > ?`,
     )
     .bind(await codeHash(code), Date.now())
@@ -166,10 +167,11 @@ export const copyLinks: CopiesCore = {
       throw new CoreError(409, 'conflict', `"${app.name}" has never been published, so there is nothing to give. Publish it first.`);
     const code = newCode();
     const link: CopyLink = { id: crypto.randomUUID(), created: Date.now(), expires: Date.now() + COPY_TTL_MS };
-    await directory(env)
+    const db = crossing(env, 'copies.offer');
+    const made = db
       .prepare('INSERT INTO copies (id, code_hash, owner, app_id, version, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(link.id, await codeHash(code), session.owner, app.id, app.live_version, link.created, link.expires)
-      .run();
+      .bind(link.id, await codeHash(code), session.owner, app.id, app.live_version, link.created, link.expires);
+    await addDaily(db, session.owner, 'copy_links', made);
     return { code, url: `${originOf(superHost(env))}/copy/${code}`, link };
   },
 
@@ -207,6 +209,20 @@ export const copyLinks: CopiesCore = {
       from_username: link.from_username,
       expires: link.expires,
     };
+  },
+
+  async used(env, session, code) {
+    const app = await crossing(env, 'copies.open')
+      .prepare('SELECT a.slug, a.name, a.deleted FROM copies c JOIN apps a ON a.id = c.used_by_app AND a.owner = ? WHERE c.code_hash = ?')
+      .bind(session.owner, await codeHash(code))
+      .first<{ slug: string; name: string; deleted: number | null }>();
+    if (app?.deleted)
+      throw new CoreError(
+        404,
+        'not_found',
+        `You removed ${app.name}, the app you added from this link. "Your data" in Settings shows the day it is deleted. To have it again, ask for a new link.`,
+      );
+    return app?.slug ?? null;
   },
 
   async icon(env, code) {
@@ -248,7 +264,10 @@ export const copyLinks: CopiesCore = {
       const spend = [
         across.prepare('UPDATE apps SET copied_from = ? WHERE id = ? AND owner = ?').bind(link.owner, input.id, session.owner),
         across
-          .prepare('UPDATE copies SET used = ?, used_by_app = ? WHERE id = ? AND used IS NULL AND revoked IS NULL AND expires > ?')
+          .prepare(
+            `UPDATE copies SET used = ?, used_by_app = ? WHERE id = ? AND used IS NULL AND revoked IS NULL AND expires > ?
+             AND EXISTS (SELECT 1 FROM users WHERE id = copies.owner AND suspended IS NULL)`,
+          )
           .bind(now, input.id, link.id, now),
         guard(across, 'changes() = 1'),
       ];

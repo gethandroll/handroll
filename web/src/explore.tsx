@@ -3,9 +3,11 @@ import type { Device } from '../../src/contract';
 import { api, call, send, type Me } from './api';
 import { DeviceLine } from './device-line';
 import { Ask } from './ask';
+import { AskThere } from './ask-there';
 import { PITCH, SHELVES, type Idea, type Shelf } from './ideas';
 import { androidApp, installLink } from './install';
-import { AgentsUnknown, Back, ConnectCard, Failed, Heading, Link, Loading, NotFound, Problem, useAction, useAgents, useLoad } from './ui';
+import { inApp } from './native';
+import { AgentsUnknown, Back, ConnectCard, Failed, Heading, Joined, Link, Loading, NotFound, Problem, useAction, useAgents, useLoad } from './ui';
 
 let loaded: Promise<Idea[]> | undefined;
 
@@ -116,9 +118,7 @@ export function Explore({ me }: { me: Me | null }) {
           </button>
         ))}
       </div>
-      <p class="muted" role="status">
-        {joined}
-      </p>
+      <Joined agent={joined} />
       {all.error ? (
         <Failed error={all.error} />
       ) : !all.data ? (
@@ -143,6 +143,8 @@ export function Explore({ me }: { me: Me | null }) {
           <AgentsUnknown check={check} />
         ) : agents === undefined ? (
           <Loading />
+        ) : agents.length > 0 && inApp() ? (
+          <AskThere>No ideas match “{query.trim()}”. For an app like that,</AskThere>
         ) : agents.length > 0 ? (
           <>
             <p class="muted">No ideas match “{query.trim()}”. Ask your agent for it instead.</p>
@@ -152,7 +154,7 @@ export function Explore({ me }: { me: Me | null }) {
         ) : me ? (
           <>
             <p class="muted">No ideas match “{query.trim()}”. Connect an agent to ask for exactly what you want.</p>
-            <ConnectCard me={me} primary />
+            <ConnectCard />
           </>
         ) : (
           <p class="muted">
@@ -209,18 +211,16 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
           ))}
         </ul>
       </section>
-      {me && idea.example && <AsItIs example={idea.example} name={idea.name} devices={idea.devices} />}
-      <p class="muted" role="status">
-        {joined}
-      </p>
+      {me && idea.example && !inApp() && <AsItIs example={idea.example} name={idea.name} devices={idea.devices} />}
+      <Joined agent={joined} />
       {agents === null ? (
         <AgentsUnknown check={check} />
       ) : agents === undefined ? (
         <Loading />
       ) : agents.length === 0 && me ? (
         <>
-          <p class="muted">Connect an agent once, then come back to make this app yours.</p>
-          <ConnectCard me={me} primary />
+          <p class="muted">Connect an agent once, then ask it for an app like this.</p>
+          <ConnectCard />
         </>
       ) : agents.length === 0 ? (
         <section class="card" aria-labelledby="connect-first">
@@ -231,6 +231,8 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
             </Link>
           </p>
         </section>
+      ) : inApp() ? (
+        <AskThere>For an app like this,</AskThere>
       ) : (
         <>
           <div class="long">

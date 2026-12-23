@@ -24,10 +24,12 @@ const handlers = {
 };
 const emit = (type, detail) => handlers[type].forEach((fn) => queueMicrotask(() => fn(detail)));
 let updateReady = false;
+const failed = []; // refused and expired writes that came before the app listened, kept for its first handler
 let shared = null; // `{share, taken}`: a share that arrived before the app listened, and what to do once it is handed over
 
-const PREVIEW = location.hostname.split('.')[0].includes('--preview');
-const sw = !PREVIEW && 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+// A draft, or the app in a demo's frame: neither is an installed app, so neither is counted, reviewed or worked offline.
+const PREVIEW = /^[^.]+?--[^.]+?--(preview|f)(--|\.)/.test(location.hostname);
+const sw = (!PREVIEW || document.querySelector('meta[name="handroll-worker"]')) && 'serviceWorker' in navigator ? navigator.serviceWorker : null;
 let registration = null;
 
 async function call(method, path, body, write) {
@@ -43,8 +45,10 @@ async function call(method, path, body, write) {
   }
   const json = await res.json().catch(() => null);
   if (res.status === 202 && json?.queued) return { queued: true };
+  if (saysShared(res)) shareFound();
   if (res.status === 401) emit('auth-required'); // a read answered online; a write met by it was queued and the worker says so
   if (!res.ok) throw new HandrollError(res.status, json);
+  if (json?.event_id) ownChanges.add(json.event_id);
   return json;
 }
 
@@ -52,13 +56,13 @@ async function call(method, path, body, write) {
  * Ask the service worker for something over a MessageChannel; `fallback` when there is no worker, or when it has not
  * answered within `wait` milliseconds. A `wait` of null waits for the answer however long it takes.
  */
-function ask(type, fallback, wait = 2000) {
+function ask(type, fallback, wait = 2000, more) {
   const worker = sw?.controller;
   if (!worker) return Promise.resolve(fallback);
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     channel.port1.onmessage = (e) => resolve(e.data);
-    worker.postMessage({ type }, [channel.port2]);
+    worker.postMessage({ type, ...more }, [channel.port2]);
     if (wait !== null) setTimeout(() => resolve(fallback), wait);
   });
 }
@@ -66,14 +70,17 @@ function ask(type, fallback, wait = 2000) {
 const idOf = (path) => decodeURIComponent(path.split('?')[0].split('/')[3] ?? '');
 
 /**
- * A read of records, with the queue laid over it. Writes still in the queue are not on the server yet, so they are
- * shown in what the app reads, marked `pending`. A write that left the queue while the read was on its way can be
- * missing from the answer too: the server answered before the write landed. So the queue is read before and after,
- * and a write that was in it before and is gone after is laid over the answer as well, as delivered.
+ * A read of records (`load` asks for them), with the queue laid over it. Writes still in the queue are not on the
+ * server yet, so they are shown in what the app reads, marked `pending`. A write that left the queue while the read was
+ * on its way can be missing from the answer too: the server answered before the write landed. So the queue is read
+ * before and after, and a write that was in it before and is gone after is laid over the answer as well, as delivered.
+ * A write made from an older version than the answer's is not laid over it: it was delivered already, or the server will
+ * refuse it, and an edit made from it would undo what another device saved. `trash` takes the records whose delete was
+ * laid over.
  */
-async function read(path, { kind, cursor } = {}) {
+async function overlaid(load, { kind, cursor } = {}, trash = []) {
   const before = await ask('PENDING', []);
-  const res = await call('GET', path);
+  const res = await load();
   const after = await ask('PENDING', []);
   const queued = new Set(after.map((w) => JSON.stringify(w)));
   const records = res.records;
@@ -84,16 +91,41 @@ async function read(path, { kind, cursor } = {}) {
       if (!cursor && (!kind || kind === k) && !records.some((r) => r.id === id)) records.unshift({ id, kind: k, data, version: 1, created: 0, updated: 0, deleted: null, ...mark });
     } else if (w.method === 'PUT') {
       const r = records.find((r) => r.id === idOf(w.path));
-      // A delivered edit the answer already holds is left as the server gave it.
-      if (r && (pending || r.version <= w.body.version)) Object.assign(r, { data: w.body.data, version: w.body.version + 1, ...mark });
+      if (r && r.version <= w.body.version) Object.assign(r, { data: w.body.data, version: w.body.version + 1, ...mark });
     } else if (w.method === 'DELETE') {
-      const i = records.findIndex((r) => r.id === idOf(w.path));
-      if (i >= 0) records.splice(i, 1);
+      const version = Number(new URLSearchParams(w.path.split('?')[1]).get('version'));
+      const i = records.findIndex((r) => r.id === idOf(w.path) && (r.deleted || r.version <= version));
+      if (i < 0) return;
+      const [r] = records.splice(i, 1);
+      trash.push(r.deleted ? r : { ...r, deleted: Date.now(), version: r.version + 1, ...mark });
     }
   };
   for (const w of before) if (!queued.has(JSON.stringify(w))) lay(w, false);
   for (const w of after) lay(w, true);
   return res;
+}
+
+const read = (path, q) => overlaid(() => call('GET', path), q);
+
+/**
+ * One record, with the queue laid over it, so an edit made from it starts from the last one made on this device. A
+ * deleted record is answered with `deleted` set, as the server answers it, while the delete still waits too.
+ */
+async function readOne(id) {
+  id = String(id);
+  let failure;
+  const trash = [];
+  const { records } = await overlaid(async () => {
+    try {
+      return { records: [await call('GET', `/api/records/${encodeURIComponent(id)}`)] };
+    } catch (error) {
+      failure = error; // a record made offline is not on the server yet: the queue may still have it
+      return { records: [] };
+    }
+  }, {}, trash);
+  const record = [...records, ...trash].find((r) => r.id === id);
+  if (!record) throw failure;
+  return record;
 }
 
 const query = (q) => {
@@ -121,14 +153,46 @@ async function shrink(blob, edge) {
 
 // ---- notifications ----
 
-const pushSupported = () => !!sw && 'PushManager' in window && 'Notification' in window;
+const pushSupported = () => !PREVIEW && !!sw && 'PushManager' in window && 'Notification' in window;
 const bytes = (b64url) => Uint8Array.from(atob(b64url.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const sha256Hex = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/** Where this browser keeps whose notifications it gets: the id of who turned them on here, or 'owner'. */
+const PUSH_WHOSE = 'handroll.push';
+// Not `call`, which would tell the app that a sign-in is needed: this was not the app's request. `no-store`, so the worker
+// never answers with who was here before.
+const pushPerson = async () => (await (await fetch('/api/me', { cache: 'no-store' })).json()).me.id ?? 'owner';
+async function tellPush(sub) {
+  const person = await pushPerson();
+  const { endpoint, keys } = sub.toJSON();
+  await call('POST', '/api/push', { endpoint, keys });
+  try {
+    localStorage.setItem(PUSH_WHOSE, person);
+  } catch {} // no storage: the next load tells again all the same
+}
+
+/**
+ * A browser with notifications on says so once per load, so that the server keeps them under the sign-in it has now:
+ * signing out ended them there, and only there. Someone else using the app here now gives them up instead, so neither
+ * gets the other's. A failure changes nothing the app sees.
+ */
+const pushTold = (async () => {
+  if (!pushSupported() || Notification.permission !== 'granted') return;
+  const sub = await (await sw.getRegistration())?.pushManager.getSubscription();
+  if (!sub) return;
+  let whose = null;
+  try {
+    whose = localStorage.getItem(PUSH_WHOSE);
+  } catch {}
+  if (whose !== null && whose !== (await pushPerson())) await sub.unsubscribe();
+  else await tellPush(sub);
+})().catch(() => {});
 
 /** On only when this browser holds a subscription and the server still has it (a push service can end one). */
 async function pushState() {
   if (!pushSupported()) return 'unsupported';
   if (Notification.permission === 'denied') return 'blocked';
+  await pushTold;
   const sub = await (await sw.ready).pushManager.getSubscription();
   if (!sub) return 'off';
   const [{ devices }, mine] = await Promise.all([call('GET', '/api/push'), sha256Hex(sub.endpoint)]);
@@ -174,7 +238,10 @@ async function badge(method, ...args) {
 }
 
 export const handroll = {
-  /** The app, its kinds and what this device may do with each: `{name, slug, accent, kinds: [{name, schema, access}]}`. */
+  /**
+   * The app, its kinds and what this device may do with each: `{name, slug, accent, kinds: [{name, schema, access}]}`; and who
+   * is in it: `me: {id, name}` and `people: [{id, name, left}]`, the owner first with `id` null.
+   */
   me: () => call('GET', '/api/me'),
 
   records: {
@@ -187,7 +254,7 @@ export const handroll = {
       const res = await read(`/api/records${query({ q: text, kind, limit })}`, { kind, cursor: 'search' });
       return { records: res.records };
     },
-    get: (id) => call('GET', `/api/records/${encodeURIComponent(id)}`),
+    get: readOne,
     /** `{record, event_id}`, or `{record, queued: true}` offline (the record carries `pending: true`). */
     async create(kind, data) {
       const id = crypto.randomUUID();
@@ -280,11 +347,16 @@ export const handroll = {
   },
 
   /**
-   * 'change': data may have changed (queued writes delivered, app shown again): read again.
+   * 'change': data may have changed: read again. `{why}` says why: 'synced' (queued writes delivered), 'visible' (the app is
+   *   shown or used again, or something changed while it was in view beside another window), or 'shared' (the app is shared
+   *   and another person may have changed something, within about 15 seconds).
+   *   Keep what is being typed. This is not the 'shared' event below.
    * 'update-ready': a new version is installed; call applyUpdate() when the user agrees.
-   * 'write-failed': a queued write was refused (a HandrollError with `request`).
+   * 'write-failed': a queued write was refused, or waited over 7 days (a HandrollError with `request`). It can fire
+   *   more than once for one write, in another tab or when a page closed within a second of it, so the handler must not
+   *   reload the page or save the write again.
    * 'auth-required': this device's sign-in ended; queued writes wait until the user signs in again.
-   * 'shared': `{title, text, url, files}` shared to the app from the share sheet; `files` is a list of File, [] when none.
+   * 'shared': `{title, text, url, files}` shared to the app from the share sheet (not a person sharing the app); `files` is a list of File, [] when none.
    * 'queue': `{count}`, the writes still held to send, when a write is queued and when sending changes the count.
    * Returns a function that removes the handler.
    */
@@ -292,6 +364,7 @@ export const handroll = {
     if (!handlers[type]) throw new Error(`handroll.on: no event "${type}"`);
     handlers[type].add(fn);
     if (type === 'update-ready' && updateReady) queueMicrotask(() => fn());
+    if (type === 'write-failed') for (const notice of failed.splice(0)) tellFailed(notice, [fn]);
     if (type === 'shared' && shared) {
       const { share, taken } = shared;
       shared = null;
@@ -314,12 +387,12 @@ export const handroll = {
       if ((await Notification.requestPermission()) !== 'granted') return pushState();
       const { public_key } = await call('GET', '/api/push');
       const sub = await (await sw.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(public_key) });
-      const { endpoint, keys } = sub.toJSON();
-      await call('POST', '/api/push', { endpoint, keys });
+      await tellPush(sub);
       return 'on';
     },
     async disable() {
       if (!pushSupported()) return 'unsupported';
+      await pushTold;
       const sub = await (await sw.ready).pushManager.getSubscription();
       if (sub) {
         await call('DELETE', '/api/push', { endpoint: sub.endpoint });
@@ -385,6 +458,146 @@ function sendCounts() {
 document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && sendCounts());
 addEventListener('pagehide', sendCounts);
 
+// ---- asking whether something changed ----
+
+// An app other people use too says so in the `handroll-shared` header of its /api answers, so a page learns it from an
+// answer it asked for anyway, and an app nobody shares sends nothing more while it is in use. While the page is shown and
+// online, it asks for the changes since the newest it knows every CHANGES_SECONDS, and fires `change` with `why: 'shared'`
+// when there are any. What this page wrote is left out: an app may draw its screen again at a `change`, and lose what is
+// being typed.
+//
+// At a computer the page can also be in view beside the window in use, such as the chat with the owner's agent. It is never
+// hidden, so nothing would tell it to read again. So any app asks while another window has the focus, until AWAY_MINUTES
+// after this one last had it, and the reason is 'visible'. It looks for a new version then too: a publish is no record.
+
+const AWAY_MINUTES = 10;
+const CHANGES_SECONDS = 15; // LIMITS.changes_poll_seconds, which the client cannot import
+let sharedApp = false; // other people use the app too
+let knownChange = null; // the newest number this page knows of; kept while it is hidden
+const ownChanges = new Set(); // the numbers of this page's own writes
+let changesTimer = 0; // the one timer for the next ask
+let changesAsking = false; // an ask is on its way
+let changesRefused = false; // the sign-in ended: no more asking until the page is shown again
+let lastUsed = Date.now(); // when this window last had the focus
+
+const beside = () => RECORDS && !document.hasFocus() && Date.now() - lastUsed < AWAY_MINUTES * 60_000;
+const watching = () => (sharedApp || beside()) && !changesRefused && document.visibilityState === 'visible' && navigator.onLine;
+
+/** Asks at once, then every CHANGES_SECONDS, while `watching`; stops the timer otherwise. `once` asks at once in any case. */
+function watch(once) {
+  clearTimeout(changesTimer);
+  changesTimer = 0;
+  if (changesAsking || !(watching() || once === true)) return;
+  if (beside()) registration?.update().catch(() => {});
+  askChanges();
+}
+
+async function askChanges() {
+  changesAsking = true;
+  try {
+    // The service worker leaves it alone: offline it must fail, not answer from a cache.
+    const res = await fetch(`/api/changes${knownChange === null ? '' : `?after=${knownChange}`}`, { cache: 'no-store' });
+    if (res.status === 401) {
+      changesRefused = true;
+      emit('auth-required');
+      return;
+    }
+    if (!res.ok) return;
+    sharedApp = saysShared(res);
+    const { last, ids } = await res.json();
+    // No `ids`: too many changes to tell apart, or no number to start from, since sayOpened has no answer yet.
+    const others = !ids || ids.some((id) => !ownChanges.has(id));
+    knownChange = Math.max(knownChange ?? 0, last);
+    if (others) emit('change', { why: sharedApp ? 'shared' : 'visible' });
+  } catch {
+    // dropped: the next ask comes in its turn
+  } finally {
+    changesAsking = false;
+    clearTimeout(changesTimer);
+    changesTimer = watching() ? setTimeout(watch, CHANGES_SECONDS * 1000) : 0;
+  }
+}
+
+const saysShared = (res) => res.headers.get('handroll-shared') === '1';
+
+/**
+ * An answer said the app is shared: starts asking. Only /api/changes itself, asked past the service worker, says that it
+ * no longer is: an answer the worker kept and an error carry no header either, and must not end the asking.
+ */
+function shareFound() {
+  if (sharedApp) return;
+  sharedApp = true;
+  watch();
+}
+
+// Leaving for another tab or app takes the focus just before it hides the page, and a page is shown just before it gets
+// the focus back. So without the focus, the first ask waits a second to see.
+const leftBeside = () => {
+  if (!document.hasFocus()) changesTimer ||= setTimeout(watch, 1000);
+};
+document.addEventListener('visibilitychange', () => {
+  changesRefused = false;
+  if (sharedApp) return watch();
+  clearTimeout(changesTimer);
+  changesTimer = 0;
+  leftBeside();
+});
+addEventListener('blur', () => {
+  lastUsed = Date.now();
+  leftBeside();
+});
+leftBeside();
+// The window is used again. It was in view all along, so the app is told only if something changed. On a computer it also
+// looks for a new version, since a publish may have come after the last look.
+addEventListener('focus', () => {
+  lastUsed = Date.now();
+  changesRefused = false;
+  if (Date.now() - shownAt < 1000 || document.visibilityState !== 'visible' || !RECORDS) return;
+  if (matchMedia('(hover: hover)').matches) registration?.update().catch(() => {});
+  watch(true);
+});
+addEventListener('online', () => watch());
+addEventListener('offline', () => watch());
+
+// ---- opened: the page came into view (src/core/app-usage.ts) ----
+
+// Said on a load in view and on each return, since the browser and the service worker also ask the server with nobody
+// there. With no network it is said once that returns. The install page is Handroll's, seen before the app is opened.
+// The answer says whether the owner has the app in Review mode.
+let asked = 0; // the newest ask: a slower answer to an older one is stale
+let shownAt = 0; // when it was last said: a focus that comes with it has nothing to add
+function sayOpened() {
+  if (document.visibilityState !== 'visible') return;
+  shownAt = Date.now();
+  const ask = ++asked;
+  fetch('/api/opened', { method: 'POST', keepalive: true }).then(
+    (res) => {
+      if (saysShared(res)) shareFound();
+      // The browser keeps a request open until its answer has been read, so a refusal is read too.
+      return res.json().then(
+        (answer) => {
+          if (!res.ok) return;
+          // The app reads its records as this is said, so it has seen the changes up to here. A shared app hears of them.
+          if (!sharedApp) knownChange = Math.max(knownChange ?? 0, answer.last);
+          if (ask === asked) review(answer.review_mode === true, true);
+        },
+        () => {},
+      );
+    },
+    () => addEventListener('online', sayLate, { once: true }),
+  );
+}
+/** The network is back for a page shown without it: what it shows came from the cache, so it reads again. */
+function sayLate() {
+  if (document.visibilityState !== 'visible') return;
+  sayOpened();
+  emit('change', { why: 'visible' });
+}
+if (!PREVIEW && location.pathname !== '/install') {
+  sayOpened();
+  document.addEventListener('visibilitychange', sayOpened);
+}
+
 // ---- errors: what the page met, kept for the owner's agent ----
 
 // An uncaught error, a rejection nobody handled and a queued write the server refused are reported to the app's own
@@ -411,6 +624,7 @@ function placeOf(stack) {
 
 function report(message, at) {
   message = String(message).slice(0, 300); // LIMITS.app_error_chars: the server cuts it there too
+  if (reviewing && !heldErrors.some((e) => e.message === message && e.at === at)) heldErrors = [...heldErrors, { message, at: at.slice(0, 220) }].slice(-10);
   const key = `${message}\n${at}`;
   if (reported.has(key) || reported.size >= REPORTS) return;
   reported.add(key);
@@ -432,16 +646,236 @@ addEventListener('error', (e) => {
 });
 addEventListener('unhandledrejection', (e) => report(`Unhandled rejection: ${describe(e.reason)}`, placeOf(e.reason?.stack)));
 
+// ---- Review mode: what the owner just did, for a report they send from the app (client/report/) ----
+
+// While the owner has the app in Review mode, the page keeps in memory the last actions of the last minute and the
+// last errors it met, and shows a tab that opens a sheet to send them. Nothing of it leaves the page but by that
+// sheet's Send. A reload, hiding the page or the switch going off forgets it all. The last answer is stored, so a load
+// with no network does as it was last told. A preview and the install page never record.
+//
+// What a person typed is never kept: a typing step names the field, a tap names the control, and neither ever reads a
+// field's value, placeholder or chosen option. A field an app built itself, a suggestion and a button that shows a
+// choice are named by their label alone, since their text is what was typed or chosen. A tap on a key of a PIN pad or a
+// calculator or inside [data-private] keeps neither name nor point, and a drag there is not kept. While a password,
+// one-time code or card field is on screen, nothing is kept at all, nor while one shows what was typed in it.
+
+const REVIEW = 'handroll-review';
+const RECORDS = !PREVIEW && location.pathname !== '/install';
+const KEEP_MS = 60_000;
+const KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'Space', 'Tab'];
+const SECRET = 'input[type=password i],[autocomplete*=password i],[autocomplete*=one-time-code i],[autocomplete*=cc- i]';
+const NOT_TEXT = /^(button|submit|reset|image|checkbox|radio|range|color|file|hidden)$/;
+const ROLES = 'button checkbox combobox gridcell link listbox menuitem menuitemcheckbox menuitemradio option radio searchbox slider spinbutton switch tab textbox treeitem';
+const CONTROL = `a[href],button,input,select,textarea,summary,label,[contenteditable]:not([contenteditable=false]),[tabindex]:not([tabindex^="-"]),${ROLES.replace(/\w+/g, '[role=$&]').replaceAll(' ', ',')}`;
+const OPAQUE = 'input,select,textarea,[contenteditable],[data-private],[aria-hidden=true],script,style';
+// What such a control shows is what was typed or chosen.
+const SHOWS_VALUE = `[aria-haspopup]:not([aria-haspopup=menu],[aria-haspopup=true]),${['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox', 'option'].map((r) => `[role=${r}]`)}`;
+// A key of a pad: "1", "+", "00", "2 ABC", "0 +", "Digit 1", "Seven".
+const PAD_KEY = /^\S$|^\d{2,3}$|^\d ?([A-Z]{3,4}|\+)$|\b(digit|number|key|button) \S$|^(zero|one|two|three|four|five|six|seven|eight|nine)$/i;
+const INPUT_ROLES = { button: 'button', submit: 'button', reset: 'button', image: 'button', checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox' };
+
+let reviewing = false;
+let dismissed = false; // the owner hid the tab until the next load
+let sheet = null; // the import of report.js, which resolves to null if it could not load
+let listening = null;
+let held = []; // {t, step}, the oldest first
+let heldErrors = [];
+let press = null; // the pointer that is down: {id, t, path, points}
+let typing = null; // the field the newest step typed in
+const secrets = new Set(); // the secret fields seen: "Show password" makes one a plain field
+
+const recorder = {
+  version: version ?? null,
+  /** The steps of the last minute, each `ago` counted from now. */
+  steps() {
+    const now = performance.now();
+    return held.filter((s) => now - s.t <= KEEP_MS).map(({ t, step }) => ({ ago: Math.round(now - t), ...step }));
+  },
+  errors: () => heldErrors.map((e) => ({ ...e })),
+  /** Stops recording and takes the tab away until the page is loaded again. */
+  hide() {
+    dismissed = true;
+    review(false);
+  },
+};
+
+function forget() {
+  held = [];
+  heldErrors = [];
+  press = typing = null;
+}
+
+/** Follows the switch: `heard` when the server said so, which is then stored. */
+function review(on, heard) {
+  if (heard)
+    try {
+      if (on) localStorage.setItem(REVIEW, '1');
+      else localStorage.removeItem(REVIEW);
+    } catch {}
+  on = on && RECORDS && !dismissed;
+  if (on === reviewing) return;
+  reviewing = on;
+  forget();
+  listening?.abort();
+  if (!on) return void sheet?.then((m) => m?.stop());
+  listening = new AbortController();
+  for (const [type, fn] of Object.entries(listeners)) addEventListener(type, fn, { capture: true, passive: true, signal: listening.signal });
+  // The tab's code is loaded only in Review mode, once the page has done its own work: a busy page may have no idle
+  // moment for long, so it waits two seconds at most.
+  (self.requestIdleCallback ?? setTimeout)(
+    () => {
+      if (!reviewing) return;
+      sheet ??= import('/_handroll/report.js').catch(() => (sheet = null));
+      sheet.then((m) => reviewing && m?.start(recorder));
+    },
+    { timeout: 2000 },
+  );
+}
+
+function keep(step, field = null) {
+  const t = performance.now();
+  held = held.filter((s) => t - s.t <= KEEP_MS).slice(-39); // LIMITS.report_steps: 40
+  held.push({ t, step });
+  typing = field;
+}
+
+// What is done in the tab and the sheet is the report's own, never a step.
+const ours = (path) => path.some((n) => n.localName === 'handroll-report');
+const hidden = (path) => path.some((n) => n.nodeType === 1 && n.hasAttribute('data-private'));
+const textField = (el) => el.isContentEditable || el.localName === 'textarea' || (el.localName === 'input' && !NOT_TEXT.test(el.type));
+const point = (e) => [Math.round(e.clientX), Math.round(e.clientY)];
+
+/** Whether a password, one-time code or card field is on screen, in the page or an open shadow root on `path`. */
+function secret(path) {
+  for (const root of [document, ...path.filter((n) => n instanceof ShadowRoot)])
+    for (const el of root.querySelectorAll(SECRET)) secrets.add(el);
+  for (const el of secrets) {
+    if (!el.isConnected) secrets.delete(el);
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth && el.checkVisibility?.({ visibilityProperty: true }) !== false)
+      return true;
+  }
+  return false;
+}
+
+/** The text an element shows, leaving out fields and private parts. */
+function textOf(el) {
+  if (!el || el.matches(OPAQUE)) return '';
+  let s = '';
+  for (const n of el.childNodes) {
+    if (s.length > 120) break;
+    s += n.nodeType === 3 ? n.data : n.nodeType === 1 ? textOf(n) : '';
+  }
+  return s;
+}
+
+/** A control's name: its aria-label, its own text or an image's alt; that of a field, or of what shows a choice, only from its label. */
+function nameOf(el) {
+  const clean = (s) => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const shown = (n) => (n && !n.closest('[data-private]') ? textOf(n) : '');
+  const by = el.getAttribute('aria-labelledby')?.split(/\s+/).map((id) => el.getRootNode().getElementById?.(id));
+  const own = clean(el.getAttribute('aria-label') || by?.map((n) => (n && !n.contains(el) && !el.contains(n) ? shown(n) : '')).join(' '));
+  if (own) return own;
+  if (el.matches(OPAQUE) || el.matches(SHOWS_VALUE)) return clean([...(el.labels ?? [])].map(shown).join(' ') || el.title);
+  return clean(shown(el) || [...el.querySelectorAll('img[alt]')].find((img) => !img.closest('[data-private]'))?.alt || el.title);
+}
+
+function roleOf(el) {
+  const own = el.getAttribute('role')?.trim().split(/\s+/)[0];
+  if (own) return own.slice(0, 30);
+  if (el.localName === 'input') return INPUT_ROLES[el.type] ?? 'textbox';
+  if (el.localName === 'select') return el.multiple || el.size > 1 ? 'listbox' : 'combobox';
+  return { a: 'link', button: 'button', summary: 'button', textarea: 'textbox' }[el.localName] ?? (el.isContentEditable ? 'textbox' : '');
+}
+
+function tap(path, at) {
+  let el = path.find((n) => n.nodeType === 1 && n.matches(CONTROL));
+  if (el?.localName === 'label') el = el.control ?? el; // a tap on a field's label is a tap in the field
+  const role = el ? roleOf(el) : '';
+  const name = el && !hidden(path) ? nameOf(el) : '';
+  return hidden(path) || PAD_KEY.test(name) ? { did: 'tap', role, name: '', at: null } : { did: 'tap', role, name, at };
+}
+
+/** A press ends: a tap where it moved less than 10 px, else a drag of up to 20 of its points. */
+function lift(e) {
+  const p = press;
+  if (p?.id !== e.pointerId) return;
+  press = null;
+  if (secret(p.path)) return;
+  const [x, y] = p.points[0];
+  if (e.type === 'pointerup') p.points.push(point(e));
+  const { points } = p;
+  if (points.some(([a, b]) => Math.abs(a - x) + Math.abs(b - y) > 10)) {
+    if (hidden(p.path)) return; // an unlock pattern, a signature
+    const n = Math.min(points.length, 20);
+    const ms = Math.min(Math.round(performance.now() - p.t), KEEP_MS);
+    keep({ did: 'drag', points: Array.from({ length: n }, (_, i) => points[Math.round((i * (points.length - 1)) / (n - 1))]), ms });
+  } else if (e.type === 'pointerup') keep(tap(p.path, [x, y]));
+}
+
+const listeners = {
+  pointerdown(e) {
+    const path = e.composedPath();
+    press = e.isPrimary && !ours(path) && !secret(path) ? { id: e.pointerId, t: performance.now(), path, points: [point(e)] } : null;
+  },
+  pointermove(e) {
+    if (press?.id !== e.pointerId) return;
+    press.points.push(point(e));
+    if (press.points.length > 400) press.points = press.points.filter((_, i) => i % 2 === 0); // a hold in a game
+  },
+  pointerup: lift,
+  pointercancel: lift,
+  keydown(e) {
+    const key = e.key === ' ' ? 'Space' : e.key;
+    if (e.repeat || !KEYS.includes(key)) return;
+    const path = e.composedPath();
+    // In a field the arrows and Space move through what is typed; only these three are steps.
+    const inField = path[0].nodeType === 1 && (textField(path[0]) || path[0].localName === 'select');
+    if (ours(path) || (inField && !['Enter', 'Escape', 'Tab'].includes(key)) || secret(path)) return;
+    keep({ did: 'key', key });
+  },
+  input(e) {
+    const path = e.composedPath();
+    const el = path[0];
+    if (el === typing || el.nodeType !== 1 || !textField(el) || ours(path) || secret(path)) return;
+    keep({ did: 'type', name: hidden(path) ? '' : nameOf(el) }, el);
+  },
+};
+
+if (RECORDS) {
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && forget());
+  let stored = false;
+  try {
+    stored = localStorage.getItem(REVIEW) === '1';
+  } catch {}
+  review(stored);
+}
+
 // ---- service worker: queue flushes, updates, refused writes ----
 
 const flush = (why) => registration?.active?.postMessage({ type: 'FLUSH', why });
 
+const heard = new Set(); // the ids of the notices this page has: the worker gives each until it hears that the person was told
+
+/** Gives the app one notice. The worker forgets it once this page has stayed open long enough for it to be read. */
+function tellFailed({ error, id }, fns) {
+  for (const fn of fns) queueMicrotask(() => fn(error));
+  if (id) setTimeout(() => sw.controller?.postMessage({ type: 'TOLD', id }), 1000);
+}
+
 async function collectRejected() {
-  for (const r of await ask('REJECTED', [])) {
+  // An older worker does not know `keep`: it forgets a notice as it gives it, which then has no `id`.
+  for (const r of await ask('REJECTED', [], 2000, { keep: true })) {
+    if (r.id && heard.has(r.id)) continue;
+    heard.add(r.id);
     const error = new HandrollError(r.status, r.body, r.request);
-    // The code and field say what the server refused; the record's value stays out.
-    report(`Queued write refused: ${error.status} ${error.code}${error.field ? ` on ${error.field}` : ''}`, '');
-    emit('write-failed', error);
+    if (!r.reported) {
+      // The code and field say what the server refused; the record's value stays out.
+      report(`Queued write refused: ${error.status} ${error.code}${error.field ? ` on ${error.field}` : ''}`, '');
+      if (r.id) sw.controller?.postMessage({ type: 'REPORTED', id: r.id });
+    }
+    if (handlers['write-failed'].size) tellFailed({ error, id: r.id }, handlers['write-failed']);
+    else failed.push({ error, id: r.id });
   }
 }
 

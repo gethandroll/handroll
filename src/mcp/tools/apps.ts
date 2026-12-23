@@ -1,11 +1,16 @@
 import { z } from 'zod';
 import { CoreError, LIMITS, type AppDetail, type Findings, type Owner, type ScriptGrants, type WrittenFile } from '../../contract';
-import { apps } from '../../core/apps';
+import { readAccess } from '../../core/access';
+import { apps, writeFiles } from '../../core/apps';
 import { approvals } from '../../core/approvals';
 import { auth, originOf } from '../../core/auth';
+import { visit } from '../../core/behind';
 import { blobs } from '../../core/blobs';
 import { check } from '../../core/findings';
+import { newestId } from '../../core/findings/js';
+import { libraries } from '../../core/libraries';
 import { preferences } from '../../core/preferences';
+import { didNotStart, publishCheck } from '../../core/publish-check';
 import { scratch } from '../../core/scratch';
 import { users } from '../../core/users';
 import { appHost } from '../../host';
@@ -36,9 +41,10 @@ import {
   recordGrants,
   routinesInput,
   slug,
+  toBase64,
 } from '../schemas';
 import { layerNames, layerOf, resolveLayers } from '../../layers';
-import { LIBRARY_INDEX } from '../../libraries';
+import { LIBRARY_INDEX, RETIRING } from '../../libraries';
 import { CHATGPT_SECTIONS, GUIDE_SECTIONS, guideSection, layerGuide, type GuideSection } from '../skills';
 import { ADDS, CHANGES, READS, appOf, ok, throughChatGPT, tool } from '../tool';
 
@@ -54,11 +60,12 @@ const READ_GUIDE =
 const SECTION_ABOUT: Record<GuideSection, string> = {
   design: 'how the screens look, read and move, and the checks before publishing',
   scripts: "an app's server-side script.js",
-  ai: 'a script asking an AI model',
+  ai: 'a script asking AI to sort and decide; it writes no text',
   connectors: 'a script reaching another service',
   git: 'working on an app with git',
   browser: 'libraries, WebAssembly, WebGPU, camera and sensors',
   expo: 'an app built with Expo',
+  shared: 'an app other people use too',
 };
 
 const guideInput = (sections: [GuideSection, ...GuideSection[]]) =>
@@ -136,7 +143,24 @@ tool({
   output: appDetail,
   annotations: READS,
   meta: { 'anthropic/alwaysLoad': true },
-  run: async ({ app }, { env, actor }) => ok(appView(await apps.get(env, actor, (await appOf(env, actor, app)).id), !throughChatGPT())),
+  run: async ({ app }, { env, actor }) => {
+    const { id } = await appOf(env, actor, app);
+    const [detail, ids] = await Promise.all([apps.get(env, actor, id), libraries.forApp(env, actor, id)]);
+    // Reading an app is how an agent gets a routine's instructions, so it is taken as coming for the routine; not when the
+    // app's agent switch is off, since the routine cannot then do its work. Only an agent that holds a routine asks.
+    if (detail.routines.some((r) => r.agent?.id === actor.id) && (await readAccess(env, actor.owner, id)).agent_records) visit(env, actor, id, true);
+    const named =
+      ids &&
+      ids.map((library) => {
+        const problem = RETIRING[library];
+        return {
+          id: library,
+          newest: newestId(library.split('@')[0]!, LIBRARY_INDEX),
+          ...(problem && { retiring: { to: problem.to, why: problem.risk } }),
+        };
+      });
+    return ok({ ...appView(detail, !throughChatGPT()), libraries: named });
+  },
 });
 
 // ---- files -------------------------------------------------------------------
@@ -174,12 +198,6 @@ async function fromBase64(path: string, { base64, sha256 }: { base64: string; sh
   return bytes;
 }
 
-function toBase64(bytes: Uint8Array) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
-
 /** What write_app_files' `files` hand to core: text as it is, base64 as bytes, null to delete. */
 const decoded = async (files: Record<string, FileInput> = {}) =>
   Object.fromEntries(
@@ -211,7 +229,10 @@ async function readFile(env: Env, owner: Owner, appId: string, path: string, max
   return { entry, bytes, text };
 }
 
-/** The full new text of each file named in `edits`: every old_string must occur exactly once. */
+/** Times one call's edits are made again because another write changed a file while they were being made. */
+const EDIT_TRIES = 5;
+
+/** The full new text of each file named in `edits`, and the blob each was read as: every old_string must occur exactly once. */
 async function edited(
   env: Env,
   owner: Owner,
@@ -220,6 +241,7 @@ async function edited(
   edits: { path: string; old_string: string; new_string: string }[] = [],
 ) {
   const out: Record<string, string> = {};
+  const from: Record<string, string> = {};
   for (const [i, { path, old_string, new_string }] of edits.entries()) {
     if (files && path in files)
       throw new CoreError(400, 'bad_request', `"${path}" is in both files and edits. Send its full text in files, or edit it, not both.`);
@@ -235,6 +257,7 @@ async function edited(
           { field: `edits.${i}.path` },
         );
       text = found.text;
+      from[path] = found.entry.blob;
     }
     const count = text.split(old_string).length - 1;
     if (count !== 1)
@@ -246,7 +269,7 @@ async function edited(
       );
     out[path] = text.replace(old_string, () => new_string);
   }
-  return out;
+  return { out, from };
 }
 
 tool({
@@ -296,13 +319,13 @@ export const findingsOutput = z
   .describe('What is wrong with the files just written, which are stored all the same. Empty lists: nothing found.');
 
 /** The findings of the files a write stored, against the draft's whole file list, so a reference to a file written earlier is found. */
-export const findingsOf = (written: WrittenFile[], app: AppDetail): Findings => check(written, new Set(app.files.map((f) => f.path)), LIBRARY_INDEX);
+export const findingsOf = (written: WrittenFile[], app: AppDetail): Findings => check(written, new Set(app.files.map((f) => f.path)), LIBRARY_INDEX, RETIRING);
 
 tool({
   name: 'write_app_files',
   title: 'Write app files',
   description:
-    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. Answers "findings": "breaks" will stop the page working (syntax errors, missing paths, bare imports, what the host\'s policy refuses), so fix them before preview_app; "notes" are files over 5 MB. The files are stored all the same. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
+    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. Answers "findings": "breaks" will stop the page working (syntax errors, missing paths, bare imports, what the host\'s policy refuses): fix them before preview_app; "notes" are files over 5 MB. The files are stored all the same. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
   input: z.strictObject({
     app: slug,
     files: z
@@ -331,7 +354,7 @@ tool({
       )
       .optional()
       .describe(
-        'Small changes to text files already in the draft (or live version): in "path", replace "old_string" with "new_string". old_string must occur exactly once, so include enough surrounding text; get_app_file returns the current text. Edits to one path apply in order. A path may not appear in both "files" and "edits".',
+        'Small changes to text files already in the draft (or live version): in "path", replace "old_string" with "new_string". old_string must occur exactly once, so include enough surrounding text; get_app_file returns the current text. Edits to one path apply in order. A path may not be in both "files" and "edits".',
       ),
     note: z.string().max(200).optional().describe('A short note on this draft, shown in the version history.'),
   }),
@@ -342,13 +365,16 @@ tool({
   run: async ({ app: appSlug, files, edits, note }, { env, actor }) => {
     if (!files && !edits) throw new CoreError(400, 'bad_request', 'write_app_files needs "files" or "edits".');
     const app = await appOf(env, actor, appSlug);
-    const { written, ...stored } = await apps.writeFiles(
-      env,
-      actor,
-      app.id,
-      { ...(await decoded(files)), ...(await edited(env, actor.owner, app.id, files, edits)) },
-      note,
-    );
+    const whole = await decoded(files);
+    // Calls sent together may edit one file: the one that lands second makes its edits again on what the first left.
+    const write = async (tries: number): ReturnType<typeof writeFiles> => {
+      const { out, from } = await edited(env, actor.owner, app.id, files, edits);
+      return writeFiles(env, actor, app.id, { ...whole, ...out }, note, from).catch((error) => {
+        if (tries > 1 && edits && error instanceof CoreError && error.code === 'conflict') return write(tries - 1);
+        throw error;
+      });
+    };
+    const { written, ...stored } = await write(EDIT_TRIES);
     return ok({ app: appShortView(stored, !throughChatGPT()), findings: findingsOf(written, stored) });
   },
 });
@@ -408,11 +434,13 @@ tool({
 tool({
   name: 'create_app',
   title: 'Create an app',
-  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants), its routines and, when the app has a script, what that script may do (script_grants). Give script_grants here rather than with change_script_grants afterwards: the user approves the whole app on one page. No files but a layer's starter: write_app_files uploads them. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. In grants, camera, microphone and location are false unless given; the user approves them under a switch of their own, and the browser asks as well. Safari on iPhone and the Handroll iPhone app have limits: read the guide's part browser before you promise one. ${NEEDS_APPROVAL}`,
+  description: `Create a new app: its name, icon, colour, the kinds of record it stores, what the installed app may do with them (grants), its routines and, with a script, what that script may do (script_grants). Give script_grants here, not later with change_script_grants: the user approves the whole app on one page. No files but a layer's starter: write_app_files uploads them. Settle these with the user first, as the guide's "Deciding the app with the user" says: a kind only grows, each later change to the name, description, icon, colour or shortcuts is another approval, and the slug never changes. In grants, camera, microphone and location are false unless given; the user approves them under a switch of their own, and the browser asks too. Safari on iPhone and the Handroll iPhone app have limits: read the guide's part browser before you promise one. ${NEEDS_APPROVAL}`,
   input: z.strictObject({
     slug: z
       .string()
-      .describe("Lowercase letters and digits, starting with a letter, 2 to 31 characters. Becomes the app's hostname, so it cannot change later."),
+      .describe(
+        "Lowercase letters and digits only, with no hyphens, starting with a letter, 2 to 31 characters. Becomes the app's hostname, so it cannot change later.",
+      ),
     name: appName,
     about: appAbout.optional(),
     shortcuts: appShortcuts.optional(),
@@ -448,31 +476,39 @@ tool({
   },
 });
 
-const PUBLISH = `Make the draft the live version the installed app serves, or with "version" make an earlier version live again. An app's first version goes live at once: approving create_app or duplicate_app was the user's yes. Every later publish: ${NEEDS_APPROVAL} The user is shown what changes file by file, and the request holds to those exact files: change the draft before they decide and you ask again.`;
+const PUBLISH = `Make the draft live, or with "version" an earlier version again. A draft that does not start when Handroll opens it is refused, or with "anyway" waits for the user. A first version that starts goes live at once: the user approved the app. Every later one: ${NEEDS_APPROVAL} The user sees each file's changes, and the request holds to those exact files: change the draft and you ask again.`;
 
 tool({
   name: 'publish_app',
   title: 'Publish an app',
-  description: `${PUBLISH} Commits pushed with git are not in the draft until git_sync, and publishing a draft with an unsynced push is refused.`,
+  description: `${PUBLISH} A draft with a git push that git_sync has not taken in is refused.`,
   chatgpt: { description: PUBLISH },
   input: z.strictObject({
     app: slug,
-    version: z
-      .number()
-      .int()
-      .optional()
-      .describe('An earlier version number from get_app\'s "versions" to make live again (rollback). Leave it out to publish the current draft.'),
+    version: z.number().int().optional().describe('An earlier version number from get_app\'s "versions". Leave it out for the draft.'),
     brief: appBrief
       .optional()
       .describe(
         "The whole brief, whenever what the app is for, does or leaves out has changed: it goes live with the version. To correct it alone, send it with the live version's number, or with no version when the app has no draft.",
       ),
+    anyway: z.boolean().optional().describe('If it does not start and the user wants it so.'),
     reason,
   }),
-  output: gatedOutput,
+  output: gatedOutput.extend({ check: z.string().optional().describe('Whether the draft was opened and started.') }),
   annotations: CHANGES,
-  run: async ({ app, version, brief, reason }, call) =>
-    gated(call, async () => apps.publish(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, version, reason, brief)),
+  run: async ({ app: appSlug, version, brief, anyway, reason }, call) =>
+    gated(call, async () => {
+      const { env, actor } = call;
+      const app = await appOf(env, actor, appSlug);
+      const draft = app.draft_version;
+      // Every version but the draft was live once, and a person may need it back in a hurry: only the draft is checked.
+      if (draft === null || (version ?? draft) !== draft) return apps.publish(env, actor, app.id, version, reason, brief);
+      const found = await publishCheck(env, actor, { ...app, draft_version: draft }, LIBRARY_INDEX);
+      const { files, failed, unknown } = found;
+      if (failed.length && !anyway) throw didNotStart(app.name, draft, found);
+      const result = await apps.publish(env, actor, app.id, draft, reason, brief, { files, ...(failed.length && { failed }) });
+      return { ...result, check: unknown ?? `Handroll checked this version and it ${failed.length ? 'did not start' : 'started'}.` };
+    }),
 });
 
 tool({

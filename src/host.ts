@@ -1,6 +1,10 @@
 import { LIMITS } from './contract';
 
-export type Host = { kind: 'super' } | { kind: 'app'; slug: string; user: string; preview: boolean } | { kind: 'unknown' };
+export type Host =
+  | { kind: 'super' }
+  | { kind: 'app'; slug: string; user: string; preview: boolean }
+  | { kind: 'public'; slug: string; user: string; frame: boolean }
+  | { kind: 'unknown' };
 
 type HostVars = Pick<Env, 'BASE_HOST' | 'SUPER_HOST' | 'ENV_SUFFIX'>;
 export type OwnHosts = Pick<Env, 'BASE_HOST' | 'SUPER_HOST' | 'RP_ID'>;
@@ -20,36 +24,48 @@ export const vapidSubject = (env: Pick<Env, 'BASE_HOST' | 'SUPER_HOST' | 'VAPID_
 const SLUG = /^[a-z][a-z0-9]{1,30}$/;
 const RESERVED_SLUGS = new Set(['www', 'stg', 'api', 'mcp', 'preview', 'handroll']);
 const PREVIEW = '--preview';
+const PUBLIC = '--public';
+// The app itself, inside that page. One letter, which no username can be, so it takes no name from anyone.
+const FRAME = '--f';
 const SEPARATOR = '--';
 
 /** A username: 2 to 16 lowercase letters and digits, starting with a letter. So it never holds a hyphen, like a slug. */
 export const USERNAME = /^[a-z][a-z0-9]{1,15}$/;
 /** Names nobody can pick. */
-export const RESERVED_USERNAMES: ReadonlySet<string> = new Set(['preview', 'stg', 'www', 'api', 'mcp', 'admin', 'handroll']);
+export const RESERVED_USERNAMES: ReadonlySet<string> = new Set(['preview', 'public', 'stg', 'www', 'api', 'mcp', 'admin', 'handroll']);
 
 /** Whether `slug` can name an app: 2 to 31 lowercase letters and digits, starting with a letter, and not reserved. */
 export const isSlug = (slug: unknown): slug is string => typeof slug === 'string' && SLUG.test(slug) && !RESERVED_SLUGS.has(slug);
 
 /**
  * The host of one owner's app: `<slug>--<user>${ENV_SUFFIX}.${BASE_HOST}`, or with `--preview` after the user for
- * its draft. The one place a host is spelled; `parseHost` reads it back.
+ * its draft. `parseHost` reads it back.
  */
 export const appHost = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, slug: string, user: string, preview = false) =>
   `${slug}${SEPARATOR}${user}${preview ? PREVIEW : ''}${env.ENV_SUFFIX}.${env.BASE_HOST}`;
 
-// super: superHost(env); an app: appHost(). The label reads right to left: ENV_SUFFIX, then --preview, then
-// exactly a slug and a username around one `--`.
+/**
+ * Where anyone may use an app with no account, a demo: Handroll's page with its tab, and with `frame` the app inside it.
+ * Each is an origin of its own, so the app's code cannot reach the tab, and neither shares stored data with anyone's
+ * installed app. Both are under one registrable domain, so a browser that keeps a third party's storage apart still keeps
+ * the app's.
+ */
+export const publicHost = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, slug: string, user: string, frame = false) =>
+  `${slug}${SEPARATOR}${user}${frame ? FRAME : PUBLIC}${env.ENV_SUFFIX}.${env.BASE_HOST}`;
+
+// super: superHost(env); an app: appHost() or publicHost(). The label reads right to left: ENV_SUFFIX, then --preview,
+// --public or --f, then exactly a slug and a username around one `--`.
 export function parseHost(host: string, env: HostVars): Host {
   host = host.toLowerCase();
   if (host === superHost(env)) return { kind: 'super' };
   const tail = `${env.ENV_SUFFIX}.${env.BASE_HOST}`;
   if (!host.endsWith(tail)) return { kind: 'unknown' };
   let label = host.slice(0, -tail.length);
-  const preview = label.endsWith(PREVIEW);
-  if (preview) label = label.slice(0, -PREVIEW.length);
+  const mark = [PREVIEW, PUBLIC, FRAME].find((m) => label.endsWith(m));
+  if (mark) label = label.slice(0, -mark.length);
   const [slug, user, ...rest] = label.split(SEPARATOR);
   if (rest.length || !isSlug(slug) || user === undefined || !USERNAME.test(user)) return { kind: 'unknown' };
-  return { kind: 'app', slug, user, preview };
+  return mark === PUBLIC || mark === FRAME ? { kind: 'public', slug, user, frame: mark === FRAME } : { kind: 'app', slug, user, preview: mark === PREVIEW };
 }
 
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;

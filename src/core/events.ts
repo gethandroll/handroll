@@ -1,8 +1,9 @@
 // The activity feed: newest first, by owner. App and preview actors see only their app,
-// and an app actor only the kinds its phone scope lets it read. A script never reads the feed.
+// and an app actor only the kinds its phone scope lets it read. A script never reads the feed. An agent or a preview
+// reads nothing of an app whose agent switch is off: an event holds the whole record.
 import { CoreError, type EventView, type EventsCore } from '../contract';
 import { owned } from './db';
-import { loadApp, readableKinds } from './records';
+import { loadApp, reachRecords, readableKinds } from './records';
 
 type Row = Omit<EventView, 'before' | 'after'> & { before: string | null; after: string | null };
 
@@ -14,13 +15,19 @@ export const events: EventsCore = {
       if (appId && appId !== actor.appId) throw new CoreError(404, 'not_found', `no app ${appId}`);
       appId = actor.appId;
     }
-    const kinds = appId ? readableKinds(actor, await loadApp(env, actor, appId)) : null;
+    const app = appId ? await loadApp(env, actor, appId) : null;
+    if (app) reachRecords(actor, app);
+    const kinds = app ? readableKinds(actor, app) : null;
     const limit = Math.min(Math.max(Math.trunc(q.limit ?? 50) || 50, 1), 200);
     let sql = 'SELECT * FROM events WHERE owner = ?';
     const args: unknown[] = [actor.owner];
     if (appId) {
       sql += ' AND app_id = ?';
       args.push(appId);
+    }
+    if (!appId && actor.type === 'agent') {
+      sql += ' AND (app_id IS NULL OR app_id IN (SELECT id FROM apps WHERE owner = ? AND agent_records = 1))';
+      args.push(actor.owner);
     }
     if (kinds) {
       sql += ` AND kind IN (${kinds.map(() => '?').join(',') || 'NULL'})`;

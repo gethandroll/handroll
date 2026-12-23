@@ -3,7 +3,7 @@ node_modules
 .dev.vars*
 !.dev.vars.example
 web/dist
-# The libraries every app may import, made by `pnpm build:libraries`.
+# The libraries every app may import, copied from client/lib/*/served/ by `pnpm build:libraries`.
 web/public/_handroll
 dist
 test-results

@@ -9,14 +9,27 @@ import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Data from 'effect/Data';
 import * as Effect from 'effect/Effect';
-import { LIMITS, type EgressProps, type ScriptJob, type ScriptOutcome, type ScriptRuntime, type ScriptTrigger, type ScriptWrite } from '../contract';
+import {
+  LIMITS,
+  type EgressProps,
+  type HeldAnswer,
+  type HeldRequest,
+  type ScriptJob,
+  type ScriptOutcome,
+  type ScriptRuntime,
+  type ScriptTrigger,
+  type ScriptWrite,
+} from '../contract';
 import { sha256Hex } from '../core/auth';
 import { run as runEffect } from '../core/effect';
 import { checkNotification } from '../core/push';
 import type { CapabilityProps } from './capabilities';
-import { BINDING, MAIN_MODULE, MAX_LOG_CHARS, MAX_LOG_LINES, MAX_RESULT_CHARS, SCRIPT_MODULE, WRAPPER } from './wrapper';
+import { BINDING, CLOCK, CLOCK_MODULE, MAIN_MODULE, MAX_LOG_CHARS, MAX_LOG_LINES, MAX_RESULT_CHARS, SCRIPT_MODULE, WRAPPER } from './wrapper';
 
 const MAX_ERROR_CHARS = 4000;
+const MAX_URL_CHARS = 2000;
+const MAX_METHOD_CHARS = 20;
+const MAX_TYPE_CHARS = 200;
 // Everything the wrapper returns, as JSON. Far above an honest run (100 puts of 100 records are refused by the
 // subrequest limit long before); it only bounds what a script that rewrites its own report can hand the parent.
 const MAX_REPORT_CHARS = 2_000_000;
@@ -25,15 +38,30 @@ type Handler = 'scheduled' | 'onRecord';
 /** What `ctx.trigger` holds. A manual run looks to the script like the trigger it stands in for. */
 type SeenTrigger = Exclude<ScriptTrigger, { type: 'manual' }>;
 export interface Entry {
-  run(call: { runId: string; handler: Handler; trigger: SeenTrigger; now: number }): Promise<unknown>;
+  /** `now` and a manual trigger's `at` are on the run's clock, which is `clock` milliseconds from real time. `answers` is a dry run's, null for a real run, which holds nothing. */
+  run(call: { runId: string; handler: Handler; trigger: SeenTrigger; now: number; clock: number; answers: HeldAnswer[] | null }): Promise<unknown>;
 }
 
 const NO_USAGE = { calls: 0, writes: 0, notifications: 0 };
 const count = (n: unknown) => (typeof n === 'number' && n > 0 ? Math.trunc(n) : 0);
 const list = (x: unknown, max: number): unknown[] => (Array.isArray(x) ? x.slice(0, max) : []);
 
-/** The wrapper runs beside the script, so its report is untrusted: keep the contract's shape and bounds whatever came back. */
-function clean(raw: unknown): Omit<ScriptOutcome, 'ms'> {
+const text = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : null);
+
+/** One held write as the contract has it, or nothing when the report's entry is not one. */
+function heldRequest(x: unknown): HeldRequest[] {
+  const r = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>;
+  const method = text(r.method, MAX_METHOD_CHARS);
+  const url = text(r.url, MAX_URL_CHARS);
+  if (method === null || url === null) return [];
+  return [{ method, url, content_type: text(r.content_type, MAX_TYPE_CHARS), body: text(r.body, LIMITS.held_body_chars) ?? '' }];
+}
+
+/**
+ * The wrapper runs beside the script, so its report is untrusted: keep the contract's shape and bounds whatever came back.
+ * A real run holds nothing, whatever the report says.
+ */
+function clean(raw: unknown, dryRun: boolean): Omit<ScriptOutcome, 'ms'> {
   const json = JSON.stringify(raw); // throws on a cycle or a BigInt: the caller reports it
   if (json === undefined || json.length > MAX_REPORT_CHARS) throw new Error('the run reported more than the platform accepts');
   const r = (JSON.parse(json) ?? {}) as Record<string, unknown>;
@@ -53,6 +81,7 @@ function clean(raw: unknown): Omit<ScriptOutcome, 'ms'> {
         return [];
       }
     }),
+    requests: dryRun ? list(r.requests, LIMITS.script_subrequests).flatMap(heldRequest) : [],
     usage: { calls: count(usage.calls), writes: count(usage.writes), notifications: count(usage.notifications) },
   };
 }
@@ -76,6 +105,7 @@ const failed = (error: string, ms: number): ScriptOutcome => ({
   logs: [],
   writes: [],
   notifications: [],
+  requests: [],
   usage: { ...NO_USAGE },
   ms,
 });
@@ -88,21 +118,23 @@ const failed = (error: string, ms: number): ScriptOutcome => ({
 export const run = (job: ScriptJob): Effect.Effect<ScriptOutcome, never, Sandbox> =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
+    // A real run has no clock, whatever the job says: only a dry run's writes land where a time can be chosen.
+    const clock = job.dryRun && job.at !== undefined ? job.at - started : 0;
     const sandbox = yield* Sandbox;
     const t = job.trigger;
     const handler: Handler = t.type === 'manual' ? t.handler : t.type === 'scheduled' ? 'scheduled' : 'onRecord';
     const trigger: SeenTrigger =
       handler === 'scheduled'
-        ? { type: 'scheduled', at: t.type === 'scheduled' ? t.at : started }
+        ? { type: 'scheduled', at: t.type === 'scheduled' ? t.at : started + clock }
         : { type: 'records', events: (t.type !== 'scheduled' && t.events) || [] };
 
     const reported = yield* Effect.gen(function* () {
       const entry = yield* Effect.tryPromise({ try: () => sandbox.load(job), catch: (cause) => new RunFailed({ cause }) });
       const raw = yield* Effect.tryPromise({
-        try: () => entry.run({ runId: job.actor.run, handler, trigger, now: started }),
+        try: () => entry.run({ runId: job.actor.run, handler, trigger, now: started + clock, clock, answers: job.dryRun ? (job.answers ?? []) : null }),
         catch: (cause) => new RunFailed({ cause }),
       }).pipe(Effect.timeoutOrElse({ duration: LIMITS.script_wall_ms, orElse: () => Effect.fail(new WallReached()) }));
-      return yield* Effect.try({ try: () => clean(raw), catch: (cause) => new RunFailed({ cause }) });
+      return yield* Effect.try({ try: () => clean(raw, job.dryRun), catch: (cause) => new RunFailed({ cause }) });
     }).pipe(Effect.exit);
     const ms = (yield* Clock.currentTimeMillis) - started;
     if (reported._tag === 'Success') return { ...reported.value, ms };
@@ -128,7 +160,7 @@ async function load(env: Env, job: ScriptJob): Promise<Entry> {
     compatibilityDate: '2026-11-01',
     compatibilityFlags: ['nodejs_als'], // the wrapper's AsyncLocalStorage, nothing else of Node
     mainModule: MAIN_MODULE,
-    modules: { [MAIN_MODULE]: WRAPPER, [SCRIPT_MODULE]: job.source },
+    modules: { [MAIN_MODULE]: WRAPPER, [CLOCK_MODULE]: CLOCK, [SCRIPT_MODULE]: job.source },
     env: { [BINDING]: exports.Capabilities({ props }) },
     globalOutbound: hosts.length ? exports.Egress({ props: egress }) : null,
   }));

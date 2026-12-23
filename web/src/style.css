@@ -515,6 +515,7 @@ dialog {
   background: var(--surface);
   color: var(--text);
   padding: 1.25rem;
+  overflow-wrap: anywhere; /* an app's name or address can be longer than a phone is wide */
 }
 dialog::backdrop {
   background: rgb(0 0 0 / 0.55);
@@ -607,7 +608,7 @@ dialog h2 {
   display: grid;
   gap: 12px;
 }
-.needs li {
+.needs > li {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -641,6 +642,17 @@ dialog h2 {
   background: transparent;
   border-color: #1d1b19;
   color: #1d1b19;
+}
+/* The menu of who to ask keeps the block's own colours, which are the same in the dark. */
+.problem .who {
+  background: var(--error-bg);
+  border-color: #1d1b19;
+}
+.problem .who p.muted {
+  color: inherit;
+}
+.problem .who button[aria-current] {
+  background: rgb(29 27 25 / 0.1);
 }
 @media (hover: hover) {
   .problem button:not(.plain, :disabled):hover {
@@ -879,6 +891,27 @@ dialog h2 {
 .cards li.done {
   opacity: 0.75;
 }
+/* An app shared with the person, opened from its card on Apps. */
+.shared-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.shared-open small {
+  display: block;
+  font-weight: 400;
+}
+/* Quiet, and under the app's name: past its icon (44px) and the gap. */
+.cards .shared-report {
+  margin-left: 56px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
 /* A script's run opens to what it did, across the whole card. */
 .cards li > details {
   flex: 1 1 100%;
@@ -898,6 +931,14 @@ dialog h2 {
 }
 .cards p {
   margin: 0.25rem 0;
+}
+section:has(> .cards) + nav,
+div:has(> label > #review-mode) + nav {
+  margin-top: 1.5rem;
+}
+/* What the owner wrote: its own lines are kept. */
+.cards p.words {
+  white-space: pre-line;
 }
 .tag {
   display: inline-block;
@@ -1408,4 +1449,172 @@ button.wide {
 nav.tabs a[aria-current] .badge {
   background: var(--bg);
   color: var(--text);
+}
+
+/* ---- connecting an agent ---- */
+.agents {
+  border: 0;
+  padding: 0;
+  margin: 1rem 0 0;
+  min-width: 0;
+  scroll-margin-top: calc(72px + env(safe-area-inset-top, 0px));
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+/* White in the dark too: the companies' logos keep their own colours, and some are black. */
+.tiles label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 80px;
+  margin: 0;
+  padding: 10px 2px;
+  border: 1px solid #857f76;
+  border-radius: var(--radius);
+  background: #fff;
+  color: #1d1b19;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+}
+.tiles input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.tiles img {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+}
+/* This file has its clear space inside it, so it is drawn larger for a mark of the same size. */
+.tiles img[src$='chatgpt.svg'] {
+  width: 56px;
+  height: 56px;
+  margin: -13px;
+}
+.tiles label:has(:checked) {
+  border-color: var(--action);
+  box-shadow: 0 0 0 2px var(--action);
+}
+.tiles label:has(:checked)::after,
+h2.done::before,
+.joined strong::before {
+  content: '✓';
+  content: '✓' / '';
+  display: inline-grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 700;
+  line-height: 1;
+}
+.tiles label:has(:checked)::after {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: #c23a2b;
+  color: #fff;
+  font-size: 0.75rem;
+}
+h2.done::before,
+.joined strong::before {
+  margin-right: 0.4em;
+}
+.tiles label:has(:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+@media (hover: hover) {
+  .tiles label:hover {
+    background: #f2ede1;
+  }
+}
+.guide {
+  margin-top: 1.5rem;
+}
+.guide h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.needs-first {
+  padding-left: 12px;
+  border-left: 4px solid var(--text);
+}
+.numbered {
+  list-style: none;
+  counter-reset: step;
+  margin: 1.25rem 0;
+  padding: 0;
+  display: grid;
+  gap: 20px;
+}
+.numbered > li {
+  counter-increment: step;
+  position: relative;
+  min-width: 0;
+  padding-left: 34px;
+}
+.numbered > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--action);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.6rem;
+}
+.numbered p {
+  margin: 0 0 0.6rem;
+}
+.numbered p:empty,
+.numbered p:last-child {
+  margin: 0;
+}
+.paste {
+  margin-bottom: 0.6rem;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.paste pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: pre-wrap;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+.paste .row {
+  margin: 12px 0 0;
+}
+.paste .muted:not(:empty) {
+  margin-top: 8px;
+}
+.joined {
+  display: grid;
+  gap: 6px;
+  margin: 1rem 0;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }

@@ -1,7 +1,20 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { useState } from 'preact/hooks';
 import type { SignupDoor } from '../../src/contract';
-import { CANNOT, CREATE_BUTTON, SETUP_LEAD, SIGN_IN_BUTTON, SIGN_IN_LEAD, USERNAME_RULE, usernameProblem } from './account-words';
+import {
+  CANNOT,
+  COPY_HEADING,
+  COPY_INVITE,
+  COPY_OPEN,
+  CREATE_BUTTON,
+  MAKE_ACCOUNT_BUTTON,
+  SETUP_LEAD,
+  SIGN_IN_BUTTON,
+  SIGN_IN_LEAD,
+  USERNAME_RULE,
+  usernameProblem,
+  WAITLIST_BUTTON,
+} from './account-words';
 import { ApiError, call } from './api';
 import { Heading, Link, Problem, useAction } from './ui';
 import { Mark } from './mark';
@@ -25,15 +38,6 @@ const friendly = (e: unknown) =>
         ? 'Passkeys do not work at this address. Open Handroll at the address it was set up on.'
         : 'Your passkey could not be used here. Try again, or open this page in another browser.';
 
-/**
- * A browser that says it has neither a platform authenticator nor the hybrid transport cannot show a prompt that
- * works, so it is told so before anything is asked of the server. One that does not say, or says yes to either, goes on.
- */
-async function ensureCapable() {
-  const capabilities = await (globalThis.PublicKeyCredential as any)?.getClientCapabilities?.().catch(() => undefined);
-  if (capabilities?.userVerifyingPlatformAuthenticator === false && capabilities.hybridTransport === false) throw new ApiError(0, CANNOT, null);
-}
-
 /** Both requests carry `body`; `only` adds what goes with one of them. */
 async function ceremony<T>(
   kind: 'login' | 'enroll' | 'join' | 'recover',
@@ -41,7 +45,9 @@ async function ceremony<T>(
   ask: (options: any) => Promise<unknown>,
   only: { options?: object; verify?: object } = {},
 ) {
-  await ensureCapable();
+  // A browser with no passkeys at all is told so before anything is asked of the server. One that has them may still have
+  // no way to ask that it knows of, and a security key plugged in: it goes on.
+  if (!globalThis.PublicKeyCredential) throw new ApiError(0, CANNOT, null);
   const { challenge_id, options, signal_unknown } = await call<{ challenge_id: string; options: any; signal_unknown?: boolean }>(
     `/auth/${kind}/options`,
     'POST',
@@ -155,8 +161,26 @@ const REVIEW_TAPS = 5;
  * `review`: this Handroll has the reviewer's sign-in, a username and a code. Its link is not on the screen until the
  * heading has been tapped `REVIEW_TAPS` times: only an app store's reviewer has a use for it, and their notes say how.
  * `signup`: while it is `open`, a stranger may make an account without an invite, so the screen links to that.
+ * `copy`: the code of the copy link the page was opened at. The screen then says what the link is, and what a friend
+ * with no account can do: make one while sign-up is open or full for the day (`/join` says which), else join the waitlist.
+ * `opens`: the name in the address of the app that sent the browser here, at /grant. Whoever arrives has a device that is
+ * new to Handroll, so the screen says which app comes next.
  */
-export function SignIn({ firstRun, review, signup, onDone }: { firstRun: boolean; review: boolean; signup: SignupDoor; onDone: () => void }) {
+export function SignIn({
+  firstRun,
+  review,
+  signup,
+  copy,
+  opens,
+  onDone,
+}: {
+  firstRun: boolean;
+  review: boolean;
+  signup: SignupDoor;
+  copy?: string | null;
+  opens?: string | null | false;
+  onDone: () => void;
+}) {
   const { busy, error, fieldError, run } = usePasskey();
   const [show, setShow] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -171,6 +195,13 @@ export function SignIn({ firstRun, review, signup, onDone }: { firstRun: boolean
       onDone();
     });
   };
+  const invite = signup === 'invite';
+  const title = opens ? `Sign in to open ${opens}` : 'Welcome back';
+  const door = copy && (
+    <Link to={signup === 'open' ? `/join?ref=copy&copy=${copy}` : '/join'} class={invite ? 'button plain' : 'button action'}>
+      {invite ? WAITLIST_BUTTON : MAKE_ACCOUNT_BUTTON}
+    </Link>
+  );
   // The reviewer's form takes the screen's place, so its fields are on the page only once it is asked for.
   if (reviewing)
     return (
@@ -183,10 +214,12 @@ export function SignIn({ firstRun, review, signup, onDone }: { firstRun: boolean
       {/* The tab reads "Set up · Handroll", not Handroll twice. */}
       {firstRun ? (
         <Heading title="Set up">Set up Handroll</Heading>
+      ) : copy ? (
+        <Heading title={COPY_HEADING} />
       ) : (
-        <Heading title="Welcome back">
+        <Heading title={title}>
           {/* No role and no key handler: the taps are a door for a reviewer who was told of it, not a control. */}
-          <span onClick={() => setTaps((n) => n + 1)}>Welcome back</span>
+          <span onClick={() => setTaps((n) => n + 1)}>{title}</span>
         </Heading>
       )}
       <form onSubmit={submit}>
@@ -216,28 +249,26 @@ export function SignIn({ firstRun, review, signup, onDone }: { firstRun: boolean
             <UsernameField error={fieldError} />
           </>
         ) : (
-          <p>{SIGN_IN_LEAD}</p>
+          <p>{copy ? (invite ? COPY_INVITE : COPY_OPEN) : SIGN_IN_LEAD}</p>
         )}
         <Problem>{error}</Problem>
-        <button type="submit" class="action" disabled={busy}>
-          {firstRun ? CREATE_BUTTON : SIGN_IN_BUTTON}
-        </button>
+        <div class={copy ? 'row' : undefined}>
+          {!invite && door}
+          <button type="submit" class={copy && !invite ? 'plain' : 'action'} disabled={busy}>
+            {firstRun ? CREATE_BUTTON : SIGN_IN_BUTTON}
+          </button>
+          {invite && door}
+        </div>
       </form>
       {!firstRun && (
-        <details>
-          <summary>Need help signing in?</summary>
-          <p class="muted">
-            Signing in on a new device? Choose your phone or another device when the passkey prompt appears, or add a passkey from Settings on a device already
-            signed in. Lost every passkey? <Link to="/recover">Use your recovery code</Link>.
+        <>
+          <p class="muted">No passkey here? Add one from Settings on a device already signed in.</p>
+          <p class="center-link">
+            <Link to={`/recover${location.search}`}>Use a recovery code</Link>
           </p>
-        </details>
+        </>
       )}
-      {!firstRun && (
-        <p class="center-link">
-          <Link to="/recover">Use a recovery code</Link>
-        </p>
-      )}
-      {!firstRun && signup === 'open' && (
+      {!firstRun && !copy && signup === 'open' && (
         <p class="center-link">
           <Link to={joinPath()}>Create an account</Link>
         </p>

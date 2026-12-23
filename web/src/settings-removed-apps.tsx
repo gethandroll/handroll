@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { api, send } from './api';
-import { Confirm, Problem, useAction, useLoad } from './ui';
-import { day, fileSize } from './words';
+import { Confirm, Failed, Problem, useAction, useLoad } from './ui';
+import { count, day, fileSize } from './words';
 
 const list = () => send(api['removed-apps'].$get()).then((r) => r.apps);
 
@@ -10,7 +10,7 @@ export function RemovedApps() {
   const removed = useLoad(list);
   const act = useAction();
   const [forever, setForever] = useState<{ id: string; name: string } | null>(null);
-  if (!removed.data?.length) return null;
+  if (!removed.error && !removed.data?.length) return null;
   return (
     <section aria-labelledby="s-removed-apps">
       <h2 id="s-removed-apps">Removed apps</h2>
@@ -18,13 +18,14 @@ export function RemovedApps() {
         A removed app keeps what you saved in it until the day shown, then it is deleted forever. Until then it counts toward what your account may keep.
       </p>
       <Problem>{act.error}</Problem>
+      {removed.error && <Failed error={removed.error} />}
       <ul class="cards">
-        {removed.data.map((a) => (
+        {removed.data?.map((a) => (
           <li key={a.id}>
             <div>
               <strong>{a.name}</strong>
               <div class="muted">
-                {a.records === 1 ? '1 record' : `${a.records} records`}, {fileSize(a.file_bytes)} of files. Deleted forever on {day(a.delete_on)}
+                {count(a.records, 'record')}, {fileSize(a.file_bytes)} of files. Deleted forever on {day(a.delete_on)}
               </div>
             </div>
             <button class="danger" disabled={act.busy} onClick={() => setForever(a)}>
@@ -40,7 +41,6 @@ export function RemovedApps() {
           onYes={() =>
             void act.run(async () => {
               await send(api['removed-apps'][':id'].$delete({ param: { id: forever.id } }));
-              setForever(null);
               removed.reload();
             })
           }

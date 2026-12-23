@@ -63,6 +63,17 @@ export function checkCron(cron: string, tz: string): string | undefined {
 /** The first time strictly after `after` (unix milliseconds) that `cron` runs, on the wall clock of `tz`. Throws a `RangeError` for what `checkCron` refuses as not a schedule. */
 export const nextTime = (cron: string, tz: string, after: number): number => next(parse(cron, tz), after);
 
+/**
+ * The milliseconds from `at` to the closest time `cron` runs, before or after it on the wall clock of `tz`; 0 when `at` is
+ * one of its times. The library's `prev` and `next` both pass over the instant they are given, so asked alone they put
+ * a visit made exactly on time a whole period away. Throws a `RangeError` for what `checkCron` refuses as not a schedule.
+ */
+export function distance(cron: string, tz: string, at: number): number {
+  const schedule = parse(cron, tz);
+  if (next(schedule, at - 1) === at) return 0;
+  return Math.min(next(schedule, at) - at, at - Cron.prev(schedule, at).getTime());
+}
+
 const list = (items: string[]) => new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(items);
 const at = (hour: number, minute: number) => `${hour}:${String(minute).padStart(2, '0')}`;
 const DAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];

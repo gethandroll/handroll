@@ -6,12 +6,13 @@
 // `const ATTACHMENT_TYPES = [...]` comes before it too (src/contract.ts). Nothing from src/ is bundled (client/build.mjs
 // refuses it): a change there would shift the minified names, and so every app's worker, with nothing it serves changed.
 //
-// Six stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
+// Eight stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
 // (last answers to GET /api/*), the `files` cache (records' files read online), the `shared` cache (a share from the
 // share sheet that the app has not taken yet), the `libraries` cache (every file of each library the app's own files
-// name) and Workbox's `writes` queue (IndexedDB).
+// name), the `refused` cache (the answer to each record's last refused write, while others wait), the `who` cache
+// (who is signed in here) and Workbox's `writes` queue (IndexedDB).
 import { matchPrecache, precacheAndRoute } from 'workbox-precaching';
-import { Queue } from 'workbox-background-sync';
+import { Queue, QueueStore, StorableRequest } from 'workbox-background-sync';
 import { registerRoute } from 'workbox-routing';
 import { named, stale } from './sw-libraries.js';
 
@@ -111,33 +112,218 @@ async function keep() {
   for (const url of stale(held, wanted)) await cache.delete(url);
 }
 
+// ---- who is signed in: a waiting write never goes out as another person than the one known to have made it ----
+// The cookie is the server's alone, so the worker learns who it stands for from the `handroll-person` header of each
+// /api answer, and names that person in each write it keeps. It may not know: no answer has come yet, or the record
+// below is gone. Then the write has no name and goes out as whoever is signed in, so that a person alone on their
+// device never loses one to what the worker does not know.
+
+/**
+ * `{person, since, alone}`: who the last answer named, or null, when somebody last signed in here, and whether the server said
+ * then that nobody else has ever been in the app. In memory once read.
+ */
+let known;
+const who = () =>
+  (known ??= (async () => (await (await caches.open('who')).match('/_who'))?.json())()
+    .catch(() => null)
+    .then((kept) => ({ person: null, since: 0, ...kept })));
+/** Keeps it. An older record left after a failure (a full disk) could name the wrong person, so then there is none. */
+const keepWho = async (now) => (await caches.open('who')).put('/_who', Response.json(now)).catch(() => caches.delete('who').catch(() => {}));
+
+let signIns = 0; // since this worker started: a request on its way ends with the worker
+
+/** A request to /api, whose answer says who is signed in. One asked before a sign-in says nothing of who is here after it. */
+async function api(request, init) {
+  const now = await who();
+  const asked = signIns;
+  const res = await fetch(request, init);
+  const person = res.headers.get('handroll-person');
+  if (person && signIns === asked && now.person !== person) {
+    now.person = person;
+    await keepWho(now);
+    // What this person left here before: the page asks for the refusals, and shows what still waits.
+    await tell({ type: 'rejected' });
+    if (await queue.size()) await tell({ type: 'queue', count: (await mine()).length });
+  }
+  return res;
+}
+
+/**
+ * The last step of a sign-in, which sets the cookie. Anything else it answers leaves the cookie as it was. The page
+ * opens once the server has said who it is, so it asks for what is this person's. The page it replaces is told nothing:
+ * it may be another person's, and would take their refusals with it.
+ */
+async function signIn(request) {
+  const res = await fetch(request);
+  if (res.type === 'opaqueredirect') {
+    const turn = ++signIns;
+    const now = await who();
+    Object.assign(now, { person: null, since: Date.now(), alone: false });
+    await keepWho(now); // before the server is asked: the browser can stop the worker while it waits
+    const api = await caches.open('api').catch(() => null);
+    await api?.delete('/api/me').catch(() => {}); // it says who was here before
+    const me = await fetch('/api/me', { cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => null);
+    const fresh = me?.ok && me.clone();
+    const { people } = (await me?.json().catch(() => null)) ?? {}; // those who left too
+    // A later sign-in, in another tab, asks for itself.
+    if (turn === signIns) {
+      now.person = me?.headers.get('handroll-person') ?? null;
+      now.alone = people?.length === 1;
+      await keepWho(now);
+      if (fresh) await api?.put('/api/me', fresh).catch(() => {}); // for an app opened offline before it has asked
+    }
+  }
+  return res;
+}
+
 // ---- reads: network first, the last answer when offline or the server fails ----
 
 const offline = () => Response.json({ error: { code: 'offline', message: 'Offline, and this was never loaded before' } }, { status: 503 });
 
+/** Every record in the answers kept in the `api` cache, once for each answer that holds it. */
+async function answered() {
+  const held = [];
+  for (const res of await (await caches.open('api')).matchAll()) {
+    const body = await res.json().catch(() => null);
+    held.push(...(body?.records ?? [body]).filter((r) => r?.id && r.version));
+  }
+  return held;
+}
+
+/**
+ * The answer kept for a request, with each record as the latest kept answer has it. `list`, `search` and `get` are kept
+ * apart, so one can hold a record older than another does. An edit made from the older one names a version the server
+ * has passed, and an edit made from that edit would name the version the server is at, and replace what was saved there.
+ */
+async function kept(request) {
+  const res = await (await caches.open('api')).match(request);
+  if (!res) return offline();
+  const body = await res
+    .clone()
+    .json()
+    .catch(() => null);
+  const newest = new Map();
+  for (const r of await answered()) if (!(newest.get(r.id)?.version >= r.version)) newest.set(r.id, r);
+  const latest = (r) => newest.get(r.id) ?? r;
+  if (body?.records) return Response.json({ ...body, records: body.records.filter((r) => r.deleted || !latest(r).deleted).map(latest) });
+  return body?.id ? Response.json(latest(body)) : res;
+}
+
 async function read(request) {
   const cache = await caches.open('api');
   try {
-    const res = await fetch(request, { signal: AbortSignal.timeout(5000) });
+    const res = await api(request, { signal: AbortSignal.timeout(5000) });
     if (res.status >= 500) throw new Error(`server ${res.status}`);
     if (res.ok) await cache.put(request, res.clone());
     return res;
   } catch {
-    return (await cache.match(request)) ?? offline();
+    return kept(request);
   }
 }
 
 // ---- writes: Workbox's Queue for storage and Background Sync, with our own replay ----
 // Not Workbox's replayRequests(): it treats a 500 as delivered, removes an entry before sending it and
 // can send one entry twice (seen in a trial on Android and desktop Chrome). Ours holds a Web Lock so there is one flusher, removes
-// the head only after the server answered, keeps it on a 5xx or network error and drops it on a 4xx.
-// Three 4xx answers are not about the write, so it stays at the head: 401 (this device's sign-in ended) and
+// an entry only after the server answered, keeps it on a 5xx or network error and drops it on a 4xx. It sends the
+// writes in order, and holds back those of another person than the one signed in until that person is back.
+// Three 4xx answers are not about the write, so it stays first: 401 (this device's sign-in ended) and
 // 408 or 429 (the server asks for a pause).
 
-const queue = new Queue('writes', { maxRetentionTime: 7 * 24 * 60, onSync: () => flush('sync') });
+// Infinite retention: Workbox's getAll() silently deletes an entry older than maxRetentionTime, and the person who wrote
+// it would never hear of it. So only flush removes an entry, and it reports each one it drops for age.
+const queue = new Queue('writes', { maxRetentionTime: Infinity, onSync: () => flush('sync') });
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const expired = (entry) => Date.now() - entry.timestamp > MAX_AGE_MS;
+// The same entries with their ids: Queue itself removes only the first or the last.
+const store = new QueueStore('writes');
 
-// A write the server refused on replay. Kept in a cache, so it reaches the app even if no page was open.
+/** Every waiting write, oldest first, each with the `person` known to have made it. */
+const waiting = async () =>
+  (await store.getAll()).map((entry) => ({ ...entry, person: entry.metadata?.person, request: new StorableRequest(entry.requestData).toRequest() }));
+
+/** Those not held back: a write is only while the person known to have made it is not the one known to be signed in. */
+async function mine() {
+  const { person } = await who();
+  return (await waiting()).filter((entry) => !entry.person || !person || entry.person === person);
+}
+
+/** Those of them the page is shown and counts. While nobody is known, that leaves out a named one from before the last sign-in. */
+async function shown() {
+  const { person, since } = await who();
+  return (await mine()).filter((entry) => !entry.person || person || entry.timestamp >= since);
+}
+
+// A write the server refused on replay, or that waited too long. Kept in a cache, so it reaches the app even if no page was open.
 const rejected = () => caches.open('rejected');
+
+/** A queued request's body: its JSON, its text when that is not JSON (an app can send anything), or null when empty. */
+async function bodyOf(request) {
+  const text = await request.clone().text();
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return text;
+  }
+}
+
+/** The record a write is about and the version it was made from, 0 for a create. Null for an upload. */
+async function recordWrite(request) {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith('/api/records')) return null;
+  const body = await bodyOf(request);
+  if (request.method === 'POST') return { id: body?.id, version: 0 };
+  return { id: url.pathname.split('/')[3], version: request.method === 'DELETE' ? Number(url.searchParams.get('version')) : body?.version };
+}
+
+/**
+ * Whether a write was made from one still queued, whose version it names, so it means nothing once that one is refused.
+ * Another device's save may have taken the same version: if the server has answered this device with the record at that
+ * version, the write was made from what the server holds, and follows nothing.
+ */
+async function followsQueued(request) {
+  const write = await recordWrite(request);
+  if (!write?.version) return false;
+  const queued = await Promise.all((await mine()).map((entry) => recordWrite(entry.request)));
+  if (!queued.some((w) => w?.id === write.id && w.version + 1 === write.version)) return false;
+  return !(await answered()).some((r) => r.id === write.id && r.version >= write.version);
+}
+
+// The answer to the last refused write of a record, in the `refused` cache while other writes wait, so a flush cut short
+// still knows. A write that follows it gets the same answer: sent, it could match a version another device saved, and
+// replace what that device wrote. A record that reached that version by this device's own write leaves no answer: a later
+// write is then made from the one that was saved.
+// It is the record's, whoever made the writes. One made from the server's record after the refusal ends it for the writes
+// after that one: `before` is its id, and an older write, held back until its maker returned, is still answered.
+const refusal = (write) => `/_refused/${write.id}`;
+const refused = () => caches.open('refused');
+
+/**
+ * Keeps what the app is told about a waiting write, takes it off the queue and tells the page.
+ * `saved` has the version each record reached by the writes this flush delivered.
+ * The request is named, with its body; a file's bytes are not JSON and can be 10 MB, so an upload is named alone.
+ */
+async function refuse(entry, status, body, saved) {
+  const now = await who();
+  const url = new URL(entry.request.url);
+  const request = { method: entry.request.method, path: url.pathname + url.search };
+  // One too old and with no name was never sent as anybody's. If somebody signed in after it was made, they may not be
+  // its maker, so they hear of it without what it says, unless nobody else has been in the app.
+  const unsure = status === 0 && !entry.person && entry.timestamp < now.since && !now.alone;
+  if (!isFile(url) && !unsure) request.body = await bodyOf(entry.request);
+  const write = await recordWrite(entry.request);
+  if (write && saved.get(write.id) !== write.version + 1) await (await refused()).put(refusal(write), Response.json({ status, body }));
+  const person = entry.person ?? (unsure ? undefined : (now.person ?? undefined));
+  await (await rejected()).put(`/_rejected/${crypto.randomUUID()}`, Response.json({ status, body, request, person, at: Date.now() }));
+  await store.deleteEntry(entry.id);
+  await tell({ type: 'rejected' });
+}
+
+const EXPIRED = {
+  error: {
+    code: 'expired',
+    message: 'This change waited 7 days on this device without reaching Handroll, so it was not saved.',
+  },
+};
 
 /** Answers that keep a write queued and stop the flush: the same write is sent again later. */
 const later = (status) => status >= 500 || status === 401 || status === 408 || status === 429;
@@ -155,14 +341,41 @@ function retryAfter(res) {
 
 async function flush(why) {
   await navigator.locks.request('flush-writes', async () => {
-    const before = await queue.size();
+    const before = (await mine()).length;
     let sent = 0;
     let waited = false;
+    const saved = new Map();
+    let unknown;
     try {
+      // Needs no request, so it holds offline and signed out too, and whoever is here: a write is kept 7 days, no longer.
+      for (const entry of await waiting()) {
+        if (!expired(entry)) continue;
+        await refuse(entry, 0, EXPIRED, saved);
+        sent++;
+      }
+      // While writes are held back, the server is asked first who is here: they may be this person's.
+      if ((await queue.size()) > (await mine()).length) await api('/api/me', { cache: 'no-store' }).catch((error) => (unknown = error));
       for (;;) {
-        const [head] = await queue.getAll(); // oldest first; also drops entries past maxRetentionTime
+        const [head] = await mine();
         if (!head) break;
-        const res = await fetch(head.request.clone()); // a network error throws: the entry stays
+        const write = await recordWrite(head.request);
+        const kept = write && (await (await refused()).match(refusal(write)));
+        const earlier = kept && (await kept.json());
+        if (earlier && head.metadata?.follows && !(earlier.before < head.id)) {
+          await refuse(head, earlier.status, earlier.body, saved);
+          sent++;
+          continue;
+        }
+        // Made from the server's record, so the writes that follow this one do not follow the refused one.
+        if (earlier && !head.metadata?.follows) await (await refused()).put(refusal(write), Response.json({ ...earlier, before: head.id }));
+        // Named, so the server refuses it if somebody else's cookie has come since the entry was read.
+        const named = new Request(
+          head.request.clone(),
+          head.person && { headers: { ...Object.fromEntries(head.request.headers), 'handroll-by': head.person } },
+        );
+        const res = await api(named); // a network error throws: the entry stays
+        const person = res.headers.get('handroll-person');
+        if (person && head.person && person !== head.person) continue; // it stays too, and the next one is that person's
         if (res.status === 401) {
           // Every write behind it would get the same answer. The app asks the user to sign in, and the next flush sends it.
           await tell({ type: 'auth-required' });
@@ -177,61 +390,66 @@ async function flush(why) {
           }
         }
         if (later(res.status)) throw new Error(`server ${res.status}`);
-        const url = new URL(head.request.url);
-        if (res.status >= 400) {
-          const request = { method: head.request.method, path: url.pathname + url.search };
-          // A file's bytes are not JSON and can be 10 MB: the entry names the upload and leaves its body out.
-          if (!isFile(url)) {
-            const body = await head.request.clone().text();
-            request.body = body ? JSON.parse(body) : null;
-          }
-          const entry = { status: res.status, body: await res.json().catch(() => null), request };
-          await (await rejected()).put(`/_rejected/${crypto.randomUUID()}`, Response.json(entry));
-        } else if (res.ok && isFile(url)) {
+        if (res.status >= 400) await refuse(head, res.status, await res.json().catch(() => null), saved);
+        else {
+          if (write) saved.set(write.id, write.version + 1);
+          const url = new URL(head.request.url);
           // Delivered: keep it, so the file still shows offline once it has left the queue. A full cache is no reason to send it again.
-          await keepFile(url, await fileAnswer(head.request)).catch(() => {});
+          if (res.ok && isFile(url)) await keepFile(url, await fileAnswer(head.request)).catch(() => {});
+          await store.deleteEntry(head.id);
         }
-        await queue.shiftRequest(); // safe under the lock: new writes are appended, so the head is still this entry
         sent++;
-        if (res.status >= 400) await tell({ type: 'rejected' });
       }
+      if (unknown) throw unknown; // Background Sync asks again
     } finally {
-      const left = (await queue.getAll()).length;
+      const left = (await mine()).length;
+      if (!(await queue.size())) await caches.delete('refused').catch(() => {});
       await tell({ type: 'flushed', why, sent, left });
-      // Delivered, dropped after a refusal, or past its retention time: the page shows what still waits.
-      if (left !== before) await tell({ type: 'queue', count: left });
+      // Delivered, or dropped after a refusal or for its age: the page shows what still waits.
+      if (left !== before) await tell({ type: 'queue', count: (await shown()).length });
     }
   });
 }
 
 async function write(event) {
   const copy = event.request.clone();
+  let person = (await who()).person ?? undefined;
   try {
-    // Keep order: a new write never overtakes ones still queued.
-    if ((await queue.size()) > 0) throw new Error('behind the queue');
-    const res = await fetch(event.request);
+    // Keep order: a new write never overtakes ones still queued, but for those held back.
+    if ((await mine()).length) throw new Error('behind the queue');
+    const res = await api(event.request);
+    person = res.headers.get('handroll-person') ?? person; // who it was sent as, which the worker may not have known
     // Not a refusal of the write itself: queue it, so it is sent once the sign-in or the pause is over.
     if (later(res.status)) throw new Error(`server ${res.status}`);
     return res;
   } catch {
-    await queue.pushRequest({ request: copy }); // also registers the Background Sync tag
-    await tell({ type: 'queue', count: await queue.size() });
+    // One at a time, so writes made together keep their order and each sees the ones before it.
+    await navigator.locks.request('queue-write', async () => {
+      const follows = await followsQueued(copy).catch(() => false); // never a reason to lose the write
+      await queue.pushRequest({ request: copy, metadata: { follows, person } }); // also registers the Background Sync tag
+    });
+    await tell({ type: 'queue', count: (await shown()).length });
     event.waitUntil(flush('write').catch(() => {}));
     return Response.json({ queued: true }, { status: 202 });
   }
 }
 
-// Only record writes: the page lays these over what it reads, and an upload is not a record.
+// Only record writes: the page lays these over what it reads, and an upload is not a record. A POST or PUT carries a
+// record, so one whose body is not a JSON object is left out: the server will refuse it, and laid over a read it would
+// show a record with no id or blank a real one. A write with no body, such as a DELETE, stays.
+const carriesRecord = (method) => method === 'POST' || method === 'PUT';
+const isObject = (body) => typeof body === 'object' && body !== null && !Array.isArray(body);
 const pending = async () =>
-  Promise.all(
-    (await queue.getAll())
-      .filter(({ request }) => !isFile(request.url))
-      .map(async ({ request }) => {
-        const url = new URL(request.url);
-        const body = await request.clone().text();
-        return { method: request.method, path: url.pathname + url.search, body: body ? JSON.parse(body) : null };
-      }),
-  );
+  (
+    await Promise.all(
+      (await shown())
+        .filter(({ request }) => !isFile(request.url))
+        .map(async ({ request }) => {
+          const url = new URL(request.url);
+          return { method: request.method, path: url.pathname + url.search, body: await bodyOf(request) };
+        }),
+    )
+  ).filter((w) => !carriesRecord(w.method) || isObject(w.body));
 
 // ---- files on records: an upload rides the writes queue; a read is answered from the queue, the network or the `files` cache ----
 
@@ -260,7 +478,7 @@ async function keepFile(url, res) {
 /** The newest upload of this path still queued, answered as the server will once it is delivered. */
 async function queuedFile(path) {
   if ((await queue.size()) === 0) return null; // a count, so a read with nothing queued loads no bodies
-  const hit = (await queue.getAll()).findLast(({ request }) => request.method === 'PUT' && new URL(request.url).pathname === path);
+  const hit = (await shown()).findLast(({ request }) => request.method === 'PUT' && new URL(request.url).pathname === path);
   return hit ? fileAnswer(hit.request) : null;
 }
 
@@ -301,14 +519,50 @@ async function readFile(request) {
   return ranged(request, res);
 }
 
-async function takeRejected() {
+// How many pages are given one notice: one the browser closes at once, the next, and one more in case that one moves on too.
+// It ends there, since a page whose handler reloads it never says that the person was told.
+const GIVES = 3;
+
+/** Runs `change` of the kept notices alone: each reads one and writes it back. */
+const noticing = (change) => navigator.locks.request('notices', change);
+
+/**
+ * The notices for whoever is here. The page with the id `asker`, whose client says of each when it was reported and when
+ * the person was told, by its `id`: only then does it go, since a page on its way out would take it along. It goes all
+ * the same once GIVES pages were given it, or seven days after its report. A page with an older client has no `asker`
+ * and never says: what it is given goes at once. So does what cannot be saved (a full disk), or it would never end.
+ */
+async function takeRejected(asker) {
   const cache = await rejected();
+  const { person, since, alone } = await who();
   const out = [];
   for (const key of await cache.keys()) {
-    out.push(await (await cache.match(key)).json());
-    await cache.delete(key);
+    const kept = await (await cache.match(key))?.json();
+    const others = kept?.person && kept.person !== person;
+    // Another's goes when its maker has not been back for 7 days since.
+    if (expired({ timestamp: (others ? kept.at : kept?.reported) ?? Date.now() })) {
+      await cache.delete(key);
+      continue;
+    }
+    if (others) continue;
+    // With no name, and from before somebody signed in here: it may not be theirs, so it goes without what it says.
+    if (kept && !kept.person && (kept.at ?? 0) < since && !alone) delete kept.request?.body;
+    if (asker && kept) {
+      const { given = [], ...notice } = kept;
+      out.push({ ...notice, id: new URL(key.url).pathname });
+      if (given.includes(asker)) continue; // it asks at each word of a notice, and tells of one once
+      given.push(asker);
+      if (given.length === GIVES) await cache.delete(key);
+      else await cache.put(key, Response.json({ ...notice, given })).catch(() => cache.delete(key));
+    } else if (await cache.delete(key)) out.push(kept);
   }
   return out;
+}
+
+async function markReported(id) {
+  const cache = await rejected();
+  const kept = await (await cache.match(id))?.json();
+  if (kept) await cache.put(id, Response.json({ ...kept, reported: Date.now() }));
 }
 
 // ---- the share target: a share from the share sheet waits in the `shared` cache until the page has handed it to the app ----
@@ -357,6 +611,7 @@ self.addEventListener('fetch', (event) => {
     // share the worker took): the app's own page handles both, offline too.
     return event.respondWith(matchPrecache('/index.html').then((res) => res ?? fetch(event.request)));
   }
+  if (url.pathname === '/auth/grant/callback' && event.request.mode === 'navigate') return event.respondWith(signIn(event.request));
   if (url.pathname === '/api/push') return; // notification state is never answered from a cache
   if (FILE.test(url.pathname)) {
     if (event.request.method === 'GET') return event.respondWith(readFile(event.request));
@@ -373,6 +628,7 @@ self.addEventListener('fetch', (event) => {
 // The libraries are not part of the activation: a page waits for an activating worker to answer its requests, and the
 // files can be megabytes. So the run starts here outside `waitUntil`, and a navigation starts it again, kept alive.
 self.addEventListener('activate', (event) => {
+  known = undefined; // read while the worker before this one was in charge, which may have seen a sign-in since
   event.waitUntil(self.clients.claim());
   keepLibraries();
 });
@@ -380,11 +636,16 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   const { type, why } = event.data ?? {};
   // A new version waits until the page asks, so an open page keeps the files it started with.
-  if (type === 'SKIP_WAITING') self.skipWaiting();
+  if (type === 'SKIP_WAITING') {
+    known = undefined; // here too: Chrome can hand this worker a page's request before its `activate`
+    self.skipWaiting();
+  }
   if (type === 'FLUSH') event.waitUntil(flush(why).catch(() => {}));
   if (type === 'PENDING') event.waitUntil(pending().then((list) => event.ports[0].postMessage(list)));
-  if (type === 'REJECTED') event.waitUntil(takeRejected().then((list) => event.ports[0].postMessage(list)));
-  if (type === 'COUNT') event.waitUntil(queue.size().then((n) => event.ports[0].postMessage(n)));
+  if (type === 'REJECTED') event.waitUntil(noticing(() => takeRejected(event.data.keep && event.source.id)).then((list) => event.ports[0].postMessage(list)));
+  if (type === 'REPORTED') event.waitUntil(noticing(() => markReported(event.data.id)));
+  if (type === 'TOLD') event.waitUntil(noticing(async () => (await rejected()).delete(event.data.id)));
+  if (type === 'COUNT') event.waitUntil(shown().then((list) => event.ports[0].postMessage(list.length)));
   if (type === 'SHARED') event.waitUntil(waitingShare().then((share) => event.ports[0].postMessage(share)));
   if (type === 'SHARED_TAKEN') event.waitUntil(caches.delete('shared'));
 });

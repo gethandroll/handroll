@@ -19,14 +19,17 @@ import {
   type Gates,
   type Owner,
   type Platform,
+  LIMITS,
 } from '../contract';
 import { rpId } from '../host';
 import { openedStatement } from './app-usage';
 import { active, platformOf } from './counters';
 import { guard, quotaRefused } from './apps';
-import { asCoreError } from './errors';
-import { push } from './push';
+import { MEMBER_OUT, asCoreError } from './errors';
+import { repos } from './git';
+import { dropUnsigned, push } from './push';
 import { quota } from './quota';
+import { noReviewer, reviewMark } from './review';
 import { checkUsername } from './users';
 import { crossing, directory, owned, type Batchable } from './db';
 
@@ -55,6 +58,20 @@ export const requestOrigin = (req: Request) => originOf(new URL(req.url).host);
 
 const cookie = (req: Request, name: string) => parse(req.headers.get('cookie') ?? '', name)[name];
 
+/** What a session's cookie value starts with when the review code opened it. */
+const REVIEW_PREFIX = 'review.';
+
+/**
+ * The `sessions.token_hash` a cookie value is stored under. A review session's also hashes the review mark, so it is
+ * found only while the code and the account are the ones it was made under. Null for a review value while review is
+ * off: nothing is stored under it.
+ */
+export async function storedSessionHash(env: Env, token: string) {
+  if (!token.startsWith(REVIEW_PREFIX)) return sha256Hex(token);
+  const mark = await reviewMark(env);
+  return mark && sha256Hex(`${token}:${mark}`);
+}
+
 /** The raw app token this request's cookie carries, if any. */
 export const appCookie = (req: Request) => cookie(req, APP_COOKIE);
 
@@ -81,10 +98,13 @@ export async function takeChallenge(env: Env, id: unknown) {
 
 /**
  * The token a signed-in owner carries in `__Host-session`. `passkeyId` is the passkey that signed in: removing it ends the
- * session. A removed owner gets none, even when their passkey was verified before the removal: 401.
+ * session. A removed owner gets none, even when their passkey was verified before the removal: 401. `review`: the review
+ * code opened it, so it ends when the code or the account changes (`storedSessionHash`).
  */
-export async function createSession(env: Env, owner: Owner, passkeyId?: string) {
-  const token = randomToken();
+export async function createSession(env: Env, owner: Owner, passkeyId?: string, review = false) {
+  const token = review ? `${REVIEW_PREFIX}${randomToken()}` : randomToken();
+  const hash = await storedSessionHash(env, token);
+  if (!hash) throw noReviewer();
   const now = Date.now();
   const db = directory(env);
   await db
@@ -92,7 +112,7 @@ export async function createSession(env: Env, owner: Owner, passkeyId?: string) 
       db.prepare('DELETE FROM sessions WHERE expires < ?').bind(now),
       db
         .prepare('INSERT INTO sessions (token_hash, owner, passkey_id, created, expires) VALUES (?, ?, ?, ?, ?)')
-        .bind(await sha256Hex(token), owner, passkeyId ?? null, now, now + SESSION_TTL_MS),
+        .bind(hash, owner, passkeyId ?? null, now, now + SESSION_TTL_MS),
     ])
     .catch((error: unknown) => {
       throw asCoreError(error) ?? error;
@@ -106,18 +126,29 @@ export async function sessionPasskey(env: Env, req: Request) {
   if (!token) return null;
   const row = await directory(env)
     .prepare('SELECT passkey_id FROM sessions WHERE token_hash = ? AND expires > ?')
-    .bind(await sha256Hex(token), Date.now())
+    .bind(await storedSessionHash(env, token), Date.now())
     .first<{ passkey_id: string | null }>();
   return row?.passkey_id ?? null;
 }
 
-export async function endSession(env: Env, req: Request) {
-  const token = cookie(req, SESSION_COOKIE);
-  if (token)
-    await directory(env)
-      .prepare('DELETE FROM sessions WHERE token_hash = ?')
-      .bind(await sha256Hex(token))
-      .run();
+/**
+ * Ends this request's session, and the notifications of the browser that holds it. `next` is the token of the session
+ * that takes its place there: when that is the same person's, the notifications go on under it.
+ */
+export async function endSession(env: Env, req: Request, next?: string) {
+  const hash = await sessionHash(env, req);
+  if (!hash) return;
+  const db = directory(env);
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE push_subscriptions SET signin = ?2 WHERE signin = ?1 AND owner = (SELECT owner FROM sessions WHERE token_hash = ?1)
+         AND owner = (SELECT owner FROM sessions WHERE token_hash = ?2)`,
+      )
+      .bind(hash, next === undefined ? null : await storedSessionHash(env, next)),
+    db.prepare('DELETE FROM push_subscriptions WHERE owner = (SELECT owner FROM sessions WHERE token_hash = ?1) AND signin = ?1').bind(hash),
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash),
+  ]);
 }
 
 /** The `purpose` of the assertion a signed-in owner makes before adding a passkey. */
@@ -298,19 +329,29 @@ export async function removePasskey(env: Env, owner: Owner, id: string, assertio
   await dropPasskey(env, owner, id);
 }
 
-/** Removes one of the owner's passkeys and what it signed in. The last one stays (409). */
+/**
+ * Removes one of the owner's passkeys and what it signed in: their sessions, the codes that open an app, the tokens of
+ * their own apps, the tokens it made in apps of others they are a member of, and the notifications of all these. The last
+ * one stays (409).
+ */
 export async function dropPasskey(env: Env, owner: Owner, id: string) {
   // One transaction: the count is read as the row goes, and what it signed in ends only if it really went.
   const gone = 'NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?)';
   const db = directory(env);
   const [removed] = await db.batch([
     db.prepare('DELETE FROM passkeys WHERE id = ? AND owner = ? AND (SELECT COUNT(*) FROM passkeys WHERE owner = ?) > 1').bind(id, owner, owner),
+    db.prepare(`DELETE FROM grant_codes WHERE actor_id = ? AND ${gone}`).bind(id, id),
     db
-      .prepare(`UPDATE app_tokens SET revoked = ? WHERE owner = ? AND type = 'installed' AND actor_id = ? AND revoked IS NULL AND ${gone}`)
-      .bind(Date.now(), owner, id, id),
+      .prepare(
+        `UPDATE app_tokens SET revoked = ?1 WHERE (owner = ?2 OR member = ?2) AND type = 'installed' AND actor_id = ?3 AND revoked IS NULL
+         AND NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?3)`,
+      )
+      .bind(Date.now(), owner, id),
     db.prepare(`DELETE FROM sessions WHERE owner = ? AND passkey_id = ? AND ${gone}`).bind(owner, id, id),
+    dropUnsigned(db, '((owner = ?1 AND member IS NULL) OR member = ?1) AND NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?2)', owner, id),
   ]);
-  if (removed!.meta.changes) return;
+  // The repo tokens the owner made name no session, so all of them end: another is one tap away.
+  if (removed!.meta.changes) return auth.endGitTokens(env, owner, owner);
   if (await db.prepare('SELECT 1 FROM passkeys WHERE id = ? AND owner = ?').bind(id, owner).first()) {
     throw new CoreError(409, 'conflict', 'This is your only passkey, so removing it would lock you out. Add another passkey first, then remove this one.');
   }
@@ -318,9 +359,9 @@ export async function dropPasskey(env: Env, owner: Owner, id: string) {
 }
 
 /** The stored hash of this request's session cookie, or null without one. */
-export const sessionHash = async (req: Request) => {
+export const sessionHash = async (env: Env, req: Request) => {
   const token = cookie(req, SESSION_COOKIE);
-  return token ? sha256Hex(token) : null;
+  return token ? storedSessionHash(env, token) : null;
 };
 
 /**
@@ -335,15 +376,44 @@ export async function appTokenActor(env: Env, token: string, appId: string, plat
   // The token is how the owner is found, and the app it is for is an owned row: a crossing.
   const row = await crossing(env, 'auth.token')
     .prepare(
-      `SELECT t.owner, t.app_id, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
-     WHERE t.token_hash = ? AND t.app_id = ? AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
+      `SELECT t.owner, t.app_id, t.type, t.actor_id, t.actor_name, t.last_used, t.member FROM app_tokens t JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL
+     WHERE t.token_hash = ? AND t.app_id = ? AND ${memberIn('t')} AND ${agentIn('t')} AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
     )
     .bind(hash, appId, Date.now())
     .first<AppTokenRow>();
   return row ? usedAppToken(env, hash, appId, row, platform) : null;
 }
 
-/** What an app token's statements read: who the token is, for which app, and when it was last used. */
+/**
+ * The condition on a row `t` that names an app, its owner and a `member` (a token or a device) that its holder is let
+ * in: the owner's own (`member` null), or a member who is in the app now and whose account is neither suspended nor
+ * removed. It is read with the row every time, so leaving, being removed from the app, a suspension or a closed account
+ * ends what the member holds at once, revoked or not.
+ */
+export const memberIn = (t: string) => `(${t}.member IS NULL OR EXISTS (SELECT 1 FROM members m JOIN users mu ON mu.id = m.member
+  WHERE m.app_id = ${t}.app_id AND m.owner = ${t}.owner AND m.member = ${t}.member AND m.ended IS NULL AND mu.suspended IS NULL AND mu.removed IS NULL))`;
+
+/**
+ * Runs an owner's batch for `member`, or for the owner's side when there is none. A member's rolls back, with a 401,
+ * unless they are in the app as it runs: one who was let out after the request read their token writes nothing.
+ */
+export async function batchAs<T = unknown>(env: Env, owner: string, appId: string, member: string | undefined, statements: Batchable<'owned'>[]) {
+  if (!member) return owned(env, owner).batch<T>(statements);
+  const db = crossing(env, 'auth.member');
+  const still = db
+    .prepare(`SELECT CASE WHEN ${memberIn('t')} THEN 1 ELSE json_extract('{}', '${MEMBER_OUT}') END FROM (SELECT ?1 AS app_id, ?2 AS owner, ?3 AS member) t`)
+    .bind(appId, owner, member);
+  try {
+    return (await db.batch<T>([still, ...statements])).slice(1);
+  } catch (error) {
+    throw asCoreError(error) ?? error;
+  }
+}
+
+/** The condition on a token `t` that the agent it was made for, if one was, is still connected: a preview ends with its agent. */
+const agentIn = (t: string) => `(${t}.type <> 'preview' OR NOT EXISTS (SELECT 1 FROM agents g WHERE g.id = ${t}.actor_id AND g.revoked IS NOT NULL))`;
+
+/** What an app token's statements read: who the token is, for which app, and when it was last used. `member` is its holder when that is not the owner. */
 export interface AppTokenRow {
   owner: string;
   app_id: string;
@@ -351,6 +421,7 @@ export interface AppTokenRow {
   actor_id: string;
   actor_name: string;
   last_used: number | null;
+  member: string | null;
 }
 
 /**
@@ -362,40 +433,43 @@ export interface AppTokenRow {
 export const appTokenBySlug = (env: Env, hash: string, slug: string, username: string) =>
   crossing(env, 'auth.token-by-slug')
     .prepare(
-      `SELECT t.owner, t.app_id, t.type, t.actor_id, t.actor_name, t.last_used FROM app_tokens t
+      `SELECT t.owner, t.app_id, t.type, t.actor_id, t.actor_name, t.last_used, t.member FROM app_tokens t
      JOIN apps a ON a.id = t.app_id AND a.owner = t.owner AND a.deleted IS NULL JOIN users u ON u.id = a.owner
-     WHERE t.token_hash = ? AND a.slug = ? AND u.username = ? AND u.suspended IS NULL AND u.removed IS NULL AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)`,
+     WHERE t.token_hash = ? AND a.slug = ? AND u.username = ? AND u.suspended IS NULL AND u.removed IS NULL AND ${memberIn('t')} AND ${agentIn('t')} AND t.revoked IS NULL
+       AND (t.expires IS NULL OR t.expires > ?)`,
     )
     .bind(hash, slug, username, Date.now());
 
 /**
  * The live token's row, for the app `appId`, to its actor. An installed token's first use of each UTC day is written
- * here, and in the same batch the app counts one more device opened that day (`usage` counter `opened`). `platform` is
- * the device the request came from, for the product counters.
+ * here. A use is any request, also one the browser makes with nobody there, so it never counts the app as opened: that
+ * is `auth.opened`. `platform` is the device the request came from, for the product counters.
  */
 export async function usedAppToken(env: Env, hash: string, appId: string, row: AppTokenRow, platform: Platform) {
   const now = Date.now();
   const today = Math.floor(now / DAY_MS) * DAY_MS;
-  if (row.type === 'installed') active(env, row.owner, platform, now);
+  // The product counters name the person who used the app: the member when there is one.
+  if (row.type === 'installed') active(env, row.member ?? row.owner, platform, now);
   if (row.type === 'installed' && (row.last_used === null || row.last_used < today)) {
-    // The day is checked again in the statement, so requests arriving together write and count once between them. The
-    // token is the directory's and the count the app's: a crossing.
-    const db = crossing(env, 'auth.opened');
-    await db.batch([
-      db
-        .prepare('UPDATE app_tokens SET last_used = ?1, expires = ?2 WHERE token_hash = ?3 AND (last_used IS NULL OR last_used < ?4)')
-        .bind(now, now + INSTALLED_TTL_MS + DAY_MS, hash, today),
-      openedStatement(db, appId, now),
-    ]);
+    // The day is checked again in the statement, so requests arriving together write once between them.
+    await directory(env)
+      .prepare('UPDATE app_tokens SET last_used = ?1, expires = ?2 WHERE token_hash = ?3 AND (last_used IS NULL OR last_used < ?4)')
+      .bind(now, now + INSTALLED_TTL_MS + DAY_MS, hash, today)
+      .run();
   }
-  return { type: row.type === 'installed' ? ('app' as const) : ('preview' as const), owner: row.owner, id: row.actor_id, name: row.actor_name, appId };
+  // A member acts under their account's id, which the owner knows them by in the app: the history and the export show the
+  // actor's id to the owner, and the passkey that signed a member in is not theirs to see.
+  const actor = { owner: row.owner, id: row.member ?? row.actor_id, name: row.actor_name, appId };
+  if (row.type === 'preview') return { type: 'preview' as const, ...actor };
+  return { type: 'app' as const, ...actor, ...(row.member !== null && { member: row.member }) };
 }
 
 /**
  * The installed tokens that still work on one of the session owner's apps, newest use first, each with the id the owner
  * names it by. 404 for an app that is not theirs. The id is a hash of the stored token hash: it tells the rows apart
  * without handing out their key, and it is only ever matched within the owner's own app. A device is named as its owner
- * named the passkey that signed it in, and by the token's actor where no passkey did.
+ * named the passkey that signed it in, and by the token's actor where no passkey did. A member's sign-in is theirs, not
+ * the owner's to list or end.
  */
 async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>, appId: string) {
   if (!(await owned(env, session.owner).prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, session.owner).first()))
@@ -404,7 +478,7 @@ async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>
     .prepare(
       `SELECT t.token_hash, COALESCE(p.name, t.actor_name) AS name, t.created, t.last_used FROM app_tokens t
      LEFT JOIN passkeys p ON p.id = t.actor_id AND p.owner = t.owner
-     WHERE t.app_id = ? AND t.owner = ? AND t.type = 'installed' AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)
+     WHERE t.app_id = ? AND t.owner = ? AND t.member IS NULL AND t.type = 'installed' AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)
      ORDER BY COALESCE(t.last_used, t.created) DESC, t.created DESC`,
     )
     .bind(appId, session.owner, Date.now())
@@ -425,7 +499,7 @@ export async function exchangePreviewToken(env: Env, token: string, slug: string
   const now = Date.now();
   const spent = await crossing(env, 'auth.token')
     .prepare(
-      `UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND type = 'preview' AND revoked IS NULL AND expires > ?
+      `UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND type = 'preview' AND revoked IS NULL AND expires > ? AND ${agentIn('app_tokens')}
        AND EXISTS (SELECT 1 FROM apps a JOIN users u ON u.id = a.owner WHERE a.id = app_tokens.app_id AND a.owner = app_tokens.owner
          AND a.slug = ? AND u.username = ? AND a.deleted IS NULL AND u.suspended IS NULL AND u.removed IS NULL)
      RETURNING owner, app_id, actor_id, actor_name, expires`,
@@ -453,7 +527,7 @@ export const auth: AuthCore = {
       .prepare(
         'SELECT s.owner, u.username FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL AND u.removed IS NULL',
       )
-      .bind(await sha256Hex(token), Date.now())
+      .bind(await storedSessionHash(env, token), Date.now())
       .first<{ owner: string; username: string | null }>();
     // One owner, one person: events read "You", and the id is the owner so it survives signing in again. A suspended
     // owner has no session until the admin lifts it, and a removed one has none at all, even from a token read before
@@ -468,23 +542,52 @@ export const auth: AuthCore = {
     return token ? appTokenActor(env, token, appId, platformOf(req)) : null;
   },
 
+  async opened(env, token, appId) {
+    const now = Date.now();
+    // The day is checked in the statement, so pages that say it together count once between them. The token is the
+    // directory's and the count the app's: a crossing. The count is the owner's own use, which their tips and `get_app`
+    // read, so a member's token is marked after the count, by a statement of its own that the count never follows.
+    const db = crossing(env, 'auth.opened');
+    const hash = await sha256Hex(token);
+    const mark = (holder: string) =>
+      db
+        .prepare(
+          `UPDATE app_tokens SET opened = ?1 WHERE token_hash = ?2 AND app_id = ?3 AND type = 'installed' AND revoked IS NULL
+           AND (opened IS NULL OR opened < ?4) AND ${holder}`,
+        )
+        .bind(now, hash, appId, Math.floor(now / DAY_MS) * DAY_MS);
+    await db.batch([mark('member IS NULL'), openedStatement(db, appId, now), mark('member IS NOT NULL')]);
+  },
+
   async issueAppToken(env, t) {
     const token = randomToken();
     const now = Date.now();
     // Only an absent ttl takes the default: 90 days for an installed app, no end for a preview. 0 is already expired.
     const ttlMs = t.ttlMs ?? (t.type === 'installed' ? INSTALLED_TTL_MS : undefined);
     await directory(env)
-      .prepare('INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(await sha256Hex(token), t.owner, t.appId, t.type, t.actorId, t.actorName, now, ttlMs === undefined ? null : now + Math.max(0, ttlMs || 0))
+      .prepare('INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires, member) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(
+        await sha256Hex(token),
+        t.owner,
+        t.appId,
+        t.type,
+        t.actorId,
+        t.actorName,
+        now,
+        ttlMs === undefined ? null : now + Math.max(0, ttlMs || 0),
+        t.member ?? null,
+      )
       .run();
     return token;
   },
 
   async revokeAppToken(env, owner, token) {
-    await directory(env)
-      .prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND owner = ? AND revoked IS NULL')
-      .bind(Date.now(), await sha256Hex(token), owner)
-      .run();
+    const hash = await sha256Hex(token);
+    const db = directory(env);
+    await db.batch([
+      db.prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND owner = ? AND revoked IS NULL').bind(Date.now(), hash, owner),
+      db.prepare('DELETE FROM push_subscriptions WHERE owner = ? AND signin = ?').bind(owner, hash),
+    ]);
   },
 
   async assertionOptions(env, purpose, owner) {
@@ -549,9 +652,15 @@ export const auth: AuthCore = {
     const params = [id, a.owner, a.clientId, +!!a.shared, redirectUri];
     // One batch, in this order, so an owner at the most agents they may have can authorize again a client they already
     // have, and is never one over.
-    const db = owned(env, a.owner);
+    const db = crossing(env, 'auth.registerAgent');
     await db
       .batch([
+        // The repo tokens and previews of the rows it replaces are the new row's, so that disconnecting it ends them.
+        db
+          .prepare(
+            `UPDATE app_tokens SET actor_id = ?1 WHERE app_id IN (SELECT id FROM apps WHERE owner = ?2) AND type IN ('git', 'preview') AND actor_id IN (${replaced})`,
+          )
+          .bind(...params),
         // The same agent connecting again keeps what it did and what it asked for: the routines the rows it replaces hold,
         // and their approvals that still wait, are the new row's before those rows end. Nothing is left without a holder
         // in between, and an addition approved later goes to the connection that is live.
@@ -572,10 +681,55 @@ export const auth: AuthCore = {
     return { id };
   },
 
+  async agentsFull(env, a) {
+    // The agents that would stay: all but the ones `registerAgent` replaces.
+    const staying = await owned(env, a.owner)
+      .prepare('SELECT COUNT(*) AS n FROM agents WHERE owner = ?1 AND revoked IS NULL AND NOT (client_id = ?2 AND (?3 = 0 OR redirect_uri IS ?4))')
+      .bind(a.owner, a.clientId, +a.shared, a.redirectUri)
+      .first<number>('n');
+    return staying! >= LIMITS.user_agents;
+  },
+
+  async keepGitToken(env, actor, appId, token) {
+    // Checked and written in one statement, so a disconnect or a suspension either finds this row or stops it from being
+    // made. The row is found by who holds it, never by a value someone presents: `git:<id>` is no sha-256.
+    const done = await crossing(env, 'auth.keepGitToken')
+      .prepare(
+        `INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires)
+         SELECT ?1, id, ?2, 'git', ?6, ?3, ?4, ?5 FROM users WHERE id = ?7 AND suspended IS NULL AND removed IS NULL
+           AND (?8 = 0 OR EXISTS (SELECT 1 FROM agents WHERE id = ?6 AND owner = ?7 AND revoked IS NULL))`,
+      )
+      .bind(`git:${token.id}`, appId, actor.name, Date.now(), token.expires, actor.id, actor.owner, +(actor.type === 'agent'))
+      .run();
+    return done.meta.changes > 0;
+  },
+
+  async endGitTokens(env, owner, agentId) {
+    try {
+      const held = await auth.gitTokens(env, owner, agentId);
+      await Promise.all([...held].map(([appId, ids]) => repos.endTokens(env, owner, appId, ids)));
+    } catch (error) {
+      console.error('auth.endGitTokens failed', error);
+    }
+  },
+
+  async gitTokens(env, owner, agentId) {
+    const { results } = await crossing(env, 'auth.gitTokens')
+      .prepare(
+        `SELECT app_id, substr(token_hash, 5) AS id FROM app_tokens
+         WHERE app_id IN (SELECT id FROM apps WHERE owner = ?1) AND type = 'git' AND (?2 IS NULL OR actor_id = ?2) AND expires > ?3`,
+      )
+      .bind(owner, agentId ?? null, Date.now())
+      .all<{ app_id: string; id: string }>();
+    const byApp = new Map<string, string[]>();
+    for (const { app_id, id } of results) byApp.set(app_id, [...(byApp.get(app_id) ?? []), id]);
+    return byApp;
+  },
+
   async purgeTokens(env, now) {
-    // A preview token goes as soon as its hour is up: each preview makes new ones, and none can be used again.
+    // A preview or repo token goes as soon as its hour is up: more are made all the time, and none can be used again.
     const done = await directory(env)
-      .prepare("DELETE FROM app_tokens WHERE expires < ?1 OR revoked < ?1 OR (type = 'preview' AND expires <= ?2)")
+      .prepare("DELETE FROM app_tokens WHERE expires < ?1 OR revoked < ?1 OR (type IN ('preview', 'git') AND expires <= ?2)")
       .bind(now - PURGE_AFTER_MS, now)
       .run();
     return done.meta.changes;
@@ -588,6 +742,10 @@ export const auth: AuthCore = {
   async endDevice(env, session, appId, deviceId) {
     const device = (await appDevices(env, session, appId)).find((d) => d.view.id === deviceId);
     if (!device) throw new CoreError(404, 'not_found', 'No such device. It may have been signed out already.');
-    await directory(env).prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND revoked IS NULL').bind(Date.now(), device.hash).run();
+    const db = directory(env);
+    await db.batch([
+      db.prepare('UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND revoked IS NULL').bind(Date.now(), device.hash),
+      dropUnsigned(db, 'owner = ? AND app_id = ? AND member IS NULL', session.owner, appId),
+    ]);
   },
 };

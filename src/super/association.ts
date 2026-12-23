@@ -1,8 +1,21 @@
 import { Hono } from 'hono';
 
-// Paths the iOS app must never take over: the passkey and OAuth consent pages, the agent endpoints, sign-in, and the
-// well-known files themselves. They stay in the browser, where the passkey and the agent's redirect work.
-const NOT_IN_APP = ['/grant*', '/oauth/*', '/mcp*', '/auth/*', '/.well-known/*'];
+// Paths the iOS app must never take over: the passkey and OAuth consent pages, the links to join Handroll or someone's app, to recover an account and to take a copy of an app, a demo and what it leads to, the agent endpoints, sign-in, the
+// well-known files themselves, and the page of install steps. They stay in the browser, where the passkey, the agent's redirect and an install work.
+const NOT_IN_APP = [
+  '/grant*',
+  '/shared/*',
+  '/copy/*',
+  '/join*',
+  '/recover*',
+  '/try/*',
+  '/demo/*',
+  '/oauth/*',
+  '/mcp*',
+  '/auth/*',
+  '/.well-known/*',
+  '/add-to-home*',
+];
 
 // Apple's association file for the iOS build of the super app. With no app ID configured, a self-hosted Handroll has no
 // iOS app, so there is nothing to claim.

@@ -147,8 +147,15 @@ async function deletes(env: Env, db: ReturnType<typeof crossing>, now: number, p
     .all<{ blob: string }>();
   for (const { blob } of renewed.results)
     if (!(await env.FILES.head(key(blob)))) console.error('blobs.sweep: a blob written again during its delete is missing', blob);
-  await db
-    .prepare('DELETE FROM blob_marks WHERE blob IN (SELECT value FROM json_each(?1)) AND claimed = ?2 AND at < ?3')
-    .bind(JSON.stringify(results.map((r) => r.blob)), until, old)
-    .run();
+  // What the file named goes with its bytes, on the same terms: a put waits the claim out, so the row its batch makes comes after this.
+  const gone = JSON.stringify(results.map((r) => r.blob));
+  await db.batch([
+    db
+      .prepare(
+        `DELETE FROM blob_libraries WHERE blob IN (SELECT m.blob FROM blob_marks m JOIN json_each(?1) j ON j.value = m.blob WHERE m.claimed = ?2 AND m.at < ?3)
+           AND NOT EXISTS (SELECT 1 FROM app_files f WHERE f.blob = blob_libraries.blob)`,
+      )
+      .bind(gone, until, old),
+    db.prepare('DELETE FROM blob_marks WHERE blob IN (SELECT value FROM json_each(?1)) AND claimed = ?2 AND at < ?3').bind(gone, until, old),
+  ]);
 }

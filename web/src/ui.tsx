@@ -1,9 +1,10 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { claudeConnectUrl } from '../../src/agents';
 import type { AppBrief, AppDetail } from '../../src/contract';
-import { ApiError, get, type Agent, type Me } from './api';
+import { ApiError, get, type Agent } from './api';
 import { loadNewer } from './build';
+import type { CardProps } from './connect';
+import { inApp } from './native';
 
 // ---- routing: the path is the state --------------------------------------
 
@@ -118,63 +119,153 @@ export function Link({
 
 // ---- loading --------------------------------------------------------------
 
+/** For answers asked for again and again: wraps what takes one, so that a slow answer never replaces a newer one. */
+export function turns() {
+  let asked = 0;
+  let answered = 0;
+  return <T,>(take: (data: T) => void) => {
+    const turn = ++asked;
+    return (data: T) => {
+      if (turn < answered) return;
+      answered = turn;
+      take(data);
+    };
+  };
+}
+
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [state, set] = useState<{ data?: T; error?: ApiError }>({});
   const [n, setN] = useState(0);
+  const load = useRef(0); // the newest load: an answer to an older one is dropped
+  const [inTurn] = useState(turns);
   useEffect(() => {
-    let live = true;
+    const mine = ++load.current;
+    // In turn with the refreshes: one that has answered already knows better than this answer, or this failure.
+    const take = inTurn((next: { data?: T; error?: ApiError }) => mine === load.current && set(next));
     fn().then(
-      (data) => live && set({ data }),
-      (error) => live && set({ error }),
+      (data) => take({ data }),
+      (error) => take({ error }),
     );
-    return () => void (live = false);
+    return () => void load.current++;
   }, [...deps, n]);
-  return { ...state, reload: () => setN((x) => x + 1) };
+  /** Reads again behind what is shown: a failure changes nothing, and a load started meanwhile wins. */
+  const refresh = () => {
+    const mine = load.current;
+    return fn().then(
+      inTurn((data) => mine === load.current && set({ data })),
+      () => {},
+    );
+  };
+  return { ...state, reload: () => setN((x) => x + 1), refresh };
 }
+
+/**
+ * Calls `fn` when the person comes back to this page, and every 15 seconds while it is in view beside the window they are
+ * using, such as the chat with their agent, until 10 minutes after it was last used: it had the focus, or a choice was
+ * made on it. Such a page is never hidden, so nothing else would tell it that a request came in. While `inUse` says so,
+ * it calls in the window that has the focus too.
+ *
+ * `fn` answers when what it asked for has, or has failed. The timer waits for that, so on a connection that hangs the
+ * requests do not pile up. A return to the page asks all the same, and the timer then goes by that request.
+ */
+export function useBeside(fn: () => false | Promise<unknown>, inUse?: () => unknown) {
+  const latest = useRef(fn);
+  latest.current = fn;
+  useEffect(() => {
+    let used = Date.now();
+    let returned = 0;
+    let unanswered: false | Promise<unknown> = false;
+    const ask = () => {
+      const asked = latest.current();
+      unanswered = asked;
+      if (asked) void asked.finally(() => asked === unanswered && (unanswered = false));
+    };
+    const left = () => (used = Date.now());
+    // A return is often both events, and counts once.
+    const back = () => {
+      if (document.hidden || Date.now() - returned < 1000) return;
+      returned = Date.now();
+      ask();
+    };
+    const focused = () => {
+      left();
+      back();
+    };
+    const timer = setInterval(
+      () => unanswered || document.hidden || (document.hasFocus() && !inUse?.()) || !navigator.onLine || Date.now() - used > 600_000 || ask(),
+      15_000,
+    );
+    // visibilitychange bubbles from the document up to the window, so the window hears both.
+    addEventListener('visibilitychange', back);
+    addEventListener('focus', focused);
+    addEventListener('blur', left);
+    addEventListener('change', left);
+    return () => {
+      clearInterval(timer);
+      removeEventListener('visibilitychange', back);
+      removeEventListener('focus', focused);
+      removeEventListener('blur', left);
+      removeEventListener('change', left);
+    };
+  }, []);
+}
+
+/** Whether the steps for connecting an agent are open (connect.tsx). Someone can follow them on another device. */
+export const stepsShow = () => document.querySelector('.guide:not(details:not([open]) *)');
 
 /**
  * The connected agents, for a page that shows the Connect card in place until one is: undefined until the first
  * answer, null when that failed. A later check that fails keeps the list it had, so a moment offline while coming back
  * to the tab never swaps the screen for an error. Connecting happens in the agent's own app, so while no agent is known
- * to be connected, the page checks now and each time the person comes back to this tab, and switches to the ask box
- * without a reload; once one is found, nothing here runs again. Signed out there is nothing to check: the list is empty.
+ * to be connected, the page checks as useBeside() says, and switches to the ask box without a reload; once one is found,
+ * nothing here runs again. Signed out there is nothing to check: the list is empty.
  *
- * `joined` says which agent arrived while the page showed none, for a status line that is always on the page. The
- * Connect card goes with that check, so focus that was in it moves to the ask box that takes its place.
+ * `joined` is an agent that arrived while the page showed none, for Joined below. The Connect card goes with that check,
+ * so focus that was in it moves to the ask box that takes its place.
  */
 export function useAgents(signedIn: boolean) {
   const [agents, setAgents] = useState<Agent[] | null>();
-  const [joined, setJoined] = useState('');
+  const [joined, setJoined] = useState<Agent>();
   // Whether the last list that came in was empty.
   const empty = useRef(false);
+  const [inTurn] = useState(turns);
   // Answers whether the list came in.
   const check = () =>
-    get.agents().then(
-      (list) => {
-        if (empty.current && list.length) {
-          setJoined(`${list[0].name} is connected.`);
-          if (document.getElementById('connect')?.contains(document.activeElement))
-            requestAnimationFrame(() => document.querySelector<HTMLElement>('.ask textarea')?.focus());
-        }
-        empty.current = !list.length;
-        setAgents(list);
-        return true;
-      },
-      () => (setAgents((had) => had ?? null), false),
-    );
+    get
+      .agents()
+      .then(
+        inTurn((list) => {
+          if (empty.current && list.length) {
+            setJoined(list[0]);
+            if (document.getElementById('connect')?.contains(document.activeElement))
+              requestAnimationFrame(() => document.querySelector<HTMLElement>('.ask textarea')?.focus());
+          }
+          empty.current = !list.length;
+          setAgents(list);
+        }),
+      )
+      .then(
+        () => true,
+        () => (setAgents((had) => had ?? null), false),
+      );
   const none = signedIn && !agents?.length;
-  useEffect(() => {
-    if (!none) return;
-    // A return to the tab, or to the window, fires one or both: while a check is on its way, it answers both.
-    let asking: Promise<boolean> | null = null;
-    const back = () => document.hidden || asking || (asking = check().finally(() => (asking = null)));
-    back();
-    // visibilitychange bubbles from the document up to the window, so the window hears both.
-    const events = ['visibilitychange', 'focus'];
-    events.map((e) => addEventListener(e, back));
-    return () => events.map((e) => removeEventListener(e, back));
-  }, [none]);
+  useEffect(() => void (none && check()), [none]);
+  useBeside(() => none && check(), stepsShow);
   return { agents: signedIn ? agents : [], check, joined };
+}
+
+/** Says which agent has just connected, and what is left to do in it. It is always on the page, so that it is read out. */
+export function Joined({ agent }: { agent?: Agent }) {
+  const { data } = useLoad(async () => agent && (await import('./connect')).nextIn(agent), [agent]);
+  return (
+    <div class={agent && 'joined'} role="status">
+      {agent && (
+        <>
+          <strong>{agent.name} is connected.</strong> <span>{data}</span>
+        </>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -200,7 +291,7 @@ export function AgentsUnknown({ check }: { check: () => Promise<boolean> }) {
   );
 }
 
-// The button that opened the dialog asking to confirm (Confirm), which stands for the dialog's own once it has gone.
+// The button that opened the dialog, which stands for the dialog's own once it has gone.
 let opener: Element | null = null;
 
 /** An action button's state: running, and the message if it failed. */
@@ -209,10 +300,10 @@ export function useAction() {
   const [error, setError] = useState('');
   const run = async (fn: () => Promise<unknown>) => {
     // A button is disabled while busy, which drops its focus to the page. When the action fails, focus goes back to it
-    // once it is enabled again, so it can be pressed again. A press in a dialog stands for the button that opened it, as
-    // the dialog goes; a button that has gone with its card is left alone.
+    // once it is enabled again, so it can be pressed again. A press in a dialog that has gone by then stands for the
+    // button that opened it; a button that has gone with its card is left alone.
     const at = document.activeElement;
-    const from = at?.closest('dialog') ? opener : at;
+    const back = at?.closest('dialog') ? opener : null;
     setBusy(true);
     setError('');
     try {
@@ -220,7 +311,10 @@ export function useAction() {
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong. Try again.');
-      requestAnimationFrame(() => from instanceof HTMLElement && from.isConnected && document.activeElement === document.body && from.focus());
+      requestAnimationFrame(() => {
+        const to = at?.isConnected ? at : back;
+        if (to instanceof HTMLElement && to.isConnected && document.activeElement === document.body) to.focus();
+      });
       return false;
     } finally {
       setBusy(false);
@@ -326,6 +420,17 @@ export function AppScreen({
 /** Copies text, or fails as a promise where the browser offers no clipboard (a page not served over https). */
 export const copyText = async (text: string) => navigator.clipboard.writeText(text);
 
+/** For a button that copies: the press, and the note to show as a status once it has gone well or not. */
+export function useCopy(value: string, done = 'Copied.') {
+  const [note, setNote] = useState('');
+  const copy = () =>
+    copyText(value).then(
+      () => setNote(done),
+      () => setNote('Could not copy. Select the text and copy it.'),
+    );
+  return { note, copy };
+}
+
 /**
  * A web address with places to wrap after each slash (never inside "//") and before each dot, so a long one breaks
  * between its parts, not inside a word. A part too long for the line on its own still wraps where it must (style.css).
@@ -338,12 +443,7 @@ const wrappable = (address: string) =>
 
 /** An address to give elsewhere, with Copy. */
 export function CopyBox({ value, label, buttonLabel = 'Copy' }: { value: string; label: string; buttonLabel?: string }) {
-  const [note, setNote] = useState('');
-  const copy = () =>
-    copyText(value).then(
-      () => setNote('Copied.'),
-      () => setNote('Could not copy. Select the text and copy it.'),
-    );
+  const { note, copy } = useCopy(value);
   return (
     <>
       <div class="copyline" role="group" aria-label={label}>
@@ -359,6 +459,32 @@ export function CopyBox({ value, label, buttonLabel = 'Copy' }: { value: string;
   );
 }
 
+/**
+ * A dialog over the page, closed by Escape as by its own buttons (`onClose`). Focus starts on its heading, so a key
+ * meant for the page under it presses nothing.
+ */
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  // Closed as it goes, so focus goes back to what had it. A layout effect's cleanup runs while the dialog is still on
+  // the page; an effect's would run after it had gone, too late to hand focus back.
+  useLayoutEffect(() => {
+    const d = ref.current;
+    opener = document.activeElement;
+    d?.showModal();
+    d?.querySelector('h2')?.focus();
+    return () => d?.close();
+  }, []);
+  return (
+    <dialog ref={ref} onClose={onClose} aria-labelledby="dialog-title">
+      <h2 id="dialog-title" tabIndex={-1}>
+        {title}
+      </h2>
+      {children}
+    </dialog>
+  );
+}
+
+/** Asks before something is done. Either answer closes it (`onNo`), Yes before it acts: what goes wrong is said on the page under it. */
 export function Confirm({
   title,
   yes,
@@ -372,104 +498,68 @@ export function Confirm({
   onNo: () => void;
   children: ComponentChildren;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  // Closed as it goes, so focus goes back to the button that opened it. A layout effect's cleanup runs while the
-  // dialog is still on the page; an effect's would run after it had gone, too late to hand focus back.
-  useLayoutEffect(() => {
-    const d = ref.current;
-    opener = document.activeElement;
-    d?.showModal();
-    cancel.current?.focus();
-    return () => d?.close();
-  }, []);
+  useLayoutEffect(() => cancel.current?.focus(), []); // after Dialog's own, which is the inner one
   return (
-    <dialog ref={ref} onClose={onNo} aria-labelledby="confirm-title">
-      <h2 id="confirm-title">{title}</h2>
+    <Dialog title={title} onClose={onNo}>
       <p>{children}</p>
       <div class="row">
-        <button type="button" class="danger" onClick={onYes}>
+        <button
+          type="button"
+          class="danger"
+          onClick={() => {
+            onNo();
+            onYes();
+          }}
+        >
           {yes}
         </button>
-        <button type="button" class="plain" ref={cancel} autoFocus onClick={onNo}>
+        <button type="button" class="plain" ref={cancel} onClick={onNo}>
           Cancel
         </button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }
 
 /**
- * How to connect an agent: the address to copy, then where to add it. Claude, ChatGPT and Gemini only connect to a
- * server added in their settings, so the steps say where; the starter message is for after that, and optional.
- * Both come from /s/me, so the starter message's text is not part of the super app's JavaScript.
+ * How to connect an agent. What is in the card is loaded when it is first shown (connect.tsx); its heading is here, for
+ * the screens that send someone to it. Inside the iOS app nothing is connected: the card says where that is done.
  */
-export function ConnectCard({ me, primary = false }: { me: Me; primary?: boolean }) {
-  const prompt = me.starter;
-  const [note, setNote] = useState('');
-  const copy = () =>
-    copyText(prompt).then(
-      () => setNote('Copied. Paste it to your agent.'),
-      () => setNote('Could not copy. Select the text and copy it.'),
-    );
+export function ConnectCard(props: CardProps) {
+  const app = inApp();
+  const { joined } = props;
+  const { data: Inside, error, reload } = useLoad(async () => (app ? null : (await import('./connect')).card()));
+  // The news is unfolded, and comes into view with focus on it unless the person is busy elsewhere on the page.
+  useEffect(() => {
+    const title = document.getElementById('connect-title')!;
+    if (!joined) return;
+    title.closest('details')?.setAttribute('open', '');
+    if (document.activeElement !== document.body) return;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: 'center' });
+  }, [joined]);
   return (
     <section class="card" id="connect" aria-labelledby="connect-title">
-      <h2 id="connect-title" tabIndex={-1}>
-        Connect an agent
+      <h2 id="connect-title" tabIndex={-1} class={joined && !app ? 'done' : undefined}>
+        {app ? 'Agents are connected in your browser' : joined ? `${joined.name} is connected` : 'Connect an agent'}
       </h2>
-      <p>Link your AI agent once so it can build and update apps for you.</p>
-      {/* Claude takes a link that fills in its own "add a connector" box; no other agent does, so those get the address to paste. */}
-      <p>
-        <a class={primary ? 'button action' : 'button plain'} href={claudeConnectUrl(me.mcp_url)} target="_blank" rel="noopener">
-          Add Handroll to Claude
-        </a>
-      </p>
-      <p>
-        Claude opens with Handroll’s address filled in. Add it there and approve with your passkey. Then, in a chat, turn Handroll on from the{' '}
-        <strong>+</strong> menu.
-      </p>
-      <details>
-        <summary>Using ChatGPT, Gemini, or another agent?</summary>
-        <p class="muted">Copy your Handroll address, then paste it where your agent adds a connection.</p>
-        <CopyBox value={me.mcp_url} label="Handroll connection address" buttonLabel="Copy address" />
-        <ul class="plainlist">
-          <li>
-            <strong>ChatGPT:</strong>{' '}
-            <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener">
-              chatgpt.com/plugins
-            </a>{' '}
-            → + → Add custom MCP server. Name it Handroll and paste the address. For authentication, pick the one choice that does not say “no authentication”,
-            accept the warning, then Create as a plugin. Install it, approve with your passkey, then type @ in a chat and pick Handroll.
-          </li>
-          <li>
-            <strong>Gemini</strong> (personal accounts):{' '}
-            <a href="https://gemini.google.com" target="_blank" rel="noopener">
-              gemini.google.com
-            </a>{' '}
-            → Settings → Connected Apps → Add a custom app. Paste the address, choose Next, approve with your passkey, then type @ in a chat and pick Handroll.
-          </li>
-          <li>
-            <strong>Claude, by hand:</strong> Customize → Connectors → + Add → Add custom connector. Name it Handroll, paste the address, choose Continue, then
-            Add, and approve with your passkey.
-          </li>
-          <li>
-            <strong>Another agent:</strong> add the address where it connects to apps or tools (connectors or MCP servers) and approve with your passkey.
-          </li>
-        </ul>
-      </details>
-      <details>
-        <summary>Starter message (optional)</summary>
-        <p class="muted">Once Handroll is connected, paste this into a new chat to get started.</p>
-        <textarea readOnly rows={5} value={prompt} aria-label="Message to paste to your agent" />
-        <div class="row">
-          <button type="button" class="plain" onClick={copy}>
-            Copy
-          </button>
-        </div>
-        <p class="muted" role={note ? 'status' : undefined} aria-live="polite">
-          {note}
+      {app ? (
+        <p>
+          Open <strong>{location.host}</strong> in your browser, sign in, and choose Settings. An agent you connect there is listed here.
         </p>
-      </details>
+      ) : Inside ? (
+        <Inside {...props} />
+      ) : error ? (
+        <Problem>
+          Could not load the steps.{' '}
+          <button type="button" class="plain" onClick={reload}>
+            Try again
+          </button>
+        </Problem>
+      ) : (
+        <Loading />
+      )}
     </section>
   );
 }

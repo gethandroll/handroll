@@ -4,10 +4,11 @@
 // object written under it.
 import { ATTACHMENT_TYPES, CoreError, LIMITS, type Actor, type FileView } from '../contract';
 import { quotaRefused } from './apps';
+import { batchAs } from './auth';
 import { crossing, owned } from './db';
 import { quota } from './quota';
 import { countWrite } from './ratelimit';
-import { access, loadApp, type AppCtx } from './records';
+import { access, loadApp, memberOf, reachRecords, type AppCtx } from './records';
 
 /** The R2 key of one owner's file. */
 export const key = (owner: string, id: string) => `att/${owner}/${id}`;
@@ -179,7 +180,11 @@ export const put: FilesCore['put'] = async (env, actor, appId, input) => {
         .prepare('INSERT INTO record_files (id, owner, app_id, kind, size, content_type, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
         .bind(id, owner, appId, kind, length, contentType, now);
   try {
-    await db.batch([claim, db.prepare('DELETE FROM file_removals WHERE key = ?1').bind(key(owner, id)), ...(await quota.attachmentsGuard(env, owner))]);
+    await batchAs(env, owner, appId, memberOf(actor), [
+      claim,
+      db.prepare('DELETE FROM file_removals WHERE key = ?1').bind(key(owner, id)),
+      ...(await quota.attachmentsGuard(env, owner)),
+    ]);
   } catch (error) {
     const refused = quotaRefused(error);
     if (refused) throw refused;
@@ -195,11 +200,11 @@ export const put: FilesCore['put'] = async (env, actor, appId, input) => {
     throw body.refusal() ?? error;
   }
 
-  const marked = await db
-    .prepare('UPDATE record_files SET stored = ?3, sha256 = ?4 WHERE id = ?1 AND owner = ?2')
-    .bind(id, owner, Date.now(), await body.sha256())
-    .run();
-  if (!marked.meta.changes) {
+  // A member let out while the bytes were on their way: the row stays unstored, and the sweep takes it and the object.
+  const [marked] = await batchAs(env, owner, appId, memberOf(actor), [
+    db.prepare('UPDATE record_files SET stored = ?3, sha256 = ?4 WHERE id = ?1 AND owner = ?2').bind(id, owner, Date.now(), await body.sha256()),
+  ]);
+  if (!marked!.meta.changes) {
     // The sweep took the row while the bytes were on their way: nothing would ever delete this object. A plain error is
     // a 500, so a queued upload is sent again and starts over.
     await env.FILES.delete(key(owner, id));
@@ -210,6 +215,10 @@ export const put: FilesCore['put'] = async (env, actor, appId, input) => {
 
 export const get: FilesCore['get'] = async (env, actor, appId, id, range) => {
   const ctx = await loadApp(env, actor, appId);
+  // With the app's agent switch off a preview, which acts as the agent, gets no file at all, before its row or its bytes
+  // are read: an unclaimed file a preview uploaded cannot be told from one a member uploaded, since a scratch record
+  // claims none.
+  reachRecords(actor, ctx);
   const row = await owned(env, actor.owner)
     .prepare('SELECT kind, size, content_type, record_id FROM record_files WHERE id = ?1 AND owner = ?2 AND app_id = ?3 AND stored IS NOT NULL')
     .bind(id, actor.owner, appId)

@@ -20,7 +20,6 @@ function List({ app }: { app: AppDetail }) {
   const noteRef = useRef<HTMLParagraphElement>(null);
   // The card goes, so focus goes to the note that says so; when nothing changed, it is back on the button (useAction).
   const end = (d: DeviceView) => {
-    setEnding(null);
     setNote('');
     void act
       .run(async () => {

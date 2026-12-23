@@ -29,6 +29,7 @@ export const INVITE_RECOVER_LEAD = 'Your phone or computer asks for your fingerp
 /** The button of join, first-run set-up and recover. */
 export const CREATE_BUTTON = 'Continue';
 export const SIGN_IN_BUTTON = 'Sign in';
+export const RECOVERY_LEAD = 'If you ever lose your passkey, this code and your username get you back in, so keep it somewhere safe: it is not shown again.';
 export const PASSKEY_KEPT = "Your passkey is saved in this device's password manager. Settings lists it under Passkeys and sign-in.";
 export const SECOND_PASSKEY_BUTTON = 'Add a passkey on another device';
 export const SECOND_PASSKEY_HINT = 'For a second phone or a security key. You are asked for the one you just made first.';
@@ -37,4 +38,9 @@ export const CHECK_FAILED = 'We could not check this browser. Try again.';
 export const FULL_LEAD = 'Sign-ups are full for today. Try again tomorrow, or join the waitlist.';
 export const INVITE_ONLY_LEAD = 'Handroll is invite-only for now. Join the waitlist for your invite.';
 export const WAITLIST_BUTTON = 'Join the waitlist';
+// A copy link opened signed out. It names neither the app nor its owner: reading those takes an account.
+export const COPY_HEADING = 'Someone made you a copy of their app';
+export const COPY_OPEN = 'Make an account to add it to your phone. It takes a minute and needs no email or password.';
+export const COPY_INVITE = 'Handroll is by invite for now. If you have an account, sign in to add it. If not, join the waitlist.';
+export const MAKE_ACCOUNT_BUTTON = 'Make an account';
 export const CANNOT = 'This browser cannot ask for a fingerprint, face or screen lock. Open Handroll in Safari or Chrome, or on your phone.';

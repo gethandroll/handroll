@@ -6,7 +6,7 @@
 // catches it. A refusal or a CoreError goes back as `{ error }`, in the shape of `CoreError.toJSON()`.
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
-import { CoreError, kindsGranted, type NotificationInput, type PushResult, type ScriptActor, type ScriptGrants, type ScriptWrite } from '../contract';
+import { CoreError, LIMITS, kindsGranted, type NotificationInput, type PushResult, type ScriptActor, type ScriptGrants, type ScriptWrite } from '../contract';
 import { checkNotification, push } from '../core/push';
 import { records, scratchRecords } from '../core/records';
 import { askAi } from './ai';
@@ -45,12 +45,24 @@ const refuse = (what: string) => new CoreError(403, 'forbidden', `this script ma
 const readable = (grants: ScriptGrants) => new Set(Object.keys(grants.records ?? {}));
 const writable = (grants: ScriptGrants) => new Set(kindsGranted(grants.records, 'write'));
 
+/**
+ * What the script claims for its clock. It counts only in a dry run, whose writes land in a scratch, and only as a whole
+ * number of milliseconds within `LIMITS.clock_days`: the most it can change is a time in a scratch. A run begins some
+ * milliseconds after its time was checked against the limit, and the clock it reads grows by the length of the run, so
+ * one run's length (`LIMITS.script_wall_ms`) more is allowed: a time at the limit keeps its stamps.
+ */
+const clockOf = (props: CapabilityProps, claim: unknown) =>
+  props.dryRun && typeof claim === 'number' && Number.isInteger(claim) && Math.abs(claim) <= LIMITS.clock_days * 86_400_000 + LIMITS.script_wall_ms
+    ? { clock: claim }
+    : {};
+
 /** Parse the input, run `fn` as the script, and turn every failure into a value. */
 async function reply<S extends z.ZodType, T>(
   props: CapabilityProps,
   run: unknown,
   schema: S,
   input: unknown,
+  clock: unknown,
   fn: (actor: ScriptActor, input: z.output<S>, props: CapabilityProps) => Promise<Done<T>>,
 ): Promise<Reply<T>> {
   try {
@@ -59,7 +71,7 @@ async function reply<S extends z.ZodType, T>(
     if (typeof run !== 'string' || !run || run.length > 100) throw new CoreError(400, 'bad_request', 'the run id is missing');
     const parsed = schema.safeParse(input);
     if (!parsed.success) throw new CoreError(400, 'bad_request', z.prettifyError(parsed.error));
-    return await fn({ ...props.actor, run }, parsed.data, props);
+    return await fn({ ...props.actor, run, ...clockOf(props, clock) }, parsed.data, props);
   } catch (e) {
     const known = asCoreError(e);
     if (known) return known.toJSON();
@@ -72,8 +84,8 @@ async function reply<S extends z.ZodType, T>(
 const storeOf = (dryRun: boolean) => (dryRun ? scratchRecords : records);
 
 export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
-  list(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.list, input, async (actor, q, { grants, dryRun }) => {
+  list(run: unknown, input: unknown, clock?: unknown) {
+    return reply(this.ctx.props, run, Input.list, input, clock, async (actor, q, { grants, dryRun }) => {
       const can = readable(grants);
       if (q.kind !== undefined && !can.has(q.kind)) throw refuse(`read ${q.kind}`);
       const page = await storeOf(dryRun).list(this.env, actor, actor.appId, q);
@@ -82,8 +94,8 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
     });
   }
 
-  search(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.search, input, async (actor, q, { grants, dryRun }) => {
+  search(run: unknown, input: unknown, clock?: unknown) {
+    return reply(this.ctx.props, run, Input.search, input, clock, async (actor, q, { grants, dryRun }) => {
       const can = readable(grants);
       if (q.kind !== undefined && !can.has(q.kind)) throw refuse(`read ${q.kind}`);
       const found = await storeOf(dryRun).search(this.env, actor, actor.appId, q);
@@ -91,16 +103,16 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
     });
   }
 
-  get(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.get, input, async (actor, q, { grants, dryRun }) => {
+  get(run: unknown, input: unknown, clock?: unknown) {
+    return reply(this.ctx.props, run, Input.get, input, clock, async (actor, q, { grants, dryRun }) => {
       const record = await storeOf(dryRun).get(this.env, actor, actor.appId, q.id);
       if (!readable(grants).has(record.kind)) throw refuse(`read ${record.kind}`);
       return { value: record };
     });
   }
 
-  put(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.put, input, async (actor, q, { grants, dryRun }) => {
+  put(run: unknown, input: unknown, clock?: unknown) {
+    return reply(this.ctx.props, run, Input.put, input, clock, async (actor, q, { grants, dryRun }) => {
       const can = writable(grants);
       for (const r of q.records) if (!can.has(r.kind)) throw refuse(`write ${r.kind}`);
       const value = await storeOf(dryRun).put(this.env, actor, actor.appId, q.records, q.idempotency_key);
@@ -108,8 +120,8 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
     });
   }
 
-  remove(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.remove, input, async (actor, q, { grants, dryRun }) => {
+  remove(run: unknown, input: unknown, clock?: unknown) {
+    return reply(this.ctx.props, run, Input.remove, input, clock, async (actor, q, { grants, dryRun }) => {
       const store = storeOf(dryRun);
       // The grant is by kind, and only the record says which kind it is.
       const cur = await store.get(this.env, actor, actor.appId, q.id);
@@ -119,8 +131,8 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
     });
   }
 
-  notify(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, Input.notify, input, async (actor, q, { grants, dryRun }) => {
+  notify(run: unknown, input: unknown, clock?: unknown) {
+    return reply(this.ctx.props, run, Input.notify, input, clock, async (actor, q, { grants, dryRun }) => {
       if (!grants.notify) throw refuse('send notifications');
       if (dryRun) return { value: { devices: 0, sent: 0, failed: 0, removed: 0 } satisfies PushResult, notified: 1, notification: checkNotification(q) };
       const value = await push.notify(this.env, actor, actor.appId, q as NotificationInput);
@@ -129,8 +141,10 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
     });
   }
 
-  /** `ctx.ai.run(model, input)` arrives as `{ model, input }`. Everything about it, the grant included, is `askAi`'s (./ai.ts). */
-  ai(run: unknown, input: unknown) {
-    return reply(this.ctx.props, run, z.unknown(), input, async (actor, request, { grants }) => ({ value: await askAi(this.env, actor, grants, request) }));
+  /** `ctx.ai.decide`. Everything about it, the grant included, is `askAi`'s (./ai.ts). */
+  ai(run: unknown, input: unknown, clock?: unknown) {
+    return reply(this.ctx.props, run, z.unknown(), input, clock, async (actor, request, { grants }) => ({
+      value: await askAi(this.env, actor, grants, request),
+    }));
   }
 }

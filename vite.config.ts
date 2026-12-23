@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { cloudflare } from '@cloudflare/vite-plugin';
+import { LIMITS } from './src/contract';
 
 // One Vite server runs the Worker and the super app. CLOUDFLARE_ENV picks the wrangler env (scripts set it).
 // Root is web/, so the build lands in web/dist/client (super app) and web/dist/handroll (Worker + its wrangler.json).
@@ -31,9 +32,16 @@ const DEFAULT_VARS = {
   TWA_PREFER_PLAY: '',
   IOS_APP_IDS: '',
   POLICIES: '',
+  ABUSE_EMAIL: '',
   REVIEW_OWNER: '',
   TURNSTILE_SITE_KEY: '',
+  CLAUDE_LISTING: '',
+  MUSE_CLIENT_ID: '',
   STORE_CHECK: '',
+  BILLING: '',
+  STRIPE_PRICES: '',
+  STRIPE_PORTAL: '',
+  BILLING_GRACE_DAYS: '3',
 };
 // The domain nobody owns that a new copy's wrangler.jsonc starts with. While BASE_HOST says it, the deploy has no routes.
 const NO_DOMAIN = 'example.com';
@@ -50,6 +58,46 @@ export default defineConfig({
       config: () => ({
         oxc: { jsx: { runtime: 'classic', pragma: '_h', pragmaFrag: '_Fragment' }, jsxInject: "import { h as _h, Fragment as _Fragment } from 'preact'" },
       }),
+    },
+    // `LIMITS.x` in the super app's code as its value: a build keeps an object whole, and it is 0.7 kB gzipped (`pnpm size`).
+    {
+      name: 'inline-limits',
+      applyToEnvironment: (environment) => environment.name === 'client',
+      transform: {
+        filter: { id: { exclude: /node_modules/ }, code: 'LIMITS.' },
+        handler: (code) =>
+          code.replace(/(?<![\w.])LIMITS\.(\w+)/g, (_, name) => {
+            if (!Object.hasOwn(LIMITS, name)) throw new Error(`LIMITS has no ${name}`);
+            return JSON.stringify(LIMITS[name as keyof typeof LIMITS]);
+          }),
+      },
+    },
+    // A constant that holds one string or number as its value wherever it is read, in any module and across several steps:
+    // the bundler's own way does less, 0.1 kB gzipped more (`pnpm size`).
+    {
+      name: 'inline-constants',
+      configEnvironment: (name) =>
+        name === 'client' ? { build: { rolldownOptions: { optimization: { inlineConst: { mode: 'all', pass: 3 } } } } } : undefined,
+    },
+    // Vite wraps every `import()` in a helper that first preloads what the file needs, 0.7 kB gzipped (`pnpm size`). The super
+    // app's files need nothing but the entry chunk, so the helper is only what a failed import does: tell web/src/main.tsx.
+    // A build where some file does need another, or CSS of its own, fails here instead of shipping without it.
+    {
+      name: 'no-preloads',
+      applyToEnvironment: (environment) => environment.name === 'client',
+      transform: {
+        filter: { id: /^\0vite\/preload-helper\.js$/ },
+        handler: () =>
+          `export const __vitePreload = (load) => load().catch((error) => {
+            dispatchEvent(new Event('vite:preloadError'));
+            throw error;
+          });`,
+      },
+      writeBundle(_, bundle) {
+        for (const chunk of Object.values(bundle))
+          if (chunk.type === 'chunk' && chunk.code.includes('__vite__mapDeps'))
+            throw new Error(`${chunk.fileName} preloads files: remove the no-preloads plugin`);
+      },
     },
     // State shared with `pnpm migrate:local`, which runs wrangler from the repo root.
     // remoteBindings off: local runs never reach Cloudflare. The only remote binding is AI, which then throws
@@ -74,5 +122,7 @@ export default defineConfig({
   ],
   // The page has no modulepreload links (one entry chunk; admin loads with no dependencies), so Vite's polyfill for them never acts.
   build: { modulePreload: { polyfill: false } },
+  // The super app logs nothing itself: what goes is the passkey library's notes to developers, 0.3 kB gzipped (`pnpm size`).
+  environments: { client: { build: { rolldownOptions: { output: { minify: { compress: { dropConsole: true }, mangle: true, codegen: true } } } } } },
   server: { port: PORT, strictPort: true, allowedHosts: ['.localhost'] },
 });

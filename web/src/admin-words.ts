@@ -26,3 +26,15 @@ export const CAP_HINT = 'The most people who may join without an invite in one U
 /** How many joined without an invite today, against the cap. */
 export const joinedToday = (n: number) => `${n.toLocaleString('en-US')} joined without an invite today (UTC)`;
 export const ofCap = (cap: number) => `of ${cap.toLocaleString('en-US')} a day`;
+
+/** How many live apps name one version of a library. */
+export const liveApps = (n: number) => `${n.toLocaleString('en-US')} live ${n === 1 ? 'app' : 'apps'}`;
+
+/** What the counts of apps are of, or that one may be low: it may be until every stored page and script has been read. */
+export const filesWaiting = (n: number) =>
+  n
+    ? `${n.toLocaleString('en-US')} ${n === 1 ? 'file' : 'files'} not read yet, so a count may be low.`
+    : 'How many live apps name each version in their files.';
+
+/** Whether a notification that their app needs a safety update went out to a device of the owner's. */
+export const noticeReached = (reached: boolean) => `${reached ? 'A' : 'No'} notification went out.`;

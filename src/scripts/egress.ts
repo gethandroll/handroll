@@ -9,6 +9,7 @@ import { storedGrants } from '../core/scripts';
 import { secrets } from '../core/secrets';
 import { scrubResponse } from './scrub';
 import { isOutsideHost, isTokenPath } from '../host';
+import { HELD_HEADER } from './wrapper';
 
 const MAX_PATH_CHARS = 500;
 const MAX_HOST_CHARS = 253;
@@ -19,10 +20,18 @@ const MAX_METHOD_CHARS = 20;
 const DROPPED =
   /^(host|content-length|forwarded|x-forwarded-.*|x-real-ip|true-client-ip|cf-connecting-ip|cf-worker|x-http-method-override|x-http-method|x-method-override)$/;
 
-type Decision = { allowed: false; status: 403 | 502; say: string } | { allowed: true; status: number | null; response: Response };
+type Decision = { allowed: false; status: 403 | 502; say: string; held?: true } | { allowed: true; status: number | null; response: Response };
 
 const plain = (status: number, say: string) => new Response(`Handroll: ${say}`, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 const refuse = (say: string, status: 403 | 502 = 403): Decision => ({ allowed: false, status, say });
+
+/** A real host's answer without the header that says a write was held: only `Egress` may say so. */
+function unheld(response: Response): Response {
+  if (!response.headers.has(HELD_HEADER)) return response;
+  const headers = new Headers(response.headers);
+  headers.delete(HELD_HEADER);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 /** The body, or null when it is larger than `max`. At most one chunk beyond `max` is ever held. */
 async function readBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null | undefined> {
@@ -68,10 +77,11 @@ function sameish(path: string) {
 export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   /**
    * Refuse with 403 and a plain-text reason unless the request is https on the default port, to a host in
-   * `props.hosts`, with a method that host allows (GET only in a dry run) and a body within
-   * `LIMITS.egress_body_bytes`. A host that names a `secret` gets the key from `secrets.reveal`, in place of any
-   * header of that name and any `authorization` the script set; in a trial, in a dry run of an unpublished draft, or
-   * once the key is gone, it is refused.
+   * `props.hosts`, with a method that host allows and a body within `LIMITS.egress_body_bytes`. In a dry run every
+   * method but GET then ends in a refusal that carries `handroll-dry-run: held`: it is held, before any key is read and
+   * in a trial or for a draft too, and never sent. The header is taken off any answer that came from a real host.
+   * A host that names a `secret` gets the key from `secrets.reveal`, in place of any header of that name and any
+   * `authorization` the script set; in a trial, in a dry run of an unpublished draft, or once the key is gone, it is refused.
    * In a trial a request is sent only when the grants stored for the app already approve its host and method.
    * A host whose grant also has a `token_path` gets `authorization: Bearer <token>` from `secrets.token` instead, and
    * a 401 to a token that was kept is answered by one more trade and one more try. Sent with `redirect: 'manual'`.
@@ -90,7 +100,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       decision = refuse('the request could not be checked, so it was not sent');
     }
     this.log(request.method, url?.hostname, url?.pathname, decision.allowed, decision.status);
-    return decision.allowed ? scrubResponse(decision.response, sent) : plain(decision.status, decision.say);
+    if (decision.allowed) return scrubResponse(unheld(decision.response), sent);
+    const refusal = plain(decision.status, decision.say);
+    if (decision.held) refusal.headers.set(HELD_HEADER, 'held');
+    return refusal;
   }
 
   private async decide(request: Request, url: URL, sent: string[]): Promise<Decision> {
@@ -111,11 +124,16 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     // 3. The method, and no upgrade: a websocket would be a channel nothing here could see into.
     if (!(entry.methods ?? ['GET']).includes(method as HostMethod))
       return refuse(`this script is not allowed to send ${method.slice(0, MAX_METHOD_CHARS)} to ${named}`);
-    if (dryRun && method !== 'GET') return refuse(`a dry run only sends GET, so ${method} to ${named} was not sent`);
     if (request.headers.has('upgrade')) return refuse(`websockets and other upgrades are not allowed (${named})`);
     // 4. The body, read in full before anything is sent.
     const body = await readBody(request, LIMITS.egress_body_bytes);
     if (body === null) return refuse(`the body sent to ${named} is larger than ${LIMITS.egress_body_bytes} bytes`);
+
+    // A dry run sends GET only. A write that got this far is what a real run would have tried to send, so it is held
+    // here, before any key is read or token traded. It is answered as a refusal that says it was held: the sandbox keeps
+    // it for the agent, and a script that skips the sandbox's `fetch` gets the refusal.
+    if (dryRun && method !== 'GET')
+      return { allowed: false, status: 403, say: `a dry run only sends GET, so ${method} to ${named} was held, not sent`, held: true };
 
     const headers = new Headers();
     for (const [name, value] of request.headers) if (!DROPPED.test(name)) headers.append(name, value);

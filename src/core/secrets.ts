@@ -22,6 +22,7 @@ import {
   type OAuthSettings,
   type Tokens,
 } from './oauth';
+import { crossing, directory, owned } from './db';
 import { push } from './push';
 
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,38}[A-Za-z0-9._-])?$/; // 1 to 40, never ending in a space
@@ -139,11 +140,12 @@ async function startFlow(env: Env, actor: Session, session: string, name: string
   const state = randomText();
   const verifier = randomText();
   const now = Date.now();
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM oauth_flows WHERE expires < ? OR (owner = ? AND name = ?)').bind(now, actor.owner, name),
-    env.DB.prepare(
-      'INSERT INTO oauth_flows (state, owner, session, name, host, oauth, client_secret, verifier, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).bind(await sha256Hex(state), actor.owner, session, name, host, JSON.stringify(settings), clientSecret, verifier, now + FLOW_TTL_MS),
+  const db = directory(env);
+  await db.batch([
+    db.prepare('DELETE FROM oauth_flows WHERE expires < ? OR (owner = ? AND name = ?)').bind(now, actor.owner, name),
+    db
+      .prepare('INSERT INTO oauth_flows (state, owner, session, name, host, oauth, client_secret, verifier, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(await sha256Hex(state), actor.owner, session, name, host, JSON.stringify(settings), clientSecret, verifier, now + FLOW_TTL_MS),
   ]);
   return { redirect: authorizationUrl(settings, redirectUrl(env), state, await challengeOf(verifier)) };
 }
@@ -168,9 +170,8 @@ const at = ({ owner, name, host }: At) => [owner, name, host] as const;
  * about a row that a newer holder is renewing or has renewed (a service that rotates refuses the token it saw twice).
  */
 async function needsOwner(env: Env, to: At, seen: string, lease: number) {
-  const marked = await env.DB.prepare(
-    `UPDATE connector_keys SET broken = ?, refreshing_until = NULL WHERE ${WHERE} AND iv = ? AND refreshing_until = ? AND broken IS NULL`,
-  )
+  const marked = await owned(env, to.owner)
+    .prepare(`UPDATE connector_keys SET broken = ?, refreshing_until = NULL WHERE ${WHERE} AND iv = ? AND refreshing_until = ? AND broken IS NULL`)
     .bind(Date.now(), ...at(to), seen, lease)
     .run();
   if (!marked.meta.changes) return;
@@ -192,7 +193,7 @@ async function needsOwner(env: Env, to: At, seen: string, lease: number) {
  * what is there and marks nothing.
  */
 async function renew(env: Env, to: At, row: TokenRow, lease: number): Promise<string | null> {
-  const db = env.DB;
+  const db = owned(env, to.owner);
   const release = () =>
     db
       .prepare(`UPDATE connector_keys SET refreshing_until = NULL WHERE ${WHERE} AND refreshing_until = ?`)
@@ -226,7 +227,7 @@ async function renew(env: Env, to: At, row: TokenRow, lease: number): Promise<st
 
 /** A connection's access token, renewed first when it has run out or is about to. Null when there is none to give. */
 async function accessToken(env: Env, to: At): Promise<string | null> {
-  const db = env.DB;
+  const db = owned(env, to.owner);
   const read = () =>
     db
       .prepare(
@@ -271,7 +272,9 @@ const failedTrades = new Map<string, { until: number; why: 'refused' | 'unreacha
 export const secrets: SecretsCore = {
   async list(env, actor) {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'Only the owner and their agents can list connector keys');
-    return (await env.DB.prepare(`SELECT ${VIEW} FROM connector_keys WHERE owner = ? ORDER BY name`).bind(actor.owner).all<ViewRow>()).results.map(view);
+    return (
+      await owned(env, actor.owner).prepare(`SELECT ${VIEW} FROM connector_keys WHERE owner = ? ORDER BY name`).bind(actor.owner).all<ViewRow>()
+    ).results.map(view);
   },
 
   /**
@@ -297,9 +300,10 @@ export const secrets: SecretsCore = {
     await freshTouch(env, actor.owner, assertion);
 
     const sealed = await seal(env, { owner: actor.owner, name, host }, value);
-    const row = await env.DB.prepare(
-      `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
-    )
+    const row = await owned(env, actor.owner)
+      .prepare(
+        `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
+      )
       .bind(actor.owner, name, host, header, scheme, sealed.iv, sealed.ciphertext, Date.now())
       .first<ViewRow>();
     return view(row!);
@@ -307,16 +311,19 @@ export const secrets: SecretsCore = {
 
   async remove(env, actor, name) {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner, signed in with a passkey, can remove a connector key');
-    const [done] = await env.DB.batch([
-      env.DB.prepare('DELETE FROM connector_keys WHERE owner = ? AND name = ?').bind(actor.owner, String(name)),
-      env.DB.prepare('DELETE FROM oauth_flows WHERE owner = ? AND name = ?').bind(actor.owner, String(name)),
+    const db = crossing(env, 'secrets.remove');
+    const [done] = await db.batch([
+      db.prepare('DELETE FROM connector_keys WHERE owner = ? AND name = ?').bind(actor.owner, String(name)),
+      db.prepare('DELETE FROM oauth_flows WHERE owner = ? AND name = ?').bind(actor.owner, String(name)),
     ]);
     if (!done.meta.changes) throw new CoreError(404, 'not_found', 'No such key');
   },
 
   async reveal(env, owner, name, host) {
     await platformKey(env); // a missing platform key is an error here, not "no such key"
-    const row = await env.DB.prepare(`SELECT header, scheme, iv, ciphertext, oauth IS NOT NULL AS connection FROM connector_keys WHERE ${WHERE}`)
+    const db = owned(env, owner);
+    const row = await db
+      .prepare(`SELECT header, scheme, iv, ciphertext, oauth IS NOT NULL AS connection FROM connector_keys WHERE ${WHERE}`)
       .bind(owner, name, host)
       .first<{ header: string; scheme: string | null; iv: string; ciphertext: string; connection: number }>();
     if (!row) return null;
@@ -326,7 +333,7 @@ export const secrets: SecretsCore = {
     }
     const value = await open(env, { owner, name, host }, row.iv, row.ciphertext);
     if (value === null) return null;
-    await env.DB.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`).bind(Date.now(), owner, name, host).run();
+    await db.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`).bind(Date.now(), owner, name, host).run();
     return { header: row.header, value: row.scheme === null ? value : `${row.scheme} ${value}` };
   },
 
@@ -334,9 +341,9 @@ export const secrets: SecretsCore = {
     await platformKey(env);
     if (!isTokenPath(path, host)) return { ok: false, why: 'unreachable', trade: null }; // checked again here: the key goes nowhere else
     const to = { owner, name, host };
-    const row = await env.DB.prepare(
-      `SELECT header, scheme, iv, ciphertext, oauth IS NOT NULL AS connection, token, token_path, token_expires FROM connector_keys WHERE ${WHERE}`,
-    )
+    const db = owned(env, owner);
+    const row = await db
+      .prepare(`SELECT header, scheme, iv, ciphertext, oauth IS NOT NULL AS connection, token, token_path, token_expires FROM connector_keys WHERE ${WHERE}`)
       .bind(...at(to))
       .first<{
         header: string;
@@ -354,7 +361,8 @@ export const secrets: SecretsCore = {
     if (row.token !== null && row.token_path === path && row.token_expires !== null && row.token_expires - SKEW_MS > now) {
       const kept = await openText(env, { ...to, field: 'token' }, row.token);
       if (kept !== null && `Bearer ${kept}` !== stale) {
-        await env.DB.prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`)
+        await db
+          .prepare(`UPDATE connector_keys SET last_used = ? WHERE ${WHERE}`)
           .bind(now, ...at(to))
           .run();
         return { ok: true, value: `Bearer ${kept}`, trade: null };
@@ -373,13 +381,15 @@ export const secrets: SecretsCore = {
     if (!traded.ok) {
       const why = traded.refused ? 'refused' : 'unreachable';
       failedTrades.set(failure, { until: Date.now() + FAILED_TRADE_MS, why });
-      await env.DB.prepare(`UPDATE connector_keys SET token = NULL, token_path = NULL, token_expires = NULL WHERE ${WHERE} AND iv = ? AND token IS ?`)
+      await db
+        .prepare(`UPDATE connector_keys SET token = NULL, token_path = NULL, token_expires = NULL WHERE ${WHERE} AND iv = ? AND token IS ?`)
         .bind(...at(to), row.iv, row.token)
         .run();
       return { ok: false, why, trade };
     }
     const sealed = await sealText(env, { ...to, field: 'token' }, traded.token);
-    await env.DB.prepare(`UPDATE connector_keys SET token = ?, token_path = ?, token_expires = ?, last_used = ? WHERE ${WHERE} AND iv = ?`)
+    await db
+      .prepare(`UPDATE connector_keys SET token = ?, token_path = ?, token_expires = ?, last_used = ? WHERE ${WHERE} AND iv = ?`)
       .bind(sealed, path, traded.expires, Date.now(), ...at(to), row.iv)
       .run();
     return { ok: true, value: `Bearer ${traded.token}`, trade };
@@ -413,7 +423,8 @@ export const secrets: SecretsCore = {
 
   async reconnect(env, actor, name, assertion, session) {
     ownerSession(actor, session, 'reconnect a service');
-    const row = await env.DB.prepare('SELECT host, oauth, client_secret FROM connector_keys WHERE owner = ? AND name = ? AND oauth IS NOT NULL')
+    const row = await owned(env, actor.owner)
+      .prepare('SELECT host, oauth, client_secret FROM connector_keys WHERE owner = ? AND name = ? AND oauth IS NOT NULL')
       .bind(actor.owner, String(name))
       .first<{ host: string; oauth: string; client_secret: string | null }>();
     if (!row) throw new CoreError(404, 'not_found', 'No such connection');
@@ -425,9 +436,8 @@ export const secrets: SecretsCore = {
   async finishConnection(env, actor, session, answer) {
     ownerSession(actor, session, 'connect a service');
     // Taken only by the owner and session it was made for, and gone whatever follows.
-    const flow = await env.DB.prepare(
-      'DELETE FROM oauth_flows WHERE state = ? AND owner = ? AND session = ? RETURNING name, host, oauth, client_secret, verifier, expires',
-    )
+    const flow = await directory(env)
+      .prepare('DELETE FROM oauth_flows WHERE state = ? AND owner = ? AND session = ? RETURNING name, host, oauth, client_secret, verifier, expires')
       .bind(await sha256Hex(typeof answer?.state === 'string' ? answer.state : ''), actor.owner, session)
       .first<{ name: string; host: string; oauth: string; client_secret: string | null; verifier: string; expires: number }>();
     if (!flow || flow.expires < Date.now()) throw new CoreError(400, 'bad_request', 'That took too long, or was started somewhere else. Start again.');
@@ -454,10 +464,11 @@ async function store(env: Env, to: At, oauth: string, clientSecret: string | nul
   const access = await seal(env, { ...to, field: 'access_token' }, tokens.access_token);
   const refresh = tokens.refresh_token === null ? null : await sealText(env, { ...to, field: 'refresh_token' }, tokens.refresh_token);
   const now = Date.now();
-  return env.DB.prepare(
-    `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created, oauth, client_secret, refresh_token, expires, refreshed)
+  return owned(env, to.owner)
+    .prepare(
+      `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created, oauth, client_secret, refresh_token, expires, refreshed)
      VALUES (?, ?, ?, 'authorization', 'Bearer', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
-  )
+    )
     .bind(...at(to), access.iv, access.ciphertext, now, oauth, clientSecret, refresh, tokens.expires, now)
     .first<ViewRow>();
 }

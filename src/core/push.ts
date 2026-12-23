@@ -15,19 +15,23 @@ import {
 } from '../contract';
 import { approvalHeadline } from '../headline';
 import { notifyUnreached } from './counters';
-import { originOf, sha256Hex } from './auth';
+import { memberIn, originOf, sha256Hex } from './auth';
 import { apns } from './apns';
 import { mustBeRunning, storedGrants } from './scripts';
 import { appHost, superHost, vapidSubject } from '../host';
 import { call, run } from './effect';
+import { crossing, directory, owned, type Batchable, type Handle } from './db';
 
-const MAX_DEVICES = 10; // per app: a runaway page cannot grow the fan-out
+const MAX_DEVICES = 10; // per app and person: a runaway page cannot grow the fan-out
 const MAX_TTL = 86_400; // seconds: the longest a push service holds a message for a device that is off, and the default
 const URGENCIES = ['very-low', 'low', 'normal', 'high'];
 const DEFAULT_URGENCY = 'high';
 const SEND_TIMEOUT_MS = 10_000; // one device; its fetch is aborted then
 const LIMIT = 20; // notifications per app in any WINDOW_MS
 const WINDOW_MS = 86_400_000;
+// A notification's event. The first half says nothing the second does not: it is the condition of the index
+// `events_notify`, word for word, without which SQLite reads every event of the app to count these.
+const NOTIFIED = "action IN ('app.notify', 'app.notify_unreached') AND action = 'app.notify'";
 const MAX_TITLE = 80;
 const MAX_BODY = 240;
 const MAX_URL = 200;
@@ -70,7 +74,8 @@ const join = (...parts: Bytes[]) => {
 /** A path of the super app (`appId` null) or of an app, as the address the iOS app opens on a tap. */
 async function absolute(env: Env, appId: string | null, path: string) {
   if (!appId) return `${originOf(superHost(env))}${path}`;
-  const app = await env.DB.prepare('SELECT a.slug, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.id = ?')
+  const app = await crossing(env, 'push.address')
+    .prepare('SELECT a.slug, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.id = ?')
     .bind(appId)
     .first<{ slug: string; username: string }>();
   return app ? `${originOf(appHost(env, app.slug, app.username))}${path}` : `${originOf(superHost(env))}/`;
@@ -82,7 +87,10 @@ async function absolute(env: Env, appId: string | null, path: string) {
  * and to an installed app nor does any app but its own. */
 async function scoped(env: Env, actor: Actor, appId: string | null) {
   if (appId !== null && actor.type !== 'session' && 'appId' in actor && actor.appId !== appId) throw new CoreError(404, 'not_found', 'No such app');
-  if (appId !== null && !(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
+  if (
+    appId !== null &&
+    !(await owned(env, actor.owner).prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first())
+  )
     throw new CoreError(404, 'not_found', 'No such app');
   const ok = actor.type === 'session' ? appId === null : actor.type === 'app' && actor.appId === appId;
   if (!ok)
@@ -94,6 +102,32 @@ async function scoped(env: Env, actor: Actor, appId: string | null) {
         : 'Only the owner, or the installed app itself, can manage its notifications',
     );
 }
+
+/**
+ * Whose devices an actor manages: a member's own (their `users.id`), or the owner's (null). Only an installed app's
+ * token held by a member names one; a member subscribes on the app's host alone.
+ */
+const holderOf = (actor: Actor) => (actor.type === 'app' ? (actor.member ?? null) : null);
+
+/**
+ * Drops the subscriptions that `whose` picks and whose sign-in is gone: for the end of a batch that ended sign-ins. One
+ * whose sign-in ran out or was never written down goes too, since nothing says it was not one of those ended. A browser
+ * that is still signed in subscribes again the next time it opens.
+ */
+export const dropUnsigned = <S extends 'directory' | 'crossing'>(db: Handle<S>, whose: string, ...binds: string[]) =>
+  db
+    .prepare(
+      `DELETE FROM push_subscriptions WHERE ${whose} AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.token_hash = push_subscriptions.signin)
+       AND NOT EXISTS (SELECT 1 FROM app_tokens t WHERE t.token_hash = push_subscriptions.signin AND t.revoked IS NULL)`,
+    )
+    .bind(...binds);
+
+/**
+ * The devices that hear a notification, while the owner is not suspended: the owner's, and those of members who are in the app now. Built when it is
+ * asked for, as src/core/auth.ts, which this module and its own imports need, is still loading when this one is.
+ */
+const listening = () => `SELECT s.id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN users u ON u.id = s.owner AND u.suspended IS NULL
+  WHERE s.owner = ? AND s.app_id IS ? AND ${memberIn('s')}`;
 
 // ---- encryption: RFC 8291 -----------------------------------------------------
 
@@ -185,7 +219,7 @@ export function checkNotification(input: unknown): CheckedNotification {
 }
 
 export const push: PushCore = {
-  async subscribe(env, actor, appId, sub) {
+  async subscribe(env, actor, appId, sub, signin = null) {
     await scoped(env, actor, appId);
     const { endpoint, keys } = (sub ?? {}) as Partial<PushSubscriptionInput>;
     let url: URL | null = null;
@@ -198,42 +232,62 @@ export const push: PushCore = {
       throw invalid('endpoint', 'endpoint is not the address of a browser push service (Google, Mozilla, Apple or Microsoft)');
     if (decode('keys.p256dh', keys?.p256dh, 65)[0] !== 4) throw invalid('keys.p256dh', 'keys.p256dh is an uncompressed P-256 key');
     decode('keys.auth', keys?.auth, 16);
-    const holder = await env.DB.prepare('SELECT owner, app_id FROM push_subscriptions WHERE endpoint = ?')
+    const people = directory(env);
+    const member = holderOf(actor);
+    const holder = await people
+      .prepare('SELECT owner, app_id, member FROM push_subscriptions WHERE endpoint = ?')
       .bind(endpoint)
-      .first<{ owner: string; app_id: string | null }>();
+      .first<{ owner: string; app_id: string | null; member: string | null }>();
     // A browser makes a new endpoint for each origin, so one held by another app or owner was not this device's to give.
+    // Within one app it was: a device handed from one person to another moves to whoever turns notifications on now.
     if (holder && (holder.owner !== actor.owner || holder.app_id !== appId))
       throw new CoreError(409, 'conflict', 'That push subscription belongs to another app. Subscribe again from this app.');
-    const known = !!holder;
-    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner = ? AND app_id IS ?')
-      .bind(actor.owner, appId)
+    const known = holder?.member === member;
+    const count = await people
+      .prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner = ? AND app_id IS ? AND member IS ?')
+      .bind(actor.owner, appId, member)
       .first<number>('n');
     if (!known && count! >= MAX_DEVICES)
       throw new CoreError(409, 'conflict', `At most ${MAX_DEVICES} devices can get notifications. Turn them off on one you no longer use first.`);
-    const row = await env.DB.prepare(
-      `INSERT INTO push_subscriptions (id, owner, app_id, endpoint, p256dh, auth, created) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, failed = NULL, failure = NULL
+    // An upsert, never an UPDATE: the database checks on insert that a member named is in the app, and refuses it
+    // ('not a member') for someone who has left. One whose sign-in ended since the request began writes nothing.
+    const row = await people
+      .prepare(
+        `INSERT INTO push_subscriptions (id, owner, app_id, endpoint, p256dh, auth, created, member, signin)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE ?9 IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?9)
+         OR EXISTS (SELECT 1 FROM app_tokens WHERE token_hash = ?9 AND revoked IS NULL)
+       ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, failed = NULL, failure = NULL, member = excluded.member,
+         signin = excluded.signin
        WHERE push_subscriptions.owner = excluded.owner AND push_subscriptions.app_id IS excluded.app_id
        RETURNING endpoint, created, last_ok, failed`,
-    )
-      .bind(crypto.randomUUID(), actor.owner, appId, endpoint, keys!.p256dh, keys!.auth, Date.now())
+      )
+      .bind(crypto.randomUUID(), actor.owner, appId, endpoint, keys!.p256dh, keys!.auth, Date.now(), member, signin)
       .first<DeviceRow>();
-    // Taken by another app between the check and the write: the WHERE kept the row as it was.
-    if (!row) throw new CoreError(409, 'conflict', 'That push subscription belongs to another app. Subscribe again from this app.');
+    if (!row) {
+      // Taken by another app between the check and the write, which kept the row as it was; or the sign-in ended.
+      const taken = await people
+        .prepare('SELECT 1 FROM push_subscriptions WHERE endpoint = ? AND NOT (owner = ? AND app_id IS ?)')
+        .bind(endpoint, actor.owner, appId)
+        .first();
+      if (taken) throw new CoreError(409, 'conflict', 'That push subscription belongs to another app. Subscribe again from this app.');
+      throw new CoreError(401, 'unauthenticated', 'Sign in first');
+    }
     return device(row);
   },
 
   async unsubscribe(env, actor, appId, endpoint) {
     await scoped(env, actor, appId);
-    await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND owner = ? AND app_id IS ?').bind(String(endpoint), actor.owner, appId).run();
+    await directory(env)
+      .prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND owner = ? AND app_id IS ? AND member IS ?')
+      .bind(String(endpoint), actor.owner, appId, holderOf(actor))
+      .run();
   },
 
   async list(env, actor, appId) {
     await scoped(env, actor, appId);
-    const { results } = await env.DB.prepare(
-      'SELECT endpoint, created, last_ok, failed FROM push_subscriptions WHERE owner = ? AND app_id IS ? ORDER BY created',
-    )
-      .bind(actor.owner, appId)
+    const { results } = await directory(env)
+      .prepare('SELECT endpoint, created, last_ok, failed FROM push_subscriptions WHERE owner = ? AND app_id IS ? AND member IS ? ORDER BY created')
+      .bind(actor.owner, appId, holderOf(actor))
       .all<DeviceRow>();
     return Promise.all(results.map(device));
   },
@@ -242,9 +296,8 @@ export const push: PushCore = {
     // The iOS app's devices get every notification of their owner's, the super app's and each app's alike, so they are
     // sent to whether or not a browser is subscribed. Their tap opens an address, so the path is made absolute here.
     const native = await apns.send(env, owner, { ...payload, url: await absolute(env, appId, payload.url) }, { ttl, urgency });
-    const { results } = await env.DB.prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE owner = ? AND app_id IS ?')
-      .bind(owner, appId)
-      .all<Row>();
+    const people = directory(env);
+    const { results } = await people.prepare(listening()).bind(owner, appId).all<Row>();
     const result: PushResult = {
       devices: results.length + native.devices,
       sent: native.sent,
@@ -285,19 +338,19 @@ export const push: PushCore = {
         { concurrency: 'unbounded' },
       ),
     );
-    const statements = outcomes.map(({ sub, outcome }) => {
+    const statements: Batchable<'directory'>[] = outcomes.map(({ sub, outcome }) => {
       if (outcome === 'sent') {
         result.sent++;
-        return env.DB.prepare('UPDATE push_subscriptions SET last_ok = ?, failed = NULL, failure = NULL WHERE id = ?').bind(now, sub.id);
+        return people.prepare('UPDATE push_subscriptions SET last_ok = ?, failed = NULL, failure = NULL WHERE id = ?').bind(now, sub.id);
       }
       if (outcome === 'removed') {
         result.removed++;
-        return env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id);
+        return people.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id);
       }
       result.failed++;
-      return env.DB.prepare('UPDATE push_subscriptions SET failed = ?, failure = ? WHERE id = ?').bind(now, outcome, sub.id);
+      return people.prepare('UPDATE push_subscriptions SET failed = ?, failure = ? WHERE id = ?').bind(now, outcome, sub.id);
     });
-    await env.DB.batch(statements);
+    await people.batch(statements);
     return result;
   },
 
@@ -310,23 +363,22 @@ export const push: PushCore = {
     if (actor.type === 'script' && !(await storedGrants(env, actor.owner, appId)).notify)
       throw new CoreError(403, 'forbidden', 'this script may not send notifications');
     const { title, body, url, ttl, urgency, badge } = checkNotification(input);
-    if (!(await env.DB.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
+    const db = owned(env, actor.owner);
+    if (!(await db.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
       throw new CoreError(404, 'not_found', 'No such app');
     if (actor.type === 'script') await mustBeRunning(env, actor);
 
     // Nobody subscribed: nothing to send, so nothing is taken from either limit. That it reached nobody is noted once, until a
     // notification is sent again, so the app's attention can tell its owner and agents (src/core/attention.ts). The
     // counter is written only when that note is, so a run of unreached notifications counts once.
-    if (
-      !(await env.DB.prepare('SELECT 1 FROM push_subscriptions WHERE owner = ? AND app_id = ?').bind(actor.owner, appId).first()) &&
-      !(await apns.count(env, actor.owner))
-    ) {
-      const noted = await env.DB.prepare(
-        `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
+    if (!(await directory(env).prepare(`${listening()} LIMIT 1`).bind(actor.owner, appId).first()) && !(await apns.count(env, actor.owner))) {
+      const noted = await db
+        .prepare(
+          `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
          SELECT ?1, ?2, ?3, ?4, ?5, 'app.notify_unreached', ?6, ?7, NULL
          WHERE (SELECT action FROM events WHERE app_id = ?2 AND action IN ('app.notify', 'app.notify_unreached') ORDER BY id DESC LIMIT 1)
            IS NOT 'app.notify_unreached'`,
-      )
+        )
         .bind(actor.owner, appId, actor.type, actor.id, actor.name, JSON.stringify({ title }), Date.now())
         .run();
       if (noted.meta.changes === 1) notifyUnreached(env, actor.owner, appId);
@@ -338,26 +390,32 @@ export const push: PushCore = {
     // `app.notify` events of the last 24 hours; the owner's is the `usage` row keyed `owner:<owner id>` for the UTC day.
     const now = Date.now();
     const since = now - WINDOW_MS;
-    const took = (whose: 'app' | 'owner') => env.DB.prepare(`SELECT CASE changes() WHEN 1 THEN 1 ELSE json_extract('{}', 'spent:${whose}') END`);
-    const refused = await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
+    const took = (whose: 'app' | 'owner') => db.prepare(`SELECT CASE changes() WHEN 1 THEN 1 ELSE json_extract('{}', 'spent:${whose}') END`);
+    const refused = await db
+      .batch([
+        db
+          .prepare(
+            `INSERT INTO events (owner, app_id, actor_type, actor_id, actor_name, action, after, created, run_id)
          SELECT ?1, ?2, ?3, ?4, ?5, 'app.notify', ?6, ?7, ?10
-         WHERE (SELECT COUNT(*) FROM events WHERE app_id = ?2 AND action = 'app.notify' AND created > ?8) < ?9`,
-      ).bind(actor.owner, appId, actor.type, actor.id, actor.name, JSON.stringify({ title }), now, since, LIMIT, actor.type === 'script' ? actor.run : null),
-      took('app'),
-      env.DB.prepare(
-        "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'notify', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?",
-      ).bind(`owner:${actor.owner}`, new Date(now).toISOString().slice(0, 10), LIMITS.user_notifications_per_day),
-      took('owner'),
-    ]).then(
-      () => null,
-      (error: unknown) => {
-        const whose = /spent:(app|owner)/.exec(String(error))?.[1];
-        if (!whose) throw error;
-        return whose;
-      },
-    );
+         WHERE (SELECT COUNT(*) FROM events WHERE app_id = ?2 AND ${NOTIFIED} AND created > ?8) < ?9`,
+          )
+          .bind(actor.owner, appId, actor.type, actor.id, actor.name, JSON.stringify({ title }), now, since, LIMIT, actor.type === 'script' ? actor.run : null),
+        took('app'),
+        db
+          .prepare(
+            "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'notify', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ?",
+          )
+          .bind(`owner:${actor.owner}`, new Date(now).toISOString().slice(0, 10), LIMITS.user_notifications_per_day),
+        took('owner'),
+      ])
+      .then(
+        () => null,
+        (error: unknown) => {
+          const whose = /spent:(app|owner)/.exec(String(error))?.[1];
+          if (!whose) throw error;
+          return whose;
+        },
+      );
     if (refused === 'owner') {
       const day = 86_400_000;
       throw new CoreError(
@@ -368,7 +426,8 @@ export const push: PushCore = {
       );
     }
     if (refused === 'app') {
-      const oldest = (await env.DB.prepare("SELECT MIN(created) AS at FROM events WHERE app_id = ? AND action = 'app.notify' AND created > ?")
+      const oldest = (await db
+        .prepare(`SELECT MIN(created) AS at FROM events WHERE app_id = ? AND ${NOTIFIED} AND created > ?`)
         .bind(appId, since)
         .first<number>('at'))!;
       const again = oldest + WINDOW_MS;
@@ -383,7 +442,7 @@ export const push: PushCore = {
 
   async notifyApproval(env, owner, approval) {
     try {
-      const name = approval.app_id ? await env.DB.prepare('SELECT name FROM apps WHERE id = ?').bind(approval.app_id).first<string>('name') : null;
+      const name = approval.app_id ? await owned(env, owner).prepare('SELECT name FROM apps WHERE id = ?').bind(approval.app_id).first<string>('name') : null;
       const reason = approval.reason.replace(/\s+/g, ' ').trim();
       await push.send(env, owner, null, {
         title: approvalHeadline(approval.agent_name, approval.payload, name ?? undefined),

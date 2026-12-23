@@ -1,14 +1,16 @@
 // A run of a draft in a browser of the platform's: Cloudflare Browser Run, reached through the BROWSER binding. The
 // draft is code an agent wrote, so the session is made for one run, may reach the draft's preview host and no other,
 // and is handed one preview token, as a cookie on that host.
+import { waitUntil } from 'cloudflare:workers';
 import type { Page } from '@cloudflare/playwright';
 import { CoreError, LIMITS, type BrowserCore, type BrowserRun } from '../contract';
 import { appHost } from '../host';
+import { RUN_COOKIE, clockAt, runCookie } from '../preview-run';
 import { ownedAppBySlug } from './apps';
 import { APP_COOKIE, auth, originOf } from './auth';
 import { count } from './counters';
 import { crossing, owned, type Handle } from './db';
-import { player } from './play';
+import { deviceOf, player } from './play';
 import { scratch } from './scratch';
 import { users } from './users';
 
@@ -30,16 +32,31 @@ export const driver = {
   },
 
   /**
-   * A new session that may reach `host` alone, with one page the size of a phone that holds `token` as the app cookie
-   * of that host. `lab` asks for a session that draws WebGL: a standard one has none. `close` ends the session.
+   * A new session that may reach `host` alone, with one page the size of a phone, or with `computer` of a computer, that holds `token` as the app cookie
+   * of that host and `run`, the value of the run cookie, beside it. `timezone` is the zone of the page; the browser's own
+   * when left out. `lab` asks for a session that draws WebGL: a standard one has none. `close` ends the session.
    */
-  async open(env: Env, o: { host: string; lab: boolean; token: string }): Promise<{ page: Page; close(): Promise<void> }> {
+  async open(
+    env: Env,
+    o: { host: string; lab: boolean; token: string; run: string; timezone?: string; computer?: boolean },
+  ): Promise<{ page: Page; close(): Promise<void> }> {
     // Loaded here, so no other request pays for it.
     const { launch } = await import('@cloudflare/playwright');
     const session = await launch(env.BROWSER!, { lab: o.lab, guardrails: { allowedDomains: BROWSER_HOSTS(o.host) } });
     try {
-      const context = await session.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-      await context.addCookies([{ name: APP_COOKIE, value: o.token, url: originOf(o.host), httpOnly: true, secure: true, sameSite: 'Lax' }]);
+      const context = await session.newContext({
+        ...deviceOf(o.computer),
+        deviceScaleFactor: 1,
+        ...(o.timezone && { timezoneId: o.timezone }),
+      });
+      // https on localhost too: the cookie's `__Host-` name wants a secure address, and Chrome then sends it to http://…localhost.
+      const url = `https://${o.host}`;
+      await context.addCookies(
+        [
+          { name: APP_COOKIE, value: o.token },
+          { name: RUN_COOKIE, value: o.run },
+        ].map((cookie) => ({ ...cookie, url, httpOnly: true, secure: true, sameSite: 'Lax' as const })),
+      );
       return { page: await context.newPage(), close: () => session.close() };
     } catch (error) {
       await session.close();
@@ -79,6 +96,25 @@ async function spend(env: Env, owner: string, day: string): Promise<{ left: numb
   }
 }
 
+/** The zone, if the runtime knows it. An offset such as +01:00 is a valid zone to `Intl` but not to the browser's `timezoneId`. */
+function checkZone(zone: unknown): string {
+  const known = (): boolean => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: zone as string });
+      return typeof zone === 'string' && !/^[+-]/.test(zone);
+    } catch {
+      return false;
+    }
+  };
+  if (!known())
+    throw new CoreError(
+      400,
+      'bad_request',
+      `"${String(zone).slice(0, 40)}" is not a time zone this browser knows. Give an IANA name such as Europe/London or America/New_York.`,
+    );
+  return zone as string;
+}
+
 const upstream = (message: string) => new CoreError(502, 'upstream', message);
 
 /** A failure of the platform's browser or of the play as the 502 an agent can read; a refusal already in words passes. */
@@ -90,7 +126,50 @@ function asUpstream(error: unknown): CoreError {
   );
 }
 
+/** `work`, or a refusal once `ends` has passed, whether or not it ever answers. */
+async function inTime<T>(work: Promise<T>, ends: number, within: number): Promise<T> {
+  // It may fail after the time ran out: that failure is already answered.
+  work.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          upstream(
+            `The run took longer than ${within / 1000} seconds and was ended. Shorten it: fewer or shorter steps, shorter waits, or a page that loads less.`,
+          ),
+        ),
+      Math.max(0, ends - Date.now()),
+    );
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 type Session = Awaited<ReturnType<typeof driver.open>>;
+
+/** The zone the page is in, or null when it cannot say. */
+async function zoneOf(page: Page): Promise<string | null> {
+  try {
+    const zone = await page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone');
+    return typeof zone === 'string' ? zone : null;
+  } catch {
+    return null;
+  }
+}
+
+/** That a computer's page scrolls sideways, in a sentence, or '' when it does not or the page cannot say. */
+async function sidewaysOf(page: Page): Promise<string> {
+  try {
+    const wide = await player.sideways(page);
+    return wide === null ? '' : `The page scrolls sideways: it is ${wide} pixels wide in a ${deviceOf(true).viewport.width}-pixel window.`;
+  } catch {
+    return '';
+  }
+}
 
 /** The 429 for a day's count that is used up. The count starts again at the next UTC midnight. */
 function spentError(whose: 'owner' | 'all', now: number): CoreError {
@@ -121,15 +200,21 @@ export const browser: BrowserCore = {
         'This Handroll has no browser to run a draft in. To add one, add a `browser` binding named BROWSER (Cloudflare Browser Run) to wrangler.jsonc and deploy again. Until then, open the preview_app link in your own browser.',
       );
     const play = player.check(input);
+    // Both are checked before anything is counted or the scratch started again.
+    const at = input.at === undefined ? undefined : clockAt(input.at, Date.now());
+    const timezone = input.timezone === undefined ? undefined : checkZone(input.timezone);
     const app = await ownedAppBySlug(env, actor.owner, appSlug);
     if (!app) throw new CoreError(404, 'not_found', `No app "${appSlug}". Call list_apps to see the apps that exist.`);
     if (app.draft_version === null)
       throw new CoreError(409, 'conflict', 'This app has no draft to run. Upload files with write_app_files first; that starts a draft.');
 
+    // The browser service may fail to answer at all, so the time starts before the first thing asked of it.
+    const within = input.within ?? LIMITS.browser_run_ms;
+    const ends = Date.now() + within;
     // Read before anything is counted, so a full house refuses without taking a run.
     let open: number;
     try {
-      open = await driver.openNow(env);
+      open = await inTime(driver.openNow(env), ends, within);
     } catch (error) {
       throw asUpstream(error);
     }
@@ -157,10 +242,12 @@ export const browser: BrowserCore = {
     });
 
     const started = Date.now();
+    // The page's clock is an offset from real time, taken once here: a run that opens a second session keeps it. Only a
+    // play that cuts the network asks for a service worker; the rest run as a preview always has, with none.
+    const run = runCookie(at === undefined ? 0 : at - started, Boolean(play.steps?.some((step) => 'offline' in step)));
     const url = `${originOf(host)}${play.page ?? '/'}`;
     const opened: Session[] = [];
     let over = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const close = async (session: Session) => {
       try {
         await session.close();
@@ -170,17 +257,17 @@ export const browser: BrowserCore = {
     };
     /** A session for this run. One that finishes opening after the run is over is closed at once, never left open. */
     const openSession = async (lab: boolean): Promise<Session> => {
-      const session = await driver.open(env, { host, lab, token });
+      const session = await driver.open(env, { host, lab, token, run, ...(timezone && { timezone }), ...(play.computer && { computer: true }) });
       if (over) {
-        void close(session);
+        waitUntil(close(session));
         throw new Error('the run was over before its session opened');
       }
       opened.push(session);
       return session;
     };
-    const closeOne = async (session: Session) => {
+    const closeOne = (session: Session) => {
       opened.splice(opened.indexOf(session), 1);
-      await close(session);
+      waitUntil(close(session));
     };
 
     try {
@@ -191,46 +278,51 @@ export const browser: BrowserCore = {
         } catch (error) {
           throw asUpstream(error);
         }
-        let webgl: BrowserRun['webgl'] = 'none';
-        let page = await player.open(session.page, url, play);
+        let webgl = 'none' as BrowserRun['webgl']; // `inLab` changes it
+        /** Opens the page again in a session that draws WebGL, or in another without it when there is none to be had. */
+        const inLab = async () => {
+          closeOne(session);
+          try {
+            session = await openSession(true);
+            webgl = 'lab';
+          } catch (error) {
+            if (over) throw error;
+            console.error('browser lab session did not open', error);
+            webgl = 'unavailable';
+            session = await openSession(false).catch((again) => {
+              throw asUpstream(again);
+            });
+          }
+          return player.open(session.page, url, play);
+        };
+        const page = await player.open(session.page, url, play);
         if (page.wanted_webgl) {
           webgl = 'standard';
-          if (!page.webgl) {
-            await closeOne(session);
-            try {
-              session = await openSession(true);
-              webgl = 'lab';
-            } catch (error) {
-              if (over) throw error;
-              console.error('browser lab session did not open', error);
-              webgl = 'unavailable';
-              session = await openSession(false).catch((again) => {
-                throw asUpstream(again);
-              });
+          if (!page.webgl && !(await inLab()).webgl) webgl = 'unavailable';
+        }
+        let played = await player.play(session.page, play);
+        // A page may ask only once its files are in, after it loaded. One played with steps is left as it ran: the steps
+        // would do to its records again what they did, and a long play has no time for a second.
+        if (webgl === 'none' && !play.steps?.length) {
+          const late = await player.webgl(session.page);
+          if (late.wanted_webgl) {
+            webgl = 'standard';
+            if (!late.webgl) {
+              await inLab();
+              played = await player.play(session.page, play);
+              if (!(await player.webgl(session.page)).webgl) webgl = 'unavailable';
             }
-            page = await player.open(session.page, url, play);
-            if (webgl === 'lab' && !page.webgl) webgl = 'unavailable';
           }
         }
-        const played = await player.play(session.page, play);
+        // Before the checks, which may set a size of their own.
+        const sideways = play.computer ? await sidewaysOf(session.page) : '';
         // On the same page, after the steps, so the checks count against the run's time like the steps do.
         const checks = input.checks?.length ? await player.runChecks(session.page, input.checks, { console: played.console, refused: played.refused }) : [];
-        return { webgl, played, checks };
+        // The browser's own zone is asked of the page only when the message will say it.
+        const own = at !== undefined && timezone === undefined ? await zoneOf(session.page) : null;
+        return { webgl, played, sideways, checks, own };
       })();
-      // The steps may fail after the time ran out and the race is settled: that failure is already answered.
-      steps.catch(() => {});
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          over = true;
-          reject(
-            upstream(
-              `The run took longer than ${LIMITS.browser_run_ms / 1000} seconds and was ended. Shorten it: fewer or shorter steps, shorter waits, or a page that loads less.`,
-            ),
-          );
-        }, LIMITS.browser_run_ms);
-      });
-      late.catch(() => {});
-      const { webgl, played, checks } = await Promise.race([steps, late]).catch((error) => {
+      const { webgl, played, sideways, checks, own } = await inTime(steps, ends, within).catch((error) => {
         throw asUpstream(error);
       });
       const ms = Date.now() - started;
@@ -243,12 +335,16 @@ export const browser: BrowserCore = {
         runs_left: spent.left,
         checks,
         message: [
-          `The draft ran for ${(ms / 1000).toFixed(1)} s on a phone-sized screen, and ${result.frames.length} frames are in the sheet.`,
+          `The draft ran for ${(ms / 1000).toFixed(1)} s on a ${play.computer ? 'computer' : 'phone'}-sized screen, and ${result.frames.length} frames are in the sheet.`,
+          sideways,
           webgl === 'lab' ? 'The page asked for WebGL, which the standard browser lacks, so it ran again in a browser that draws it.' : '',
           webgl === 'unavailable' ? WEBGL_UNAVAILABLE : '',
           result.refused.length
             ? `The page asked for ${result.refused.join(', ')}, which the browser would not reach: only the draft's own address is open to it.`
             : '',
+          at === undefined && timezone === undefined
+            ? ''
+            : `${input.at === undefined ? 'The page had the real time' : `The page's clock started at ${input.at} and moved on at real speed`}, in ${timezone ? `the time zone ${timezone}` : `the browser's own time zone${own ? ` (${own})` : ''}`}.`,
           input.checks?.length === 0 ? 'The app is built on no layer, so there are no checks to run.' : '',
           checks.length ? `${checks.filter((c) => c.pass).length} of ${checks.length} layer checks passed.` : '',
           `You have ${spent.left} ${spent.left === 1 ? 'run' : 'runs'} left today.`,
@@ -257,10 +353,9 @@ export const browser: BrowserCore = {
           .join(' '),
       };
     } finally {
-      clearTimeout(timer);
       over = true;
-      // Each step is tried whatever the one before it did: a session that will not close must not leave the token alive.
-      await Promise.all(opened.splice(0).map(close));
+      // Nobody waits for a session to close: one that never does must hold up neither the answer nor the end of the token.
+      waitUntil(Promise.all(opened.splice(0).map(close)));
       try {
         await auth.revokeAppToken(env, actor.owner, token);
       } catch (error) {

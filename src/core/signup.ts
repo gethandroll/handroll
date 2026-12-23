@@ -1,4 +1,4 @@
-import { CoreError, SIGNUP_CAP_MAX, type SignupCore, type SignupState } from '../contract';
+import { CoreError, SIGNUP_CAP_MAX, type SignupCore, type SignupDoor, type SignupState } from '../contract';
 import { freshTouch } from './auth';
 import { rpId } from '../host';
 import { directory } from './db';
@@ -29,6 +29,14 @@ export const utcDayStart = (now = Date.now()) => now - (now % 86_400_000);
 
 /** SQL for the count of open sign-ups since `?`, the start of the day, as a subquery. The join's cap guard uses it too. */
 export const OPEN_TODAY = "(SELECT COUNT(*) FROM users WHERE joined_via = 'open' AND created >= ?)";
+
+/** What the door is to someone with no invite now. */
+export const doorOf = ({ open, turnstile, joined_today, daily_cap }: SignupState): SignupDoor =>
+  !(open && turnstile) ? 'invite' : joined_today >= daily_cap ? 'full' : 'open';
+
+/** Whether someone with no invite is turned away, whatever the day's count. Read alone, for a page anyone may open. */
+export const inviteOnly = async (env: Env) =>
+  !turnstileReady(env) || (await directory(env).prepare('SELECT open FROM signup WHERE id = 1').first<number>('open')) !== 1;
 
 export const signup: SignupCore = {
   async state(env) {

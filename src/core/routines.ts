@@ -14,9 +14,10 @@ import { apps, commit, event, guard, loadApp, type Author } from './apps';
 import { checkCron, cronWords } from './cron';
 
 // Routines: work an agent keeps doing for an app, declared by the agent and listed for the owner. Every statement on
-// the `routines` table lives here, but for three that belong to another batch: an agent connecting again takes over
-// what its earlier connection held (src/core/auth.ts), a revoked agent lets go (src/mcp/grants.ts), and a routine
-// nobody holds makes its app need attention (src/core/attention.ts).
+// the `routines` table lives here, but for those that belong to another batch: an agent connecting again takes over
+// what its earlier connection held (src/core/auth.ts), a revoked agent lets go (src/mcp/grants.ts), a routine nobody
+// holds, or whose agent has stopped coming for it, makes its app need attention (src/core/attention.ts), and the
+// agent's visits and the sweep that finds a routine behind are in src/core/behind.ts.
 //
 // A routine is known by its name within its app. A set of routines is always given whole, and compared with what is
 // stored name by name: a new name is a new routine, so a rename is a removal and an addition.
@@ -257,8 +258,9 @@ export async function planRoutineChange(env: Env, actor: Author, app: { id: stri
               .bind(app.id, app.owner, JSON.stringify(changes.removed)),
             ...changes.changed.map(({ to }) =>
               db
+                // A new cadence restarts the count of the routine's silence (src/core/behind.ts); any other change does not.
                 .prepare(
-                  'UPDATE routines SET does = ?, cadence = ?, reads = ?, writes = ?, needs = ?, instructions = ? WHERE app_id = ? AND owner = ? AND name = ?',
+                  'UPDATE routines SET does = ?1, cadence = ?2, reads = ?3, writes = ?4, needs = ?5, instructions = ?6, since = CASE WHEN cadence IS ?2 THEN since ELSE ?10 END WHERE app_id = ?7 AND owner = ?8 AND name = ?9',
                 )
                 .bind(
                   to.does,
@@ -270,10 +272,11 @@ export async function planRoutineChange(env: Env, actor: Author, app: { id: stri
                   app.id,
                   app.owner,
                   to.name,
+                  Date.now(),
                 ),
             ),
             ...changes.added.map((def) => insertRoutine(env, app.id, app.owner, def, actor.type === 'agent' ? actor.id : null)),
-            event(env, actor, app.id, 'routine.change', {
+            ...event(env, actor, app.id, 'routine.change', {
               ...(reworded.length && { before: { instructions: told.before } }),
               after: {
                 added: changes.added.map((r) => r.name),
@@ -323,17 +326,21 @@ export const routines: RoutinesCore = {
     const db = owned(env, actor.owner);
     const row = await one(db, app.id, name);
     if (!row) throw noRoutine(app, name);
-    if (row.agent_id === actor.id) return apps.get(env, actor, app.id);
+    // A claim is the agent coming for the routine, so it counts as a visit, new or not (src/core/behind.ts).
+    if (row.agent_id === actor.id) {
+      await db.prepare('UPDATE routines SET seen = ? WHERE id = ? AND agent_id = ?').bind(Date.now(), row.id, actor.id).run();
+      return apps.get(env, actor, app.id);
+    }
     if (row.agent_id !== null) throw heldByOther(row, app);
     try {
       await commit(db, [
         db
           .prepare(
-            'UPDATE routines SET agent_id = ?1 WHERE id = ?2 AND agent_id IS NULL AND EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND owner = ?3 AND revoked IS NULL)',
+            'UPDATE routines SET agent_id = ?1, seen = ?4 WHERE id = ?2 AND agent_id IS NULL AND EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND owner = ?3 AND revoked IS NULL)',
           )
-          .bind(actor.id, row.id, actor.owner),
+          .bind(actor.id, row.id, actor.owner, Date.now()),
         guard(db, 'changes() = 1'),
-        event(env, actor, app.id, 'routine.claim', { after: { routine: row.name } }),
+        ...event(env, actor, app.id, 'routine.claim', { after: { routine: row.name } }),
       ]);
     } catch (error) {
       // Another agent took it, or the routine went, between the read and the write: say which.
@@ -353,7 +360,23 @@ export const routines: RoutinesCore = {
     await commit(db, [
       db.prepare('DELETE FROM routines WHERE app_id = ? AND owner = ? AND name = ?').bind(app.id, actor.owner, name),
       guard(db, 'changes() = 1'),
-      event(env, actor, app.id, 'routine.change', { after: { added: [], changed: [], removed: [name] } }),
+      ...event(env, actor, app.id, 'routine.change', { after: { added: [], changed: [], removed: [name] } }),
+    ]);
+    return apps.get(env, actor, app.id);
+  },
+
+  async release(env, actor, ref, name) {
+    const app = await loadApp(env, actor, ref);
+    if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can take a routine from its agent');
+    const db = owned(env, actor.owner);
+    const row = await one(db, app.id, name);
+    if (!row) throw noRoutine(app, name);
+    if (row.agent_id === null) return apps.get(env, actor, app.id);
+    // Its `seen` was the other agent's visit, so it goes too: whoever claims it next is counted from then.
+    await commit(db, [
+      db.prepare('UPDATE routines SET agent_id = NULL, seen = NULL WHERE id = ? AND agent_id = ?').bind(row.id, row.agent_id),
+      guard(db, 'changes() = 1'),
+      ...event(env, actor, app.id, 'routine.release', { after: { routine: row.name, agent: row.agent_name ?? 'An agent' } }),
     ]);
     return apps.get(env, actor, app.id);
   },

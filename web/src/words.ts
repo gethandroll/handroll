@@ -1,10 +1,11 @@
 // Plain-language wording. The default screens never say schema, kind, scope, token, grant or OAuth.
 import {
   LIMITS,
+  type PlanKey,
   type AppDetail,
   type AttentionReason,
   type EgressLogView,
-  type EventView,
+  type FeedEvent,
   type FileChange,
   type HostGrant,
   type Instead,
@@ -41,9 +42,8 @@ export function plural(kind: string) {
 export const singular = text;
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function list(items: string[]) {
-  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
-}
+/** "a, b and c", in the words of Handroll and not of the browser's language. */
+export const list = (items: string[]) => new Intl.ListFormat('en-GB').format(items);
 
 /** "You can read and change bookmarks and read recipes", or "You have no access". */
 export function youCan(scope: RecordGrants, future = false) {
@@ -67,6 +67,8 @@ export function recordTitle(data: Record<string, unknown> | null | undefined) {
 // A time and its AM or PM stay on one line: some browsers put an ordinary space between them.
 const whole = (time: string) => time.replace(/\s(?=[AP]M\b)/, '\u00a0');
 export const when = (ms: number) => whole(new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+/** With its year, for a date that may be more than one away. */
+export const dated = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
 export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 export const clock = (ms: number) => whole(new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }));
 
@@ -75,18 +77,23 @@ export const scriptOf = (appName: string) => `${appName}${appName.endsWith('s') 
 
 /** Each reason an app needs its owner, in a few words: for the accessible name of its tile. */
 export const ATTENTION_SHORT: Record<AttentionReason['reason'], string> = {
+  safety_update: 'it needs a safety update',
   script_stopped: 'its script stopped',
   script_needs_key: 'a key is missing',
   connection_lapsed: 'a connection needs reconnecting',
   script_not_set_up: 'its script is not set up',
   routine_unheld: 'a routine has no agent',
+  routine_behind: 'a routine may have stopped',
   notify_reaches_no_device: 'reminders reach none of your devices',
+  locked: 'it is locked by your plan',
+  asleep: 'it is asleep',
+  pages_failing: 'something in it keeps going wrong',
 };
 
 /**
  * One reason as the app's page tells it: the sentence (`lead`, then `rest`) and what settles it. `link` goes to
  * Settings, with the way back. `ask` is a button that puts `text` in the ask box; with no agent connected the page says
- * to connect one so the script gets `done`. `stopped` is when a stopped script was paused and its last error.
+ * to connect one so it gets `done`. `stopped` is when a stopped script was paused and its last error.
  */
 export function attentionWords(
   r: AttentionReason,
@@ -96,6 +103,16 @@ export function attentionWords(
   const script = scriptOf(app.name);
   const settings = (query: string) => `/settings/services?${query}&returnTo=${encodeURIComponent(`/apps/${app.slug}`)}`;
   switch (r.reason) {
+    case 'safety_update':
+      return {
+        lead: `${app.name} needs a safety update.`,
+        rest: `${r.problems.map(({ risk, until }) => `${risk} ${until}`).join(' ')} The update does not touch what you saved.`,
+        ask: {
+          label: 'Ask to update this',
+          text: `${app.name} needs a safety update. Make it, check it in the preview, then publish.`,
+          done: 'updated',
+        },
+      };
     case 'script_stopped':
       return {
         lead: `${script} stopped.`,
@@ -125,19 +142,37 @@ export function attentionWords(
         lead: `${r.routine} has no agent.`,
         rest: 'No agent will do it until you give it to one.',
       };
+    case 'routine_behind':
+      return {
+        lead: `${r.routine} may have stopped.`,
+        rest: `${r.agent} does it, and has not opened ${app.name} for it ${r.seen === null ? 'in over a day' : `since ${when(r.seen)}`}.`,
+      };
     case 'notify_reaches_no_device':
       return {
         lead: `Reminders from ${app.name} reach none of your devices.`,
         rest: `Open ${app.name} on your phone and turn them on.`,
       };
+    case 'locked':
+      return {
+        lead: `${app.name} is locked.`,
+        rest: 'Your plan holds fewer apps than you have, and this is not one you opened most recently. Nothing in it is deleted. Remove another app to open it again.',
+      };
+    case 'asleep':
+      return {
+        lead: `${app.name} is asleep.`,
+        rest: `Nobody opened it for ${LIMITS.idle_days} days, so ${script} is not running. Open the app to wake it.`,
+      };
+    case 'pages_failing':
+      return {
+        lead: `Something in ${app.name} keeps going wrong.`,
+        rest: '',
+        ask: { label: 'Ask to fix this', text: `Fix what keeps going wrong in ${app.name}: read its errors in get_app first.`, done: 'fixed' },
+      };
   }
 }
 
-// What a script did reads as the app's script, never as an agent or the person.
-const who = (e: EventView, appName: string) =>
-  e.actor_type === 'session' || e.actor_type === 'app' ? 'You' : e.actor_type === 'script' && appName ? scriptOf(appName) : e.actor_name;
-
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+/** "1 file", "3 files". */
+export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** The first line of an error: the rest is where in the code it happened. */
 export const firstLine = (error: string | null | undefined) => (error ?? '').split('\n')[0].trim() || 'no reason given';
 
@@ -146,22 +181,22 @@ export const tally = (changes = 0, notifications = 0) =>
   [changes && count(changes, 'change'), notifications && count(notifications, 'notification')].filter(Boolean).join(', ');
 
 type Ran = { ok?: boolean; error?: string | null; changes?: number; notifications?: number };
-/** "Recipes’ script ran at 7:00 AM: 3 changes, 1 notification", or that it failed and why. */
-function ran(e: EventView, appName: string) {
+/** "ran at 7:00 AM: 3 changes, 1 notification", or that it failed and why. */
+function ran(e: FeedEvent) {
   const r = (e.after ?? {}) as Ran;
   const what = tally(r.changes, r.notifications);
-  const at = `${scriptOf(appName)} ${r.ok === false ? 'failed' : 'ran'} at ${clock(e.created)}`;
+  const at = `${r.ok === false ? 'failed' : 'ran'} at ${clock(e.created)}`;
   return r.ok === false ? `${at}${what ? `, after ${what}` : ''}: ${firstLine(r.error)}` : `${at}: ${what || 'nothing changed'}`;
 }
 
 /** One entry of the feed: an event, and for a script's run everything else that run did, newest first. */
 export interface Line {
-  event: EventView;
-  parts: EventView[] | null;
+  event: FeedEvent;
+  parts: FeedEvent[] | null;
 }
 
 /** Events as the feed lists them: one line per run of a script, with its changes and notifications under it. */
-export function lines(events: EventView[]): Line[] {
+export function lines(events: FeedEvent[]): Line[] {
   const out: Line[] = [];
   const runs = new Map<string, Line>();
   for (const e of events) {
@@ -178,75 +213,11 @@ export function lines(events: EventView[]): Line[] {
   return out;
 }
 
-type Upload = { version?: number; note?: string | null; files?: Record<string, string> };
-/** "changed 3 files in draft 4 of" */
-function upload(u: Upload | null) {
-  const n = Object.keys(u?.files ?? {}).length;
-  const what = n ? `changed ${n} ${n === 1 ? 'file' : 'files'} in` : 'worked on';
-  return `${what}${u?.version ? ` draft ${u.version} of` : ''}`;
-}
-
-/** One line of the activity feed. `by` replaces who did it, for a line listed under its script's run. */
-export function sentence(e: EventView, appName: string, by?: string) {
-  const w = by ?? who(e, appName);
-  const thing = e.kind ? singular(e.kind) : 'item';
-  const rec = (e.after ?? e.before) as { data?: Record<string, unknown> } | null;
-  const item = `${thing} “${recordTitle(rec?.data)}”`;
-  switch (e.action) {
-    case 'record.create':
-      return `${w} added ${item}`;
-    case 'record.update':
-      return `${w} changed ${item}`;
-    case 'record.delete':
-      return `${w} deleted ${item}`;
-    case 'record.restore':
-      return `${w} brought back ${item}`;
-    case 'record.purge':
-      return `${w} deleted ${item} for good`;
-    case 'app.create':
-      return `${w} created the app ${appName}`;
-    case 'app.update':
-      return `${w} ${upload(e.after as Upload | null)} ${appName}`;
-    case 'app.publish':
-      return `${w} made ${appName} live${(e.after as { live_version?: number } | null)?.live_version ? ` (version ${(e.after as { live_version: number }).live_version})` : ''}`;
-    case 'app.remove':
-      return `${w} removed the app ${appName}`;
-    case 'identity.change': {
-      // `after` holds the fields that changed; an icon is only marked.
-      const fields = Object.keys(e.after ?? {});
-      const described = fields.includes('about');
-      if (described && fields.length === 1) return `${w} changed the description of ${appName}`;
-      return `${w} changed the ${described ? 'name, look or description' : 'name or look'} of ${appName}`;
-    }
-    case 'brief.change':
-      return `${w} changed what ${appName} is for`;
-    case 'kind.change':
-      return `${w} changed what ${appName} keeps`;
-    case 'app.notify':
-    case 'app.notify_unreached':
-      return `${w} sent a notification from ${appName}${e.action === 'app.notify' ? '' : ' that reached none of your devices'}${(e.after as { title?: string } | null)?.title ? `: “${(e.after as { title: string }).title}”` : ''}`;
-    case 'grants.change':
-      return `${w} changed what you can do in ${appName}`;
-    case 'script.change':
-      return `${w} changed what ${appName} may do on its own`;
-    case 'script.run':
-      return ran(e, appName);
-    case 'script.pause':
-      return (e.after as { reason?: string } | null)?.reason === 'failures'
-        ? `${scriptOf(appName)} was paused after failing ${LIMITS.failures_to_pause} times in a row`
-        : `${w} paused ${scriptOf(appName)}`;
-    case 'script.resume':
-      return `${w} started ${scriptOf(appName)} again`;
-    // An agent changes what it keeps doing itself; the owner changes what their agents keep doing.
-    case 'routine.change':
-      return e.actor_type === 'agent' ? `${w} changed what it keeps doing for ${appName}` : `${w} changed what your agents keep doing for ${appName}`;
-    case 'routine.claim':
-      return `${w} took on ${(e.after as { routine?: string } | null)?.routine ?? 'a routine'}`;
-  }
-}
+/** One line of the feed. `by` replaces who did it, for a line listed under its script's run. */
+export const sentence = (e: FeedEvent, by = e.who) => `${by} ${e.did ?? ran(e)}`;
 
 /** The lines under a change of routines: what was added, what changed and what was removed, by name. */
-export function routineLines(e: EventView) {
+export function routineLines(e: FeedEvent) {
   if (e.action !== 'routine.change') return [];
   const { added, changed, removed } = e.after as { added: string[]; changed: string[]; removed: string[] };
   const parts: [string, string[]][] = [
@@ -258,7 +229,7 @@ export function routineLines(e: EventView) {
 }
 
 /** Each routine whose instructions a change of routines reworded: the line that says so, and the text as it was and as it is. */
-export function rewordings(e: EventView) {
+export function rewordings(e: FeedEvent) {
   if (e.action !== 'routine.change') return [];
   const was = (e.before as { instructions?: Record<string, string> } | null)?.instructions ?? {};
   const now = (e.after as { instructions?: Record<string, string> }).instructions ?? {};
@@ -304,7 +275,7 @@ export const FEEDBACK_TYPE: Record<string, string> = { blocker: 'Blocked', pitfa
 
 /** "340 bytes", "12 kB", "1.1 MB". */
 export const fileSize = (bytes: number) =>
-  bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : bytes >= 1000 ? `${Math.round(bytes / 1000)} kB` : `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
+  bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : bytes >= 1000 ? `${Math.round(bytes / 1000)} kB` : count(bytes, 'byte');
 
 /** "3 files change, 1 is added and 2 are removed." The first part names files; the rest lean on it. */
 export function changeSummary(diff: Pick<VersionDiff, 'from' | 'files'>) {
@@ -399,7 +370,7 @@ export function insideHint(app: Pick<AppDetail, 'kinds' | 'script' | 'routines'>
             : 'script failed',
     );
   }
-  if (app.routines.length) parts.push(`${app.routines.length} ${app.routines.length === 1 ? 'routine' : 'routines'}`);
+  if (app.routines.length) parts.push(count(app.routines.length, 'routine'));
   return parts.join(' · ');
 }
 
@@ -429,3 +400,9 @@ export const WEEK_ONE: [keyof WeekOneAnswer, string, [string, string][]][] = [
 ];
 /** The card's answer once both questions are answered. */
 export type WeekOneAnswer = { instead: Instead; pay: Pay };
+
+/** The plans' names as people read them (PLANS in src/contract.ts holds what each allows). What one costs comes with the account's plan, since it is a setting. */
+export const PLAN_WORDS: Record<PlanKey, string> = { free: 'Free', hobby: 'Hobby', pro: 'Pro' };
+
+/** How many people an app may have beside its owner, as Settings and the people screen say it to the owner. */
+export const peopleBeside = (most: number) => (most === 1 ? '1 person besides you' : `up to ${most} people besides you`);

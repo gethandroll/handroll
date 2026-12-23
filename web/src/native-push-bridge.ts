@@ -1,7 +1,7 @@
 import { pushHandler } from './native';
 
 // The iOS app's notifications, through its `handrollPush` handler, which answers each message. Outside the app, and in builds of it made
-// before notifications, each answers null. Only web/src/native-push.tsx imports this, so a browser never downloads it. `session` is the sha-256 hex of the session cookie a registration was made under.
+// before notifications, each answers null. Only web/src/native-push.ts imports this, so a browser never downloads it. `session` is the sha-256 hex of the session cookie a registration was made under.
 
 /** The wrapper's answer to `push.status`. */
 /** `token` and `session` are this device's registration when `on`, else null. `stale` is one kept under a session that is no longer the signed-in one. */

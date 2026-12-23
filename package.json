@@ -33,7 +33,7 @@
         "description": "Runs app scripts in Dynamic Workers. Needs the Workers Paid plan."
       },
       "AI": {
-        "description": "Workers AI, for app scripts you allow to use a model. It goes through an AI Gateway named `handroll-scripts`, which you create yourself."
+        "description": "Workers AI, for app scripts you allow to sort and decide with AI. It goes through an AI Gateway named `handroll-scripts`, which you create yourself."
       },
       "ASSETS": {
         "description": "The super app's built files."
@@ -62,20 +62,23 @@
     "@cfworker/json-schema": "4.1.8",
     "@cloudflare/playwright": "1.4.0",
     "@cloudflare/workers-oauth-provider": "1.3.0",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@resvg/resvg-wasm": "2.6.2",
-    "@simplewebauthn/browser": "14.0.0",
-    "@simplewebauthn/server": "14.1.0",
-    "@ui-sdk/web": "0.1.0-beta.24",
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/web": "0.1.0-beta.25",
     "acorn": "8.19.2",
     "acorn-walk": "8.3.5",
-    "agents": "0.35.0",
+    "add-to-home": "github:gethandroll/add-to-home#v0.2.2",
+    "agents": "0.36.3",
     "diff": "9.0.0",
     "effect": "4.2.1",
-    "hono": "4.13.23",
+    "hono": "5.0.3",
     "parse5": "8.1.1",
-    "postcss": "8.5.34",
+    "postcss": "8.5.35",
     "preact": "11.3.0",
+    "stripe": "23.3.0",
     "uqr": "0.1.3",
     "workbox-background-sync": "7.4.1",
     "workbox-precaching": "7.4.1",
@@ -85,7 +88,7 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.70.2",
     "@dimforge/rapier3d-compat": "0.21.0",
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@preact/preset-vite": "2.10.6",
     "@tesseract.js-data/eng": "1.0.0",
     "chart.js": "4.6.3",
@@ -95,16 +98,16 @@
     "maplibre-gl": "6.21.0",
     "mediabunny": "1.66.5",
     "pdfjs-dist": "6.5.438",
-    "phaser": "4.2.1",
+    "phaser": "4.3.0",
     "pixi.js": "8.23.0",
     "planck": "1.4.3",
-    "playwright": "1.65.2",
+    "playwright": "1.66.0",
     "tesseract.js": "7.0.0",
     "tesseract.js-core": "7.0.0",
     "three": "0.187.0",
     "typescript": "7.0.2",
-    "vite": "8.4.1",
-    "wrangler": "4.171.0",
+    "vite": "8.4.3",
+    "wrangler": "4.173.1",
     "zxing-wasm": "3.1.8"
   }
 }

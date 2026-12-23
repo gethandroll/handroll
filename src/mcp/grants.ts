@@ -4,6 +4,8 @@
 // It imports routes.ts and routes.ts imports it: keep everything here inside functions.
 import { auth } from '../core/auth';
 import { agentConnected, type AgentClient } from '../core/counters';
+import { crossing, owned } from '../core/db';
+import { reviewMark } from '../core/review';
 import { oauthApi } from './routes';
 
 /** What a grant carries to every MCP call. `agentId` is added when the client redeems its code. */
@@ -17,19 +19,31 @@ export interface AgentProps {
   /** The kind of agent, for the product counters: a label of four, from where consent sent the browser back and the client's name. */
   client: AgentClient;
   agentId?: string;
+  /**
+   * The review mark (`reviewMark`) when Allow was given with the review code. The agent ends when the mark changes. Never
+   * returned from a tool or route, and never logged.
+   */
+  review?: string;
 }
 
-/** Mark the agent revoked, let go of the routines it held, and revoke its OAuth grant, so its tokens stop working. */
+/** Mark the agent revoked, let go of the routines it held, and end its OAuth grant and the git tokens it holds, so none of its tokens work. */
 export async function revokeAgent(env: Env, owner: string, agentId: string): Promise<void> {
   // The row first: every MCP call checks it, so the agent is cut off even while KV still serves its token. Its
   // routines are let go in the same batch, so no routine is ever held by an agent that can no longer do it: the app
   // shows it has nobody, and another agent can take it on.
-  const [revoked] = await env.DB.batch<{ grant_id: string }>([
-    env.DB.prepare('UPDATE agents SET revoked = COALESCE(revoked, ?) WHERE id = ? AND owner = ? RETURNING grant_id').bind(Date.now(), agentId, owner),
-    env.DB.prepare('UPDATE routines SET agent_id = NULL WHERE agent_id = ? AND owner = ?').bind(agentId, owner),
+  const db = owned(env, owner);
+  const [revoked] = await db.batch<{ grant_id: string }>([
+    db.prepare('UPDATE agents SET revoked = COALESCE(revoked, ?) WHERE id = ? AND owner = ? RETURNING grant_id').bind(Date.now(), agentId, owner),
+    db.prepare('UPDATE routines SET agent_id = NULL WHERE agent_id = ? AND owner = ?').bind(agentId, owner),
   ]);
   const row = revoked!.results[0];
-  if (row) await oauthApi(env).revokeGrant(row.grant_id, owner);
+  if (!row) return;
+  const ending = auth.endGitTokens(env, owner, agentId);
+  try {
+    await oauthApi(env).revokeGrant(row.grant_id, owner);
+  } finally {
+    await ending;
+  }
 }
 
 /** Revoke every OAuth grant the owner holds in KV, after the account and its `agents` rows are gone. */
@@ -47,7 +61,7 @@ export async function revokeAllGrants(env: Env, owner: string): Promise<void> {
  * A client that names itself with a metadata document: its client_id is the https URL of that document, the same for
  * every installation of the client. A registered client's id is a random string of the library's own making.
  */
-const isSharedClient = (clientId: string) => clientId.startsWith('https://');
+export const isSharedClient = (clientId: string) => clientId.startsWith('https://');
 
 /**
  * At the code exchange, where the library first tells us the grant's id: create the agents row. 409 `quota` when the
@@ -68,12 +82,15 @@ export async function registerGrant(env: Env, props: AgentProps, clientId: strin
   return { ...props, agentId: id };
 }
 
-/** Whether this grant's agent may still call: not disconnected, and its owner not suspended. */
+/**
+ * Whether this grant's agent may still call: not disconnected, its owner not suspended, and, if the review code allowed
+ * it, the code and the account still the ones it was allowed under.
+ */
 export async function agentActive(env: Env, props: AgentProps | undefined): Promise<boolean> {
   if (!props?.agentId) return false;
-  return !!(await env.DB.prepare(
-    'SELECT 1 FROM agents g JOIN users u ON u.id = g.owner WHERE g.id = ? AND g.owner = ? AND g.revoked IS NULL AND u.suspended IS NULL',
-  )
+  if (props.review && props.review !== (await reviewMark(env))) return false;
+  return !!(await crossing(env, 'grants.active')
+    .prepare('SELECT 1 FROM agents g JOIN users u ON u.id = g.owner WHERE g.id = ? AND g.owner = ? AND g.revoked IS NULL AND u.suspended IS NULL')
     .bind(props.agentId, props.owner)
     .first());
 }

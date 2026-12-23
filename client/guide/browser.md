@@ -5,15 +5,15 @@ For an app that needs more than HTML and the data client: a chart, a map, a scan
 ## How to choose
 
 1. **The browser first.** CSS, SVG, `<dialog>`, `<input capture>`, Canvas 2D and `Intl` need no download.
-2. **Then a library in the table.** It is written as its id, `name@version`, and the platform serves it: upload nothing, set nothing up. Import `/_handroll/lib/<id>/index.js`, as `import * as THREE from '/_handroll/lib/three@0.187.0/index.js'`. Rapier, Kaplay and Phaser are the default export: `import RAPIER from '/_handroll/lib/rapier3d@0.21.0/index.js'`. A browser test runs each id in Chromium and WebKit. The phone stores the whole library when the app is installed, at the size stated.
-3. **Any other library may work.** Try it in the preview before you build on it, and read the console for a refused `eval`, `blob:` worker or address. Bundle and minify it to one ES module, or take its own browser build, and upload that with its licence line kept. Pin the version and say it in the app's notes.
+2. **Then a library in the table.** It is written as its id, `name@version`, and the platform serves it: upload nothing. Import `/_handroll/lib/<id>/index.js`, as `import * as THREE from '/_handroll/lib/three@0.187.0/index.js'`. Rapier, Kaplay and Phaser are the default export: `import RAPIER from '/_handroll/lib/rapier3d@0.21.0/index.js'`. Each is tested in Chromium and WebKit. The phone stores the whole library when the app is installed, at the size stated. A newer version is no reason to touch an app that works.
+3. **Any other library may work.** Try it in the preview first, and read the console for a refused `eval`, `blob:` worker or address. Bundle and minify it to one ES module, or take its own browser build, and upload that with its licence line kept. Say its version in the app's notes.
 
 | For | Use (id, size) | Note |
 |---|---|---|
 | Charts | SVG by hand; `chart@4.6.3` (0.2 MB) | |
 | Diagrams, drag and drop drawing | Konva (0.2 MB) | |
 | Maps of your own shapes | `maplibre@6.21.0` (1.7 MB) | Stylesheet `/_handroll/lib/maplibre@6.21.0/maplibre.css`. Vector tiles from another site are blocked; picture tiles need an `<img>` |
-| 2D games | none; `littlejs@1.31.4` (0.7 MB), `kaplay@3001.0.19` (0.2 MB), `phaser@4.2.1` (1.4 MB) | Phaser: `loader: { imageLoadType: 'HTMLImageElement' }` |
+| 2D games | none; `littlejs@1.31.4` (0.7 MB), `kaplay@3001.0.19` (0.2 MB), `phaser@4.3.0` (1.6 MB) | Phaser: `loader: { imageLoadType: 'HTMLImageElement' }` |
 | Very many sprites | `pixi@8.23.0` (1.0 MB) | |
 | 3D | `three@0.187.0` (0.7 MB); Babylon.js (1.6 MB) | No Draco models; pictures as separate files, not inside a `.glb` |
 | 2D physics | `planck@1.4.3` (0.2 MB), matter-js (0.1 MB) | |

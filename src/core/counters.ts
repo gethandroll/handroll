@@ -7,12 +7,17 @@
 // user agent and never kept as sent; and the kind of agent that connected (Claude, ChatGPT, Gemini, other). Never an
 // address, a referrer, a user agent, a country, a username or anything an app holds. The answer to the one-time
 // week-one question is two more labels from fixed sets (what the owner would have used instead, and whether they would
-// pay), never anything typed; a notification that reached none of the owner's devices is counted with its app's id. The binding is optional: a
-// Handroll without COUNTERS counts nothing, and a write that fails is dropped, so counting never fails or slows a
-// request.
-import type { Instead, Owner, Pay, Platform } from '../contract';
+// pay), never anything typed; so is each step of a tip in an owner's first four weeks (which tip, and whether it was told,
+// answered, done or turned off), never its app; a notification that reached none of the owner's devices is counted with
+// its app's id. The opening of a demo, the asking for its app and the adding of it are
+// counted with the example's name and never with whose they are. The binding is optional: a Handroll without COUNTERS
+// counts nothing, and a write that fails is dropped, so counting never fails or slows a request.
+import type { Instead, Owner, Pay, Platform, Tip } from '../contract';
 
 export type Counted = 'app_created' | 'app_published' | 'app_installed' | 'script_run' | 'ai_call' | 'browser_run' | 'active';
+
+/** What happened to a tip, in the order it can: told as a card, as a notification, or as one that reached no device; then answered; then done or not; or tips turned off. */
+export type TipStep = 'card' | 'push' | 'unreached' | 'tapped' | 'not_now' | 'did' | 'did_not' | 'off';
 
 /** The kind of agent that connected: a label of four, never the name the client gives itself. */
 export type AgentClient = 'claude' | 'chatgpt' | 'gemini' | 'other';
@@ -22,25 +27,26 @@ export type CountersEnv = { COUNTERS?: AnalyticsEngineDataset };
 
 /**
  * One data point: `blob1` the event, `blob2` the app's id, `blob3` the sign-up's source, `blob4` the platform, `blob5`
- * the agent client, `blob6` and `blob7` the week-one answer's `instead` and `pay` labels, each '' where it has none;
- * `index1` the owner's id. Analytics Engine samples by index, so keying by
- * owner keeps one owner's events together. `writeDataPoint` returns at once and is not awaited.
+ * the agent client, `blob6` and `blob7` the week-one answer's `instead` and `pay` labels on `week_one` points, and the
+ * tip and its step on `tip` points, each '' where it has none; `index1` the owner's id, or `demo` for a demo's
+ * opening, the asking for its app and the adding of it, whose `blob2` is the example's name. Analytics Engine samples by
+ * index, so keying by owner keeps one owner's events together. `writeDataPoint` returns at once and is not awaited.
  */
 function write(
   env: CountersEnv,
-  owner: Owner,
+  index: Owner | 'demo',
   blobs: [
     event: string,
     appId: string,
     source: string,
     platform: Platform,
     client: AgentClient | '',
-    instead: Instead | 'dismissed' | '',
-    pay: Pay | 'dismissed' | '',
+    instead: Instead | Tip | 'dismissed' | '',
+    pay: Pay | TipStep | 'dismissed' | '',
   ],
 ) {
   try {
-    env.COUNTERS?.writeDataPoint({ blobs, indexes: [owner] });
+    env.COUNTERS?.writeDataPoint({ blobs, indexes: [index] });
   } catch (error) {
     console.warn('counter not written', blobs[0], error);
   }
@@ -69,6 +75,32 @@ export function weekOneAnswer(env: CountersEnv, owner: Owner, instead: Instead |
   write(env, owner, ['week_one', '', '', '', '', instead, pay]);
 }
 
+/**
+ * One step of a tip: `blob6` the tip and `blob7` the step, on a `tip` point, where a `week_one` point holds the answer's
+ * two labels. The tip is '' for `off`. No app, name or text goes with it.
+ */
+export function tip(env: CountersEnv, owner: Owner, tip: Tip | '', step: TipStep) {
+  write(env, owner, ['tip', '', '', '', '', tip, step]);
+}
+
+/**
+ * Someone opened the demo of an example. There is no owner, so the index is `demo`: with it go the example's name, the
+ * label of the link they came by ('' without one) and the platform, and nothing that tells one visitor from another.
+ */
+export function demoOpened(env: CountersEnv, example: string, source: string, platform: Platform) {
+  write(env, 'demo', ['demo_opened', example, source, platform, '', '', '']);
+}
+
+/** Someone asked for a demo's app: `how` is the agent they picked, or `account`. Counted as its opening is: they may have no account. */
+export function demoAsked(env: CountersEnv, example: string, how: string, platform: Platform) {
+  write(env, 'demo', ['demo_asked', example, how, platform, '', '', '']);
+}
+
+/** The app someone asked for in its demo was added to their account, as they connected an agent. It says no more than the asking does: not whose. */
+export function demoKept(env: CountersEnv, example: string) {
+  write(env, 'demo', ['demo_kept', example, '', '', '', '', '']);
+}
+
 /** A notification from one of the owner's apps reached none of their devices. */
 export function notifyUnreached(env: CountersEnv, owner: Owner, appId: string) {
   write(env, owner, ['notify_unreached', appId, '', '', '', '', '']);
@@ -86,6 +118,9 @@ export function platformOf(req: Request): Platform {
   if (/\b(iPhone|iPad|iPod|HandrollApp)\b/.test(ua)) return 'iphone';
   return 'desktop';
 }
+
+/** Whether `req` comes from the iOS app, where nothing is made or changed: see `platformOf`. */
+export const fromIosApp = (req: Request) => platformOf(req) === 'iphone' && /\bHandrollApp\b/.test(req.headers.get('user-agent') ?? '');
 
 const CLIENTS: [AgentClient, RegExp, string[]][] = [
   ['claude', /\b(claude|anthropic)\b/i, ['claude.ai', 'anthropic.com']],

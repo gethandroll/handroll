@@ -3,7 +3,7 @@ import { LIMITS, type AppDetail, type GitAccess } from '../../src/contract';
 import { gitCommands } from '../../src/mcp/instructions';
 import { UNDOABLE } from './activity';
 import { api, get, send } from './api';
-import { AppScreen, Failed, Link, Loading, Problem, copyText, useAction, useLoad } from './ui';
+import { AppScreen, Failed, Link, Loading, Problem, useAction, useCopy, useLoad } from './ui';
 import { firstLine, lines, sentence, shortRef, when } from './words';
 
 /**
@@ -11,7 +11,7 @@ import { firstLine, lines, sentence, shortRef, when } from './words';
  * did, and its pauses and resumes, are left to the script's own section on Inside, so a run is listed once.
  */
 function Recent({ app }: { app: AppDetail }) {
-  const { data, error, reload } = useLoad(() => get.events(app.id), [app.id]);
+  const { data, error, reload } = useLoad(() => get.events(app.id), [app.id, app.live_version]);
   const act = useAction();
   if (error) return <Failed error={error} />;
   if (!data) return <Loading />;
@@ -32,9 +32,9 @@ function Recent({ app }: { app: AppDetail }) {
         <ul class="lines">
           {recent.map((e) => (
             <li key={e.id}>
-              <span>{sentence(e, app.name)}</span>
+              <span>{sentence(e)}</span>
               {UNDOABLE.has(e.action) && !e.grouped && !e.undone_by && !e.undoes ? (
-                <button class="link" disabled={act.busy} aria-label={`Undo: ${sentence(e, app.name)}`} onClick={() => undo(e.id)}>
+                <button class="link" disabled={act.busy} aria-label={`Undo: ${sentence(e)}`} onClick={() => undo(e.id)}>
                   Undo
                 </button>
               ) : (
@@ -58,19 +58,13 @@ function Recent({ app }: { app: AppDetail }) {
  */
 function Clone({ app }: { app: AppDetail }) {
   const [access, setAccess] = useState<GitAccess | null>(null);
-  const [copied, setCopied] = useState('');
   const act = useAction();
   const ask = () =>
     act.run(async () => {
-      setCopied('');
       setAccess(await send(api.apps[':id'].git.$post({ param: { id: app.id }, json: { scope: 'read' } })));
     });
   const cmd = access ? gitCommands(access, app.slug).clone : '';
-  const copy = () =>
-    copyText(cmd).then(
-      () => setCopied('Copied.'),
-      () => setCopied('Could not copy. Select the command and copy it.'),
-    );
+  const { note, copy } = useCopy(cmd);
   return (
     <details>
       <summary>Clone with git</summary>
@@ -90,7 +84,7 @@ function Clone({ app }: { app: AppDetail }) {
             </button>
           </div>
           <p class="muted" role="status">
-            {copied}
+            {note}
           </p>
           <p class="muted">It is shown this once and Handroll does not keep it. Treat it like a password until it stops working at {when(access.expires)}.</p>
         </>

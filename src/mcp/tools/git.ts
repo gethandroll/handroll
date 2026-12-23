@@ -85,7 +85,7 @@ tool({
     slug: z
       .string()
       .describe(
-        "The new app's slug: lowercase letters and digits, starting with a letter, 2 to 31 characters. It becomes the copy's hostname and cannot change later.",
+        "The new app's slug: lowercase letters and digits only, with no hyphens, starting with a letter, 2 to 31 characters. It becomes the copy's hostname and cannot change later.",
       ),
     name: appName,
     about: appAbout.optional().describe(`${appAbout.description} Leave it out to keep the source app's.`),

@@ -38,7 +38,6 @@ try {
 const local = /(^|\.)localhost$/.test(new URL(SUPER).hostname);
 const secret = process.env.SETUP_SECRET;
 const PASSKEY_FILE = '.deploy-passkey.json';
-const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const slug = `check${Date.now().toString(36)}`;
 
 let failed = 0;
@@ -82,8 +81,8 @@ export async function scheduled(ctx) {
   ctx.log('deploy check ran');
   let ai;
   try {
-    const answer = await ctx.ai.run(${JSON.stringify(MODEL)}, { messages: [{ role: 'user', content: 'Answer with the one word: ready' }], max_tokens: 10, temperature: 0 });
-    ai = { response: answer.response };
+    const answer = await ctx.ai.decide({ state: 'It rained all day.', questions: { wet: { type: 'noul', instructions: 'Was it a wet day?' } } });
+    ai = { wet: answer.answers.wet.noul };
   } catch (e) {
     ai = { refused: { code: e.code, message: e.message } };
   }
@@ -291,7 +290,7 @@ try {
     const ai = trial.body.result?.ai;
     check(
       'the model answers through the AI Gateway (AI)',
-      typeof ai?.response === 'string',
+      typeof ai?.wet === 'number',
       ai?.refused
         ? `${ai.refused.code}: ${ai.refused.message}. Is the AI Gateway named in the AI_GATEWAY var created? See docs/deploy.md, "After you deploy"`
         : brief(trial.body),
