@@ -86,7 +86,7 @@ export const approvals: ApprovalsCore = {
         );
       }
       appId = change.appId;
-      await change.after?.(); // what the change does outside D1: the repo of a copy. It never rejects.
+      change.after?.(); // starts what the change does outside D1: the repo of a copy
     } catch (error) {
       // Past the day's history nothing is wrong with the change: it keeps waiting, and can be approved tomorrow.
       if (!(error instanceof CoreError) || error.code === 'rate_limited') throw error;

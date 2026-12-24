@@ -40,10 +40,16 @@ export const inviteOnly = async (env: Env) =>
 
 export const signup: SignupCore = {
   async state(env) {
-    const db = directory(env);
-    const row = await db.prepare('SELECT open, daily_cap FROM signup WHERE id = 1').first<{ open: number; daily_cap: number }>();
-    const joined_today = (await db.prepare(`SELECT ${OPEN_TODAY} AS n`).bind(utcDayStart()).first<number>('n')) ?? 0;
-    return { open: row?.open === 1, daily_cap: row?.daily_cap ?? 100, joined_today, turnstile: turnstileReady(env) } satisfies SignupState;
+    const row = await directory(env)
+      .prepare(`SELECT open, daily_cap, ${OPEN_TODAY} AS joined_today FROM signup WHERE id = 1`)
+      .bind(utcDayStart())
+      .first<{ open: number; daily_cap: number; joined_today: number }>();
+    return {
+      open: row?.open === 1,
+      daily_cap: row?.daily_cap ?? 100,
+      joined_today: row?.joined_today ?? 0,
+      turnstile: turnstileReady(env),
+    } satisfies SignupState;
   },
 
   async set(env, admin, input, assertion) {

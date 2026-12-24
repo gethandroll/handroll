@@ -40,6 +40,8 @@ const BRANCH = 'main'; // the name the binding resolves (see `service.head`)
 const REF = `refs/heads/${BRANCH}`; // the name a push updates
 const PUSH_TOKEN_SECONDS = 60; // the shortest life Artifacts gives a token
 const TREE_READS = 8; // folders of one commit read at a time
+const MAKING_MS = 250; // between two looks at a repo that another call is making
+const MAKING_TRIES = 40;
 
 type FileRow = { path: string; blob: string; size: number; git: string | null };
 type Head = { hash: string; treeHash: string } | null;
@@ -192,29 +194,47 @@ async function destroy(env: Env, appId: string) {
   }
 }
 
+/** The repo by name, once it is there to use: one that another call is making right now is waited for, `MAKING_TRIES` times `MAKING_MS` at most. */
+async function ready(env: Env, name: string) {
+  for (let left = MAKING_TRIES; ; left--) {
+    try {
+      return await env.REPOS.get(name);
+    } catch (error) {
+      if (codeOf(error) !== 'CREATE_IN_PROGRESS' || !left) throw error;
+    }
+    await new Promise((done) => setTimeout(done, MAKING_MS));
+  }
+}
+
 /**
- * The app's repo, or null when it has none. With `make`, a missing repo is made; `made` says it was, so it has no commit yet.
- * A repo made for an app whose row is gone, because its account was removed while this call was under way, is deleted
- * again at once and the call fails: removing an account deletes repos before and after its rows, and this covers a
- * repo made after both.
+ * The app's repo, or null when it has none. With `make`, a missing repo is made; `made` says this call made it, so it
+ * has no commit yet. Of two calls that both find none, the service lets one make it, and the other goes on with that one.
+ * A repo made for an app that was removed, or whose row went with its account, while this call was under way is deleted
+ * again at once and the call fails: a removal deletes the repo after it marks the app, and this covers one made later.
  */
 async function open<S extends Store>(env: Env, db: Handle<S>, appId: string, make: boolean): Promise<{ repo: ArtifactsRepo; made: boolean } | null> {
   const name = repoName(appId);
   try {
-    return { repo: await env.REPOS.get(name), made: false };
+    return { repo: await ready(env, name), made: false };
   } catch (error) {
     if (codeOf(error) !== 'NOT_FOUND') throw error;
     if (!make) return null;
   }
-  await env.REPOS.create(name, { setDefaultBranch: BRANCH });
-  if (!(await db.prepare('SELECT 1 FROM apps WHERE id = ?').bind(appId).first())) {
+  let made = true;
+  try {
+    await env.REPOS.create(name, { setDefaultBranch: BRANCH });
+  } catch (error) {
+    if (codeOf(error) !== 'ALREADY_EXISTS' && codeOf(error) !== 'CREATE_IN_PROGRESS') throw error;
+    made = false;
+  }
+  if (!(await db.prepare('SELECT 1 FROM apps WHERE id = ? AND deleted IS NULL').bind(appId).first())) {
     await destroy(env, appId);
     throw new CoreError(404, 'not_found', 'The app was removed, so its repo was not kept');
   }
-  return { repo: await env.REPOS.get(name), made: true };
+  return { repo: await ready(env, name), made };
 }
 
-// The app's `app_repos` row: there once the repo is, or once making it was tried. `error` and `failed` are why and when
+// The app's `app_repos` row: there once the repo is, or once making it was tried or is due. `error` and `failed` are why and when
 // the last try at a commit failed; `attempts` counts the tries since the last success and `retry_at` is when the cron
 // tick tries next, null when there is nothing to try.
 
@@ -224,6 +244,12 @@ const rowFor = (db: Handle<'owned'>, appId: string) =>
     .prepare('INSERT INTO app_repos (app_id, owner, name, created) SELECT id, owner, ?2, ?3 FROM apps WHERE id = ?1 ON CONFLICT (app_id) DO NOTHING')
     .bind(appId, repoName(appId), Date.now())
     .run();
+
+/** In the batch that makes an app with a first version: its first commit is due, so the tick makes it if nothing before the tick does. */
+export const firstDue = (db: Handle<'owned'>, appId: string, now: number) =>
+  db
+    .prepare('INSERT INTO app_repos (app_id, owner, name, created, retry_at) SELECT id, owner, ?2, ?3, ?3 + ?4 FROM apps WHERE id = ?1')
+    .bind(appId, repoName(appId), now, LIMITS.repair_first_ms);
 
 /**
  * Before a try at a commit: one more attempt on the row, and the tick's next try booked as if this one will fail,

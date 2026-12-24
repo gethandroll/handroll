@@ -41,7 +41,7 @@ import { ICON_POLICY } from '../icon';
 import { DEFAULT_GATES, auth, originOf, sha256Hex } from './auth';
 import { riskyPattern } from './redos';
 import { blobs } from './blobs';
-import { artifactsOn, gitOff, repos } from './git';
+import { artifactsOn, firstDue, gitOff, repos } from './git';
 import { checkCron } from './cron';
 import { appPath } from './push';
 import { nextDue, scheduleWords, scriptState } from './scripts';
@@ -59,12 +59,12 @@ import { scratch } from './scratch';
 /** Only the owner's session and agents change apps; app and preview tokens never do. */
 export type Author = Extract<Actor, { type: 'session' | 'agent' }>;
 /** A validated change, ready to commit in one batch. */
-/** `grants` is set by a change of grants: the request in its one form, whether it adds anything, and whether that is a camera, a microphone or a place. `after` is what the change does outside D1 once its batch has committed. It never rejects. */
+/** `grants` is set by a change of grants: the request in its one form, whether it adds anything, and whether that is a camera, a microphone or a place. `after` starts what the change does outside D1 once its batch has committed. Nobody waits for it. */
 export type Plan = {
   appId: string;
   statements: Batchable<'owned'>[];
   grants?: { payload: ApprovalPayload; adds: boolean; sensitive?: boolean };
-  after?: () => Promise<void>;
+  after?: () => void;
 };
 
 type AppRow = {
@@ -835,12 +835,14 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
             ...(await quota.bytesGuard(env, actor.owner, id, 1)),
           ]
         : []),
+      ...((source || first) && artifactsOn(env) ? [firstDue(db, id, now)] : []),
     ],
-    // The git side of a copy or of a starter, as soon as it is made: a plain repo, with version 1 as its first commit.
-    // A failure is left on the app's app_repos row and repaired like any other commit that failed.
-    after: async () => {
+    // The git side of a copy or of a starter: a plain repo, with version 1 as its first commit. It carries on after the
+    // answer (`repos.mirror` keeps it alive), since making a repo takes seconds and the app needs none to work. A failure
+    // is left on the app's app_repos row and repaired like any other commit that failed.
+    after: () => {
       count(env, 'app_created', actor.owner, id);
-      if ((source || first) && artifactsOn(env)) await caughtUp(env, actor.owner, id).catch(() => null);
+      if ((source || first) && artifactsOn(env)) void mirrorVersion(env, actor.owner, id, { version: 1, note: first?.note ?? note, commit: null });
     },
   };
 }
@@ -1285,7 +1287,7 @@ async function planPublish(
       ...scratch.dropStmts(env, actor.owner, app.id),
       ...briefed,
     ],
-    after: async () => count(env, 'app_published', actor.owner, app.id),
+    after: () => count(env, 'app_published', actor.owner, app.id),
   };
 }
 
@@ -1386,7 +1388,7 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
     return { status: 'pending', approval: await approvalView(env, row, await users.usernameOf(env, row.owner)) };
   }
   await commit(owned(env, actor.owner), first ? applyFirst(env, actor.owner, change) : change.statements);
-  await change.after?.();
+  change.after?.();
   return { status: 'applied', value: await apps.get(env, actor, change.appId) };
 }
 
@@ -1546,6 +1548,7 @@ async function writeDraft(
       row: added * FILE_ROW,
     }),
   );
+  if (base === 1 && artifactsOn(env)) await firstCommit(env, actor.owner, app.id);
   await commit(db, statements);
   return { app: await apps.get(env, actor, app.id), sent: written.map((f) => writtenFile(f.path, f.data, f.contentType)) };
 }
@@ -1625,6 +1628,23 @@ async function caughtUp(env: Env, owner: Owner, appId: string) {
       `The app's git repo could not be brought up to version ${newest.version}: ${(await gitState(env, owner, appId)).error ?? 'it did not answer'}. Try again in a moment.`,
     );
   return commit;
+}
+
+/**
+ * Before the first change to a copy or an app from a starter: its version 1, made with the app, becomes a commit as it
+ * was made. That commit carries on after the app's answer, and a write that overtook it would leave it out of the repo for
+ * good. Once a try has failed no write waits again: the app comes before its history.
+ */
+async function firstCommit(env: Env, owner: Owner, appId: string) {
+  const due = await owned(env, owner)
+    .prepare(
+      `SELECT 1 FROM apps a JOIN app_versions v ON v.app_id = a.id AND v.version = 1 AND v.created = a.created AND v."commit" IS NULL
+       JOIN app_repos r ON r.app_id = a.id AND r.error IS NULL
+       WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM app_versions WHERE app_id = a.id AND version > 1)`,
+    )
+    .bind(appId)
+    .first();
+  if (due) await caughtUp(env, owner, appId).catch(() => null);
 }
 
 /**

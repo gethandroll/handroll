@@ -101,9 +101,8 @@ button:active, .button:active { transform: translateY(1px); }
   .button.outline:hover { color: var(--text); background: var(--surface-hover); }
 }
 
-/* "Create an account", shown in place of the waitlist while sign-up is open (landing.js swaps them with `hidden`). */
+/* "Create an account", shown in place of the waitlist while sign-up is open (src/super/landing.ts leaves out the one that does not apply). */
 .create { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 4px; }
-.only-waitlist[hidden], .only-open[hidden] { display: none !important; }
 
 /* Waitlist form outcomes from the redirect fragment, persisted on <main> by landing.js. */
 .outcome { display: none; margin-top: 4px; padding: 16px 20px; border-radius: var(--radius); }

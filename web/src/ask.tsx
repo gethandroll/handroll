@@ -153,14 +153,15 @@ export function AskWho({
   const id = useId();
 
   // From the render that opens the menu, before it is painted: it opens below the button, or above it when below would
-  // run under the tab bar or off the screen and above it fits under the header. It closes on Escape, handing focus back
-  // to the arrow if it was in the menu, and on a tap anywhere else; listening from that render, a quick Escape is not
-  // missed.
+  // run under the tab bar (at the foot of a phone; on a wide window it is in the header) or off the screen and above it
+  // fits under the header. It closes on Escape, handing focus back to the arrow if it was in the menu, and on a tap
+  // anywhere else; listening from that render, a quick Escape is not missed.
   useLayoutEffect(() => {
     if (!open) return setUp(false);
     const menu = who.current!.getBoundingClientRect();
-    const floor = (document.querySelector('nav')?.getBoundingClientRect().top ?? innerHeight) - 8;
     const ceiling = (document.querySelector('header.bar')?.getBoundingClientRect().bottom ?? 0) + 8;
+    const tabs = document.querySelector('nav')?.getBoundingClientRect().top ?? 0;
+    const floor = (tabs > ceiling ? tabs : innerHeight) - 8;
     setUp(menu.bottom > floor && split.current!.getBoundingClientRect().top - 6 - menu.height >= ceiling);
     const away = (e: Event) => split.current?.contains(e.target as Node) || setOpen(false);
     const esc = (e: KeyboardEvent) => {
@@ -302,7 +303,7 @@ export function Ask({
   const list = targets(agents ?? []);
   const target = list.find((t) => t.id === pick) ?? list[0];
 
-  const submit = () => {
+  const submit = (to: Target) => {
     setNote('');
     setProblem('');
     const words = text.trim();
@@ -311,7 +312,7 @@ export function Ask({
       box.current?.focus();
       return;
     }
-    send(target, words, askPrompt(words, app), app, setNote, setProblem);
+    send(to, words, askPrompt(words, app), app, setNote, setProblem);
   };
   const choose = (t: Target) => {
     setPick(t.id);
@@ -350,8 +351,25 @@ export function Ask({
         value={text}
         placeholder={title ? undefined : 'Finish the thought, however it comes to you'}
         onInput={(e) => setText(e.currentTarget.value)}
+        onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.repeat && submit(target)}
       />
-      <AskWho list={list} target={target} heading="Who should build it?" action={tone === 'action'} wide={wide} onAsk={submit} onChoose={choose} />
+      <div class="ask-row">
+        <AskWho
+          list={list}
+          target={target}
+          heading="Who should build it?"
+          action={tone === 'action'}
+          wide={wide}
+          onAsk={() => submit(target)}
+          onChoose={choose}
+        />
+        {/* For a chat already open in another window. It does not change who the button beside it asks. */}
+        {target.open && (
+          <button type="button" class="plain wide-only" onClick={() => submit(COPY)}>
+            {COPY.button}
+          </button>
+        )}
+      </div>
       <Problem>{problem}</Problem>
       <p class="muted" role="status">
         {note}

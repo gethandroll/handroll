@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { AppDetail } from '../../src/contract';
 import { api, send } from './api';
 import { Tell, thisDevice } from './tell';
-import { AppScreen, Confirm, Problem, useAction } from './ui';
+import { AppScreen, Confirm, Problem, appTab, useAction } from './ui';
 import { count, dated } from './words';
 
 // On an app's page: Review mode and what the owner sent from inside the app, then "Tell the people who run Handroll",
@@ -47,7 +47,11 @@ export function ReviewMode({ app }: { app: AppDetail }) {
       <div id={says} aria-live="polite">
         {on ? (
           <p class="muted">
-            It is on for all your devices. <a href={app.url}>Open {app.name}</a> and look for the tab on the right edge.
+            It is on for all your devices.{' '}
+            <a href={app.url} onClick={appTab}>
+              Open {app.name}
+            </a>{' '}
+            and look for the tab on the right edge.
           </p>
         ) : (
           <>

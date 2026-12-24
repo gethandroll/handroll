@@ -195,7 +195,7 @@ export function App() {
   if (session.state === 'loading')
     return (
       <main id="main" tabIndex={-1}>
-        <Loading />
+        <Loading at={!n || (explore && n === 1) ? 'home' : parts[0] === 'apps' && n === 2 ? 'app' : undefined} />
       </main>
     );
   if (session.state === 'failed')

@@ -12,7 +12,7 @@ import { authRoutes } from './auth';
 import { demoRoutes } from './demo';
 import { grantRoutes } from './grant';
 import { healthzRoutes } from './healthz';
-import { landingRequest, landingRoutes } from './landing';
+import { landingPage, landingRequest, landingRoutes } from './landing';
 import { llmsRoutes } from './llms';
 import { sharedRoutes } from './shared';
 import { superHost } from '../host';
@@ -118,7 +118,7 @@ superRoutes.all('*', async (c) => {
   const landing = landingRequest(c.req.raw, Boolean(getCookie(c, SESSION_COOKIE)));
   if (landing instanceof Response) return landing;
   const path = new URL(c.req.url).pathname;
-  const res = await c.env.ASSETS.fetch(landing ?? c.req.raw);
+  const res = await (landing ? landingPage(c.env, landing) : c.env.ASSETS.fetch(c.req.raw));
   const out = new Response(res.body, res);
   out.headers.set('X-Content-Type-Options', 'nosniff'); // every file, not only pages: a stylesheet or image is never sniffed into a script
   if (out.headers.get('content-type')?.startsWith('text/html')) {

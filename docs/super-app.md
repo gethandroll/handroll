@@ -4,7 +4,7 @@ The super app on `example.com`: screens, the ask box, updates, working offline, 
 
 ## Screens
 
-Three tabs, Apps, Explore and Settings, in a floating tab bar. Light and dark follow the system; desktop keeps one column.
+Three tabs, Apps, Explore and Settings, in a floating bar, or in the header from 720 pixels (45em). From 960 (60em), Apps and an app's page have two columns; others are centred. Light and dark follow the system.
 
 | Screen | Address | Shows |
 |---|---|---|
@@ -37,28 +37,28 @@ Accounts add `/join/<code>` for an invite, `/join` while sign-up is open, `/reco
 - **Look.** A vermilion bar with the mark, square 4px corners, ink on paper, vermilion for each screen's one main action and amber for errors.
 - **Budget.** The script stays within 62 kB gzipped (`pnpm size`).
 - **Typed API.** The super app calls `/s/*` (`src/super/api.ts`) through a small client (`web/src/route.ts`) that has the types of Hono's own, `hc`. The API is one chain of routes so Hono can infer its type; `tsc` emits its declarations into `.types/` for `tsc -p web`. Sign-in (`/auth/*`) and static files use the untyped `call`.
-- **Headings and focus.** Each screen has one heading, which names the browser tab ("Recipes · Handroll", `Heading` in `web/src/ui.tsx`). Opening a screen moves focus to its heading, or to an address's `#`. A button is disabled while its work runs and gets focus back if it fails. Each way back names where it goes ("← Back to Recipes").
+- **Headings and focus.** Each screen has one heading, which names the browser tab (`Heading` in `web/src/ui.tsx`). Opening a screen moves focus to its heading, or to an address's `#`. A button is disabled while its work runs and gets focus back if it fails. Each way back names where it goes ("← Back to Recipes").
 - **Approvals are for people who do not read code.** A consent or accept screen says in plain words what will be allowed and what could go wrong; the platform enforces what was approved, and no step depends on reading code or a diff.
 - **Badge and shares.** The home screen icon shows the number of approvals waiting. Shares to Handroll (`GET /share`) fill the ask box on Apps, after sign-in if needed.
 
 ## The ask box
 
-Six openers roll above the field ("There should be an app for…"), still for reduced motion and while the box has focus or text. Each ask is saved with `POST /s/requests`, then handed to your agent as "In Handroll, make me a new app: …" or "In Handroll, change my app Name (slug): …". Agents read requests back with `list_user_requests`.
+Six openers roll above the field, still for reduced motion and while the box has focus or text. Each ask is saved with `POST /s/requests`, then handed to your agent as "In Handroll, make me a new app: …" or "In Handroll, change my app Name (slug): …". Agents read requests back with `list_user_requests`.
 
-- **The button** is "Ask Claude" or "Ask ChatGPT" for an agent connected from claude.ai or chatgpt.com, which opens its web app with the message (`claude.ai/new?q=`, `chatgpt.com/?q=`); otherwise "Copy prompt". That comes from where consent returned when it connected (`agents.opens`), never from its name.
+- **The button** is "Ask Claude" or "Ask ChatGPT" for an agent connected from claude.ai or chatgpt.com, which opens its web app with the message (`claude.ai/new?q=`, `chatgpt.com/?q=`); otherwise "Copy prompt", which a wide window shows too. That comes from where consent returned (`agents.opens`), never from its name. Command or Control with Enter presses it.
 - **Its menu** lists every connected agent, then "Copy to paste anywhere", and the share sheet when no agent has a link. The device remembers the choice.
 - **Long asks.** One making the address longer than 4,000 characters opens the agent with a line naming the saved request instead.
 - **Suggested words**, such as "Ask to fix this", go below what you typed and never replace it.
 
 ## Landing page and updates
 
-`/` on the super host is the static landing page (`web/public/landing.html`) for a browser with no session cookie, and the super app otherwise. Sign-in is at `/signin` and links to Explore. Only the landing page gets `Cross-Origin-Opener-Policy: same-origin`, because an agent's OAuth popup passes through `/signin` and the policy would cut it off from the agent's window. Every file on the super host is served `nosniff`.
+`/` on the super host is the landing page (`web/public/landing.html`) for a browser with no session cookie, and the super app otherwise. Sign-in is at `/signin` and links to Explore. Only the landing page gets `Cross-Origin-Opener-Policy: same-origin`, because an agent's OAuth popup passes through `/signin` and the policy would cut it off from the agent's window. Every file on the super host is served `nosniff`.
 
-A deploy reaches an open super app at the next screen, without a prompt. Each time the tab comes back into view, and hourly, the page fetches `/signin` uncached and compares the hashed script and stylesheet names; once they differ, `go()` in `web/src/ui.tsx` loads the next screen fresh. Where a load would lose a place or a request it waits, and after 24 hours shows "Update ready, tap to reload".
+A deploy reaches an open super app at the next screen. Each time the tab comes back into view, and hourly, the page fetches `/signin` uncached and compares the hashed script and stylesheet names; once they differ, `go()` in `web/src/ui.tsx` loads the next screen fresh. Where a load would lose a place or a request it waits, and after 24 hours shows "Update ready, tap to reload".
 
 ## Service worker and offline
 
-`/sw.js` is served `no-cache` with `default-src 'none'; connect-src 'self'` and registered on every load. It precaches the offline page (`/offline`, from `web/public/offline.html`). It serves `/assets/*` and `/brand/*` cache-first, navigations network-first with the offline page as fallback, and `GET /s/apps` and `GET /s/agents` network-first from a read cache, so Apps opens with the last list. Dropped on sign-out and any 401, so the next person never sees it. All else goes to the network, even approvals.
+`/sw.js` is served `no-cache` with `default-src 'none'; connect-src 'self'` and registered on every load. It precaches the offline page (`/offline`, from `web/public/offline.html`). It serves `/assets/*` and `/brand/*` cache-first, navigations network-first with the offline page as fallback, and `GET /s/apps` and `GET /s/agents` network-first from a read cache. Dropped on sign-out and any 401. All else goes to the network, even approvals.
 
 ## Android app
 

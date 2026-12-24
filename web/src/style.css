@@ -224,7 +224,7 @@ main.solo {
   padding-bottom: 48px;
 }
 
-/* The tab bar floats over the page, clear of the screen's edges, on phones and desktops alike. Other navs, such as the rows on an app's page, are plain lists. */
+/* The tab bar floats over the page, clear of the screen's edges; on a wide window it is in the header. Other navs, such as the rows on an app's page, are plain lists. */
 nav.tabs {
   position: fixed;
   z-index: 2;
@@ -300,24 +300,6 @@ nav.tabs svg {
 .update button {
   box-shadow: var(--shadow-float);
   white-space: nowrap;
-}
-
-@media (min-width: 720px) {
-  /* The same single column and the same floating tabs, with room for labels beside their icons. */
-  nav.tabs a {
-    flex-direction: row;
-    justify-content: center;
-    gap: 8px;
-    font-size: 0.95rem;
-    min-height: 48px;
-  }
-  nav.tabs .badge {
-    position: static;
-    margin-left: 2px;
-  }
-  header.bar {
-    padding-inline: max(16px, calc((100vw - 40rem) / 2 + 16px));
-  }
 }
 
 /* ---- controls ---- */
@@ -932,8 +914,7 @@ dialog h2 {
 .cards p {
   margin: 0.25rem 0;
 }
-section:has(> .cards) + nav,
-div:has(> label > #review-mode) + nav {
+:where(section:has(> .cards), div:has(> label > #review-mode)) + .side-col {
   margin-top: 1.5rem;
 }
 /* What a paused agent's card says takes the whole width, with both buttons under it. */
@@ -1115,6 +1096,13 @@ h1.hero {
 }
 .ask textarea {
   background: var(--bg);
+}
+/* The button and, on a wide window, Copy prompt beside it. */
+.ask-row {
+  display: contents;
+}
+.wide-only {
+  display: none;
 }
 .ask-title {
   margin: 0;
@@ -1621,4 +1609,150 @@ h2.done::before,
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+}
+
+/* ---- a wide window: a computer's, or half of one ---- */
+/* Wide in text as well as in pixels: `em` here is the text size set in the browser, so the header has as much room for its
+   words at any size, and a window too narrow for larger text keeps a phone's layout. `appTab` in ui.tsx asks the same. */
+@media (min-width: 720px) and (min-width: 45em) {
+  :root {
+    --edge: max(24px, env(safe-area-inset-left), env(safe-area-inset-right), calc((100% - 72rem) / 2));
+  }
+  html {
+    scroll-padding-bottom: 24px;
+    overflow-y: scroll; /* a short screen stands where one long enough to scroll does */
+  }
+  header.bar {
+    padding-inline: var(--edge);
+  }
+  /* The tabs sit in the header, which stays at the top as the page scrolls. The colours are the header's, the same in
+     both schemes. */
+  nav.tabs {
+    inset: max(6px, env(safe-area-inset-top)) var(--edge) auto auto;
+    max-width: none;
+    padding: 0;
+    gap: 4px;
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  nav.tabs a {
+    flex-direction: row;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: var(--radius);
+    color: var(--on-bar);
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  nav.tabs a:focus-visible {
+    outline-color: var(--on-bar);
+  }
+  nav.tabs a[aria-current],
+  nav.tabs .badge {
+    background: #f2ede1;
+    color: #1d1b19;
+    font-weight: 600; /* as the others, so no tab moves when another is opened */
+  }
+  nav.tabs a:not([aria-current]):hover {
+    background: #a93224;
+    color: var(--on-bar);
+  }
+  nav.tabs svg {
+    width: 20px;
+    height: 20px;
+  }
+  nav.tabs .badge {
+    position: static;
+  }
+  nav.tabs a[aria-current] .badge {
+    background: #1d1b19;
+    color: #f2ede1;
+  }
+  /* One column stands in the middle, at a readable width. Home and Explore start at the header's edges. */
+  main {
+    max-width: none;
+    padding: 24px max(var(--edge), (100% - 40rem) / 2) 64px;
+  }
+  main:has(> .main-col, > #search, > .at-home) {
+    padding-inline: var(--edge);
+  }
+  /* There too text and forms keep a readable line, the cards take the width, and a dialog keeps its own. */
+  main > :where(:not(dialog)) {
+    max-width: 40rem;
+  }
+  main:has(> .main-col) > :where(:not(dialog)),
+  main:has(> #search) > section {
+    max-width: none;
+  }
+  main:has(> #search) .ideas {
+    grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  }
+  main:has(> #search) .ideas a {
+    height: 100%;
+  }
+  #search {
+    max-width: 24rem;
+  }
+  .update {
+    bottom: 24px;
+  }
+  .wide-only {
+    display: inline-flex;
+  }
+  .ask-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .split.wide {
+    flex: 1;
+  }
+}
+/* Two columns: Home has the apps on the left, an app's page has its screens and Remove on the right. The rest goes in the
+   other column, each in a row of its own; the one tall column spans them all, and the last row takes what is left. */
+@media (min-width: 960px) and (min-width: 60em) {
+  main:has(> .main-col, > .side-col) {
+    display: grid;
+    grid-template: repeat(11, min-content) 1fr / minmax(0, 1fr) 22rem;
+    column-gap: 32px;
+  }
+  main:has(> .side-col, > .at-app) {
+    padding-inline: var(--edge);
+  }
+  main:has(> .side-col) {
+    grid-template-columns: minmax(0, 1fr) clamp(22rem, 38%, 28rem);
+  }
+  main:has(> .main-col) > :where(:not(dialog)) {
+    grid-column: 2;
+    margin-top: 0;
+  }
+  main:has(> .main-col) > h1 {
+    grid-column: 1 / -1;
+  }
+  main:has(> .side-col) > *,
+  main > .main-col {
+    grid-column: 1;
+  }
+  main > .main-col,
+  main > .side-col {
+    grid-row: 2 / -1;
+  }
+  .main-col h2:first-child,
+  main > .side-col,
+  .side-col .rows {
+    margin-top: 0;
+  }
+  main > .side-col {
+    grid-column: 2;
+  }
+  /* Remove is there for whoever looks for it, below what the page is opened for. */
+  .side-col > section :is(h2, p) {
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .side-col .danger {
+    border-color: var(--field-line);
+  }
 }

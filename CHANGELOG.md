@@ -2,6 +2,16 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Handroll on a computer, and a copy that is ready sooner
+
+In a window of 720 pixels or wider, Handroll's own screens are laid out for a computer. The tabs are in the header, and nothing floats over the page. From 960 pixels Home has the apps on the left, and what waits for you and the ask box on the right; an app's page has asking on the left, and its other screens and Remove on the right. Explore stands in columns. Every screen with one column, such as Settings or an approval, stands in the middle. With larger text set in the browser, both layouts start in a wider window. A phone looks as it did.
+
+With a mouse, an app opens in a tab of its own and Handroll stays open; by touch it opens in place. "Copy prompt" is beside the button that asks your agent, for a chat already open in another window. Command or Control with Enter asks. At every width, a click outside a dialog closes it, as Escape does, in a browser that knows `closedby`.
+
+Approving a copy of an app or of an example, or an app made from a starter, no longer waits for the app's first commit in git. For a few seconds the answer and `get_app` have `git.head` and `git.error` both null, which means that the commit is still being made. `git_token`, `git_sync` and the first write to the app wait for it, so a write sent at once can take a few seconds longer. The commit is noted when the app is made, so the cron tick makes it if nothing else has. Two calls that make one repo at the same moment no longer fail with "already exists", and the repo of an app removed while it was being made is deleted.
+
+If you deployed before this: there is no migration, and no new var or secret.
+
 ## Agents have a read limit, and can copy an example by its name
 
 An agent that reads far more than agents usually do is paused until its owner lets it go on: past 5,000 reads in an hour or 10,000 in a day, or 20,000 in a day for all of an owner's agents. A read is one record, or 2,000 characters of an answer where that is more, and an app counts for no more than it holds, so a routine may read its whole app every hour. The owner gets one notification, sees the pause on Home, and lets the agent go on, with a passkey, or disconnects it in Settings. Until then each of the agent's calls answers 403 `paused`, and its previews and git tokens end. The figures are the `agent_reads_` lines of `LIMITS` in `src/contract.ts`. The privacy note says that how much each agent reads is kept for 30 days.

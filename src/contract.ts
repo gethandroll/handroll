@@ -558,7 +558,7 @@ export interface GitState {
   /**
    * Why the last commit to the repo failed, while the newest version has none; null otherwise. Plain words, at most 500
    * characters. `head` and `error` both null after a write: the commit is still being made (a large one outlasts the
-   * write by some seconds), or the app has no version.
+   * write by some seconds, and the first one of a copy or a starter always outlasts the answer), or the app has no version.
    */
   error: string | null;
 }
@@ -1614,7 +1614,8 @@ export interface AppsCore {
    * Artifacts on only (else `gitOff()`). A new app whose version 1, a draft, holds the files of the source's
    * live version (409 `conflict` when the source was never published). Gated by `create_app`, as a `create_app`
    * approval with `from`. The new repo is a plain one whose first commit is version 1: none of the source's history is
-   * copied. If it cannot be made at once the app is still made, and its repo is made by the next `mirror`.
+   * copied. The repo is made after the answer, whose `git.head` is null; if it cannot be made, the app is still there and
+   * the next `mirror` makes it.
    */
   duplicate(env: Env, actor: Actor, source: string | { example: string }, input: DuplicateInput, reason: string): Promise<Gated<AppDetail>>;
   /**

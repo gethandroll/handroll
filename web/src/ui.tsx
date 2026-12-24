@@ -117,6 +117,11 @@ export function Link({
   );
 }
 
+/** `onClick` of a link that opens an app: with a mouse on a wide window it gets a tab of its own, and Handroll stays. */
+export const appTab = (e: { currentTarget: HTMLAnchorElement }) => {
+  e.currentTarget.target = matchMedia('(hover: hover) and (min-width: 720px) and (min-width: 45em)').matches ? '_blank' : '';
+};
+
 // ---- loading --------------------------------------------------------------
 
 /** For answers asked for again and again: wraps what takes one, so that a slow answer never replaces a newer one. */
@@ -327,8 +332,9 @@ export const Problem = ({ children }: { children?: ComponentChildren }) =>
       {children}
     </p>
   ) : null;
-export const Loading = () => (
-  <p class="muted" role="status">
+/** `at`: the screen it waits for, where that one starts at the header's edge on a wide window, so nothing jumps as it opens. */
+export const Loading = ({ at }: { at?: 'home' | 'app' }) => (
+  <p class={at ? `muted at-${at}` : 'muted'} role="status">
     Loading…
   </p>
 );
@@ -459,9 +465,20 @@ export function CopyBox({ value, label, buttonLabel = 'Copy' }: { value: string;
 
 /**
  * A dialog over the page, closed by Escape as by its own buttons (`onClose`). Focus starts on its heading, so a key
- * meant for the page under it presses nothing.
+ * meant for the page under it presses nothing. A click outside it closes it too, except where `closedby` says not: one
+ * that opened by itself must not take a click meant for the page as its answer.
  */
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
+export function Dialog({
+  title,
+  closedby = 'any',
+  onClose,
+  children,
+}: {
+  title: string;
+  closedby?: 'any' | 'closerequest';
+  onClose: () => void;
+  children: ComponentChildren;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   // Closed as it goes, so focus goes back to what had it. A layout effect's cleanup runs while the dialog is still on
   // the page; an effect's would run after it had gone, too late to hand focus back.
@@ -473,7 +490,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     return () => d?.close();
   }, []);
   return (
-    <dialog ref={ref} onClose={onClose} aria-labelledby="dialog-title">
+    <dialog ref={ref} closedby={closedby} onClose={onClose} aria-labelledby="dialog-title">
       <h2 id="dialog-title" tabIndex={-1}>
         {title}
       </h2>

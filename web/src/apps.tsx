@@ -30,6 +30,7 @@ import {
   Problem,
   Row,
   Unavailable,
+  appTab,
   go,
   useAction,
   useAgents,
@@ -200,7 +201,7 @@ function Shared({ apps, reload }: { apps: JoinedApp[]; reload: () => void }) {
         {apps.map((a) => (
           <li key={a.id}>
             <div>
-              <a href={a.url} class="shared-open">
+              <a href={a.url} onClick={appTab} class="shared-open">
                 <AppIcon src={a.icon_url} accent={a.accent} size={44} />
                 <span>
                   <span class="hidden">Open </span>
@@ -276,7 +277,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
     box.setSelectionRange(caret, caret);
   }, [apps]);
   if (error) return <Failed error={error} />;
-  if (!apps || agents === undefined) return <Loading />;
+  if (!apps || agents === undefined) return <Loading at="home" />;
   const name = (id: string | null) => apps.find((a) => a.id === id)?.name;
   const hasAgent = !!agents?.length;
   const tipGone = () => {
@@ -307,60 +308,62 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
           <Heading title={sharedApps.length ? 'Apps' : 'Your apps'} />
           <Waiting pending={pending ?? []} agents={agents} name={name} />
           {lead}
-          {shared}
-          {!!sharedApps.length && <h2>Your apps</h2>}
-          <ul class="grid">
-            {apps.map((a) => (
-              <li key={a.id} class="app-tile">
-                {a.live_version !== null ? (
-                  <>
-                    <a href={a.url} class="tile-open">
+          <div class="main-col">
+            {shared}
+            {!!sharedApps.length && <h2>Your apps</h2>}
+            <ul class="grid">
+              {apps.map((a) => (
+                <li key={a.id} class="app-tile">
+                  {a.live_version !== null ? (
+                    <>
+                      <a href={a.url} onClick={appTab} class="tile-open">
+                        <AppIcon src={a.icon_url} accent={a.accent} size={56} />
+                        <span>
+                          <span class="hidden">Open </span>
+                          {a.name}
+                        </span>
+                      </a>
+                      <Link
+                        to={`/apps/${a.slug}`}
+                        {...(a.attention.length
+                          ? {
+                              class: 'tile-manage tile-alert',
+                              'aria-label': `Needs attention: ${list(a.attention.map((r) => ATTENTION_SHORT[r.reason]))}`,
+                              children: 'Needs attention',
+                            }
+                          : { class: 'tile-manage', 'aria-label': `Manage ${a.name}`, children: 'Manage' })}
+                      />
+                    </>
+                  ) : (
+                    <Link to={`/apps/${a.slug}`} class="tile-open">
                       <AppIcon src={a.icon_url} accent={a.accent} size={56} />
-                      <span>
-                        <span class="hidden">Open </span>
-                        {a.name}
-                      </span>
-                    </a>
-                    <Link
-                      to={`/apps/${a.slug}`}
-                      {...(a.attention.length
-                        ? {
-                            class: 'tile-manage tile-alert',
-                            'aria-label': `Needs attention: ${list(a.attention.map((r) => ATTENTION_SHORT[r.reason]))}`,
-                            children: 'Needs attention',
-                          }
-                        : { class: 'tile-manage', 'aria-label': `Manage ${a.name}`, children: 'Manage' })}
-                    />
-                  </>
-                ) : (
-                  <Link to={`/apps/${a.slug}`} class="tile-open">
-                    <AppIcon src={a.icon_url} accent={a.accent} size={56} />
-                    <span>{a.name}</span>
-                    <small>Not live yet</small>
-                  </Link>
-                )}
-              </li>
-            ))}
-            {hasAgent && !inApp() && (
-              <li class="app-tile add-tile">
-                <a
-                  href="#new-app"
-                  class="tile-open"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    scrollFocus('new-app');
-                  }}
-                >
-                  <span class="icon add-plus" aria-hidden="true">
-                    <svg viewBox="0 0 24 24">
-                      <path d="M12 5v14M5 12h14" />
-                    </svg>
-                  </span>
-                  <span>Ask for one</span>
-                </a>
-              </li>
-            )}
-          </ul>
+                      <span>{a.name}</span>
+                      <small>Not live yet</small>
+                    </Link>
+                  )}
+                </li>
+              ))}
+              {hasAgent && !inApp() && (
+                <li class="app-tile add-tile">
+                  <a
+                    href="#new-app"
+                    class="tile-open"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      scrollFocus('new-app');
+                    }}
+                  >
+                    <span class="icon add-plus" aria-hidden="true">
+                      <svg viewBox="0 0 24 24">
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                    </span>
+                    <span>Ask for one</span>
+                  </a>
+                </li>
+              )}
+            </ul>
+          </div>
           <Joined agent={joined} />
           {turn === 'notify' && <NotifyAsk me={me} waits={!!pending?.length} skip={() => setTurn('lead')} done={() => setTurn('quiet')} />}
           {!agents ? (
@@ -614,7 +617,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
   }, [app?.id]);
 
   if (error) return <Unavailable error={error} />;
-  if (!app) return <Loading />;
+  if (!app) return <Loading at="app" />;
   const live = app.live_version !== null;
   // Only a list known to be empty hides the ask box: while the agents load, or if they cannot, it can still copy the prompt.
   const noAgent = agents.data?.length === 0;
@@ -659,7 +662,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         <Heading title={app.name} />
         {live ? (
           <div class="apphead-links">
-            <a class="button action" href={app.url}>
+            <a class="button action" href={app.url} onClick={appTab}>
               Open
             </a>
             <a class="button plain" href={installLink(`${app.url}/install`)}>
@@ -709,28 +712,29 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
 
       {live && <ReviewMode app={app} />}
       <Sent app={app} />
+      <div class="side-col">
+        <nav aria-label={app.name}>
+          <ul class="rows" ref={rows}>
+            <Row to={`/apps/${app.slug}/inside`} label={`Inside ${app.name}`} hint={insideHint(app)} />
+            <Row to={`/apps/${app.slug}/history`} label="History" hint={live ? `Version ${app.live_version} is live` : undefined} />
+            {live && <Row to={`/apps/${app.slug}/people`} label="Use it together" />}
+            <Row to={`/apps/${app.slug}/copies`} label="Copies" hint={app.git && !inApp() ? 'Make a copy, or give one to someone' : 'Give a copy to someone'} />
+            <Row to={`/apps/${app.slug}/devices`} label="Signed-in devices" />
+            <Row to={`/apps/${app.slug}/report`} label="Tell the people who run Handroll" />
+          </ul>
+        </nav>
 
-      <nav aria-label={app.name}>
-        <ul class="rows" ref={rows}>
-          <Row to={`/apps/${app.slug}/inside`} label={`Inside ${app.name}`} hint={insideHint(app)} />
-          <Row to={`/apps/${app.slug}/history`} label="History" hint={live ? `Version ${app.live_version} is live` : undefined} />
-          {live && <Row to={`/apps/${app.slug}/people`} label="Use it together" />}
-          <Row to={`/apps/${app.slug}/copies`} label="Copies" hint={app.git && !inApp() ? 'Make a copy, or give one to someone' : 'Give a copy to someone'} />
-          <Row to={`/apps/${app.slug}/devices`} label="Signed-in devices" />
-          <Row to={`/apps/${app.slug}/report`} label="Tell the people who run Handroll" />
-        </ul>
-      </nav>
-
-      <section>
-        <h2>Remove</h2>
-        <p>
-          Removing hides {app.name} from your phone. What you saved in it is kept for at least {LIMITS.removed_app_days} days, then deleted forever.{' '}
-          <Link to="/settings/data">Your data</Link> shows the day, and can delete it sooner.
-        </p>
-        <button class="danger" onClick={() => setRemoving(true)}>
-          Remove {app.name}
-        </button>
-      </section>
+        <section>
+          <h2>Remove</h2>
+          <p>
+            Removing hides {app.name} from your phone. What you saved in it is kept for at least {LIMITS.removed_app_days} days, then deleted forever.{' '}
+            <Link to="/settings/data">Your data</Link> shows the day, and can delete it sooner.
+          </p>
+          <button class="danger" onClick={() => setRemoving(true)}>
+            Remove {app.name}
+          </button>
+        </section>
+      </div>
       {stopping !== null && (
         <Confirm title={`Remove ${stopping}?`} yes="Remove" onYes={() => void stopExpecting(stopping)} onNo={() => setStopping(null)}>
           It is taken off the list for {app.name}, and Handroll no longer expects any agent to do it.

@@ -54,7 +54,7 @@ export function NotifyAsk({ me, waits, skip, done }: { me: Me; waits: boolean; s
     if (await turnOn(chosen || undefined)) close();
   };
   return (
-    <Dialog title="Know when Handroll needs you" onClose={close}>
+    <Dialog title="Know when Handroll needs you" closedby="closerequest" onClose={close}>
       <p>Get a notification on this device when an agent needs your yes, or when a routine may have stopped.</p>
       {me.tips?.on && (
         <label class="check">

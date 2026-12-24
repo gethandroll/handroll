@@ -1,10 +1,13 @@
+import { waitUntil } from 'cloudflare:workers';
 import { Hono } from 'hono';
+import type { SignupDoor } from '../contract';
 import { crossing } from '../core/db';
 import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
+import { doorOf, signup } from '../core/signup';
 
 // The public face of the super host: the landing page at `/` for anyone without a session, and its waitlist form.
 // A browser holding a session cookie gets the super app at `/` as before; signing in lives at `/signin`.
-// The page is static (web/public/landing.html). Its one script, for a Copy button and to keep the waitlist's
+// The page is a file (web/public/landing.html), served with only what goes with the door as it is now. Its one script, for a Copy button and to keep the waitlist's
 // confirmation in view, is a file from the same origin, so the super host's CSP holds unchanged.
 
 // The email inputs carry the same rule as a `pattern`, so a browser stops an address this would refuse before sending it.
@@ -29,9 +32,65 @@ export function landingRequest(req: Request, signedIn: boolean) {
   return new Request(url, req);
 }
 
+/** How old an answer may be before a visit has it read again, once its page is on the way. */
+const DOOR_FRESH = 5_000;
+/** How old an answer may be to serve it without reading first, so an admin's switch shows on every page within this. */
+const DOOR_KEPT = 30_000;
+/** How long a page waits for a read. */
+const DOOR_WAIT = 1_000;
+// This isolate's last answer and when its read began, and when it last began a read and last waited for one in vain.
+let known: { door: SignupDoor; at: number } | undefined;
+let asked = 0;
+let failed = 0;
+
+/**
+ * The door as `/s/me` tells it. Visitors and crawlers get the kept answer, and then make at most one read in
+ * `DOOR_FRESH`. Only visits that find none younger than `DOOR_KEPT` wait, each for a read of its own. While the state cannot be read the last answer stands,
+ * however old, and with none it is `invite`.
+ */
+async function doorNow(env: Env): Promise<SignupDoor> {
+  const now = Date.now();
+  const kept = known !== undefined && now - known.at < DOOR_KEPT;
+  if (now - (kept ? asked : failed) >= DOOR_FRESH) {
+    asked = now;
+    const read = signup.state(env).then(
+      (state) => {
+        if (!known || known.at <= now) known = { door: doorOf(state), at: now }; // a slow read never replaces a newer one
+      },
+      (error) => console.error('landing: the state of sign-up could not be read', error),
+    );
+    waitUntil(read);
+    if (!kept) {
+      await Promise.race([read, new Promise((done) => setTimeout(done, DOOR_WAIT))]);
+      if (!known || known.at < now) failed = now;
+    }
+  }
+  return known?.door ?? 'invite';
+}
+
+/**
+ * The hosted landing page for `req`. The file holds both what is shown while sign-up is open (`only-open`) and the
+ * waitlist, shown otherwise (`only-waitlist`); the one that does not apply is left out, so the page says one thing to
+ * a reader that runs no script too. A Handroll of one's own has another page, which has neither, and gets it as it is.
+ */
+export async function landingPage(env: Env, req: Request) {
+  if (env.POLICIES !== 'true') return env.ASSETS.fetch(req);
+  // The file's ETag stands for both versions, so it is neither asked about nor passed on.
+  const whole = new Request(req);
+  whole.headers.delete('If-None-Match');
+  // Back from the waitlist's form (`?waitlist`): the outcome is in that version, whatever the door is by now.
+  const toWaitlist = new URL(req.url).searchParams.has('waitlist');
+  const [file, door] = await Promise.all([env.ASSETS.fetch(whole), toWaitlist ? 'invite' : doorNow(env)]);
+  const page = new HTMLRewriter().on(door === 'open' ? '.only-waitlist' : '.only-open', { element: (e) => void e.remove() }).transform(file);
+  const out = new Response(page.body, page);
+  out.headers.delete('ETag');
+  return out;
+}
+
 export const landingRoutes = new Hono<{ Bindings: Env }>();
 
-// A plain form post, answered with a redirect back to the page, whose CSS shows the outcome from the fragment.
+// A plain form post, answered with a redirect back to the page, whose CSS shows the outcome from the fragment. The
+// query has it served with the waitlist, which holds the outcomes.
 // The page has a form at the top and one at the end (`from=end`); each has its own outcome, so the browser comes back
 // to the form that was used rather than jumping to the top.
 landingRoutes.post('/waitlist', async (c) => {
@@ -40,9 +99,9 @@ landingRoutes.post('/waitlist', async (c) => {
   const end = form.from === 'end' ? '-end' : '';
   // The hidden "fax_number" field is for bots: a person never sees or fills it, and its name avoids browser profile
   // autofill (which often populates fields named "website"). Answer as if it worked.
-  if (typeof form.fax_number === 'string' && form.fax_number !== '') return c.redirect(`/#joined${end}`, 303);
+  if (typeof form.fax_number === 'string' && form.fax_number !== '') return c.redirect(`/?waitlist#joined${end}`, 303);
   const email = typeof form.email === 'string' ? form.email.trim().toLowerCase() : '';
-  if (email.length > 254 || !EMAIL.test(email)) return c.redirect(`/#invalid${end}`, 303);
+  if (email.length > 254 || !EMAIL.test(email)) return c.redirect(`/?waitlist#invalid${end}`, 303);
   const day = new Date().toISOString().slice(0, 10);
   // Only a new address counts toward the day, and none is stored once the day's count is reached.
   const db = crossing(c.env, 'landing.waitlist');
@@ -66,5 +125,5 @@ landingRoutes.post('/waitlist', async (c) => {
       .prepare(`INSERT INTO usage (app_id, day, counter, n) VALUES ('waitlist', ?1, 'joins', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1`)
       .bind(day)
       .run();
-  return c.redirect(`/#joined${end}`, 303);
+  return c.redirect(`/?waitlist#joined${end}`, 303);
 });
