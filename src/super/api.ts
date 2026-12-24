@@ -29,6 +29,7 @@ import { review } from '../core/review';
 import { preferences } from '../core/preferences';
 import { plans } from '../core/plans';
 import { push } from '../core/push';
+import { pausedWords, reads } from '../core/reads';
 import { records } from '../core/records';
 import { reports } from '../core/reports';
 import { requests } from '../core/requests';
@@ -200,6 +201,11 @@ export const api = new Hono<SessionEnv>()
   .post('/billing/checkout', sends.json<{ plan: string; interval: string }>(), async (c) =>
     c.json(await billing.checkout(c.env, c.var.me, c.req.valid('json'))),
   )
+  // The browser is back from paying, with the checkout's id in its address.
+  .post('/billing/returned', sends.json<{ checkout: string }>(), async (c) => {
+    await billing.returned(c.env, c.var.me, c.req.valid('json'));
+    return c.body(null, 204);
+  })
   .post('/billing/portal', async (c) => c.json(await billing.portal(c.env, c.var.me)))
 
   // The week-one card's answer, or its dismissal. Core checks the body and answers 409 once it has been answered.
@@ -379,10 +385,13 @@ export const api = new Hono<SessionEnv>()
     c.json({ preferences: await preferences.set(c.env, c.var.me, c.req.valid('json').preferences as string) }),
   )
 
-  // Each agent with the routines it holds: the app's id to group them by, and its name to show.
+  // Each agent with the routines it holds: the app's id to group them by, and its name to show. `paused` is what the
+  // screens say of an agent that read too much, or null.
   .get('/agents', async (c) => {
     const [list, held] = await Promise.all([q.agents(c.env, c.var.me.owner), routines.heldBy(c.env, c.var.me.owner)]);
-    return c.json({ agents: list.map((a) => ({ ...a, routines: held.get(a.id) ?? [] })) });
+    return c.json({
+      agents: list.map((a) => ({ ...a, routines: held.get(a.id) ?? [], paused: a.paused === null ? null : pausedWords(a.name, a.paused) })),
+    });
   })
   // What the "Connect an agent" card shows: the agents to pick from with their steps, and a first message.
   .get('/connect', (c) => {
@@ -392,6 +401,12 @@ export const api = new Hono<SessionEnv>()
   .delete('/agents/:id', async (c) => {
     await q.agentExists(c.env, c.var.me.owner, c.req.param('id'));
     await revokeAgent(c.env, c.var.me.owner, c.req.param('id'));
+    return c.json({ ok: true });
+  })
+
+  .post('/agents/:id/resume', sends.json<Proof>(), async (c) => {
+    await q.agentExists(c.env, c.var.me.owner, c.req.param('id'));
+    await reads.resume(c.env, c.var.me, c.req.param('id'), proof(c, c.req.valid('json')));
     return c.json({ ok: true });
   })
 

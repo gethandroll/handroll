@@ -12,12 +12,12 @@ import { asAdmin } from './users';
 /** Accounts that exist when billing is first turned on hold the larger plan at no charge until this date. */
 const FOUNDING_UNTIL = Date.UTC(2028, 0, 5);
 
-type Row = { plan: string; until: number; source: 'stripe' | 'grant'; customer: string | null; subscription: string | null };
+type Row = { plan: string; until: number; source: 'stripe' | 'grant'; customer: string | null; subscription: string | null; refund: number | null };
 
 const isPlan = (v: unknown): v is PlanKey => typeof v === 'string' && Object.hasOwn(PLANS, v);
 
 async function row(env: Env, owner: string) {
-  return owned(env, owner).prepare('SELECT plan, until, source, customer, subscription FROM plans WHERE owner = ?').bind(owner).first<Row>();
+  return owned(env, owner).prepare('SELECT plan, until, source, customer, subscription, refund FROM plans WHERE owner = ?').bind(owner).first<Row>();
 }
 
 /**
@@ -83,6 +83,7 @@ export const plans: PlansCore = {
       limits: { apps: PLANS[plan].apps, app_members: PLANS[plan].app_members },
       used: { apps: apps ?? 0 },
       manage: r?.subscription ? 'portal' : plan === 'free' ? 'checkout' : null,
+      refund: r?.refund && r.refund > now - 30 * 86_400_000 ? r.refund : null,
       sale: PAID_PLANS.flatMap((p) =>
         BILLING_INTERVALS.flatMap((interval) => {
           const amount = priced[`${p}:${interval}`]?.amount;

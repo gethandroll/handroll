@@ -34,6 +34,7 @@ import {
   type RoutineDef,
   type ScriptGrants,
   type WrittenFile,
+  type CopyOf,
 } from '../contract';
 import { appHost, isOutsideHost, isSlug, isTokenPath, superHost } from '../host';
 import { ICON_POLICY } from '../icon';
@@ -284,9 +285,9 @@ const loadKinds = async (env: Env, owner: Owner, appId: string) =>
 /** The active app with this slug in the owner's namespace. */
 export const ownedAppBySlug = (env: Env, owner: Owner, slug: string) =>
   owned(env, owner)
-    .prepare('SELECT id, slug, name, draft_version FROM apps WHERE owner = ? AND slug = ? AND deleted IS NULL')
+    .prepare('SELECT id, slug, name, live_version, draft_version FROM apps WHERE owner = ? AND slug = ? AND deleted IS NULL')
     .bind(owner, slug)
-    .first<Pick<AppRow, 'id' | 'slug' | 'name' | 'draft_version'>>();
+    .first<Pick<AppRow, 'id' | 'slug' | 'name' | 'live_version' | 'draft_version'>>();
 
 type HostedApp = AppSummary & { owner: Owner; icon: string; grants: AppGrants; shortcuts: AppShortcut[] };
 
@@ -649,7 +650,8 @@ function checkIcon(icon: unknown): asserts icon is string {
     );
 }
 
-type CopyOf = { app_id: string; name: string; version: number };
+/** Loaded when one is copied: the examples are text the bundler puts in, so what runs this file without it could not load it. */
+const exampleNamed = async (name: string) => (await import('../examples')).exampleNamed(name);
 
 const LAYER_NAME = /^[a-z][a-z0-9-]*$/;
 const LAYER_VERSION = /^\d+\.\d+\.\d+$/;
@@ -725,15 +727,31 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   if (await ownedAppBySlug(env, actor.owner, slug)) throw taken(slug);
   const db = owned(env, actor.owner);
   // A copy: the source must still be there, with the version that was shown.
-  const source = from && (await loadApp(env, actor, from.app_id));
-  if (source && !(await db.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?').bind(source.id, from.version).first()))
-    throw new CoreError(404, 'not_found', `"${source.name}" has no version ${from.version}`);
+  // `duplicate` has told an agent of a wrong name. One missing here left while the request waited, and its owner reads this.
+  const example =
+    from && 'example' in from
+      ? await exampleNamed(from.example).catch(() => {
+          throw new CoreError(404, 'not_found', `${from.name} is no longer one of Handroll’s examples. Ask your agent for something like it.`);
+        })
+      : null;
+  // The files are the example's of today, so what was asked for with them must be too: a deploy while the request waits can change both.
+  const needs = (app: Pick<CreateAppInput, 'kinds' | 'grants' | 'layers'>) => JSON.stringify([app.kinds, app.grants, checkLayers(app.layers)]);
+  if (example && needs(input) !== needs(example.app))
+    throw new CoreError(409, 'conflict', `${example.app.name} has changed since this copy was asked for. Ask your agent to copy it again.`);
+  const copied = from && 'app_id' in from ? from : null;
+  const source = copied && (await loadApp(env, actor, copied.app_id));
+  if (source && !(await db.prepare('SELECT 1 FROM app_versions WHERE app_id = ? AND version = ?').bind(source.id, copied.version).first()))
+    throw new CoreError(404, 'not_found', `"${source.name}" has no version ${copied.version}`);
 
   const id = crypto.randomUUID();
   const now = Date.now();
-  // The starter's blobs are in R2 before the batch that names them; a batch that fails leaves them to the cron's sweep.
-  const starterFiles = starter && (await installFiles(env, actor.owner, id, { write: starter }));
-  const note = from && `Copy of ${from.name}, version ${from.version}`.slice(0, 200);
+  // An example's files are the first draft, as a starter's are.
+  const first = starter
+    ? { files: starter, note: `Starter of ${layers[0]!.name}@${layers[0]!.version}` }
+    : example && { files: example.files, note: `Copy of Handroll's example ${example.app.name}` };
+  // The blobs are in R2 before the batch that names them; a batch that fails leaves them to the cron's sweep.
+  const firstFiles = first && (await installFiles(env, actor.owner, id, { write: first.files }));
+  const note = copied && `Copy of ${copied.name}, version ${copied.version}`.slice(0, 200);
   return {
     appId: id,
     // An approval carries the routines and script grants as checked, not as sent: the owner reads what approving it stores.
@@ -803,18 +821,16 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
               .prepare(
                 'INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?',
               )
-              .bind(id, source.id, from.version),
+              .bind(id, source.id, copied!.version),
             versionGuard(env, actor.owner, id, 1, now),
             db.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
           ]
         : []),
-      // Version 1 of an app with a starter is a draft with exactly the starter's files.
-      ...(starterFiles
+      // Version 1 of an app with a starter, or of an example's copy, is a draft with exactly those files.
+      ...(firstFiles
         ? [
-            db
-              .prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)')
-              .bind(id, `Starter of ${layers[0]!.name}@${layers[0]!.version}`, now, actor.name),
-            ...starterFiles,
+            db.prepare('INSERT INTO app_versions (app_id, version, note, created, created_by) VALUES (?, 1, ?, ?, ?)').bind(id, first!.note, now, actor.name),
+            ...firstFiles,
             db.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
             ...(await quota.bytesGuard(env, actor.owner, id, 1)),
           ]
@@ -824,7 +840,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
     // A failure is left on the app's app_repos row and repaired like any other commit that failed.
     after: async () => {
       count(env, 'app_created', actor.owner, id);
-      if ((source || starter) && artifactsOn(env)) await caughtUp(env, actor.owner, id).catch(() => null);
+      if ((source || first) && artifactsOn(env)) await caughtUp(env, actor.owner, id).catch(() => null);
     },
   };
 }
@@ -2075,11 +2091,22 @@ export const apps: AppsCore = {
 
   changeScriptGrants: (env, actor, appId, grants, reason) => gated(env, actor, { type: 'change_script_grants', grants }, appId, reason),
 
-  async duplicate(env, actor, appId, input, reason) {
+  async duplicate(env, actor, from, input, reason) {
     if (!artifactsOn(env)) throw gitOff();
     assertAuthor(actor);
-    const source = await loadApp(env, actor, appId);
     if (!isObject(input)) throw new CoreError(400, 'bad_request', 'Missing the slug and name of the copy');
+    if (typeof from !== 'string') {
+      const { app: of } = await exampleNamed(from.example);
+      const { slug, name, icon = of.icon, accent = of.accent, about = of.about } = input;
+      return gated(
+        env,
+        actor,
+        { type: 'create_app', app: { ...of, slug, name, icon, accent, about }, from: { example: from.example, name: of.name } },
+        null,
+        reason,
+      );
+    }
+    const source = await loadApp(env, actor, from);
     if (source.live_version === null)
       throw new CoreError(409, 'conflict', `"${source.name}" has never been published, so there is no version to copy. Publish it first.`);
     const { slug, name, icon, accent, about }: DuplicateInput = input;

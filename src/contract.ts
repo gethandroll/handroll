@@ -480,6 +480,13 @@ export const LIMITS = {
   routines_per_app: 5, // routines one app may have
   routine_instructions_bytes: 8_000, // one routine's instructions, as UTF-8
   // per owner
+  // How much connected agents read (src/core/reads.ts), in records, or `read_chars` of an answer where that is more.
+  // An agent reads at most half of a full account (`user_records`) in a day, unless its owner lets it go on after a pause.
+  agent_reads_per_hour: 5_000, // one agent, in an hour of the clock; past it, it is paused until its owner lets it go on
+  agent_reads_per_day: 10_000, // one agent, in a UTC day
+  user_reads_per_day: 20_000, // all the owner's agents, connected or not any more; past it, the next to have read `agent_reads_small` is paused
+  agent_reads_small: 1_000,
+  read_chars: 2_000,
   preferences_chars: 1_500, // "How I like my apps", the owner's note every agent of theirs reads with `list_apps`
   // what a write answers about the files it just stored (src/core/findings)
   findings_per_file: 10, // findings one file may carry in an answer
@@ -1385,9 +1392,12 @@ export interface InstallInput extends Omit<CreateAppInput, 'script_grants'> {
   id?: string;
   files: { from: { app_id: string; version: number } } | { write: Record<string, string | Uint8Array> };
 }
+/** What a new app is a copy of: a version of one of the owner's apps, or an example by its name (src/examples.ts). */
+export type CopyOf = { app_id: string; name: string; version: number } | { example: string; name: string };
 export type ApprovalPayload =
-  // `from`: the app starts as a copy of that app's live version, as `apps.duplicate` asked. `app` already holds the kinds and scope copied from it.
-  | { type: 'create_app'; app: CreateAppInput; from?: { app_id: string; name: string; version: number } }
+  // `from`: the app starts as a copy of that app's live version, or of one of Handroll's examples, as `apps.duplicate` asked. `app`
+  // already holds the kinds and scope copied from it.
+  | { type: 'create_app'; app: CreateAppInput; from?: CopyOf }
   // Full new definition of each changed or added kind; `grants.records` is the installed app's access to the kinds this change adds.
   | { type: 'change_kinds'; kinds: KindDef[]; grants?: { records: RecordGrants } }
   // The full new grant set, not a delta.
@@ -1445,6 +1455,7 @@ export class CoreError extends Error {
       | 'stale' // 409: `detail.current` is the current RecordView
       | 'conflict' // 409: slug taken, undo no longer possible, ...
       | 'quota' // 409: a per-owner limit; `detail.limit`, `detail.used`, and a message saying what to remove
+      | 'paused' // 403: the agent read far more than agents do and waits for its owner, at `detail.url`
       | 'plan' // 403: the owner's plan does not cover this: the app is locked
       | 'invalid' // 422: `detail.field`, `detail.schema`
       | 'length_required' // 411: an upload without `content-length`
@@ -1457,7 +1468,7 @@ export class CoreError extends Error {
       | 'turnstile_off' // 409: the door cannot open without this deployment's Turnstile keys
       | 'review_off' // 409: a report from an app that is not in Review mode
       | 'signup_full' // 409: the day's open sign-ups have reached the admin's cap
-      | 'upstream', // 502: a service Handroll called failed: the AI model, for a script; or Artifacts, for `apps.gitAccess` and `apps.syncPush`
+      | 'upstream', // 502: a service Handroll called failed: the AI model, for a script; Artifacts, for `apps.gitAccess` and `apps.syncPush`; or Stripe, with `detail.checkout` when that one was paid and has no plan yet
     message: string,
     public detail: Record<string, unknown> = {},
   ) {
@@ -1491,7 +1502,8 @@ export interface ScratchCore {
   /**
    * Starts the app's scratch again, in one batch: `copy` takes the app's records that are not in the trash, newest
    * first, with their ids, versions, data and search text, up to `LIMITS.scratch_records` and `LIMITS.scratch_bytes`;
-   * `empty` takes none. Whatever the scratch held is gone. Session and agent actors only: 403 for any other.
+   * `empty` takes none. Whatever the scratch held is gone. A copy counts as read by the agent it is for
+   * (src/core/reads.ts). Session and agent actors only: 403 for any other.
    */
   start(env: Env, actor: Actor, appId: string, from: 'copy' | 'empty'): Promise<ScratchState>;
   /** The scratch as it is. An app with none gets one from a copy first, whoever asks: a preview and a script too. */
@@ -1604,7 +1616,7 @@ export interface AppsCore {
    * approval with `from`. The new repo is a plain one whose first commit is version 1: none of the source's history is
    * copied. If it cannot be made at once the app is still made, and its repo is made by the next `mirror`.
    */
-  duplicate(env: Env, actor: Actor, appId: string, input: DuplicateInput, reason: string): Promise<Gated<AppDetail>>;
+  duplicate(env: Env, actor: Actor, source: string | { example: string }, input: DuplicateInput, reason: string): Promise<Gated<AppDetail>>;
   /**
    * Artifacts on only. A token and the remote for the app's repo. Session or agent. First makes sure the
    * newest version is a commit (`repos.mirror`); 502 `upstream` when the repo cannot be made or reached. An agent's
@@ -2305,6 +2317,8 @@ export interface PlanView {
   limits: { apps: number; app_members: number };
   used: { apps: number };
   manage: 'checkout' | 'portal' | null;
+  /** When a payment that was not needed was cancelled, for 30 days; else null. */
+  refund: number | null;
   /** What a paid plan costs, as this Handroll's STRIPE_PRICES says it: the amount is shown as written there. */
   sale: { plan: PaidPlan; interval: BillingInterval; amount: string }[];
 }
@@ -2327,13 +2341,25 @@ export interface PlansCore {
 }
 
 export interface BillingCore {
-  /** A Stripe Checkout session for the signed-in owner; 409 when a subscription of theirs exists at Stripe, or a plan they were given is in force. */
+  /**
+   * A Stripe Checkout session for the signed-in owner, after closing the last one opened for them. 409 when a subscription
+   * of theirs exists at Stripe, or a plan they were given is in force.
+   */
   checkout(env: Env, session: { owner: Owner }, input: { plan?: unknown; interval?: unknown }): Promise<{ url: string }>;
+  /**
+   * The signed-in owner came back from paying at `checkout`, a Stripe Checkout session: writes their plan if the webhook has
+   * not yet. 404 for a checkout that is not theirs. When it answers, the plan is there, unless the subscription is over.
+   */
+  returned(env: Env, session: { owner: Owner }, input: { checkout?: unknown }): Promise<void>;
   /** A Stripe billing portal session, returning to Settings; 404 for an owner with no Stripe customer. */
   portal(env: Env, session: { owner: Owner }): Promise<{ url: string }>;
   /** A webhook delivery: verifies the signature, then writes the owner's plan from the subscription as Stripe has it now. */
   webhook(env: Env, body: string, signature: string): Promise<void>;
-  /** Cancels the owner's subscription at Stripe at once, paid or not, and answers its id; null when they have none. One already cancelled counts. */
+  /**
+   * Before the owner's account is removed: closes their last checkout, then cancels their subscription at Stripe at once,
+   * paid or not, and answers its id; null when they have none. One already cancelled counts. One that was paid for and not
+   * written yet is cancelled too, and marked to refund.
+   */
   cancel(env: Env, owner: Owner): Promise<string | null>;
 }
 

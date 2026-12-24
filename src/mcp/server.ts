@@ -2,7 +2,9 @@ import { McpServer, ResourceNotFoundError, ResourceTemplate, preloadSchemas } fr
 import { env as workerEnv } from 'cloudflare:workers';
 import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
+import { agentPaused, type Limit } from '../core/reads';
 import { superHost } from '../host';
+import { counted } from './counted';
 import { EXAMPLE_URI, exampleDocument, examples } from './examples';
 import { CHATGPT_INSTRUCTIONS, SERVER_INSTRUCTIONS } from './instructions';
 import { listed } from './listing';
@@ -50,7 +52,8 @@ const INFO = {
   ],
 };
 
-export async function createServer() {
+/** `paused`: the limit that paused the agent asking, and every tool answers with that. */
+export async function createServer(paused?: Limit) {
   // An agent connected through ChatGPT has no shell, and a store's review refuses a tool that returns a credential, so
   // it is offered no git tool and no text that names one; a call to a tool it is not offered is a call to one that
   // does not exist.
@@ -77,12 +80,13 @@ export async function createServer() {
         ...(t.meta && { _meta: t.meta }),
       },
       async (args, ctx) => {
-        try {
-          return await t.run(args as never, { actor: agent(), env, ctx });
-        } catch (error) {
+        if (paused) return refused(agentPaused(env, paused));
+        const actor = agent();
+        const result = await t.run(args as never, { actor, env, ctx }).catch((error: unknown) => {
           if (error instanceof CoreError) return refused(error);
           throw error;
-        }
+        });
+        return counted(env, actor, t, args as { app?: string }, result);
       },
     );
   }
@@ -91,7 +95,7 @@ export async function createServer() {
   (await skills(!chatgpt)).attach(server);
 
   // A call that waits for the owner's approval, followed as a task: the Tasks extension.
-  attachTasks(server, env);
+  attachTasks(server, env, paused);
 
   // Ready-made apps: create_app's arguments and the files, as one JSON document per example.
   const exampleUri = (name: string) => EXAMPLE_URI.replace('{name}', name);

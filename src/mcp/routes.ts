@@ -6,8 +6,9 @@ import { CoreError } from '../contract';
 import { originOf } from '../core/auth';
 import { active } from '../core/counters';
 import { TOO_MANY, overLimit, ownerOverMcpLimit, tooManyHeaders } from '../core/ratelimit';
+import type { Limit } from '../core/reads';
 import { consentRoutes } from './consent';
-import { agentActive, registerGrant, type AgentProps } from './grants';
+import { agentState, registerGrant, type AgentProps } from './grants';
 import { createServer } from './server';
 import { superHost } from '../host';
 
@@ -29,10 +30,13 @@ const SCOPE = 'mcp';
  * this computer (a developer's inspector): any other site's page is refused with 403 before anything is read, as the
  * transport requires. Index.ts has already held the Host to the super host.
  */
-const mcp = createMcpHandler(createServer, {
-  allowedOriginHostnames: [new URL(origin).hostname, ...localhostAllowedOrigins()],
-  onerror: (error) => console.error('mcp', error),
-});
+const serve = (paused?: Limit) =>
+  createMcpHandler(() => createServer(paused), {
+    allowedOriginHostnames: [new URL(origin).hostname, ...localhostAllowedOrigins()],
+    onerror: (error) => console.error('mcp', error),
+  });
+/** By the agent's state, which for a paused one is the limit it passed. A paused one still connects, and each of its calls is answered with why it is refused. */
+const mcp = { active: serve(), own: serve('own'), all: serve('all') };
 
 /** RFC 6750: why the request was refused, and where a client learns how to get a token that works. */
 const challenge = (error: string, description: string) =>
@@ -44,7 +48,8 @@ const options: OAuthProviderOptions<Env> = {
     async fetch(request, env, ctx) {
       const props = ctx.props as AgentProps | undefined;
       // KV may serve a revoked token for a while; the agents row is the immediate cut-off.
-      if (!(await agentActive(env, props))) {
+      const state = await agentState(env, props);
+      if (!state) {
         const description = 'This agent was disconnected from Handroll. Connect again to continue.';
         return Response.json(
           { error: 'invalid_token', error_description: description },
@@ -60,7 +65,7 @@ const options: OAuthProviderOptions<Env> = {
         );
       }
       active(env, props!.owner, '');
-      return mcp(request, env, ctx);
+      return mcp[state](request, env, ctx);
     },
   },
   defaultHandler: consentRoutes as ExportedHandler<Env>,

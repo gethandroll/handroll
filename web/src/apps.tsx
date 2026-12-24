@@ -38,12 +38,18 @@ import {
 } from './ui';
 import { ATTENTION_SHORT, attentionWords, cap, firstLine, insideHint, list, recordTitle, scriptOf, when, singular } from './words';
 
-function Waiting({ pending, name }: { pending: ApprovalView[]; name: (id: string | null) => string | undefined }) {
-  if (!pending.length) return null;
+function Waiting({ pending, agents, name }: { pending: ApprovalView[]; agents: Agent[] | null; name: (id: string | null) => string | undefined }) {
+  const paused = agents?.filter((a) => a.paused) ?? [];
+  if (!pending.length && !paused.length) return null;
   return (
     <section class="banner" aria-label="Waiting for you">
       <h2>Waiting for you</h2>
       <ul>
+        {paused.map((a) => (
+          <li key={a.id}>
+            <Link to="/settings">{a.paused!.home}</Link>
+          </li>
+        ))}
         {pending.map((a) => (
           <li key={a.id}>
             <Link to={`/approvals/${a.id}`}>{approvalHeadline(a.agent_name, a.payload, name(a.app_id))}</Link>
@@ -290,7 +296,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
           joined={joined}
           waiting={
             <>
-              <Waiting pending={pending ?? []} name={name} />
+              <Waiting pending={pending ?? []} agents={agents} name={name} />
               {lead}
               {shared}
             </>
@@ -299,7 +305,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
       ) : (
         <>
           <Heading title={sharedApps.length ? 'Apps' : 'Your apps'} />
-          <Waiting pending={pending ?? []} name={name} />
+          <Waiting pending={pending ?? []} agents={agents} name={name} />
           {lead}
           {shared}
           {!!sharedApps.length && <h2>Your apps</h2>}

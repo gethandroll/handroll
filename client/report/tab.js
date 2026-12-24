@@ -6,10 +6,8 @@
 
 const NAME = 'Handroll'; // written on the tab where the window has room for it, and the start of the button's name
 const GAP = 8; // from the top and the foot of what is seen
-const JOIN = 14; // how far under the panel's top the tab is, clear of its round corner
-// How far above the window's foot the tab rests: a short card has room under it there, and an app's own bar or round
-// button at the foot stays clear.
-const REST = 214;
+const JOIN = 14; // how far the tab is from the panel's top and foot, at the least: clear of its round corners
+const REST = 0.3; // how far down the window the tab's top rests, as a part of the window's height
 const MS = 240;
 // Handroll's mark on its vermilion: the tab is Handroll's, not a control of the app's own.
 const MARK =
@@ -111,13 +109,19 @@ export function pullTab({ root, name, place, onpull }) {
     return scale > 1.01 ? [0, all.height] : [Math.max(0, offsetTop - all.top), height];
   }
 
-  /** Where the tab stands while the panel is in, wholly in the window. */
-  const rest = () => between(GAP + JOIN, y ?? innerHeight - REST, innerHeight - tab.offsetHeight - GAP);
+  /**
+   * The nearest place to `top` where the tab is wholly in what is seen, with the room a panel needs to go past it at
+   * both ends. It is the same whether the panel is in or out, so the tab only ever slides sideways.
+   */
+  function within(top) {
+    const [start, room] = seen();
+    return Math.round(between(start + GAP + JOIN, top, start + room - tab.offsetHeight - GAP - JOIN));
+  }
 
   /**
    * Stands the tab, and the panel that hangs from it when it is out, wholly in what is seen. A panel too tall for the
-   * room under the tab goes up as far as it needs, and the tab with it. A panel's foot stays in view, unless it would
-   * take half of what is left: then the whole panel scrolls, so that what is being written is seen.
+   * room under the tab goes up past it as far as it needs, and the tab stays where it is. A panel's foot stays in view,
+   * unless it would take half of what is left: then the whole panel scrolls, so that what is being written is seen.
    *
    * With less room, as when the keyboard comes, a text box that has the focus and was in view stays in view. One the
    * person scrolled away from stays away. Only the panel is scrolled: zoomed in, the person moves about the page.
@@ -137,23 +141,19 @@ export function pullTab({ root, name, place, onpull }) {
   }
 
   function stand() {
-    const at = (top, join) => {
-      pull.style.top = `${Math.round(top)}px`;
-      tab.style.marginTop = `${join}px`;
-    };
-    if (!now) return at(rest(), 0);
+    // The host is as high as the window, which a phone's keyboard does not make smaller.
+    const top = within(y ?? root.host.getBoundingClientRect().height * REST);
+    pull.style.top = `${top}px`;
+    if (!now) return;
     const [start, room] = seen();
-    const most = room - 2 * GAP;
-    const low = start + room - GAP;
-    const join = now.bar ? 0 : JOIN;
     panel.style.width = now.width ? `${now.width}px` : 'max-content';
     panel.style.maxWidth = `${innerWidth - 34}px`;
     panel.style.height = now.bar ? `${tab.offsetHeight}px` : '';
-    panel.style.maxHeight = `${most}px`;
+    panel.style.maxHeight = `${room - 2 * GAP}px`;
     panel.classList.toggle('bar', !!now.bar);
     panel.classList.toggle('short', room < 420);
     panel.classList.toggle('whole', (panel.querySelector('.foot')?.offsetHeight ?? 0) > room / 2);
-    at(Math.max(start + GAP, Math.min(rest() - join, low - panel.offsetHeight)), join);
+    panel.style.marginTop = `${now.bar ? 0 : Math.min(-JOIN, Math.floor(start + room - GAP - panel.offsetHeight - top))}px`;
   }
 
   /** Runs these movements together, in place of any under way, and `done` after them. A person who asked for less motion sees none. */
@@ -169,7 +169,12 @@ export function pullTab({ root, name, place, onpull }) {
     );
   }
 
-  const measure = () => ({ top: pull.style.top, tab: tab.style.marginTop, width: panel.offsetWidth, height: panel.offsetHeight });
+  /** The panel's place and size, to move from or to. Its corners go with them: a bar has none, and the tab is at its very end. */
+  function measure() {
+    const { marginTop, width, height, borderRadius } = getComputedStyle(panel);
+    return { marginTop, width, height, borderRadius, overflow: 'hidden' };
+  }
+  const slide = () => [{ transform: 'none' }, { transform: `translateX(${panel.offsetWidth}px)` }];
 
   function show(content, options) {
     const before = now && measure();
@@ -184,17 +189,11 @@ export function pullTab({ root, name, place, onpull }) {
     tab.setAttribute('aria-expanded', 'true');
     pull.classList.add('pulled');
     fit();
-    const after = measure();
-    const px = (m) => ({ width: `${m.width}px`, height: `${m.height}px`, overflow: 'hidden' });
     move(
       before
-        ? [
-            [pull, [{ top: before.top }, { top: after.top }]],
-            [tab, [{ marginTop: before.tab }, { marginTop: after.tab }]],
-            [panel, [px(before), px(after)]],
-          ]
+        ? [[panel, [before, measure()]]]
         : [
-            [pull, [{ transform: `translate(${after.width}px, ${rest() - parseFloat(after.top) - parseFloat(after.tab)}px)` }, { transform: 'none' }]],
+            [pull, slide().reverse()],
             [scrim, [{ opacity: 0 }, { opacity: 1 }]],
           ],
     );
@@ -212,13 +211,7 @@ export function pullTab({ root, name, place, onpull }) {
     if (back) tab.focus({ preventScroll: true });
     move(
       [
-        [
-          pull,
-          [
-            { transform: 'none' },
-            { transform: `translate(${panel.offsetWidth}px, ${rest() - parseFloat(pull.style.top) - parseFloat(tab.style.marginTop)}px)` },
-          ],
-        ],
+        [pull, slide()],
         [scrim, [{ opacity: 1 }, { opacity: 0 }]],
       ],
       () => {
@@ -261,7 +254,7 @@ export function pullTab({ root, name, place, onpull }) {
     const dy = e.clientY - drag.from;
     if (Math.abs(dy) > 6) drag.moved = true;
     if (!drag.moved) return;
-    y = between(GAP, drag.top + dy, innerHeight - tab.offsetHeight - GAP);
+    y = within(drag.top + dy);
     fit();
   });
   const end = () => {
@@ -282,10 +275,11 @@ export function pullTab({ root, name, place, onpull }) {
   });
   tab.addEventListener('keydown', (e) => e.key === 'Escape' && close());
 
-  // What is in it may grow: a picture that has loaded, a text box pulled taller.
+  // What is in the panel may grow: a picture that has loaded, a text box pulled taller. The host is as large as the window,
+  // and has no size while the caller hides it: watched, it tells of both.
   const grown = new ResizeObserver(fit);
   grown.observe(panel);
-  addEventListener('resize', fit, { signal });
+  grown.observe(root.host);
   for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, fit, { signal });
   fit();
 

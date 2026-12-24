@@ -216,9 +216,8 @@ export const stepsShow = () => document.querySelector('.guide:not(details:not([o
 /**
  * The connected agents, for a page that shows the Connect card in place until one is: undefined until the first
  * answer, null when that failed. A later check that fails keeps the list it had, so a moment offline while coming back
- * to the tab never swaps the screen for an error. Connecting happens in the agent's own app, so while no agent is known
- * to be connected, the page checks as useBeside() says, and switches to the ask box without a reload; once one is found,
- * nothing here runs again. Signed out there is nothing to check: the list is empty.
+ * to the tab never swaps the screen for an error. Connecting happens in the agent's own app, and an agent can be paused
+ * at any time, so the page checks as useBeside() says, and changes without a reload. Signed out there is nothing to check: the list is empty.
  *
  * `joined` is an agent that arrived while the page showed none, for Joined below. The Connect card goes with that check,
  * so focus that was in it moves to the ask box that takes its place.
@@ -248,9 +247,8 @@ export function useAgents(signedIn: boolean) {
         () => true,
         () => (setAgents((had) => had ?? null), false),
       );
-  const none = signedIn && !agents?.length;
-  useEffect(() => void (none && check()), [none]);
-  useBeside(() => none && check(), stepsShow);
+  useEffect(() => void (signedIn && check()), [signedIn]);
+  useBeside(() => signedIn && check(), stepsShow);
   return { agents: signedIn ? agents : [], check, joined };
 }
 

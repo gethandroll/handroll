@@ -45,8 +45,9 @@ export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** "a, b and c", in the words of Handroll and not of the browser's language. */
 export const list = (items: string[]) => new Intl.ListFormat('en-GB').format(items);
 
-/** "You can read and change bookmarks and read recipes", or "You have no access". */
-export function youCan(scope: RecordGrants, future = false) {
+/** "You can read and change bookmarks and read recipes", or "You have no access". Of an app with no kinds that would read as if its owner cannot open it. */
+export function youCan(kinds: unknown[] | undefined, scope: RecordGrants, future = false) {
+  if (kinds?.length === 0) return 'It saves nothing in Handroll.';
   const names = (level: string) =>
     Object.keys(scope)
       .filter((k) => scope[k] === level)
@@ -54,7 +55,7 @@ export function youCan(scope: RecordGrants, future = false) {
   const write = names('write');
   const read = names('read');
   const can = [write.length && `read and change ${list(write)}`, read.length && `read ${list(read)}`].filter(Boolean).join(' and ');
-  return can ? `You ${future ? 'will be able to' : 'can'} ${can}` : `You ${future ? 'will have' : 'have'} no access`;
+  return can ? `You ${future ? 'will be able to' : 'can'} ${can}.` : `You ${future ? 'will have' : 'have'} no access.`;
 }
 
 /** A record's name: its title, else its name, else its first piece of text. */

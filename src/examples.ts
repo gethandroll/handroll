@@ -2,7 +2,7 @@
 // Ready-made apps: examples/<name>/app.json (create_app's arguments, "about" among them) and the app's files beside it,
 // with sample.json, the records its demo starts from, where it has a demo (src/hosting/public.ts). Bundled at build
 // time as text. An agent reads an example over MCP, and an idea's page on Explore adds one as it is for the owner.
-import type { CreateAppInput } from './contract';
+import { CoreError, type CreateAppInput } from './contract';
 import { publicHost } from './host';
 
 export interface Example {
@@ -48,3 +48,10 @@ export function demoOf(name: string): Demo | null {
 
 /** The host of the demo called `name`: the page people open, or with `frame` the app inside it. */
 export const demoHost = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, name: string, frame = false) => publicHost(env, name, DEMO_USER, frame);
+
+/** The example called `name`, or a 404 that lists the ones there are. */
+export function exampleNamed(name: string): Example {
+  const example = Object.hasOwn(examples, name) ? examples[name] : undefined;
+  if (!example) throw new CoreError(404, 'not_found', `No example "${name}". The examples are: ${Object.keys(examples).join(', ')}.`);
+  return example;
+}

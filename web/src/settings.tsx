@@ -180,6 +180,11 @@ function Agents() {
       await send(api.agents[':id'].$delete({ param: { id } }));
       reload();
     });
+  const resume = (a: Agent) =>
+    act.run(async () => {
+      await send(api.agents[':id'].resume.$post({ param: { id: a.id }, json: await touch(a.paused!.cancelled) }));
+      reload();
+    });
   useEffect(() => {
     if (location.hash !== '#connect' || !(data || error)) return;
     history.replaceState(history.state, '', location.pathname);
@@ -207,7 +212,13 @@ function Agents() {
               <div>
                 <strong>{a.name}</strong>
                 <div class="muted">Connected {when(a.created)}</div>
+                {a.paused && <p>{a.paused.card}</p>}
               </div>
+              {a.paused && (
+                <button disabled={act.busy} onClick={() => resume(a)}>
+                  {a.paused.yes}
+                </button>
+              )}
               <button class="danger" disabled={act.busy} aria-label={`Disconnect ${a.name}`} onClick={() => setRevoking(a)}>
                 Disconnect
               </button>
@@ -874,7 +885,7 @@ function SignOutEverywhere() {
   );
 }
 
-export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+export function Settings({ me, onSignOut, onPlan }: { me: Me; onSignOut: () => void; onPlan: () => Promise<void> }) {
   const act = useAction();
   const keys = useLoad(get.keys);
   const brokenCount = (keys.data ?? []).filter((k) => k.connection?.connected === false).length;
@@ -892,7 +903,7 @@ export function Settings({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         </h2>
         <Notifications me={me} />
       </section>
-      <PlanSection me={me} />
+      <PlanSection me={me} onPlan={onPlan} />
       <section aria-labelledby="s-yours">
         <h2 id="s-yours">Your stuff</h2>
         <ul class="rows">

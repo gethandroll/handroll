@@ -27,6 +27,8 @@ interface Guide {
   start?: string;
 }
 
+/** Makes sense only on the card, so /llms.txt (src/super/llms.ts) leaves it out. */
+export const GEMINI_ON_A_PHONE = ' On a phone now? Open Handroll on the computer and pick Gemini there.';
 const UNTRIED = 'We have not tried this yet.';
 const PASSKEY = 'Handroll opens. **Approve with your passkey.**';
 const opens = (label: string, url: string) => ({ label: `Open ${label}`, url });
@@ -120,7 +122,8 @@ function guides(mcpUrl: string, listing: string, museClientId: string, starter: 
         },
     gemini: {
       needs:
-        'Add it on a computer, and then it works on your phone too. Google asks for a personal account, 18 or over, in the US and in English, with history on. On a phone now? Open Handroll on the computer and pick Gemini there.',
+        'Add it on a computer, and then it works on your phone too. Google asks for a personal account, 18 or over, in the US and in English, with history on.' +
+        GEMINI_ON_A_PHONE,
       steps: [
         { says: 'Open Gemini’s connected apps.', open: opens('Gemini', 'https://gemini.google.com/apps') },
         { says: 'Under **Custom apps**, paste this address. If there is no box for it, choose **Add a custom app** first.', copy: address },

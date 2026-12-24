@@ -288,7 +288,7 @@ export function App() {
   ) : onServices ? (
     <Services onChange={recount} />
   ) : parts[0] === 'settings' && n === 1 ? (
-    <Settings me={me} onSignOut={() => void load()} />
+    <Settings me={me} onSignOut={() => void load()} onPlan={() => load()} />
   ) : n === 0 ? (
     <Apps me={me} pending={pending} ask={shared} />
   ) : (

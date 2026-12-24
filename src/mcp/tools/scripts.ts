@@ -239,7 +239,9 @@ tool({
   run: async ({ script_grants, records, at, runs, ...args }, call) => {
     // Before anything starts or is counted: a time that cannot be used is refused whole.
     const time = at === undefined ? undefined : clockAt(at, Date.now());
-    if (records) await scratch.start(call.env, call.actor, (await appOf(call.env, call.actor, args.app)).id, records);
+    const { id } = await appOf(call.env, call.actor, args.app);
+    // A first copy is made here, for the agent, and not by the script, so that it counts as read (src/core/scratch.ts).
+    await (records ? scratch.start(call.env, call.actor, id, records) : scratch.state(call.env, call.actor, id));
     const proposed = script_grants as ScriptGrants | undefined;
     return runs === undefined ? runOnce(call, args, true, proposed, time) : runSeries(call, args, runs, proposed, time);
   },

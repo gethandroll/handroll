@@ -81,7 +81,7 @@ Sketch three or four and offer choices that differ on purpose.
 - **Announce off-field changes.** The toast announces itself. Your own status line is an empty `role="status"` element already in the page. An error toast takes `duration: Infinity`.
 - **Targets of `44px`,** which `base.css` gives buttons. A smaller control gets a bigger tap area from a `::before`; tap areas never overlap; decorative layers take `pointer-events: none`. `12px` between bordered controls, `24px` between borderless icons.
 - **`data-private`** on private parts, or a PIN pad: no report shows it.
-- **Keep the right edge's middle free of small controls:** the Review tab sits there.
+- **Keep the right edge free of small controls about a third of the way down:** the Review tab sits there.
 - **Every drag has a tap:** reordering or swiping also works from a menu or buttons.
 - **Never stop zoom:** no `maximum-scale=1` or `user-scalable=no`. Never `outline: none` without your own focus ring; `base.css` draws one on `:focus-visible`.
 

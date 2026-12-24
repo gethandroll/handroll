@@ -2,6 +2,24 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Agents have a read limit, and can copy an example by its name
+
+An agent that reads far more than agents usually do is paused until its owner lets it go on: past 5,000 reads in an hour or 10,000 in a day, or 20,000 in a day for all of an owner's agents. A read is one record, or 2,000 characters of an answer where that is more, and an app counts for no more than it holds, so a routine may read its whole app every hour. The owner gets one notification, sees the pause on Home, and lets the agent go on, with a passkey, or disconnects it in Settings. Until then each of the agent's calls answers 403 `paused`, and its previews and git tokens end. The figures are the `agent_reads_` lines of `LIMITS` in `src/contract.ts`. The privacy note says that how much each agent reads is kept for 30 days.
+
+`duplicate_app` takes the name of an example where it takes an app's slug: "Add Check It from Handroll's examples" is one call and one approval, and the agent no longer reads the files and writes them out again. The copy is a draft with the example's files, kinds, grants, brief and shortcuts, and no records. The agent publishes it, and if it starts, its first version goes live without asking again. A published app of the owner's with that slug is copied instead of the example. The approval is refused if the example's kinds, grants or layers changed while the request waited. An app that keeps no records now says "It saves nothing in Handroll." on its page and on the approval page.
+
+Phaser loads in an app without the camera and microphone grants. In Chromium it stopped as it loaded, because it writes to an old name for the camera that Handroll had made read-only. The write is now ignored, and what an app without a grant is refused stays the same.
+
+Handroll's tab, in demos and in Review mode, rests at 30% of the window's height and stays at that height open and closed. A place someone dragged it to is kept.
+
+`/llms.txt` tells an agent that is not connected yet what Handroll is, how its person joins, how to connect it, with the steps of the "Connect an agent" card, and what to do once connected. `/llm.txt` and `/AGENTS.md` lead to it, and the front page links it. Only a Handroll with `POLICIES` set has it: on any other, these three addresses are now a 404.
+
+The privacy note says that a draft can also run in a browser at Cloudflare when an agent publishes it, not only when it tries it. The date of the note stays.
+
+Where `BILLING` is `on`, someone back from paying has their plan at once, also when Stripe's event is late, and only one checkout page is open for an account at a time, so nobody pays twice. A payment that was not needed is cancelled and marked in Stripe with `refund: owed`, and Settings tells the person. Leave `BILLING` empty, the default, and none of this is there.
+
+If you deployed before this: the migrations `0015_one_checkout.sql` and `0016_agent_pause.sql` only add columns, and there is no new var or secret. Each installed app shows its update notice once. To go back to the version before, decline any request to copy an example first: that version cannot show or approve it. It also ignores a pause.
+
 ## An app that does not start is not published, and reporting a shared app
 
 When an agent publishes a draft, Handroll first opens it in the browser that `run_preview` uses. A draft that does not start is refused, and the agent reads what broke, in which file and on which line. It did not start when it has no `index.html`, when `script.js` cannot be read, when a script of the page did not load, or when the page met a `SyntaxError`, `ReferenceError` or `TypeError` as it opened. If the owner wants it live as it is, the agent calls `publish_app` with `anyway: true`. The request then always waits for the owner, for a first version and with approvals switched off too; the page says that the version did not start, and its button reads "Publish anyway".

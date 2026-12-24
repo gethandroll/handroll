@@ -99,7 +99,7 @@ A slug is 2 to 31 lowercase letters and digits starting with a letter, never a h
 ### Service worker and updates
 
 - Each app's service worker lists its live files and the platform's with their hashes, so its bytes change only when what it serves changes. Served `no-cache`.
-- A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy (`src/hosting/platform.ts`), so a changed policy makes every installed app fetch them again.
+- A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy and guard (`src/hosting/platform.ts`), so changing them makes every installed app fetch it again.
 - The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, so an app can get a live answer.
 - A new worker waits; the page shows "Update ready, tap to reload". An open app checks when it becomes visible, as Chrome checks only on navigation. Queued writes and cached records live apart from the code cache and survive an update.
 
@@ -215,7 +215,7 @@ Four callers: you (passkey session), a mini app (token scoped to its kinds), an 
 - **Passkeys.** Adding or removing one needs a fresh touch of one you have. Removing ends the sessions and app tokens it issued. The last one stays.
 - **Tokens** are opaque and stored hashed.
 - **Members** (`src/core/sharing.ts`), up to 5, use your app on your records through its cookie, and nothing else of yours. Each request checks they are still in. They undo only their own changes. A switch per app keeps its records from your agents.
-- **Loosening.** Turning an approval switch off, approving script grants that name a saved key, opening sign-up, making an invite and saving a key each need a fresh touch, so a stolen cookie is not enough.
+- **Loosening.** Turning an approval switch off, approving script grants that name a saved key, opening sign-up, inviting, resuming a paused agent and saving a key need a fresh touch, not only a cookie.
 - **Usernames.** A removed account's username is held for 90 days before the admin can release it (`src/core/users.ts`), so an app's address does not soon serve someone else's app. No design made clearing what browsers kept for the address sound.
 - **Rate limits** (Workers Rate Limiting, per location, approximate; the quotas are exact) hold sign-in, sign-up, preview links and token requests per address, and MCP requests, record writes and exports per owner: every number is in `wrangler.jsonc`, but one export every 5 minutes and 20,000 new waitlist entries a day.
 - **Consent.** Allow on the OAuth page needs a fresh passkey touch bound to that request; a session alone cannot connect an agent. The exception: directory reviewers' account (`REVIEW_OWNER`, `REVIEW_CODE`, off unless both are set), whose code stands in for the passkey.
@@ -227,9 +227,9 @@ Four callers: you (passkey session), a mini app (token scoped to its kinds), an 
 
 Accepted risks:
 
-- A connected agent can read everything you store, and saved web content, or what a member writes, can try to steer it. Owner-only approvals, soft deletes and undo keep the damage reversible.
+- A connected agent can read what you store, until paused past 5,000 records an hour or 10,000 a day (`src/core/reads.ts`). Saved web content, or a member's, can try to steer it. Owner-only approvals, soft deletes and undo keep the damage reversible.
 - A manipulated agent could publish app code that leaks that app's records through image URLs or a redirect. Acceptable for bookmarks and recipes; revisit before more sensitive kinds.
-- A copy given by link runs the giver's code, live once accepted, so its pages could leak what the receiver keeps in it the same way. The accept screen says so; `get_app` names the giver in `copied_from`, kept on the app and on any duplicate of it, and the copy's schemas keep only the keywords that decide which records fit, since an agent reads schemas.
+- A copy given by link runs the giver's code, live once accepted, so its pages could leak what the receiver keeps the same way. The accept screen says so; `get_app` names the giver in `copied_from`, kept on it and its duplicates, and the copy's schemas keep only the keywords that decide which records fit, since an agent reads schemas.
 - Hotlinked images show your IP address to their hosts.
 - Script code an agent publishes may use its approved grants in full: any request they allow, to the hosts they name, with the key, and the app's records sent there.
 - A service that writes a connector key back changed in a way `Egress` does not look for (`src/scripts/scrub.ts`), or a piece at a time, shows it to the script.

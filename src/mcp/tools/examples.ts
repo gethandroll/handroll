@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CoreError } from '../../contract';
-import { EXAMPLE_URI, exampleFile, exampleListing, exampleNamed, examples } from '../examples';
+import { exampleNamed } from '../../examples';
+import { EXAMPLE_URI, exampleFile, exampleListing, examples } from '../examples';
 import { READS, ok, tool } from '../tool';
 
 // The example apps, as a tool for clients that read tools but not resources. A client may cut a long answer short,

@@ -208,9 +208,7 @@ function Keeps({ app }: { app: AppDetail }) {
   return (
     <section aria-labelledby="keeps">
       <h2 id="keeps">What it keeps</h2>
-      {app.kinds.length === 0 ? (
-        <p>Nothing yet.</p>
-      ) : (
+      {app.kinds.length > 0 && (
         <ul class="plainlist">
           {app.kinds.map((k) => (
             <li key={k.name}>
@@ -220,7 +218,7 @@ function Keeps({ app }: { app: AppDetail }) {
           ))}
         </ul>
       )}
-      <p>{youCan(app.grants.records)}.</p>
+      <p>{youCan(app.kinds, app.grants.records)}</p>
       <Devices app={app} />
       <p>
         <Link to={`/apps/${app.slug}/trash`}>Deleted items</Link>

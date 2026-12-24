@@ -23,7 +23,7 @@ export function approvalHeadline(agentName: string, payload: ApprovalPayload, ap
   switch (payload.type) {
     case 'create_app':
       return payload.from
-        ? `${agentName} wants to make a copy of ${payload.from.name} called ${payload.app.name}`
+        ? `${agentName} wants to make a copy of ${payload.from.name}${payload.app.name === payload.from.name ? '' : ` called ${payload.app.name}`}`
         : `${agentName} wants to create an app called ${payload.app.name}`;
     case 'change_kinds':
       return `${agentName} wants to change what ${appName} keeps`;

@@ -6,6 +6,7 @@
 import { CoreError, LIMITS, type Actor, type Owner, type ScratchCore, type ScratchState } from '../contract';
 import { crossing, owned, type Batchable } from './db';
 import { asCoreError } from './errors';
+import { agentPaused, reads } from './reads';
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -23,10 +24,11 @@ const noApp = (appId: string) => new CoreError(404, 'not_found', `no app ${appId
 /** The tables a scratch's rows are in, besides `scratches`; each is keyed by the app's id in `app_id`. */
 const ROWS = ['scratch_records', 'scratch_records_fts', 'scratch_events', 'scratch_idempotency'] as const;
 
-/** Whether this owner has the app, outside the trash: another owner's reads as missing. */
-async function assertApp(env: Env, owner: Owner, appId: string) {
-  const found = await owned(env, owner).prepare('SELECT 1 AS found FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, owner).first();
-  if (!found) throw noApp(appId);
+/** The app's slug, if this owner has it outside the trash: another owner's reads as missing. */
+async function slugOf(env: Env, owner: Owner, appId: string) {
+  const slug = await owned(env, owner).prepare('SELECT slug FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, owner).first<string>('slug');
+  if (!slug) throw noApp(appId);
+  return slug;
 }
 
 /**
@@ -74,10 +76,19 @@ function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty'
   return stmts;
 }
 
-/** Runs a batch from `makeStmts` and answers with the row it ends by reading. */
-async function run(env: Env, owner: Owner, stmts: Batchable<'owned'>[]): Promise<Row> {
-  const results = await owned(env, owner).batch<Row>(stmts);
-  return results[results.length - 1]!.results[0]!;
+/**
+ * Makes the app's scratch. A copy counts as read by the agent it is made for, or whose preview page is the first to use
+ * it, since that agent's preview shows it whole: past a limit (src/core/reads.ts) the call is refused.
+ */
+async function make(env: Env, actor: Actor, appId: string, from: 'copy' | 'empty', replace: boolean): Promise<ScratchState> {
+  const slug = await slugOf(env, actor.owner, appId);
+  const results = await owned(env, actor.owner).batch<Row>(makeStmts(env, actor.owner, appId, from, Date.now(), replace));
+  const state = stateOf(results[results.length - 1]!.results[0]!);
+  if (state.from === 'copy' && (actor.type === 'agent' || actor.type === 'preview')) {
+    const { paused } = await reads.count(env, actor, state.records, slug);
+    if (paused) throw agentPaused(env, paused);
+  }
+  return state;
 }
 
 function dropStmts(env: Env, owner: Owner, appId: string): Batchable<'owned'>[] {
@@ -118,9 +129,8 @@ export function scratchRefused(error: unknown): CoreError | null {
 export const scratch: ScratchCore = {
   async start(env, actor, appId, from) {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can start a scratch');
-    await assertApp(env, actor.owner, appId);
     try {
-      return stateOf(await run(env, actor.owner, makeStmts(env, actor.owner, appId, from, Date.now(), true)));
+      return await make(env, actor, appId, from, true);
     } catch (error) {
       throw asCoreError(error) ?? error;
     }
@@ -131,10 +141,10 @@ export const scratch: ScratchCore = {
     const read = () => owned(env, actor.owner).prepare(READ).bind(appId, actor.owner).first<Row>();
     const found = await read();
     if (found) return stateOf(found);
-    await assertApp(env, actor.owner, appId);
     try {
-      return stateOf(await run(env, actor.owner, makeStmts(env, actor.owner, appId, 'copy', Date.now(), false)));
+      return await make(env, actor, appId, 'copy', false);
     } catch (error) {
+      if (error instanceof CoreError) throw error;
       // Another first use won: its scratch is whole, and this one's batch rolled back.
       const winner = await read();
       if (winner) return stateOf(winner);

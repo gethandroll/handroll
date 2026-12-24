@@ -94,6 +94,15 @@ export async function countWrite(env: Env, actor: Actor, records = 1) {
   if (!success) throw new CoreError(429, 'rate_limited', 'Too many record writes for this account. Try again in a minute.', { retry_after: PERIOD });
 }
 
+/**
+ * Counts a request to pay for or manage a plan, each of which calls Stripe several times: 10 a minute for an owner, with
+ * RATE_SIGNUP's allowance under a key of its own.
+ */
+export async function countBilling(env: Env, owner: Owner) {
+  const { success } = await env.RATE_SIGNUP.limit({ key: `billing:${owner}` });
+  if (!success) throw new CoreError(429, 'rate_limited', 'Too many tries. Try again in a minute.', { retry_after: PERIOD });
+}
+
 /** How often an owner may start an export of the whole account, which reads every row and file they have. */
 export const EXPORT_EVERY_MS = 5 * 60_000;
 

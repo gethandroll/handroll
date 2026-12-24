@@ -32,10 +32,3 @@ export function exampleFile(example: Example, path: string) {
     throw new CoreError(404, 'not_found', `The example "${example.name}" has no file "${path}". Its files are: ${Object.keys(example.files).join(', ')}.`);
   return { path, size: bytes(text), text };
 }
-
-/** The example called `name`, or a 404 that lists the ones there are. */
-export function exampleNamed(name: string): Example {
-  const example = Object.hasOwn(examples, name) ? examples[name] : undefined;
-  if (!example) throw new CoreError(404, 'not_found', `No example "${name}". The examples are: ${Object.keys(examples).join(', ')}.`);
-  return example;
-}

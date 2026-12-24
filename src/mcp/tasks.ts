@@ -2,6 +2,7 @@ import { MissingRequiredClientCapabilityError, ProtocolError, ProtocolErrorCode,
 import { z } from 'zod';
 import { CoreError } from '../contract';
 import { approvals } from '../core/approvals';
+import { agentPaused, type Limit } from '../core/reads';
 import { approvalIdOf, taskOf } from './gated';
 import { TASKS, agent, followsTasks } from './tool';
 
@@ -16,7 +17,8 @@ const HEADER_MISMATCH = -32020;
 const taskParams = z.looseObject({ taskId: z.string() });
 
 /** The approval behind a task request: the agent's own, or the protocol's "no such task". */
-async function approvalOf(taskId: string, ctx: ServerContext, env: Env) {
+async function approvalOf(taskId: string, ctx: ServerContext, env: Env, paused?: Limit) {
+  if (paused) throw new ProtocolError(ProtocolErrorCode.InvalidRequest, agentPaused(env, paused).message);
   // A client that never said it follows tasks was never given one.
   if (!followsTasks(ctx)) throw new MissingRequiredClientCapabilityError({ requiredCapabilities: { extensions: { [TASKS]: {} } } });
   const mirrored = ctx.http?.req?.headers.get('mcp-name');
@@ -31,25 +33,25 @@ async function approvalOf(taskId: string, ctx: ServerContext, env: Env) {
 }
 
 /** Serves the task methods on `mcp` and says so in its capabilities. Before the server connects. */
-export function attachTasks(mcp: McpServer, env: Env) {
+export function attachTasks(mcp: McpServer, env: Env, paused?: Limit) {
   const { server } = mcp;
   server.registerCapabilities({ extensions: { [TASKS]: {} } });
 
   server.setRequestHandler('tasks/get', { params: taskParams }, async ({ taskId }, ctx) => {
-    const { approval, actor } = await approvalOf(taskId, ctx, env);
+    const { approval, actor } = await approvalOf(taskId, ctx, env, paused);
     return taskOf(env, actor, approval);
   });
 
   // A task here never asks the client anything (see gated.ts), so there is no answer to take: acknowledged.
   server.setRequestHandler('tasks/update', { params: taskParams }, async ({ taskId }, ctx) => {
-    await approvalOf(taskId, ctx, env);
+    await approvalOf(taskId, ctx, env, paused);
     return {};
   });
 
   // Acknowledged, and nothing more. Stopping a task in the client ends the following, not the request: it is the
   // owner's to decide, they may be about to approve from their phone, and get_approval finds its outcome.
   server.setRequestHandler('tasks/cancel', { params: taskParams }, async ({ taskId }, ctx) => {
-    await approvalOf(taskId, ctx, env);
+    await approvalOf(taskId, ctx, env, paused);
     return {};
   });
 }

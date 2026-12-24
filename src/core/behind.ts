@@ -116,12 +116,13 @@ export const behind: BehindCore = {
     const db = crossing(env, 'behind.sweep');
     // Every owner's held, scheduled routines of a live app: the tick knows no owner. Not of an app whose agents are
     // switched off: they cannot reach its records, so a routine may not come and its owner chose that. An agent can still
-    // publish it or send its notifications. Its count starts again with the switch (src/core/sharing.ts).
+    // publish it or send its notifications. Its count starts again with the switch (src/core/sharing.ts). Nor those of a
+    // paused agent, whose owner was told of the pause: their count starts again when it is over (src/core/reads.ts).
     const { results } = await db
       .prepare(
         `SELECT r.id, r.owner, r.app_id, r.agent_id, r.name, r.cadence, r.seen, r.since, r.created, g.name AS agent, a.name AS app, a.slug
          FROM routines r
-         JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner
+         JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner AND g.paused IS NULL
          JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL AND a.live_version IS NOT NULL AND a.agent_records = 1
          JOIN users u ON u.id = r.owner AND u.suspended IS NULL AND u.removed IS NULL
          WHERE r.agent_id IS NOT NULL AND r.cadence IS NOT NULL AND NOT ${behindSql('r')}`,

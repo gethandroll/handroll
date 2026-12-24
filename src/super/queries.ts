@@ -2,8 +2,9 @@
 // feedback, egress log, keys in use and trashed records' delete events. Every query is scoped by owner.
 import { CoreError, type EgressLogView } from '../contract';
 import { crossing, directory, owned } from '../core/db';
+import type { Limit } from '../core/reads';
 
-export type AgentRow = { id: string; name: string; created: number; opens: 'claude' | 'chatgpt' | null };
+export type AgentRow = { id: string; name: string; created: number; opens: 'claude' | 'chatgpt' | null; paused: Limit | null };
 export type PasskeyRow = { id: string; name: string; created: number; last_used: number | null };
 export type FeedbackRow = {
   id: string;
@@ -24,7 +25,7 @@ export const isAdmin = async (env: Env, owner: string) =>
 export async function agents(env: Env, owner: string) {
   return (
     await owned(env, owner)
-      .prepare('SELECT id, name, created, opens FROM agents WHERE owner = ? AND revoked IS NULL ORDER BY created DESC')
+      .prepare('SELECT id, name, created, opens, paused FROM agents WHERE owner = ? AND revoked IS NULL ORDER BY created DESC')
       .bind(owner)
       .all<AgentRow>()
   ).results;

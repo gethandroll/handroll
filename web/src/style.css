@@ -936,6 +936,10 @@ section:has(> .cards) + nav,
 div:has(> label > #review-mode) + nav {
   margin-top: 1.5rem;
 }
+/* What a paused agent's card says takes the whole width, with both buttons under it. */
+.cards li > div:has(> .muted + p):first-child {
+  flex-basis: 100%;
+}
 /* What the owner wrote: its own lines are kept. */
 .cards p.words {
   white-space: pre-line;

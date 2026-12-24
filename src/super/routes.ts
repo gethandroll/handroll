@@ -13,6 +13,7 @@ import { demoRoutes } from './demo';
 import { grantRoutes } from './grant';
 import { healthzRoutes } from './healthz';
 import { landingRequest, landingRoutes } from './landing';
+import { llmsRoutes } from './llms';
 import { sharedRoutes } from './shared';
 import { superHost } from '../host';
 
@@ -39,6 +40,7 @@ superRoutes.route('/', grantRoutes);
 superRoutes.route('/', sharedRoutes);
 superRoutes.route('/', demoRoutes);
 superRoutes.route('/', landingRoutes);
+superRoutes.route('/', llmsRoutes);
 superRoutes.route('/', associationRoutes);
 // An unknown API path is a 404, never the app's page.
 const noPage = (c: Context) => c.json({ error: { code: 'not_found', message: 'No such page' } }, 404);

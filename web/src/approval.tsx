@@ -36,13 +36,16 @@ import {
 } from './words';
 
 const keeps = (kinds: KindDef[]) => (
-  <ul class="plainlist">
-    {kinds.map((k) => (
-      <li key={k.name}>
-        <strong>{cap(plural(k.name))}</strong>: {fields(k).join(', ')}
-      </li>
-    ))}
-  </ul>
+  <>
+    <h2>It will keep</h2>
+    <ul class="plainlist">
+      {kinds.map((k) => (
+        <li key={k.name}>
+          <strong>{cap(plural(k.name))}</strong>: {fields(k).join(', ')}
+        </li>
+      ))}
+    </ul>
+  </>
 );
 
 /** When a routine is done, in the Worker's words for its cadence; one with none is done when the owner asks. */
@@ -319,7 +322,10 @@ function Facts({
         </div>
         {p.from && (
           <p>
-            It starts as a copy of {p.from.name}, version {p.from.version}. What you saved in {p.from.name} is not copied.
+            It starts as a copy of {p.from.name}
+            {'example' in p.from
+              ? `, one of Handroll’s examples${p.app.kinds.length ? ', with nothing saved in it' : ''}.`
+              : `, version ${p.from.version}.${p.app.kinds.length ? ` What you saved in ${p.from.name} is not copied.` : ''}`}
           </p>
         )}
         {p.app.brief && (
@@ -328,17 +334,16 @@ function Facts({
             <BriefView brief={p.app.brief} />
           </>
         )}
-        <h2>It will keep</h2>
-        {keeps(p.app.kinds)}
-        <p>{youCan(p.app.grants.records, true)}.</p>
+        {p.app.kinds.length > 0 && keeps(p.app.kinds)}
+        <p>{youCan(p.app.kinds, p.app.grants.records, true)}</p>
         {p.app.grants.share_target && <p>It will {SHARE_SHOWS}.</p>}
         <DeviceMoves after={p.app.grants} app={null} name={p.app.name} />
         {!!p.app.shortcuts?.length && <p>Long-press its icon for: {p.app.shortcuts.map((s) => s.name).join(', ')}</p>}
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
         {a.status === 'pending' && (
           <p>
-            Once {a.agent_name} has built it and it starts, its first version goes live without asking you again. Changes after that wait for you, as they do
-            now.
+            {p.from ? 'If it starts,' : `Once ${a.agent_name} has built it and it starts,`} its first version goes live without asking you again. Changes after
+            that wait for you, as they do now.
           </p>
         )}
         {!!p.app.routines?.length &&
@@ -371,9 +376,8 @@ function Facts({
             </ul>
           </>
         )}
-        <h2>It will keep</h2>
         {keeps(p.kinds)}
-        {p.grants && <p>{youCan(p.grants.records, true)}.</p>}
+        {p.grants && <p>{youCan(p.kinds, p.grants.records, true)}</p>}
         {loadsPictures(p.kinds) && <p>{PICTURES}</p>}
       </>
     );
@@ -381,7 +385,7 @@ function Facts({
   if (p.type === 'change_grants') {
     return (
       <>
-        <p>{youCan(p.grants.records, true)}.</p>
+        <p>{youCan(app?.kinds, p.grants.records, true)}</p>
         {p.grants.share_target ? (
           <p>
             {name} will {SHARE_SHOWS}.

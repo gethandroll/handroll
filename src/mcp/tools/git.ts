@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { LIMITS } from '../../contract';
-import { apps } from '../../core/apps';
+import { CoreError, LIMITS } from '../../contract';
+import { apps, ownedAppBySlug } from '../../core/apps';
+import { examples } from '../../examples';
 import { gated } from '../gated';
 import { gitCommands } from '../instructions';
 import { MB, appAbout, appAccent, appShort, appShortView, appIcon, appName, gated as gatedOutput, reason, slug } from '../schemas';
@@ -79,9 +80,9 @@ tool({
 tool({
   name: 'duplicate_app',
   title: 'Copy an app',
-  description: `Make a new app that starts as a copy of another: the files of the source's live version become the new app's first draft, and its kinds and grants are copied. Not copied: the records (the copy starts empty), what its script may do (a copied script.js runs nothing until the user approves its own grants), the devices it is installed on, and the version history. The source must have been published at least once. Needs the user's approval like create_app: until they approve, the result is "pending" and nothing exists. ${GIT_OFF}`,
+  description: `Make a new app that starts as a copy of another, or of an example: the files of the source's live version become the new app's first draft, and its kinds and grants are copied. Not copied: the records (the copy starts empty), what its script may do (a copied script.js runs nothing until the user approves its own grants), the devices it is installed on, and the version history. The source must have been published at least once. Needs the user's approval like create_app: until they approve, the result is "pending" and nothing exists. ${GIT_OFF}`,
   input: z.strictObject({
-    app: z.string().describe('The slug of the app to copy, as list_apps returns it.'),
+    app: z.string().describe("The slug of the app to copy, or an example's name from get_example."),
     slug: z
       .string()
       .describe(
@@ -96,5 +97,16 @@ tool({
   output: gatedOutput,
   annotations: ADDS,
   run: async ({ app, reason, ...input }, call) =>
-    gated(call, async () => apps.duplicate(call.env, call.actor, (await appOf(call.env, call.actor, app)).id, input, reason)),
+    gated(call, async () => {
+      const mine = await ownedAppBySlug(call.env, call.actor.owner, app);
+      // An app that was never published has no version to copy, so it does not stand in the way of the example.
+      const from = Object.hasOwn(examples, app) && !mine?.live_version ? { example: app } : mine?.id;
+      if (!from)
+        throw new CoreError(
+          404,
+          'not_found',
+          `No app "${app}". Call list_apps to see the apps that exist. The examples are: ${Object.keys(examples).join(', ')}.`,
+        );
+      return apps.duplicate(call.env, call.actor, from, input, reason);
+    }),
 });

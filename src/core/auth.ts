@@ -411,7 +411,8 @@ export async function batchAs<T = unknown>(env: Env, owner: string, appId: strin
 }
 
 /** The condition on a token `t` that the agent it was made for, if one was, is still connected: a preview ends with its agent. */
-const agentIn = (t: string) => `(${t}.type <> 'preview' OR NOT EXISTS (SELECT 1 FROM agents g WHERE g.id = ${t}.actor_id AND g.revoked IS NOT NULL))`;
+const agentIn = (t: string) =>
+  `(${t}.type <> 'preview' OR NOT EXISTS (SELECT 1 FROM agents g WHERE g.id = ${t}.actor_id AND (g.revoked IS NOT NULL OR g.paused IS NOT NULL)))`;
 
 /** What an app token's statements read: who the token is, for which app, and when it was last used. `member` is its holder when that is not the owner. */
 export interface AppTokenRow {
@@ -650,6 +651,7 @@ export const auth: AuthCore = {
     // one of these, so a revoked agent's routines and requests stay where the revoke left them.
     const replaced = 'SELECT id FROM agents WHERE owner = ?2 AND client_id = ?3 AND id != ?1 AND revoked IS NULL AND (?4 = 0 OR redirect_uri = ?5)';
     const params = [id, a.owner, a.clientId, +!!a.shared, redirectUri];
+    const now = Date.now();
     // One batch, in this order, so an owner at the most agents they may have can authorize again a client they already
     // have, and is never one over.
     const db = crossing(env, 'auth.registerAgent');
@@ -668,10 +670,14 @@ export const auth: AuthCore = {
         db
           .prepare(`UPDATE approvals SET agent_id = ?1, agent_name = ?6 WHERE owner = ?2 AND status = 'pending' AND agent_id IN (${replaced})`)
           .bind(...params, a.name),
-        db.prepare(`UPDATE agents SET revoked = ?6 WHERE id IN (${replaced})`).bind(...params, Date.now()),
+        db.prepare(`UPDATE agents SET revoked = ?6 WHERE id IN (${replaced})`).bind(...params, now),
+        // A pause (src/core/reads.ts) outlasts connecting again, whatever name the agent comes back under.
         db
-          .prepare('INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, a.owner, a.name, a.clientId, a.grantId, redirectUri, a.opens ?? null, Date.now()),
+          .prepare(
+            `INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created, paused)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT MAX(paused) FROM agents WHERE owner = ?2 AND client_id = ?4 AND revoked = ?8 AND (?9 = 0 OR redirect_uri = ?6)))`,
+          )
+          .bind(id, a.owner, a.name, a.clientId, a.grantId, redirectUri, a.opens ?? null, now, +!!a.shared),
         // After the insert, as every quota guard counts what its batch has written.
         ...(await quota.agentGuard(env, a.owner)),
       ])
@@ -691,13 +697,13 @@ export const auth: AuthCore = {
   },
 
   async keepGitToken(env, actor, appId, token) {
-    // Checked and written in one statement, so a disconnect or a suspension either finds this row or stops it from being
+    // Checked and written in one statement, so a disconnect, a pause or a suspension either finds this row or stops it from being
     // made. The row is found by who holds it, never by a value someone presents: `git:<id>` is no sha-256.
     const done = await crossing(env, 'auth.keepGitToken')
       .prepare(
         `INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires)
          SELECT ?1, id, ?2, 'git', ?6, ?3, ?4, ?5 FROM users WHERE id = ?7 AND suspended IS NULL AND removed IS NULL
-           AND (?8 = 0 OR EXISTS (SELECT 1 FROM agents WHERE id = ?6 AND owner = ?7 AND revoked IS NULL))`,
+           AND (?8 = 0 OR EXISTS (SELECT 1 FROM agents WHERE id = ?6 AND owner = ?7 AND revoked IS NULL AND paused IS NULL))`,
       )
       .bind(`git:${token.id}`, appId, actor.name, Date.now(), token.expires, actor.id, actor.owner, +(actor.type === 'agent'))
       .run();

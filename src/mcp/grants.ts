@@ -5,6 +5,7 @@
 import { auth } from '../core/auth';
 import { agentConnected, type AgentClient } from '../core/counters';
 import { crossing, owned } from '../core/db';
+import type { Limit } from '../core/reads';
 import { reviewMark } from '../core/review';
 import { oauthApi } from './routes';
 
@@ -83,14 +84,16 @@ export async function registerGrant(env: Env, props: AgentProps, clientId: strin
 }
 
 /**
- * Whether this grant's agent may still call: not disconnected, its owner not suspended, and, if the review code allowed
- * it, the code and the account still the ones it was allowed under.
+ * Whether this grant's agent may still call: null once it is disconnected, its owner is suspended, or the review code or
+ * account that allowed it changed. A limit: that paused it, and it may do nothing until its owner lets it (src/core/reads.ts).
  */
-export async function agentActive(env: Env, props: AgentProps | undefined): Promise<boolean> {
-  if (!props?.agentId) return false;
-  if (props.review && props.review !== (await reviewMark(env))) return false;
-  return !!(await crossing(env, 'grants.active')
-    .prepare('SELECT 1 FROM agents g JOIN users u ON u.id = g.owner WHERE g.id = ? AND g.owner = ? AND g.revoked IS NULL AND u.suspended IS NULL')
+export async function agentState(env: Env, props: AgentProps | undefined): Promise<'active' | Limit | null> {
+  if (!props?.agentId) return null;
+  if (props.review && props.review !== (await reviewMark(env))) return null;
+  return crossing(env, 'grants.active')
+    .prepare(
+      "SELECT COALESCE(g.paused, 'active') AS state FROM agents g JOIN users u ON u.id = g.owner WHERE g.id = ? AND g.owner = ? AND g.revoked IS NULL AND u.suspended IS NULL",
+    )
     .bind(props.agentId, props.owner)
-    .first());
+    .first<'active' | Limit>('state');
 }

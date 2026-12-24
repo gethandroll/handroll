@@ -133,9 +133,10 @@ export const removal: RemovalCore = {
   async remove(env, session, input) {
     const challengeId = await check(env, session, input);
     const owner = session.owner;
-    // A removed account must not go on being charged. Stripe cannot be in the batch, so its subscription is cancelled
-    // first; if Stripe refuses, nothing is removed. If the batch then fails, the account stays, cancelled, with its plan
-    // until it ends, and removing it again works, since a subscription already cancelled counts as cancelled.
+    // A removed account must not go on being charged. Stripe cannot be in the batch, so its last checkout is closed and
+    // its subscription cancelled first; if Stripe refuses, nothing is removed. If the batch then fails, the account stays,
+    // cancelled, with its plan until it ends, and removing it again works, since a subscription already cancelled counts
+    // as cancelled.
     const cancelled = await billing.cancel(env, owner);
 
     const before = await owned(env, owner).prepare('SELECT id FROM apps WHERE owner = ?').bind(owner).all<{ id: string }>();

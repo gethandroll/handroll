@@ -346,8 +346,9 @@ async function* account(env: Env, session: Session, now: number): Text {
     ['connector_keys', json(await secrets.list(env, session))],
     ['gates', json(await gatesOf(env, owner))],
     ['preferences', json(await preferences.get(env, session))],
-    // The plan, without Stripe's ids: those are Stripe's, and say nothing the owner needs.
-    ['plan', json(await owned(env, owner).prepare('SELECT plan, until, source FROM plans WHERE owner = ?').bind(owner).first())],
+    // The plan, without Stripe's ids: those are Stripe's, and say nothing the owner needs. A row whose `until` is 0 keeps
+    // only a checkout, and never was a plan.
+    ['plan', json(await owned(env, owner).prepare('SELECT plan, until, source FROM plans WHERE owner = ? AND until > 0').bind(owner).first())],
     [
       'feedback',
       json(
