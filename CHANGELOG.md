@@ -2,6 +2,24 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Approvals that say what they cannot show, and games with sound
+
+While an app's script may contact a site, every new version of `script.js` waits for the owner before it goes live: a first version, a copy and a return to an earlier version too, and with approval for publishing turned off. The page of the request lists the sites the new code can reach, with the name of the key it may use. The approval of the grant showed no code, so the yes is now given to the code itself. Under the changes, any approval of a new version also names the changed files whose lines it does not show, those that can run first. A text file among them opens on the page as plain text.
+
+A text pattern in a kind's schema now runs in linear time, on RE2JS, so no pattern can hold up the server. It has no lookahead, lookbehind or backreferences, and a large counted repeat such as `^.{1,500}$` is refused: use `maxLength`. A kind stored earlier with such a pattern keeps working without that one rule, and `get_app` lists it under `rules_not_applied`. A write whose patterns would take too much work is refused as a whole. A kind can no longer be named `constructor`.
+
+The games layer is at 1.2.0. An agent that can only write text files can give a game its own pictures, drawn from SVG or canvas code (`sprites@1.0.0`), and its own effects and a short tune (`sound@1.0.0`). `loop@1.0.1` stops when it is told to, inside a step too, and `pointer@1.1.0` gives every callback the speed of the finger, so a swipe after a slow aim counts. Apps on the earlier versions stay on them.
+
+`run_preview` also opens the page at 320, 700 and 1280 pixels after the play and says at which it scrolls sideways, and it gives the app's brief beside the pictures. What `write_app_files` and `git_sync` say of the files they stored now covers scripts and styles written inside a page, import maps, addresses under `/_handroll/` that nothing answers, and TypeScript that a page loads, with fewer false alarms. The guide has more on how an app should look and on keeping a half-done form. Its part on Expo is gone, since that support is at an alpha stage; apps built with it work as before.
+
+A record made or changed offline shows the time it was made on the device until the server has it, not 1970, and an edited one moves to the top of its list at once. A script that has used up the account's notifications or AI requests for the day gets the code `conflict`, as at the app's own limit, where it got `quota`. A lock on the screen that an app lets go while the browser is still granting it is let go. In `base.css` a tick box keeps its size beside a long text, and a picture with `width` and `height` in the markup is fitted into its box, not stretched.
+
+Opening, listing, editing and deleting read far fewer rows of the database: an edit or a delete no longer reads the search rows of every other record.
+
+Where `BILLING` is `on`, the checkout takes cards, with Apple Pay and Google Pay, and Link, and nothing else that the Stripe account has on. Settings says when a plan renews, and that a cancelled one ends. Leave `BILLING` empty, the default, and none of this is there.
+
+If you deployed before this: the migration `0017_plan_dates.sql` only adds columns, and there is no new var or secret. Each installed app shows its update notice once. A request that waits and holds a pattern of the kinds refused above is turned down when it is approved: have the agent ask again. The version before works on the new database, but it does not serve `sound@1.0.0`, `sprites@1.0.0`, `loop@1.0.1` or `pointer@1.1.0`, so an app that loads them does not start for someone who has not opened it, and it runs patterns on the old engine, a slow one made meanwhile too.
+
 ## Handroll on a computer, and a copy that is ready sooner
 
 In a window of 720 pixels or wider, Handroll's own screens are laid out for a computer. The tabs are in the header, and nothing floats over the page. From 960 pixels Home has the apps on the left, and what waits for you and the ask box on the right; an app's page has asking on the left, and its other screens and Remove on the right. Explore stands in columns. Every screen with one column, such as Settings or an approval, stands in the middle. With larger text set in the browser, both layouts start in a wider window. A phone looks as it did.

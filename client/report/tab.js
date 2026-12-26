@@ -288,13 +288,8 @@ export function pullTab({ root, name, place, onpull }) {
     show,
     close,
     fit,
-    /** Takes focus to the tab. */
-    focus: () => tab.focus({ preventScroll: true }),
     /** Stops listening to the window: for a caller that takes its host away. */
     remove: () => (gone.abort(), grown.disconnect()),
-    get open() {
-      return now !== null;
-    },
   };
   return self;
 }

@@ -149,7 +149,7 @@ export function Explore({ me }: { me: Me | null }) {
           <>
             <p class="muted">No ideas match “{query.trim()}”. Ask your agent for it instead.</p>
             {/* One box for the whole search: it follows the search words as they change. */}
-            <Ask id="explore-ask" label="Ask for your idea" title="Ask for it anyway" agents={agents} initial={query.trim()} wide />
+            <Ask id="explore-ask" title="Ask for it anyway" agents={agents} initial={query.trim()} wide />
           </>
         ) : me ? (
           <>
@@ -236,7 +236,7 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
       ) : (
         <>
           <div class="long">
-            <Ask id="idea" label="Make it yours" title="Make it yours" agents={agents} initial={idea.ask} wide />
+            <Ask id="idea" title="Make it yours" agents={agents} initial={idea.ask} wide />
           </div>
           <p class="muted center-link">Change anything before you ask, and ask for changes any time after.</p>
         </>

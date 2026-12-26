@@ -1,13 +1,15 @@
 import { Hono } from 'hono';
 import { setCookie } from 'hono/cookie';
 import { html } from 'hono/html';
+import { jsonBody } from '../body';
 import { CoreError, GRANT_CODE_TTL_MS, JOINED_COOKIE, joinedMark } from '../contract';
 import { auth, requestOrigin } from '../core/auth';
 import { asCoreError } from '../core/errors';
 import { overLimit, tooMany } from '../core/ratelimit';
-import { sharing, shareCodeHash } from '../core/sharing';
+import { linkCodeHash, sharing } from '../core/sharing';
 import { iconHeaders } from '../icon';
 import { signIn } from './auth';
+import { answerCoreError } from './errors';
 import { passkeyStep, problem, respond } from './grant';
 
 // /shared/<code>: where a share link opens, signed in or not, for a person to join someone's app. Written by the Worker,
@@ -15,17 +17,13 @@ import { passkeyStep, problem, respond } from './grant';
 // page. Every dead link is one answer, whatever made it dead: a page for a GET, the same words as JSON for the rest.
 export const sharedRoutes = new Hono<{ Bindings: Env }>();
 
-sharedRoutes.onError((error, c) => {
-  const known = asCoreError(error);
-  if (known) return c.json(known.toJSON(), known.status);
-  throw error;
-});
+sharedRoutes.onError(answerCoreError);
 
 const DEAD = 'This link does not work. Ask for a new one.';
 const dead = () => problem(404, DEAD);
 
 /** The challenge's purpose: the link's own, by the hash of its code, so a challenge made for one link accepts no other. */
-const purpose = async (code: string) => `share:${await shareCodeHash(code)}`;
+const purpose = async (code: string) => `share:${await linkCodeHash(code)}`;
 
 const sameOrigin = (req: Request) => {
   if (req.headers.get('origin') !== requestOrigin(req)) throw new CoreError(403, 'forbidden', 'Cross-site request refused');
@@ -95,7 +93,7 @@ sharedRoutes.post('/shared/:code/accept', async (c) => {
   if (await overLimit(c.env, c.req.raw, 'auth')) return tooMany();
   const code = c.req.param('code');
   await sharing.peek(c.env, code);
-  const body = await c.req.json<{ challenge_id?: unknown; response?: unknown }>().catch(() => ({}) as Record<string, undefined>);
+  const body = await jsonBody(c);
   const proof = await auth.verifyAssertion(c.env, String(body.challenge_id), await purpose(code), body.response, requestOrigin(c.req.raw));
   const { url } = await sharing.accept(c.env, { owner: proof.owner }, code);
   // The app asks /grant who is here. The passkey just answered that, so nobody gives it twice or arrives as another

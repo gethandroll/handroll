@@ -4,17 +4,14 @@ import type { InviteView, PersonView } from '../../src/contract';
 export const inviteState = (i: Pick<InviteView, 'used' | 'used_by_username' | 'revoked' | 'expires'>, now = Date.now()) =>
   i.used ? `Used by ${i.used_by_username || 'someone'}` : i.revoked ? 'Revoked' : i.expires <= now ? 'Expired' : 'Open';
 
-/** How a person came in, for the people list. The first account, made with the setup secret, has neither. */
-export const HOW_JOINED = { invite: 'with an invite', open: 'without an invite' } as const;
-
-/** The part of a person's line that says how they joined, or nothing for the first account. */
+/** The part of a person's line that says how they joined, or nothing for the first account, made with the setup secret. */
 export const howJoined = (p: Pick<PersonView, 'joined_via' | 'invited_by_username'>) =>
   p.joined_via === 'open'
-    ? HOW_JOINED.open
+    ? 'without an invite'
     : p.invited_by_username
       ? `invited by ${p.invited_by_username}`
       : p.joined_via === 'invite'
-        ? HOW_JOINED.invite
+        ? 'with an invite'
         : '';
 
 export const DOOR_LABEL = 'Let anyone join without an invite';

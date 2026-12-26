@@ -10,25 +10,28 @@ import { count, dated } from './words';
 
 const DAY_MS = 86_400_000;
 
-const midnight = (ms: number) => {
-  const d = new Date(ms);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-};
+const midnight = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
 const dayOf = (ms: number) => {
   const ago = Math.round((midnight(Date.now()) - midnight(ms)) / DAY_MS);
   return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : dated(ms);
 };
 
-/** The switch for an app's Review mode, with what it does. It moves at once and moves back if the change could not be saved. */
-export function ReviewMode({ app }: { app: AppDetail }) {
+/**
+ * The switch for an app's Review mode, with what it does. It moves at once and moves back if the change could not be saved.
+ * `app` read again moves it too, for a change on another device; not while a save is in flight, which `refresh` follows.
+ */
+export function ReviewMode({ app, refresh }: { app: AppDetail; refresh: () => void }) {
   const [on, setOn] = useState(app.review_mode);
   const act = useAction();
   const says = useId();
+  useEffect(() => {
+    if (!act.busy) setOn(app.review_mode);
+  }, [app]);
   const toggle = async () => {
-    const next = !on;
-    setOn(next);
-    const saved = await act.run(() => send(api.apps[':id']['review-mode'].$put({ param: { id: app.id }, json: { on: next } })));
-    if (!saved) setOn(!next);
+    setOn(!on);
+    const saved = await act.run(() => send(api.apps[':id']['review-mode'].$put({ param: { id: app.id }, json: { on: !on } })));
+    if (!saved) setOn(on);
+    refresh();
   };
   return (
     <div>

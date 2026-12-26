@@ -1,8 +1,8 @@
 import { Hono, type Context } from 'hono';
+import { jsonBody } from '../body';
 import { ATTACHMENT_TYPES, CoreError, LIMITS, type PushSubscriptionInput } from '../contract';
 import { appErrors } from '../core/app-errors';
 import { appUsage } from '../core/app-usage';
-import { apps } from '../core/apps';
 import { appCookie, auth, sha256Hex } from '../core/auth';
 import { files, type ByteRange } from '../core/files';
 import { idle, staleOpen } from '../core/idle';
@@ -30,7 +30,9 @@ apiRoutes.use('*', async (c, next) => {
   const actor = actorOf(c);
   if (!actor) throw new CoreError(401, 'unauthenticated', 'Open the app and confirm with your passkey first');
   // A played preview's clock stamps its writes in the scratch. Only the preview actor of this host gets one.
-  const { clock } = actor.type === 'preview' ? readRunCookie(c.req.raw) : { clock: 0 };
+  const { clock, readOnly } = actor.type === 'preview' ? readRunCookie(c.req.raw) : { clock: 0, readOnly: false };
+  // A page opened only to be measured leaves the scratch as the play left it, whatever the app does as it starts.
+  if (readOnly && !['GET', 'HEAD'].includes(c.req.method)) throw new CoreError(403, 'forbidden', 'This page is only being looked at, so it can write nothing');
   c.set('actor', actor.type === 'preview' && clock ? { ...actor, clock } : actor);
   // Who this cookie stands for, so the service worker knows whose changes wait on the device. One it sends later names
   // who made it, and is refused when somebody else has signed in there since.
@@ -48,7 +50,6 @@ apiRoutes.use('*', async (c, next) => {
   if (c.get('open')?.shared) c.header('handroll-shared', '1');
 });
 
-const body = (c: { req: { json<T>(): Promise<T> } }) => c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
 const key = (c: { req: { header(name: string): string | undefined } }) => c.req.header('idempotency-key') || undefined;
 const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v));
 
@@ -70,24 +71,29 @@ async function write<T>(c: Context<HostingEnv>, kind: unknown, run: () => Promis
 // who has been in the app, those who left marked so. `me` is the one holding this cookie.
 apiRoutes.get('/me', async (c) => {
   const actor = c.get('actor');
-  const [app, members] = await Promise.all([apps.get(c.env, actor, c.get('app').id), sharing.names(c.env, c.get('app').id)]);
+  const app = c.get('app');
+  const { name, accent } = c.get('open')!;
+  const members = await sharing.names(c.env, app.id);
   const people = [{ id: null, name: c.get('address').user, left: false }, ...members];
   const member = actor.type === 'app' ? actor.member : undefined;
   return c.json({
-    name: app.name,
+    name,
     slug: app.slug,
-    accent: app.accent,
+    accent,
     actor: { type: actor.type, name: actor.name },
     me: member ? { id: member, name: members.find((p) => p.id === member)?.name ?? '' } : { id: null, name: people[0]!.name },
     people,
-    // `apps.get` already keeps from an installed app the kinds its grants do not name.
-    kinds: app.kinds.map((k) => ({
-      name: k.name,
-      schema: k.schema,
-      search_fields: k.search_fields,
-      file_fields: k.file_fields ?? [],
-      access: actor.type === 'app' ? app.grants.records[k.name] : 'write',
-    })),
+    // Read with the token. An installed app is not told of the kinds its grants do not name.
+    kinds: (actor.access?.kinds ?? [])
+      .filter((k) => actor.type !== 'app' || k.name in app.grants.records)
+      .sort((a, b) => (a.name < b.name ? -1 : 1))
+      .map((k) => ({
+        name: k.name,
+        schema: k.schema,
+        search_fields: k.search_fields,
+        file_fields: k.file_fields ?? [],
+        access: actor.type === 'app' ? app.grants.records[k.name] : 'write',
+      })),
   });
 });
 
@@ -105,7 +111,7 @@ apiRoutes.get('/records', async (c) => {
 apiRoutes.get('/records/:id', async (c) => c.json(await store(c).get(c.env, c.get('actor'), c.get('app').id, c.req.param('id'))));
 
 apiRoutes.post('/records', async (c) => {
-  const { kind, data, id } = await body(c);
+  const { kind, data, id } = await jsonBody(c);
   const res = await write(c, kind, () =>
     store(c).put(
       c.env,
@@ -119,7 +125,7 @@ apiRoutes.post('/records', async (c) => {
 });
 
 apiRoutes.put('/records/:id', async (c) => {
-  const { data, version } = await body(c);
+  const { data, version } = await jsonBody(c);
   const actor = c.get('actor');
   const appId = c.get('app').id;
   const id = c.req.param('id');
@@ -147,14 +153,14 @@ apiRoutes.get('/changes', async (c) => {
 });
 
 apiRoutes.post('/undo', async (c) => {
-  const { event_id } = await body(c);
+  const { event_id } = await jsonBody(c);
   if (typeof event_id !== 'number') throw new CoreError(422, 'invalid', 'event_id is the number a write returned', { field: 'event_id' });
   return c.json(await store(c).undo(c.env, c.get('actor'), c.get('app').id, event_id));
 });
 
 // An error the app's page met, from the data client: kept for the owner's agents (src/core/app-errors.ts).
 apiRoutes.post('/errors', async (c) => {
-  await appErrors.report(c.env, c.get('actor'), c.get('app').id, (await body(c)).errors);
+  await appErrors.report(c.env, c.get('actor'), c.get('app').id, (await jsonBody(c)).errors);
   return c.body(null, 204);
 });
 
@@ -176,11 +182,11 @@ apiRoutes.post('/opened', async (c) => {
 });
 
 // What the owner sends from the app in Review mode (src/core/reports.ts).
-apiRoutes.post('/reports', async (c) => c.json(await reports.add(c.env, c.get('actor'), c.get('app').id, await body(c)), 201));
+apiRoutes.post('/reports', async (c) => c.json(await reports.add(c.env, c.get('actor'), c.get('app').id, await jsonBody(c)), 201));
 
 // Uses the app's pages name with handroll.count, for the owner's agents (src/core/app-usage.ts).
 apiRoutes.post('/usage', async (c) => {
-  await appUsage.count(c.env, c.get('actor'), c.get('app').id, (await body(c)).counts);
+  await appUsage.count(c.env, c.get('actor'), c.get('app').id, (await jsonBody(c)).counts);
   return c.body(null, 204);
 });
 
@@ -192,14 +198,14 @@ apiRoutes.post('/push', async (c) =>
       c.env,
       c.get('actor'),
       c.get('app').id,
-      (await body(c)) as unknown as PushSubscriptionInput,
+      (await jsonBody(c)) as unknown as PushSubscriptionInput,
       await sha256Hex(appCookie(c.req.raw)!), // the actor came from this cookie
     ),
     201,
   ),
 );
 apiRoutes.delete('/push', async (c) => {
-  await push.unsubscribe(c.env, c.get('actor'), c.get('app').id, (await body(c)).endpoint as string);
+  await push.unsubscribe(c.env, c.get('actor'), c.get('app').id, (await jsonBody(c)).endpoint as string);
   return c.json({ ok: true });
 });
 

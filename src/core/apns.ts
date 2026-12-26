@@ -1,6 +1,7 @@
 // The iOS app's notifications, through Apple's push service (APNs). All SQL for `native_push_devices` is here.
 import * as Effect from 'effect/Effect';
 import { CoreError, type ApnsCore, type NativeDeviceInput, type PushResult } from '../contract';
+import { b64url } from './base64';
 import { directory } from './db';
 import { call, run } from './effect';
 
@@ -16,11 +17,6 @@ type DeviceRow = { id: string; token: string; bundle_id: string; environment: st
 
 const invalid = (field: string, message: string) => new CoreError(422, 'invalid', message, { field });
 const text = (s: string) => new TextEncoder().encode(s);
-const b64url = (b: ArrayBuffer | Uint8Array) =>
-  btoa(String.fromCharCode(...new Uint8Array(b)))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
 
 /** The bundle IDs `IOS_APP_IDS` names: each entry is `<team ID>.<bundle ID>`, and a team ID has no dot. */
 const bundleIds = (env: Env) =>

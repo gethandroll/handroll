@@ -78,24 +78,27 @@ export function clockAt(at: string, now: number): number {
 export const RUN_COOKIE = '__Host-preview-run';
 
 /**
- * The value of `RUN_COOKIE`: `<offset in ms>.<0 or 1>`. The offset is added to real time, so the page's clock moves at real
- * speed. The second part says whether the play wants a service worker. Known gap: the shim runs in
- * the page alone, so a web worker the app starts itself reads real time.
+ * The value of `RUN_COOKIE`: `<offset in ms>.<0 or 1>`, then `.read` for a page that may write nothing. The offset is
+ * added to real time, so the page's clock moves at real speed. The second part says whether the play wants a service
+ * worker. Known gap: the shim runs in the page alone, so a web worker the app starts itself reads real time.
  */
-export const runCookie = (clock: number, worker: boolean): string => `${clock}.${worker ? 1 : 0}`;
+export const runCookie = (clock: number, worker: boolean, readOnly = false): string => `${clock}.${worker ? 1 : 0}${readOnly ? '.read' : ''}`;
 
-const RUN_VALUE = /^(-?[1-9]\d*|0)\.([01])$/;
+const RUN_VALUE = /^(-?[1-9]\d*|0)\.([01])(\.read)?$/;
 
 /**
- * The clock a request's run cookie asks for: `{ clock: 0, worker: false }` for none, a malformed one, an offset that is
- * not whole, and one past `LIMITS.clock_days` and one run's length. Only the hosting layer's preview branch reads it. It
+ * What a request's run cookie asks for: no clock, no worker and writes allowed for none, a malformed one, an offset that
+ * is not whole, and one past `LIMITS.clock_days` and one run's length. A page can add a second cookie of the name (a
+ * partitioned one), so any copy that forbids writes does. Only the hosting layer's preview branch reads it. It
  * proves nothing and unlocks nothing: whoever holds a preview token can already write the scratch, and a forged cookie
- * changes only the times there. The live host never calls this.
+ * changes only the times there, or stops writes. The live host never calls this.
  */
-export function readRunCookie(req: Request): { clock: number; worker: boolean } {
-  const pair = (req.headers.get('cookie') ?? '').split(';').find((p) => p.trim().startsWith(`${RUN_COOKIE}=`));
-  const match = RUN_VALUE.exec(pair?.trim().slice(RUN_COOKIE.length + 1) ?? '');
+export function readRunCookie(req: Request): { clock: number; worker: boolean; readOnly: boolean } {
+  const pairs = (req.headers.get('cookie') ?? '').split(';').map((p) => p.trim());
+  const copies = pairs.filter((p) => p.startsWith(`${RUN_COOKIE}=`)).map((p) => RUN_VALUE.exec(p.slice(RUN_COOKIE.length + 1)));
+  const match = copies[0];
+  const readOnly = copies.some((copy) => copy?.[3] !== undefined);
   const clock = match ? Number(match[1]) : NaN;
-  if (!match || !Number.isSafeInteger(clock) || Math.abs(clock) > LIMITS.clock_days * DAY + LIMITS.browser_run_ms) return { clock: 0, worker: false };
-  return { clock, worker: match[2] === '1' };
+  if (!match || !Number.isSafeInteger(clock) || Math.abs(clock) > LIMITS.clock_days * DAY + LIMITS.browser_run_ms) return { clock: 0, worker: false, readOnly };
+  return { clock, worker: match[2] === '1', readOnly };
 }

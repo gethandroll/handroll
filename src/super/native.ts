@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { jsonBody } from '../body';
 import type { Actor, NativeDeviceInput } from '../contract';
 import { apns } from '../core/apns';
 import { sessionHash } from '../core/auth';
@@ -14,13 +15,13 @@ export const native = new Hono<SessionEnv>();
 const sessionOf = async (c: Context<SessionEnv>) => ({ owner: c.var.me.owner, hash: (await sessionHash(c.env, c.req.raw)) ?? '' });
 
 native.post('/push/native', async (c) => {
-  const body = await c.req.json<unknown>().catch(() => ({}));
-  const { id } = await apns.register(c.env, await sessionOf(c), body as NativeDeviceInput);
+  const body = await jsonBody(c);
+  const { id } = await apns.register(c.env, await sessionOf(c), body as unknown as NativeDeviceInput);
   return c.json({ id }, 201);
 });
 
 native.delete('/push/native', async (c) => {
-  const { token, session } = await c.req.json<{ token?: unknown; session?: unknown }>().catch(() => ({}) as { token?: unknown; session?: unknown });
+  const { token, session } = await jsonBody(c);
   await apns.remove(c.env, await sessionOf(c), String(token), typeof session === 'string' ? session : undefined);
   return c.body(null, 204);
 });

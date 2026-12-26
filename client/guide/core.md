@@ -222,11 +222,11 @@ Read a component's Composition and Usage sections at https://ui-sdk.dev/docs/web
 ## The preview cycle
 
 1. `create_app` first.
-2. Fix every `findings.breaks` entry `write_app_files` answers (`notes` are files over 5 MB), then `preview_app`: the draft's URL on `{{PREVIEW_HOST}}`. That link has no service worker, so test offline with `run_preview`.
+2. Fix every `findings.breaks` entry `write_app_files` answers (`notes`: files too big), then `preview_app`: the draft's URL on `{{PREVIEW_HOST}}`. That link has no service worker, so test offline with `run_preview`.
 3. The preview has its own copy of the app's records (a scratch), not the user's. Try every flow that writes (add, edit, delete, undo) there, on the copy and again on an empty one (`preview_app` with `records: 'empty'`): a new user meets empty screens first. `put_app_records` with `preview: true` puts sample records in the preview, none in the app; `list_app_records` with `preview: true` shows what a flow left.
-4. Run it with `run_preview`, and read its console (a CSP violation is an error) before `publish_app`. Its `steps` try the main flows on a phone, `computer` on a computer, `dark` the dark scheme. `at` (date and time with offset or `Z`) sets the clock of page, records and worker, `timezone` (an IANA name) its zone. `{"offline": true}` runs the app's service worker and cuts the network until `{"offline": false}`: add something, restore, see it sent. `{"open": "/path"}` opens a page. Then do the checks at the end of `design`. A check page, given as `page`, reports in its title: `pass: …` or `fail: …`. Or open the `preview_app` link in a browser of your own.
-5. Revise, reload. Send a small fix as `edits`.
-6. `publish_app` makes it live: the first version at once, later ones once approved; one that does not start is refused. The scratch goes.
+4. Use `run_preview` and read its console (a CSP violation is an error) before `publish_app`. Its `steps` try the main flows on a phone, `computer` on a computer, `dark` the dark scheme. `at` (date and time with offset or `Z`) sets the clock of page, records and worker, `timezone` (an IANA name) its zone. `{"offline": true}` runs the app's service worker and cuts the network until `{"offline": false}`: add something, restore, see it sent. `{"open": "/path"}` opens a page. Then do the checks at the end of `design`. A check page, given as `page`, reports in its title: `pass: …` or `fail: …`. Or open the `preview_app` link in a browser of your own.
+5. Small fixes go as `edits`.
+6. `publish_app` makes it live: the first version at once unless its script has `hosts`, others once approved; one that does not start is refused. The scratch goes.
 
 **Use and errors on the phone:** `get_app`'s `usage` holds the last 20 errors the pages met (`message`, `at`, `version`, `count`) and 30 days of counts: `opened`, `refused_writes`, `empty_searches`, and `actions`, from `handroll.count(name)` on a screen or button. Read them before changing a live app; an error from an older `version` may be fixed.
 

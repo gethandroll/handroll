@@ -674,12 +674,12 @@ export const repos: ReposCore = {
       // The newest version of each app whose booked retry is due, the longest-waiting first.
       const due = await crossing(env, 'git.repair')
         .prepare(
-          `SELECT r.app_id, a.owner, v.version, v.note, v."commit" FROM app_repos r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
+          `SELECT r.app_id, a.owner, v.version, v.note FROM app_repos r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
          JOIN app_versions v ON v.app_id = r.app_id AND v.version = (SELECT MAX(version) FROM app_versions WHERE app_id = r.app_id)
          WHERE r.retry_at <= ? ORDER BY r.retry_at LIMIT ?`,
         )
         .bind(now, LIMITS.repair_apps)
-        .all<{ app_id: string; owner: Owner; version: number; note: string | null; commit: string | null }>();
+        .all<{ app_id: string; owner: Owner; version: number; note: string | null }>();
       for (const app of due.results) {
         // Each is waited for to its end, one app at a time. A version that has its commit needs none: `mirror` only clears what was booked.
         if (await repos.mirror(env, app.owner, app.app_id, app.version, app.note ?? `Version ${app.version}`, LIMITS.commit_ms + 5_000)) repaired++;

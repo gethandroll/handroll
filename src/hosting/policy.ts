@@ -1,6 +1,9 @@
 // The content security policies of an app's host: one for its pages, one for each other file.
 import type { AppGrants } from '../contract';
 
+/** The grants of a page that has none: a stranger's, and a demo's. */
+export const NO_GRANTS: AppGrants = { records: {}, share_target: false, camera: false, microphone: false, location: false };
+
 /**
  * An app's own page: scripts only from the app's origin, plus the app's inline scripts by the hash of their text. No
  * script nonce, because a nonce trusts whatever carries it: a `<script src>` on any host, a module an inline script

@@ -19,8 +19,9 @@ import {
 import { apps, iconVersion } from '../core/apps';
 import { approvals } from '../core/approvals';
 import { billing } from '../core/billing';
+import { blobs } from '../core/blobs';
 import { PASSKEY_PURPOSE, SESSION_COOKIE, auth, originOf, removePasskey, renamePasskey, requestOrigin, sessionHash, sessionPasskey } from '../core/auth';
-import { pinnedDiff, versionDiff } from '../core/diff';
+import { isText, pinnedDiff, versionDiff } from '../core/diff';
 import { asCoreError } from '../core/errors';
 import { events } from '../core/events';
 import { libraries } from '../core/libraries';
@@ -55,6 +56,7 @@ import { people } from './people';
 import { examples } from './examples';
 import { said } from './said';
 import { undoRun } from './undo-run';
+import { jsonBody } from '../body';
 import { superHost } from '../host';
 import { iconHeaders } from '../icon';
 import { LIBRARY_INDEX } from '../libraries';
@@ -66,12 +68,12 @@ type SessionEnv = { Bindings: Env; Variables: { me: Session } };
 /**
  * What the super app sends in a route's JSON body or query. Types only what the super app's client lets it send: the route
  * still reads every field as `unknown` and checks it itself, so its refusals stay its own. The JSON body is `{}` when
- * there is none or it does not parse, which the route's own checks then refuse.
+ * there is none or it is no object (src/body.ts), which the route's own checks then refuse.
  */
 const sends = {
   json: <T extends object>() =>
     createMiddleware<SessionEnv, string, { in: { json: T }; out: { json: { [K in keyof T]?: unknown } } }>(async (c, next) => {
-      c.req.addValidatedData('json', await c.req.json<object>().catch(() => ({})));
+      c.req.addValidatedData('json', await jsonBody(c));
       await next();
     }),
   query: <T extends Record<string, string | undefined>>() =>
@@ -119,8 +121,8 @@ export const api = new Hono<SessionEnv>()
   // Signed in, it says who this is (`id` is the owner's; `username` is '' until one is picked) and the
   // MCP address.
   .get('/me', async (c) => {
-    const me = await auth.session(c.env, c.req.raw);
-    const first_run = !(await q.hasUser(c.env));
+    const [me, hasUser] = await Promise.all([auth.session(c.env, c.req.raw), q.hasUser(c.env)]);
+    const first_run = !hasUser;
     // `policies`: this Handroll has a privacy note and terms to link to. `review`: it has the reviewer's sign-in.
     const policies = c.env.POLICIES === 'true';
     if (!me) {
@@ -139,7 +141,13 @@ export const api = new Hono<SessionEnv>()
         turnstile_site_key: door === 'invite' ? '' : c.env.TURNSTILE_SITE_KEY,
       });
     }
-    const admin = await q.isAdmin(c.env, me.owner);
+    const now = Date.now();
+    const [admin, week_one, choice, plan] = await Promise.all([
+      q.isAdmin(c.env, me.owner),
+      weekOne.due(c.env, me.owner, now),
+      tips.choice(c.env, me.owner, now),
+      plans.view(c.env, me.owner),
+    ]);
     return c.json({
       signed_in: true as const,
       id: me.owner,
@@ -151,11 +159,11 @@ export const api = new Hono<SessionEnv>()
       approval_view: c.env.APPROVAL_VIEW as 'simple' | 'technical',
       mcp_url: mcpUrl(c.env),
       // Whether the super app shows the one-time week-one card now.
-      week_one: await weekOne.due(c.env, me.owner, Date.now()),
+      week_one,
       // Whether the owner is in their first four weeks, and then whether they show tips and ask for them as notifications; null after day 28.
-      tips: await tips.choice(c.env, me.owner, Date.now()),
+      tips: choice,
       // The account's plan, what it allows and what is used; null where billing is off, and Settings then shows none.
-      plan: await plans.view(c.env, me.owner),
+      plan,
     });
   })
 
@@ -358,6 +366,24 @@ export const api = new Hono<SessionEnv>()
     const p = view.payload;
     const pinned = view.status === 'pending' && p.type === 'publish' && p.files && view.app_id;
     return c.json({ ...view, ...(pinned && { diff: await pinnedDiff(c.env, c.var.me, view.app_id!, p.version, p.files!) }) });
+  })
+  // One file of a pending publish, whole, for the owner to read where the diff leaves its lines out: the bytes that were
+  // pinned, whatever the draft holds by now. Always plain text that loads and runs nothing, whatever the app serves it as.
+  .get('/approvals/:id/file', sends.query<{ path: string }>(), async (c) => {
+    const { status, payload } = await approvals.get(c.env, c.var.me, c.req.param('id'));
+    const pinned = status === 'pending' && payload.type === 'publish' ? new Map(Object.entries(payload.files ?? {})) : null;
+    const blob = pinned?.get(c.req.query('path') ?? '');
+    const read = async () => {
+      const body = blob && (await blobs.get(c.env, blob));
+      if (!body) throw new CoreError(404, 'not_found', 'This request has no such file');
+      return body;
+    };
+    if (!(await isText(await read()))) throw new CoreError(422, 'invalid', 'It is not text, so it cannot be shown.', { field: 'path' });
+    return c.body(await read(), 200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'content-security-policy': "default-src 'none'; sandbox",
+      'x-content-type-options': 'nosniff',
+    });
   })
   // The icon a new app or identity change proposes, for the owner to see before deciding. Served like an app's own icon.
   .get('/approvals/:id/icon.svg', async (c) => {

@@ -1,7 +1,18 @@
 // A play: the steps of a run, played on one page of a browser, and what the page showed while they ran. It takes a
 // Playwright page and nothing of the Worker, so the same code runs in the Worker and in a test's own Chromium.
 import type { Page } from '@cloudflare/playwright';
-import { CoreError, LIBRARY_PREFIX, LIMITS, type Broken, type Check, type LayerCheck, type PlayInput, type PlayResult, type PlayStep } from '../contract';
+import {
+  CoreError,
+  LIBRARY_PREFIX,
+  LIMITS,
+  type Broken,
+  type Check,
+  type LayerCheck,
+  type PlayInput,
+  type PlayResult,
+  type PlayStep,
+  type WidthCheck,
+} from '../contract';
 
 type Size = { width: number; height: number };
 const PHONE: Size = { width: 390, height: 844 };
@@ -9,6 +20,12 @@ const COMPUTER: Size = { width: 1280, height: 800 };
 /** What the browser is while it plays: a phone with a touch screen, or a computer with a mouse and none. */
 export const deviceOf = (computer = false) =>
   computer ? { viewport: COMPUTER, isMobile: false, hasTouch: false } : { viewport: PHONE, isMobile: true, hasTouch: true };
+// Not the widths beside an app's own media queries too: each would add about a second to every run.
+/** The widths a page is checked at beside the play's own: the narrowest phone, between a phone and a computer, and a computer. */
+export const WIDTHS = [320, 700, COMPUTER.width];
+const IDLE_MS = 1_500; // how long a page opened to be measured may take to stop loading: one that never stops is measured then
+const STILL_MS = 300; // a page that scrolls sideways is looked at again after this, so one that only moved in is not at fault
+const ELEMENT_CHARS = 80;
 const TAP_MS = 100; // what a tap adds to a play's length: a touch held for half of it, then the rest of the time to settle
 const FRAME_EVERY_MS = 500;
 const TAIL_MS = 1_000; // frames go on this long after the last step, so what the steps did is seen
@@ -95,15 +112,54 @@ const SHEET_SCRIPT = `async ({ frames, times, mark, tile, cols, qualities, scale
   return null;
 }`;
 
-// How wide the page is when a person can scroll it sideways, or null. The window takes its overflow from <html>, or from
-// <body> when <html> sets none; with <html> set, <body> may be a scroller of its own. A row inside that scrolls is no fault.
-const SIDEWAYS_SCRIPT = `(() => {
+// Whether a person can move the page sideways: `page_width`, `element` and `scroller` of `WidthCheck`. `wide` is the
+// window's width as it was set. The window takes its overflow from <html>, or from <body> when <html> sets none; with <html>
+// set, <body> may be a scroller of its own. A phone lays a page out wider than its window when something sticks out, and
+// a finger moves over all of that, though `overflow-x` is hidden on one of the two: `innerWidth` has then grown past `wide`,
+// which a computer's scrollbar never makes it do. An overflow of 1 px or less is rounding, and nobody sees it move.
+// An element is named only when its own edge is where the content ends, and nothing around it clips or scrolls it: the
+// outermost such, else the innermost whose content (a long word) ends there.
+const SIDEWAYS_SCRIPT = `((wide) => {
   const root = document.documentElement, body = document.body;
+  const none = { page_width: null, element: null, scroller: null };
+  if (!body) return none;
   const overflow = (el) => getComputedStyle(el).overflowX;
+  const over = (el) => el.scrollWidth > el.clientWidth + 1;
+  const words = (el) => (el.getAttribute('id') ? '#' + el.getAttribute('id') : '') + [...el.classList].slice(0, 2).map((name) => '.' + name).join('');
+  const name = (el) => {
+    const tag = el.localName + words(el);
+    const near = words(el) || el === body ? null : el.parentElement.closest('[id], [class]');
+    return near && near !== body && near !== root ? near.localName + words(near) + ' ' + tag : tag;
+  };
+  const sticksOut = (box, width) => {
+    const start = box === root ? -scrollX : box.getBoundingClientRect().left + box.clientLeft - box.scrollLeft;
+    const ends = (x) => Math.abs(x - start - width) <= 1;
+    const free = (el) => {
+      for (let at = el; at && at !== box && at !== body; at = at.parentElement) {
+        if (getComputedStyle(at).position === 'fixed' || (at !== el && overflow(at) !== 'visible')) return false;
+      }
+      return true;
+    };
+    const all = [...(box === root ? [body] : []), ...(box === root ? body : box).querySelectorAll('*')];
+    const found = all.find((el) => { const at = el.getBoundingClientRect(); return at.width > 0 && at.height > 0 && ends(at.right) && free(el); })
+      || all.reverse().find((el) => el !== body && over(el) && el.clientWidth > 0 && overflow(el) === 'visible'
+        && ends(el.getBoundingClientRect().left + el.clientLeft + el.scrollWidth) && free(el));
+    return found ? name(found) : null;
+  };
   const own = overflow(root) !== 'visible';
-  if (root.scrollWidth > root.clientWidth && !/hidden|clip/.test(overflow(own ? root : body))) return root.scrollWidth;
-  return own && body.scrollWidth > body.clientWidth && /auto|scroll/.test(overflow(body)) ? body.scrollWidth : null;
-})()`;
+  if (innerWidth > wide + 1 && innerWidth > root.clientWidth + 1) {
+    const width = Math.max(innerWidth, root.scrollWidth); // a phone lays out at most four times its window
+    return { ...none, page_width: width, element: sticksOut(root, width) };
+  }
+  const page = over(root) && !/hidden|clip/.test(overflow(own ? root : body)) ? root : own && over(body) && /auto|scroll/.test(overflow(body)) ? body : null;
+  if (page) return { ...none, page_width: page.scrollWidth, element: sticksOut(page, page.scrollWidth) };
+  const fills = (el) => {
+    const at = el.getBoundingClientRect();
+    return Math.min(at.right, wide) - Math.max(at.left, 0) >= wide * 0.9 && Math.min(at.bottom, innerHeight) - Math.max(at.top, 0) >= innerHeight / 2;
+  };
+  const scroller = [...body.querySelectorAll('*')].find((el) => over(el) && fills(el) && /auto|scroll/.test(overflow(el)) && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  return scroller ? { ...none, element: sticksOut(scroller, scroller.scrollWidth), scroller: name(scroller) } : none;
+})`;
 
 const bad = (message: string) => new CoreError(400, 'bad_request', message);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -375,8 +431,7 @@ const ratePerSecond = (from: Awaited<ReturnType<typeof sample>>, to: Awaited<Ret
 };
 
 /** The ms from the first step at which frames are taken: every 0.5 s, or `most` evenly spaced over the same span. */
-function frameTimes(stepsMs: number, hasSteps: boolean, most: number): number[] {
-  if (!hasSteps) return [0];
+function frameTimes(stepsMs: number, most: number): number[] {
   const span = stepsMs + TAIL_MS;
   const n = Math.min(most, Math.floor(span / FRAME_EVERY_MS) + 1);
   return Array.from({ length: n }, (_, i) => (n === 1 ? 0 : (i * span) / (n - 1)));
@@ -520,6 +575,21 @@ async function sheetOf(page: Page, taken: { at: number; image: string }[], compu
   }
 }
 
+export const unchecked = (width: number): WidthCheck => ({ width, checked: false, page_width: null, element: null, scroller: null });
+
+/** `work`'s answer, or null once `until` has passed or it failed: for a check whose failure must cost the run nothing. */
+export async function orNull<T>(work: Promise<T>, until: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, until - Date.now()));
+  });
+  try {
+    return await Promise.race([work.catch(() => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const seenOn = (page: Page): Seen => {
   const s = seen.get(page);
   if (!s) throw new Error('player.open must run on a page before player.play');
@@ -542,8 +612,13 @@ export const player: {
   webgl(page: Page): Promise<{ wanted_webgl: boolean; webgl: boolean }>;
   /** Plays the steps on the open page and answers with the frames, the console and what a check page reported. */
   play(page: Page, input: PlayInput): Promise<PlayResult>;
-  /** How wide the page is, in px, when it scrolls sideways; null when it does not. */
-  sideways(page: Page): Promise<number | null>;
+  /** Whether the open page scrolls sideways at the width it has, and what sticks out. */
+  sideways(page: Page): Promise<WidthCheck>;
+  /**
+   * Closes the played page and opens `url` at each width in turn, in the same browser, until `until`. Always answers, with
+   * `checked: false` for a width that failed or was not reached. The caller has seen to it that the page can write nothing.
+   */
+  widths(page: Page, url: string, input: PlayInput, widths: number[], until: number): Promise<WidthCheck[]>;
   /**
    * Runs each of a layer's checks on the open page, in order, with what the play saw. A check that throws fails with
    * the error's message.
@@ -618,7 +693,6 @@ export const player: {
     if (steps.length > 0) {
       const times = frameTimes(
         steps.reduce((sum, step) => sum + lengthOf(step), 0),
-        true,
         input.computer ? COMPUTER_FRAMES : LIMITS.play_frames,
       );
       [, taken] = await Promise.all([playSteps(page, s, steps, t0, Boolean(input.computer)), takeFrames(page, s, t0, times)]);
@@ -637,7 +711,7 @@ export const player: {
     const after = await sample(page);
     return {
       result,
-      console: s.lines,
+      console: [...s.lines], // the page goes on after its play, and what it logs then is not the play's
       cut: s.total - s.lines.length,
       frames: taken.map((f) => f.at),
       frames_per_second: ratePerSecond(before, after),
@@ -648,7 +722,48 @@ export const player: {
   },
 
   async sideways(page) {
-    return (await page.evaluate(SIDEWAYS_SCRIPT)) as number | null;
+    const { width } = page.viewportSize()!;
+    // The page can change what its own code is answered, so what is read is held to its type.
+    const look = async (): Promise<WidthCheck> => {
+      const found = (await page.evaluate(`${SIDEWAYS_SCRIPT}(${width})`)) as Record<string, unknown> | null;
+      const said = (name: unknown) => (typeof name === 'string' ? name.slice(0, ELEMENT_CHARS) : null);
+      const page_width = Number.isFinite(found?.page_width) ? (found!.page_width as number) : null;
+      return { width, checked: true, page_width, element: said(found?.element), scroller: said(found?.scroller) };
+    };
+    const first = await look();
+    if (first.page_width === null && first.scroller === null) return first;
+    await sleep(STILL_MS);
+    return look();
+  },
+
+  async widths(page, url, input, widths, until) {
+    const context = page.context();
+    const measure = async (width: number): Promise<WidthCheck> => {
+      const other = await context.newPage();
+      try {
+        await other.setViewportSize({ width, height: width < COMPUTER.width ? PHONE.height : COMPUTER.height });
+        await other.emulateMedia({ colorScheme: input.dark ? 'dark' : 'light' });
+        const status = (await other.goto(url, { waitUntil: 'load' }))?.status();
+        if (status !== 200) throw new Error(`the page answered ${status}`);
+        await other.waitForLoadState('networkidle', { timeout: IDLE_MS }).catch(() => {});
+        return await player.sideways(other);
+      } finally {
+        await other.close().catch(() => {});
+      }
+    };
+    // Closed first: it would go on running beside the others. The network it may have cut is the whole browser's.
+    const ready = async () => {
+      await page.close();
+      if (seen.get(page)?.cut) await context.setOffline(false);
+      return true;
+    };
+    const open = await orNull(ready(), until);
+    const found: WidthCheck[] = [];
+    for (const width of widths) {
+      const one = open && Date.now() < until ? await orNull(measure(width), until) : null;
+      found.push(one ?? unchecked(width));
+    }
+    return found;
   },
 
   async runChecks(page, checks, seen) {

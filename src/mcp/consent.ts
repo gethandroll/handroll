@@ -5,6 +5,7 @@ import { html, raw } from 'hono/html';
 import type { Context } from 'hono';
 // The package ships its browser build only as a UMD file outside its export map, hence the path.
 import webauthnBrowser from '../../node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js?raw';
+import { jsonBody } from '../body';
 import { CoreError, LIMITS, TERMS_VERSION, type Actor, type SignupDoor } from '../contract';
 import { MARK } from '../mark';
 import { approvals } from '../core/approvals';
@@ -628,7 +629,7 @@ consentRoutes.post('/oauth/consent/options', async (c) => {
   if (c.req.header('origin') !== requestOrigin(c.req.raw)) return c.text('Handroll refused a request from another site. Start again from the agent.', 403);
   const session = await auth.session(c.env, c.req.raw);
   if (!session) return c.text('You were signed out. Reload this page to sign in again.', 401);
-  const body = await c.req.json<{ handle?: unknown; csrf?: unknown }>().catch(() => ({}) as { handle?: unknown; csrf?: unknown });
+  const body = await jsonBody(c);
   const handle = String(body.handle ?? '');
   if (!handle || body.csrf !== (await csrfToken(c, handle))) return c.text('This form is not from your session. Start again from the agent.', 403);
   const { challengeId, options } = await auth.assertionOptions(c.env, consentPurpose(handle), session.owner);

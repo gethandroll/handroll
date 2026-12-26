@@ -44,7 +44,7 @@ async function call(method, path, body, write) {
     throw new HandrollError(0, null);
   }
   const json = await res.json().catch(() => null);
-  if (res.status === 202 && json?.queued) return { queued: true };
+  if (res.status === 202 && json?.queued) return json; // `{queued: true, at}`, `at` when it was queued
   if (saysShared(res)) shareFound();
   if (res.status === 401) emit('auth-required'); // a read answered online; a write met by it was queued and the worker says so
   if (!res.ok) throw new HandrollError(res.status, json);
@@ -77,6 +77,9 @@ const idOf = (path) => decodeURIComponent(path.split('?')[0].split('/')[3] ?? ''
  * A write made from an older version than the answer's is not laid over it: it was delivered already, or the server will
  * refuse it, and an edit made from it would undo what another device saved. `trash` takes the records whose delete was
  * laid over.
+ *
+ * The server dates a write when it lands. Until then it has this device's time, which is only for showing and sorting:
+ * it is never sent, and versions alone decide which write is stale.
  */
 async function overlaid(load, { kind, cursor } = {}, trash = []) {
   const before = await ask('PENDING', []);
@@ -88,16 +91,20 @@ async function overlaid(load, { kind, cursor } = {}, trash = []) {
     const mark = pending ? { pending: true } : {};
     if (w.method === 'POST') {
       const { id, kind: k, data } = w.body;
-      if (!cursor && (!kind || kind === k) && !records.some((r) => r.id === id)) records.unshift({ id, kind: k, data, version: 1, created: 0, updated: 0, deleted: null, ...mark });
+      if (!cursor && (!kind || kind === k) && !records.some((r) => r.id === id)) records.unshift({ id, kind: k, data, version: 1, created: w.at, updated: w.at, deleted: null, ...mark });
     } else if (w.method === 'PUT') {
-      const r = records.find((r) => r.id === idOf(w.path));
-      if (r && r.version <= w.body.version) Object.assign(r, { data: w.body.data, version: w.body.version + 1, ...mark });
+      const i = records.findIndex((r) => r.id === idOf(w.path));
+      const r = records[i];
+      if (!r || r.version > w.body.version) return;
+      // Never older than the version it was made from, on a device whose clock is behind.
+      Object.assign(r, { data: w.body.data, version: w.body.version + 1, updated: Math.max(r.updated, w.at), ...mark });
+      if (!cursor) records.unshift(...records.splice(i, 1)); // a list is newest first, by `updated`
     } else if (w.method === 'DELETE') {
       const version = Number(new URLSearchParams(w.path.split('?')[1]).get('version'));
       const i = records.findIndex((r) => r.id === idOf(w.path) && (r.deleted || r.version <= version));
       if (i < 0) return;
       const [r] = records.splice(i, 1);
-      trash.push(r.deleted ? r : { ...r, deleted: Date.now(), version: r.version + 1, ...mark });
+      trash.push(r.deleted ? r : { ...r, updated: Math.max(r.updated, w.at), deleted: w.at, version: r.version + 1, ...mark });
     }
   };
   for (const w of before) if (!queued.has(JSON.stringify(w))) lay(w, false);
@@ -202,25 +209,37 @@ async function pushState() {
 // ---- the phone: the screen kept on, the icon's count ----
 
 let lock = null; // the WakeLockSentinel while the screen is kept on
-let keepAwake = false; // the app asked for the lock and has not released it
-let taking = null; // a request to the browser on its way, so two calls at once take one lock
+let keepAwake = false; // the app holds the lock, or takes it again when shown
+let taking = null; // a request to the browser on its way, so two calls at once take one lock; a release forgets it
 
-/** Asks the browser to keep the screen on. False where it has no wake lock or refuses one (a hidden page, a low battery). */
+/**
+ * Asks the browser to keep the screen on. False where it has no wake lock or refuses one (a hidden page, a low battery),
+ * and when the app released the lock before the browser gave it.
+ */
 function takeLock() {
-  taking ??= (async () => {
+  if (taking) return taking;
+  const mine = (async () => {
     try {
       const sentinel = await navigator.wakeLock.request('screen');
+      if (taking !== mine) {
+        await sentinel.release();
+        return false;
+      }
       // The browser lets go whenever the page is hidden; the lock is taken again when it is shown.
       sentinel.addEventListener('release', () => {
         if (lock === sentinel) lock = null;
       });
       lock = sentinel;
+      keepAwake = true;
       return true;
     } catch {
       return false;
     }
-  })().finally(() => (taking = null));
-  return taking;
+  })().finally(() => {
+    if (taking === mine) taking = null;
+  });
+  taking = mine;
+  return mine;
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -259,12 +278,12 @@ export const handroll = {
     async create(kind, data) {
       const id = crypto.randomUUID();
       const res = await call('POST', '/api/records', { kind, data, id }, true);
-      return res.queued ? { record: { id, kind, data, version: 1, created: 0, updated: 0, deleted: null, pending: true }, queued: true } : res;
+      return res.queued ? { record: { id, kind, data, version: 1, created: res.at, updated: res.at, deleted: null, pending: true }, queued: true } : res;
     },
     /** `version` is the one you read. A stale one throws a HandrollError with status 409 and `current`. */
     async update(id, data, version) {
       const res = await call('PUT', `/api/records/${encodeURIComponent(id)}`, { data, version }, true);
-      return res.queued ? { record: { id, data, version: version + 1, pending: true }, queued: true } : res;
+      return res.queued ? { record: { id, data, version: version + 1, updated: res.at, pending: true }, queued: true } : res;
     },
     /** Soft delete; `undo(event_id)` brings it back. */
     async remove(id, version) {
@@ -303,13 +322,11 @@ export const handroll = {
    */
   wakeLock: {
     async request() {
-      if (lock) return true;
-      if (!(await takeLock())) return false;
-      keepAwake = true;
-      return true;
+      return lock ? true : takeLock();
     },
     async release() {
       keepAwake = false;
+      taking = null;
       const held = lock;
       lock = null;
       await held?.release().catch(() => {});

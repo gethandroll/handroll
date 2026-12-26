@@ -75,7 +75,7 @@ export const approvals: ApprovalsCore = {
     try {
       const change = await plan(env, agent, payload, row.app_id); // validated again: the world may have moved since it was asked
       try {
-        await commit(db, [...settle('approved', null, change.appId), ...change.statements]);
+        await commit(db, [...settle('approved', null, change.appId), ...change.statements], payload.app?.slug);
       } catch (error) {
         const lost = await decided();
         if (lost) throw lost;

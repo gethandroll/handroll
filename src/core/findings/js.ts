@@ -1,7 +1,8 @@
 import { parse, type AnyNode, type Expression, type Program, type SpreadElement } from 'acorn';
 import { full, fullAncestor } from 'acorn-walk';
-import { LIBRARY_PREFIX, LIMITS, type Finding, type WrittenFile } from '../../contract';
-import { held, resolve, type Libraries, type Rule } from './index';
+import { LIBRARY_PREFIX, type Finding } from '../../contract';
+import { specifierFrom, type ImportNames } from './html';
+import { held, linesOf, missing, notServed, otherHost, resolve, type Libraries, type Rule } from './index';
 
 // Rules for a script: its syntax, and what it imports and loads. Only a literal is checked; a template with
 // expressions, a variable or a call is passed over, because what it names is not known before the script runs.
@@ -10,10 +11,33 @@ import { held, resolve, type Libraries, type Rule } from './index';
 type Arg = Expression | SpreadElement;
 
 const SCRIPT = /\.m?js$/;
-const TYPESCRIPT = /\.(?:m?ts|tsx)$/;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const WORKERS = new Set(['Worker', 'SharedWorker']);
 const GLOBALS = new Set(['window', 'globalThis', 'self']);
+
+/**
+ * A line this long was written by a tool. Such a file is a library or a bundle, whose `eval`, workers and dynamic loads
+ * are often feature tests and fallbacks that a page never reaches, so only its syntax and its static imports are sure.
+ */
+const BUILT_LINE = 500;
+function isBuilt(text: string) {
+  for (let from = 0; from + BUILT_LINE <= text.length;) {
+    const end = text.indexOf('\n', from);
+    if ((end === -1 ? text.length : end) - from >= BUILT_LINE) return true;
+    if (end === -1) return false;
+    from = end + 1;
+  }
+  return false;
+}
+
+/** JavaScript to check: a script file, or a script written in a page. */
+export interface Source {
+  text: string;
+  path: string; // the draft path of the file that holds it, which its imports are relative to
+  line: number; // the line of that file its text begins on
+  page: string | null; // the page that runs it, when that is known
+  kinds: ('module' | 'script')[]; // what it may be run as: it is a break only when it is none of them
+}
 
 /** The string a node holds when it is a plain literal, or null. */
 function text(node: Arg | null | undefined): string | null {
@@ -39,10 +63,11 @@ function reference(node: Arg | null | undefined): { ref: string; fromScript: boo
 }
 
 /**
- * The path a fetch or worker URL names from a page. The script does not know which page loads it, so a relative URL is
+ * The path a fetch or worker URL names from a page. A script file does not know which page loads it, so a relative URL is
  * checked only when every page is at the root, and the root is then the folder it resolves from.
  */
-function fromPage(ref: string, paths: ReadonlySet<string>): string | null {
+function fromPage(ref: string, page: string | null, paths: ReadonlySet<string>): string | null {
+  if (page !== null) return resolve(ref, page);
   if (!ref.startsWith('/')) {
     for (const path of paths) if (path.endsWith('.html') && path.includes('/')) return null;
   }
@@ -69,19 +94,6 @@ const isObjectUrl = (node: Arg | null | undefined) =>
   node.callee.object.name === 'URL' &&
   node.callee.property.type === 'Identifier' &&
   node.callee.property.name === 'createObjectURL';
-
-/**
- * Whether a reference is on a host other than the app's. An app host's name is `<slug>--<user>.<domain>`, and a page does
- * not know its own domain, so a name with `--` in its first label is taken to be the app's own, and let pass.
- */
-function otherHost(ref: string): boolean {
-  if (!/^(?:https?:)?\/\//i.test(ref)) return false;
-  try {
-    return !new URL(ref.startsWith('//') ? `https:${ref}` : ref).hostname.split('.')[0]!.includes('--');
-  } catch {
-    return false;
-  }
-}
 
 /** A library id's version as numbers, `[major, minor, patch, build]`: an id with no `-<build>` is build 1. */
 const versionOf = (id: string) => {
@@ -114,21 +126,39 @@ export function newestId(name: string, libraries: Libraries): string | null {
 function libraryPath(specifier: string, libraries: Libraries): string | null {
   const parts = specifier.split('/');
   const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
-  const id = newestId(name, libraries);
+  const id = newestId(name, libraries) ?? newestId(name.replace(/\.js$/, ''), libraries);
   return id && `${LIBRARY_PREFIX}${id}/index.js`;
 }
 
 type Use = 'import' | 'fetch' | 'worker';
 
+/** The addresses the app's import maps give a specifier: by the whole of it, else by its longest prefix that ends in `/`. */
+function mapped(specifier: string, { targets: names }: ImportNames): readonly { ref: string; page: string }[] {
+  const whole = names.get(specifier);
+  if (whole || !names.size) return whole ?? [];
+  for (let end = specifier.lastIndexOf('/'); end > 0; end = specifier.lastIndexOf('/', end - 1)) {
+    const targets = names.get(specifier.slice(0, end + 1));
+    if (targets) return targets.map(({ ref, page }) => ({ ref: ref + specifier.slice(end + 1), page }));
+  }
+  return [];
+}
+
+type Problem = { rule: string; message: string } | null;
+
+/**
+ * What is wrong with an import, given the import maps, or null. Which page's map applies is not known, so it is a break
+ * only when it is one under each map that names it. A name must be mapped; a path that loads as it is needs no map.
+ */
+function importProblem(ref: string, source: Source, paths: ReadonlySet<string>, libraries: Libraries, names?: ImportNames): Problem {
+  const plain = problem(ref, 'import', false, source, paths, libraries);
+  if (plain === null || !names) return plain;
+  if (!names.complete) return null;
+  const wrong = mapped(specifierFrom(ref, source.path), names).map((t) => problem(t.ref, 'import', false, { path: t.page, page: t.page }, paths, libraries));
+  return wrong.length === 0 ? plain : wrong.includes(null) ? null : wrong[0]!;
+}
+
 /** What is wrong with one literal reference, or null. */
-function problem(
-  ref: string,
-  use: Use,
-  fromScript: boolean,
-  file: WrittenFile,
-  paths: ReadonlySet<string>,
-  libraries: Libraries,
-): { rule: string; message: string } | null {
+function problem(ref: string, use: Use, fromScript: boolean, source: Pick<Source, 'path' | 'page'>, paths: ReadonlySet<string>, libraries: Libraries): Problem {
   if (use === 'worker' && ref.startsWith('blob:')) {
     return {
       rule: 'blob-worker',
@@ -155,78 +185,75 @@ function problem(
     };
   }
   if (use === 'import' && !/^(?:\/|\.\.?\/)/.test(ref) && !SCHEME.test(ref)) {
-    const library = libraryPath(ref, libraries);
+    // A package may be named like a file (`chart.js`).
+    const library = paths.has(resolve(`./${ref}`, source.path) ?? '') ? null : libraryPath(ref, libraries);
     if (library) {
       return {
         rule: 'bare-import',
-        message: `Cannot import '${ref}': a browser needs a path, not a package name. Import '${library}' instead, unless an import map in the page maps '${ref}'.`,
+        message: `Cannot import '${ref}': a browser needs a path, not a package name. Import '${library}' instead.`,
       };
     }
     const last = ref.split('/').at(-1)!;
     if (last.includes('.'))
       return {
         rule: 'bare-import',
-        message: `Cannot import '${ref}': a browser needs a path, not a name. Write './${ref}' for a file of this app, unless an import map in the page maps '${ref}'.`,
+        message: `Cannot import '${ref}': a browser needs a path, not a name. Write './${ref}' for a file of this app.`,
       };
     return {
       rule: 'bare-import',
-      message: `Cannot import '${ref}': a browser needs a path, not a package name, and no served library has that name. Upload the code as a file and import it by path, or pick a library from /_handroll/libraries.json. If an import map in the page maps the name, this is not a break.`,
+      message: `Cannot import '${ref}': a browser needs a path, not a package name, and no served library has that name. Upload the code as a file and import it by path, or pick a library from /_handroll/libraries.json.`,
     };
   }
   // A module specifier is resolved from the script; a fetch or worker URL from the page.
-  const path = use === 'import' || fromScript ? resolve(ref, file.path) : fromPage(ref, paths);
-  if (path === null || held(path, paths)) return null;
+  const path = use === 'import' || fromScript ? resolve(ref, source.path) : fromPage(ref, source.page, paths);
+  if (path === null) return null;
+  const why = missing(path, paths, libraries);
+  if (why === null) {
+    const language = use === 'fetch' ? null : notServed(path);
+    return language === null ? null : { rule: 'ts-not-served', message: language };
+  }
   if (use === 'fetch') {
     // The app host serves its own /api, and a page file at its name without the extension.
     if (path === 'api' || path.startsWith('api/')) return null;
-    if (ref.startsWith('/') && !path.split('/').at(-1)!.includes('.') && held(`${path}.html`, paths)) return null;
+    if (!path.split('/').at(-1)!.includes('.') && held(`${path}.html`, paths, libraries)) return null;
   }
-  const verb = use === 'import' ? 'imports' : use === 'fetch' ? 'fetches' : 'starts a worker from';
-  return { rule: 'missing-path', message: `${file.path} ${verb} ${ref}, but the app has no file ${path}. Upload ${path} or correct the path.` };
+  // A script in a folder may be a worker, which loads from beside itself.
+  if (use !== 'import' && source.page === null && held(resolve(ref, source.path) ?? '', paths, libraries)) return null;
+  return { rule: 'missing-path', message: `Cannot ${use === 'worker' ? 'start a worker from' : use} ${ref}. ${why}` };
 }
 
-export const js: Rule = (file, paths, libraries) => {
-  if (TYPESCRIPT.test(file.path)) {
-    return [
-      {
-        file: file.path,
-        line: 1,
-        rule: 'ts-not-served',
-        message: 'A browser does not run TypeScript, and the host does not compile it. Write this file as .js, or build it to .js before uploading.',
-      },
-    ];
-  }
-  // A file this large is noted as too big and not parsed, so a bundle costs nothing on each write.
-  if (!SCRIPT.test(file.path) || file.text === undefined || file.size > LIMITS.file_note_bytes) return [];
+export const js: Rule = (file, paths, libraries, names) =>
+  !SCRIPT.test(file.path) || file.text === undefined
+    ? []
+    : // A page may load a file either way, and a classic script runs sloppy-mode code (`with`, octal literals, `<!--` comments) that a module rejects.
+      script({ text: file.text, path: file.path, line: 1, page: null, kinds: ['module', 'script'] }, paths, libraries, names);
 
-  // A file is a break only when it fails as a module and as a classic script: a page may load it either way, and a
-  // classic script runs sloppy-mode code (`with`, octal literals, `<!--` comments) that a module rejects.
+/** The rules for one script. Its syntax error is the one of the first kind it may be. */
+export function script(source: Source, paths: ReadonlySet<string>, libraries: Libraries, names?: ImportNames): Finding[] {
   let ast: Program | null = null;
-  let moduleError: unknown;
-  try {
-    ast = parse(file.text, { ecmaVersion: 'latest', sourceType: 'module', locations: true, allowHashBang: true });
-  } catch (error) {
-    moduleError = error;
+  let failure: unknown;
+  for (const sourceType of source.kinds) {
     try {
-      ast = parse(file.text, { ecmaVersion: 'latest', sourceType: 'script', locations: true, allowHashBang: true });
-    } catch {
-      // Both failed: the module's error is the one reported.
+      ast = parse(source.text, { ecmaVersion: 'latest', sourceType, allowHashBang: true });
+      break;
+    } catch (error) {
+      failure ??= error;
     }
   }
   if (!ast) {
-    const { loc, message } = moduleError as SyntaxError & { loc?: { line: number } };
+    const { loc, message } = failure as SyntaxError & { loc?: { line: number } };
     return [
       {
-        file: file.path,
-        line: loc?.line ?? 1,
+        file: source.path,
+        line: source.line - 1 + (loc?.line ?? 1),
         rule: 'js-syntax',
-        message: `Syntax error: ${message.replace(/\s*\(\d+:\d+\)$/, '')}. This file will not run until it is fixed.`,
+        message: `Syntax error: ${message.replace(/\s*\(\d+:\d+\)$/, '')}. This script will not run until it is fixed.`,
       },
     ];
   }
 
-  return scan(file, paths, libraries, ast);
-};
+  return scan(source, paths, libraries, names, ast);
+}
 
 /**
  * Whether a call cannot stop the page: it sits in the block of a `try`, or it is a fallback, the right side of `||` or
@@ -244,29 +271,37 @@ function guarded(ancestors: AnyNode[]): boolean {
   return false;
 }
 
-function scan(file: WrittenFile, paths: ReadonlySet<string>, libraries: Libraries, ast: Program): Finding[] {
+function scan(source: Source, paths: ReadonlySet<string>, libraries: Libraries, names: ImportNames | undefined, ast: Program): Finding[] {
   const found: Finding[] = [];
-  const add = (node: AnyNode, rule: string, message: string) => found.push({ file: file.path, line: node.loc?.start.line ?? 1, rule, message });
+  const lineAt = linesOf(source.text);
+  const add = (node: AnyNode, rule: string, message: string) => found.push({ file: source.path, line: source.line - 1 + lineAt(node.start), rule, message });
   const addProblem = (node: AnyNode, ref: string | null, use: Use, fromScript = false) => {
-    const wrong = ref === null ? null : problem(ref, use, fromScript, file, paths, libraries);
+    const wrong =
+      ref === null ? null : use === 'import' ? importProblem(ref, source, paths, libraries, names) : problem(ref, use, fromScript, source, paths, libraries);
     if (wrong) add(node, wrong.rule, wrong.message);
   };
 
+  // An import or an export from a file stands at the top of a module, never inside anything.
+  for (const n of ast.body) {
+    if ((n.type === 'ImportDeclaration' || n.type === 'ExportAllDeclaration' || n.type === 'ExportNamedDeclaration') && n.source) {
+      addProblem(n, text(n.source), 'import');
+    }
+  }
+  if (isBuilt(source.text)) return found;
+
   // Names that hold a blob: URL, so that `new Worker(url)` is seen after `const url = URL.createObjectURL(blob)`.
+  // One name may be bound twice, in two functions, and then what it holds at the worker is not known.
   const objectUrls = new Set<string>();
-  full(ast, (node) => {
+  const bound = new Map<string, number>();
+  full(ast, (node, _state, type) => {
     const n = node as AnyNode;
+    if (type === 'VariablePattern' && n.type === 'Identifier') bound.set(n.name, (bound.get(n.name) ?? 0) + 1);
     if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && isObjectUrl(n.init)) objectUrls.add(n.id.name);
   });
 
   fullAncestor(ast, (node, _state, ancestors) => {
     const n = node as AnyNode;
     switch (n.type) {
-      case 'ImportDeclaration':
-      case 'ExportAllDeclaration':
-      case 'ExportNamedDeclaration':
-        if (n.source) addProblem(n, text(n.source), 'import');
-        break;
       case 'ImportExpression':
         addProblem(n, text(n.source), 'import');
         break;
@@ -294,7 +329,7 @@ function scan(file: WrittenFile, paths: ReadonlySet<string>, libraries: Librarie
           }
         } else if (n.callee.type === 'Identifier' && WORKERS.has(n.callee.name)) {
           const arg = n.arguments[0];
-          if (isObjectUrl(arg) || (arg?.type === 'Identifier' && objectUrls.has(arg.name))) {
+          if (isObjectUrl(arg) || (arg?.type === 'Identifier' && objectUrls.has(arg.name) && bound.get(arg.name) === 1)) {
             addProblem(n, 'blob:', 'worker');
           } else {
             const target = reference(arg);

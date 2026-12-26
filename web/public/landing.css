@@ -294,7 +294,6 @@ main:is(.on-list, :has(#joined:target, #joined-end:target)) :is(#joined, #joined
 .hub-tile { border-radius: 4px; background: #22201d; border: 1px solid #35322d; display: flex; flex-direction: column; overflow: hidden; text-align: center; }
 .hub-tile-top { padding: 7px 4px 5px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 9px; font-weight: 650; }
 .hub-tile-foot { padding: 3px 2px; border-top: 1px solid #322f2a; font-size: 7.5px; color: #b8b2a6; }
-.hub-tile-foot.draft { border-top: 0; padding-top: 0; padding-bottom: 4px; color: #a8a296; }
 .hub-tile.dash { border-style: dashed; border-color: #6b655c; background: transparent; color: #b8b2a6; align-items: center; justify-content: center; gap: 3px; padding: 6px 4px; font-size: 9px; font-weight: 600; }
 .h-ico { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; flex: none; }
 .h-ico svg { width: 18px; height: 18px; display: block; }

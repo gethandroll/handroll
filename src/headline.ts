@@ -80,9 +80,10 @@ function reach(methods: string[] = ['GET']) {
   return does.length === 1 ? `${does[0]} only` : new Intl.ListFormat('en-GB').format(does);
 }
 // A key the owner called "Garmin key" reads "the Garmin key", not "the Garmin key key"; a connection likewise.
-const keyName = (name: string) => `the ${name.replace(/\s+key$/i, '')} key you saved`;
+export const called = (name: string, what = 'key') => `the ${name.replace(RegExp(` +${what}$`, 'i'), '')} ${what}`;
+const keyName = (name: string) => `${called(name)} you saved`;
 const using = (name: string, connections: readonly string[]) =>
-  connections.includes(name) ? `, using the ${name.replace(/\s+connection$/i, '')} connection you set up` : `, using ${keyName(name)}`;
+  `, using ${connections.includes(name) ? `${called(name, 'connection')} you set up` : keyName(name)}`;
 // A key with a `token_path` is sent only to that path, and buys the token each request carries.
 const sends = (host: HostGrant, connections: readonly string[]) =>
   host.secret === undefined
@@ -90,7 +91,9 @@ const sends = (host: HostGrant, connections: readonly string[]) =>
     : host.token_path === undefined
       ? using(host.secret, connections)
       : `, trading ${keyName(host.secret)} for a short-lived token there`;
-const contacts = (connections: readonly string[]) => (host: HostGrant) => `It can contact ${host.host} (${reach(host.methods)})${sends(host, connections)}`;
+/** One site a script may contact, how, and with which key: "It can contact api.example.com (read only), using the Garmin key you saved". */
+export const contacts = (connections: readonly string[]) => (host: HostGrant) =>
+  `It can contact ${host.host} (${reach(host.methods)})${sends(host, connections)}`;
 
 /**
  * What a script's grants let it do, as the sentences the owner reads: when it runs, what it can read and change,

@@ -105,7 +105,7 @@ export function scrubStream(secrets: string[]): TransformStream<Uint8Array, Uint
       controller.enqueue(removed);
       i = found.at + found.length;
     }
-    carry = buf.slice(Math.max(i, 0));
+    carry = buf.slice(i);
   };
   return new TransformStream({
     transform(chunk, controller) {

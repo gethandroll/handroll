@@ -613,9 +613,9 @@ export const auth: AuthCore = {
     const assertion = response as AuthenticationResponseJSON;
     if (challenge.purpose !== purpose || typeof assertion?.id !== 'string') throw refused;
     const passkey = await directory(env)
-      .prepare('SELECT id, owner, public_key, counter, transports, name FROM passkeys WHERE id = ?')
+      .prepare('SELECT id, owner, public_key, counter, transports FROM passkeys WHERE id = ?')
       .bind(assertion.id)
-      .first<{ id: string; owner: string; public_key: ArrayBuffer | number[]; counter: number; transports: string | null; name: string }>();
+      .first<{ id: string; owner: string; public_key: ArrayBuffer | number[]; counter: number; transports: string | null }>();
     // The browser offered a passkey that is not in this Handroll: say so, since trying the same one again cannot work.
     if (!passkey) {
       const message = 'This Handroll does not know that passkey. Try again and choose a different one.';
@@ -639,7 +639,7 @@ export const auth: AuthCore = {
       .prepare('UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?')
       .bind(result.authenticationInfo.newCounter, Date.now(), passkey.id)
       .run();
-    return { owner: passkey.owner, passkeyId: passkey.id, passkeyName: passkey.name };
+    return { owner: passkey.owner, passkeyId: passkey.id };
   },
 
   async registerAgent(env, a) {

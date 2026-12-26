@@ -153,7 +153,6 @@ const routes = {
     );
   },
 
-  'POST usage': () => null,
   'POST errors': () => null,
 };
 

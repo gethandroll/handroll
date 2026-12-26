@@ -245,8 +245,8 @@ export function Ask({
   wide = false,
 }: {
   id: string;
-  /** What the box is for, for screen readers (the rolling openers are decoration). */
-  label: string;
+  /** What the box is for, for screen readers, where there is no `title` (the rolling openers are decoration). */
+  label?: string;
   phrases?: Phrases;
   /** A fixed heading instead of the rolling openers. */
   title?: string;

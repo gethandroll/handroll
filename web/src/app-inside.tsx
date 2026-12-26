@@ -231,14 +231,14 @@ function Keeps({ app }: { app: AppDetail }) {
  * What an app keeps, what its script does on its own and what agents do for it, behind one row on the app's page.
  * `onChange` is called after a change here that can settle something the app needed its owner for.
  */
-export function Inside({ slug, onChange }: { slug: string; onChange?: () => void }) {
+export function Inside({ slug, onChange }: { slug: string; onChange: () => void }) {
   const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
   const agents = useLoad(get.agents);
   if (error) return <Unavailable error={error} />;
   if (!app) return <Loading />;
   const changed = () => {
     reload();
-    onChange?.();
+    onChange();
   };
   // Only a list known to be empty hides the fix: while the agents load, or if they cannot, the ask box can still copy the prompt.
   const noAgent = agents.data?.length === 0;

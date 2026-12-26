@@ -1,6 +1,7 @@
 import { CoreError, GRANT_CODE_TTL_MS, INSTALLED_TTL_MS, type GrantCore, type Owner } from '../contract';
 import { USERNAME, appHost, isSlug, superHost } from '../host';
 import { auth, originOf, sha256Hex } from './auth';
+import { randomText } from './base64';
 import { count } from './counters';
 import { asCoreError } from './errors';
 import { crossing, directory } from './db';
@@ -19,14 +20,6 @@ export function checkGrant(stateHash: unknown, path: unknown): asserts stateHash
   if (typeof stateHash !== 'string' || !HASH.test(stateHash)) throw new CoreError(400, 'bad_request', 'The state is not a sha-256 hash');
   if (!isGrantPath(path)) throw new CoreError(400, 'bad_request', 'The path must start with one /');
 }
-
-const randomCode = () => {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-};
 
 /** Whether `slug` and `username` are the two halves of an app's address: what /grant takes before it reads anything. */
 export const isAppAddress = (slug: unknown, username: unknown): slug is string => isSlug(slug) && typeof username === 'string' && USERNAME.test(username);
@@ -72,7 +65,7 @@ export const grantCodes: GrantCore = {
     const missing = new CoreError(404, 'not_found', 'No app here');
     const app = isAppAddress(slug, username) ? await grantApp(env, slug, username, who.owner) : null;
     if (!app) throw missing;
-    const code = randomCode();
+    const code = randomText();
     const now = Date.now();
     const db = directory(env);
     await whileIn(

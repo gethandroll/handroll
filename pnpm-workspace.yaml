@@ -4,6 +4,9 @@
 minimumReleaseAge: 10080
 
 patchedDependencies:
+  # The validator runs a schema's `pattern` with JavaScript's own engine, which can take exponential time. The patch adds
+  # a fourth argument to `Validator`, the function that builds a pattern's test. Drop it once the package takes one.
+  '@cfworker/json-schema@4.1.8': patches/@cfworker__json-schema@4.1.8.patch
   '@cloudflare/workers-oauth-provider@1.3.0': patches/@cloudflare__workers-oauth-provider@1.3.0.patch
   # The local Artifacts simulator's binding never disposed the RPC results it unwraps, so the git tests printed
   # "An RPC result was not disposed properly" whenever GC collected one. Drop it once miniflare disposes them itself.

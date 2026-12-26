@@ -1,6 +1,8 @@
 import { html as htmlSpec, parse, type DefaultTreeAdapterMap } from 'parse5';
-import type { Finding } from '../../contract';
-import { held, resolve, type Rule } from './index';
+import { LIMITS, type Finding, type WrittenFile } from '../../contract';
+import { styles } from './css';
+import { missing, notServed, otherHost, resolve, type Libraries, type Rule } from './index';
+import { script } from './js';
 
 type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
@@ -27,28 +29,94 @@ const EVENT_NAMES = new Set(
 );
 const isEventHandler = (name: string) => name.startsWith('on') && EVENT_NAMES.has(name.slice(2));
 
-const ABSOLUTE = /^(https?:)?\/\//i;
-
-/**
- * Whether a reference is on a host other than the app's. An app host's name is `<slug>--<user>.<domain>` and a page does
- * not know its own domain, so a name with `--` in its first label is taken to be the app's own, and let pass. The script
- * rule decides the same way; the two must agree.
- */
-function otherHost(ref: string): boolean {
-  if (!ABSOLUTE.test(ref)) return false;
-  try {
-    return !new URL(ref.startsWith('//') ? `https:${ref}` : ref).hostname.split('.')[0]!.includes('--');
-  } catch {
-    return false;
-  }
-}
-
 /** What a `<link>` loads that the page needs: only these two `rel`s are checked, never `icon`, `manifest` or `preconnect`. */
 const LOADING_RELS = ['stylesheet', 'modulepreload'];
 
-/** Rules for a page: its syntax, and what it loads. */
-export const html: Rule = (file, paths) => {
-  if (file.text === undefined || !/\.html$/i.test(file.path)) return [];
+/**
+ * What the import maps of an app's pages map each name or address to, with the page that says so: an address in a map is
+ * relative to its page. A script does not know which page loads it, so a name may have several. `complete` is false when
+ * a page was not read, and its map may send any import anywhere.
+ */
+export interface ImportNames {
+  targets: ReadonlyMap<string, readonly { ref: string; page: string }[]>;
+  complete: boolean;
+}
+
+/** A specifier as an import map matches it: a path or an address as the whole address it is from the file `from`, a name as it is. */
+export function specifierFrom(ref: string, from: string): string {
+  if (!/^(?:\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(ref)) return ref;
+  try {
+    return new URL(ref, `https://app.invalid/${from}`).href;
+  } catch {
+    return ref;
+  }
+}
+
+/** The names the import maps of these files give. A map's scopes count as the map itself does, which can only miss a finding. */
+export function importNames(files: WrittenFile[]): ImportNames {
+  const names = new Map<string, { ref: string; page: string }[]>();
+  let complete = true;
+  for (const { path, text, size } of files) {
+    if (!PAGE.test(path)) continue;
+    if (text === undefined || size > LIMITS.findings_file_bytes) {
+      complete = false;
+      continue;
+    }
+    if (!/importmap/i.test(text)) continue;
+    for (const el of nodesOf(parse(text))) {
+      if (!('tagName' in el) || el.tagName !== 'script' || kindOf(el) !== 'importmap') continue;
+      let map;
+      try {
+        map = JSON.parse(textOf(el)?.value ?? '') as { imports?: object; scopes?: object } | null;
+      } catch {
+        continue; // The page's own rules report it.
+      }
+      for (const imports of [map?.imports, ...Object.values(map?.scopes ?? {})])
+        for (const [name, ref] of Object.entries(imports ?? {})) {
+          if (typeof ref !== 'string') continue;
+          const key = specifierFrom(name, path);
+          const targets = names.get(key) ?? [];
+          targets.push({ ref, page: path });
+          names.set(key, targets);
+        }
+    }
+  }
+  return { targets: names, complete };
+}
+
+const PAGE = /\.html$/i;
+const JAVASCRIPT = /^(?:text|application)\/(?:x-)?(?:java|ecma)script$/;
+
+/** What a browser takes a `<script>` for: null for a type it does not run, whose text is the page's own data. */
+function kindOf(el: Element): 'module' | 'script' | 'importmap' | null {
+  const type =
+    el.attrs
+      .find((a) => a.name === 'type')
+      ?.value.trim()
+      .toLowerCase() ?? '';
+  if (type === 'module' || type === 'importmap') return type;
+  return type === '' || JAVASCRIPT.test(type) ? 'script' : null;
+}
+
+/** The text written inside a script or a style. */
+function textOf(el: Element) {
+  const node = el.childNodes[0];
+  return node && 'value' in node ? node : undefined;
+}
+
+/** Every node of a page in its order, a template's content aside. An explicit stack: a page may nest deeper than the call stack allows. */
+function* nodesOf(root: Node): Generator<Node> {
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    yield node;
+    if ('childNodes' in node) for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]!);
+  }
+}
+
+/** Rules for a page: its syntax, what it loads, and the scripts and styles written in it. */
+export const html: Rule = (file, paths, libraries, names) => {
+  if (file.text === undefined || !PAGE.test(file.path)) return [];
   const text = file.text;
   const found: Finding[] = [];
   const add = (line: number, rule: string, message: string) => found.push({ file: file.path, line, rule, message });
@@ -61,19 +129,18 @@ export const html: Rule = (file, paths) => {
     },
   });
 
-  // An explicit stack: a page may nest deeper than the call stack allows.
-  const stack: Node[] = [document];
   let lastComment: Node | undefined;
-  while (stack.length > 0) {
-    const node = stack.pop()!;
+  for (const node of nodesOf(document)) {
     if (node.nodeName === '#comment') {
       const end = node.sourceCodeLocation?.endOffset ?? 0;
       if (end >= text.length && (!lastComment || (lastComment.sourceCodeLocation?.startOffset ?? 0) < (node.sourceCodeLocation?.startOffset ?? 0))) {
         lastComment = node;
       }
     }
-    if ('tagName' in node) element(node, add, file.path, paths);
-    if ('childNodes' in node) for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]!);
+    if ('tagName' in node) {
+      element(node, add, file.path, paths, libraries);
+      found.push(...written(node, file.path, paths, libraries, names));
+    }
   }
 
   if (unclosedComment && lastComment) {
@@ -86,7 +153,26 @@ export const html: Rule = (file, paths) => {
   return found;
 };
 
-function element(el: Element, add: (line: number, rule: string, message: string) => void, from: string, paths: ReadonlySet<string>) {
+/** The findings of a script or a style written in the page. The host lets both run. One with no end tag has swallowed markup, which is told already. */
+function written(el: Element, page: string, paths: ReadonlySet<string>, libraries: Libraries, names?: ImportNames): Finding[] {
+  const { tagName: tag, sourceCodeLocation: where } = el;
+  const node = textOf(el);
+  if ((tag !== 'script' && tag !== 'style') || el.namespaceURI !== htmlSpec.NS.HTML || !where?.endTag || !node) return [];
+  const attr = (name: string) => el.attrs.find((a) => a.name === name)?.value;
+  const line = node.sourceCodeLocation?.startLine ?? where.startLine;
+  if (tag === 'style') return /^(?:text\/css)?$/i.test(attr('type') ?? '') ? styles(node.value, page, line, paths, libraries) : [];
+  const kind = kindOf(el);
+  if (kind === null || attr('src') !== undefined || attr('nomodule') !== undefined) return [];
+  if (kind !== 'importmap') return script({ text: node.value, path: page, line, page, kinds: [kind] }, paths, libraries, names);
+  try {
+    JSON.parse(node.value);
+    return [];
+  } catch {
+    return [{ file: page, line, rule: 'html-syntax', message: 'This import map is not valid JSON, so the page maps no names. Check its quotes and commas.' }];
+  }
+}
+
+function element(el: Element, add: (line: number, rule: string, message: string) => void, from: string, paths: ReadonlySet<string>, libraries: Libraries) {
   const tag = el.tagName;
   const where = el.sourceCodeLocation;
   const line = where?.startLine ?? 1;
@@ -135,7 +221,9 @@ function element(el: Element, add: (line: number, rule: string, message: string)
     return;
   }
   const path = resolve(target, from);
-  if (path !== null && !held(path, paths)) {
-    add(refLine, 'missing-path', `\`${target}\` loads \`${path}\`, which the app does not have. Write that file, or fix the path.`);
-  }
+  if (path === null) return;
+  const why = missing(path, paths, libraries);
+  const language = tag === 'script' && kindOf(el) !== null ? notServed(path) : null;
+  if (why !== null) add(refLine, 'missing-path', `\`${target}\` loads nothing. ${why}`);
+  else if (language !== null) add(refLine, 'ts-not-served', language);
 }

@@ -119,7 +119,7 @@ export function newestLayer(name: string, layers = LAYERS): Layer | undefined {
 export const layerNames = (layers = LAYERS) => [...new Set(Object.values(layers).map((layer) => layer.name))].sort();
 
 /** A layer by name (its newest version) or by id. */
-export const layerOf = (ref: string, layers = LAYERS) => (ref.includes('@') ? layerById(ref, layers) : newestLayer(ref, layers));
+export const layerOf = (ref: string) => (ref.includes('@') ? layerById(ref) : newestLayer(ref));
 
 const invalid = (message: string) => new CoreError(422, 'invalid', message, { field: 'layers' });
 
@@ -141,9 +141,9 @@ export function resolveLayers(names: string[], layers = LAYERS): { layers: Layer
 }
 
 /** The checks of an app's pins, for `run_preview`: each with its layer's id and its name. */
-export const checksOf = (pins: LayerPin[], layers = LAYERS) =>
+export const checksOf = (pins: LayerPin[]) =>
   pins.flatMap((pin) => {
-    const layer = layerById(`${pin.name}@${pin.version}`, layers);
+    const layer = layerById(`${pin.name}@${pin.version}`);
     return layer
       ? Object.entries(layer.checks).map(([name, check]) => ({
           layer: layer.id,

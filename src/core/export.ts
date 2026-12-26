@@ -14,7 +14,7 @@ import type {
   ScriptRunView,
   TesterFeedback,
 } from '../contract';
-import { appGrantsOf, apps, appOrigin, gatesOf, iconVersion } from './apps';
+import { appGrantsOf, apps, gatesOf, summary } from './apps';
 import { appUsage } from './app-usage';
 import { approvals } from './approvals';
 import { crossing, directory, owned, type Handle, type Store } from './db';
@@ -73,9 +73,8 @@ const unlessEmpty = (name: string, items: unknown[]): [string, [string]][] => (i
 /** Base64 of a stream of bytes, in pieces, holding at most the bytes of one read of it and a remainder of two. */
 export async function* base64(body: ReadableStream<Uint8Array>): Text {
   const reader = body.getReader();
-  // The runtime's own encoder. Building a binary string for `btoa` cost seconds of CPU per hundred MB, enough for a
+  // `toBase64` is the runtime's own encoder. Building a binary string for `btoa` cost seconds of CPU per hundred MB, enough for a
   // full account to pass the Worker's CPU limit and end its download short.
-  const encode = (bytes: Uint8Array) => bytes.toBase64();
   let rest = new Uint8Array(0);
   try {
     for (;;) {
@@ -89,9 +88,9 @@ export async function* base64(body: ReadableStream<Uint8Array>): Text {
       }
       const whole = bytes.length - (bytes.length % 3);
       rest = bytes.slice(whole);
-      for (let i = 0; i < whole; i += STEP) yield encode(bytes.subarray(i, Math.min(i + STEP, whole)));
+      for (let i = 0; i < whole; i += STEP) yield bytes.subarray(i, Math.min(i + STEP, whole)).toBase64();
     }
-    if (rest.length) yield encode(rest);
+    if (rest.length) yield rest.toBase64();
   } finally {
     await reader.cancel().catch(() => {});
   }
@@ -235,15 +234,7 @@ async function removedDetail(env: Env, session: Session, row: AppRow, username: 
   const count = new Map((counts!.results as { kind: string; n: number }[]).map((c) => [c.kind, c.n]));
   return {
     brief: row.brief ? (JSON.parse(row.brief) as AppBrief) : null,
-    id: row.id,
-    slug: row.slug,
-    name: row.name,
-    about: row.about,
-    accent: row.accent,
-    icon_url: `/s/apps/${row.id}/icon.svg?v=${await iconVersion(row.icon)}`,
-    url: appOrigin(env, row.slug, username),
-    live_version: row.live_version,
-    draft_version: row.draft_version,
+    ...(await summary(env, row, username)),
     attention: [],
     review_mode: row.review_mode === 1,
     icon: row.icon,

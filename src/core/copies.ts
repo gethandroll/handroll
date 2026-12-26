@@ -12,11 +12,12 @@ import {
   type Owner,
 } from '../contract';
 import { isSlug, superHost } from '../host';
-import { appGrantsOf, apps, guard } from './apps';
-import { originOf, sha256Hex } from './auth';
+import { appGrantsOf, apps, guard, loadKinds } from './apps';
+import { originOf } from './auth';
 import { storedRoutines } from './routines';
 import { crossing, directory, owned } from './db';
 import { addDaily } from './quota';
+import { linkCodeHash, newLinkCode } from './sharing';
 
 // Copy links: one person gives another a copy of one version of an app, files only. A link is single use and pinned to
 // the version that was live when it was made. What else the copy has (name, sentence, shortcuts, icon, accent, kinds, phone scope, and its
@@ -26,11 +27,6 @@ import { addDaily } from './quota';
 const COPY_TTL_MS = 14 * 24 * 60 * 60_000;
 /** Slugs tried in turn when the receiver already has the offered one, or takes it between the check and the write. */
 const SLUG_TRIES = 5;
-
-const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-/** A link's code: 128 random bits. */
-const newCode = () => hex(crypto.getRandomValues(new Uint8Array(16)));
-const codeHash = (code: unknown) => sha256Hex(typeof code === 'string' ? code : '');
 
 const noLink = () => new CoreError(404, 'not_found', "This copy link can't be used any more. Ask for a new one.");
 const noApp = () => new CoreError(404, 'not_found', 'No such app');
@@ -72,7 +68,7 @@ async function open(env: Env, code: unknown): Promise<Open> {
      JOIN users u ON u.id = c.owner AND u.removed IS NULL AND u.suspended IS NULL AND u.username IS NOT NULL
      WHERE c.code_hash = ? AND c.used IS NULL AND c.revoked IS NULL AND c.expires > ?`,
     )
-    .bind(await codeHash(code), Date.now())
+    .bind(await linkCodeHash(code), Date.now())
     .first<Open>();
   if (!row) throw noLink();
   return row;
@@ -165,12 +161,12 @@ export const copyLinks: CopiesCore = {
     const app = await ownApp(env, session.owner, appId);
     if (app.live_version === null)
       throw new CoreError(409, 'conflict', `"${app.name}" has never been published, so there is nothing to give. Publish it first.`);
-    const code = newCode();
+    const code = newLinkCode();
     const link: CopyLink = { id: crypto.randomUUID(), created: Date.now(), expires: Date.now() + COPY_TTL_MS };
     const db = crossing(env, 'copies.offer');
     const made = db
       .prepare('INSERT INTO copies (id, code_hash, owner, app_id, version, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(link.id, await codeHash(code), session.owner, app.id, app.live_version, link.created, link.expires);
+      .bind(link.id, await linkCodeHash(code), session.owner, app.id, app.live_version, link.created, link.expires);
     await addDaily(db, session.owner, 'copy_links', made);
     return { code, url: `${originOf(superHost(env))}/copy/${code}`, link };
   },
@@ -214,7 +210,7 @@ export const copyLinks: CopiesCore = {
   async used(env, session, code) {
     const app = await crossing(env, 'copies.open')
       .prepare('SELECT a.slug, a.name, a.deleted FROM copies c JOIN apps a ON a.id = c.used_by_app AND a.owner = ? WHERE c.code_hash = ?')
-      .bind(session.owner, await codeHash(code))
+      .bind(session.owner, await linkCodeHash(code))
       .first<{ slug: string; name: string; deleted: number | null }>();
     if (app?.deleted)
       throw new CoreError(
@@ -232,16 +228,7 @@ export const copyLinks: CopiesCore = {
   async accept(env, session, code): Promise<AppDetail> {
     for (let attempt = 0; ; attempt++) {
       const link = await open(env, code);
-      const { results } = await owned(env, link.owner)
-        .prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ? ORDER BY name')
-        .bind(link.app_id)
-        .all<{ name: string; schema: string; search_fields: string; file_fields: string }>();
-      const kinds = results.map((k) => ({
-        name: k.name,
-        schema: plainSchema(JSON.parse(k.schema)) as KindDef['schema'],
-        search_fields: JSON.parse(k.search_fields),
-        file_fields: JSON.parse(k.file_fields),
-      }));
+      const kinds = (await loadKinds(env, link.owner, link.app_id)).map((k) => ({ ...k, schema: plainSchema(k.schema) as KindDef['schema'] }));
       const input: InstallInput = {
         id: crypto.randomUUID(),
         slug: await freeSlug(env, session.owner, link.slug),

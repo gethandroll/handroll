@@ -11,8 +11,6 @@ const AT = /^\/[^\s?#]{0,200}:\d{1,7}:\d{1,7}$/;
 const invalid = (message: string) => new CoreError(422, 'invalid', message, { field: 'errors' });
 const notFound = () => new CoreError(404, 'not_found', 'No such app');
 
-type Row = AppErrorView;
-
 export const appErrors: AppErrorsCore = {
   async report(env, actor, appId, errors) {
     if (actor.type !== 'app' && actor.type !== 'preview') throw new CoreError(403, 'forbidden', "Only the app's own pages report its errors");
@@ -65,7 +63,7 @@ export const appErrors: AppErrorsCore = {
     const { results } = await owned(env, owner)
       .prepare('SELECT message, at, version, count, first, last FROM app_errors WHERE app_id = ? AND owner = ? ORDER BY last DESC, id DESC LIMIT ?')
       .bind(appId, owner, LIMITS.app_errors)
-      .all<Row>();
+      .all<AppErrorView>();
     return results;
   },
 };

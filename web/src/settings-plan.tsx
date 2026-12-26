@@ -68,7 +68,15 @@ export function PlanSection({ me, onPlan }: { me: Me; onPlan: () => Promise<void
       <h2 id="s-plan">Your plan</h2>
       <p>
         <strong>{PLAN_WORDS[plan.plan]}</strong>
-        {plan.until && <span class="muted"> · until {dated(plan.until)}</span>}
+        {plan.until && (
+          <span class="muted">
+            {/* A yearly plan may end on this day of next year. */}
+            {' · '}
+            {plan.cancelled
+              ? `Cancelled, ends ${dated(plan.until, plan.until - Date.now() < 300 * 864e5)}`
+              : `${plan.renews ? 'renews' : 'until'} ${dated(plan.until)}`}
+          </span>
+        )}
       </p>
       <p class="muted">
         {plan.used.apps} of {plan.limits.apps} apps. Each can have {peopleBeside(plan.limits.app_members)}.

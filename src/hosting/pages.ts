@@ -3,6 +3,7 @@ import { stepsHtml } from 'add-to-home';
 import stepsJs from 'add-to-home/browser.js?raw';
 import stepsCss from 'add-to-home/steps.css?raw';
 import { renderSVG } from 'uqr';
+import { MARK } from '../mark';
 
 // The platform's own pages on an app host. Each gets the app CSP; `nonce` is that response's nonce.
 type App = { name: string; accent: string };
@@ -17,8 +18,7 @@ export function accentVars(accent: string) {
   return `--accent:${accent};--on-accent:${(l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? '#000' : '#fff'}`;
 }
 
-// The folded-h mark, the same polygons as web/src/mark.tsx draws: a change to the mark is made in every copy.
-const BRAND_FOOT = html`<footer class="brand-foot"><svg class="mark" viewBox="16 10 32 44" aria-hidden="true"><polygon class="crease" points="16,47 26,32.6 16,54"/><polygon class="crease" points="36.3,34 41,24 38,34"/><polygon class="crease" points="38,34 48,34 38,39"/><polygon class="paper" points="16,10 26,10 26,32.6 16,47"/><polygon class="paper" points="16,54 27,54 41,24 30,24"/><polygon class="paper" points="41,24 48,34 38,34"/><polygon class="paper" points="38,39 48,34 48,54 38,54"/></svg><span>Handroll</span></footer>`;
+const BRAND_FOOT = html`<footer class="brand-foot">${MARK}<span>Handroll</span></footer>`;
 
 // Handroll's own 4px corners, and the app's icon drawn at 60% on its accent tile with the 14% corner, as the super app shows it.
 const shell = (nonce: string, accent: string, title: string, body: unknown, head: unknown = '', foot: unknown = '') => html`<!doctype html>

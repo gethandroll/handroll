@@ -9,6 +9,9 @@ overrides:
   cross-spawn@>=7.0.0 <7.1.0: 7.1.2
 
 patchedDependencies:
+  '@cfworker/json-schema@4.1.8':
+    hash: eb1740c8900bbefdc4670df1f5de092b10922db17104570eb9b46a28a4f90ec0
+    path: patches/@cfworker__json-schema@4.1.8.patch
   '@cloudflare/workers-oauth-provider@1.3.0':
     hash: d76f8ed8e950d5cc5e14f79ac82d114de6e758047af4194f455b0760daf177c3
     path: patches/@cloudflare__workers-oauth-provider@1.3.0.patch
@@ -22,7 +25,7 @@ importers:
     dependencies:
       '@cfworker/json-schema':
         specifier: 4.1.8
-        version: 4.1.8
+        version: 4.1.8(patch_hash=eb1740c8900bbefdc4670df1f5de092b10922db17104570eb9b46a28a4f90ec0)
       '@cloudflare/playwright':
         specifier: 1.4.0
         version: 1.4.0(playwright-core@1.66.0)
@@ -54,7 +57,7 @@ importers:
         specifier: 8.3.5
         version: 8.3.5
       add-to-home:
-        specifier: github:gethandroll/add-to-home#v0.2.2
+        specifier: https://codeload.github.com/gethandroll/add-to-home/tar.gz/1d8ccce5d574048b6df2bd4eca22096bc16551fb
         version: https://codeload.github.com/gethandroll/add-to-home/tar.gz/1d8ccce5d574048b6df2bd4eca22096bc16551fb(esbuild@0.28.2)(uqr@0.1.3)
       agents:
         specifier: 0.36.3
@@ -77,6 +80,9 @@ importers:
       preact:
         specifier: 11.3.0
         version: 11.3.0
+      re2js:
+        specifier: 2.11.0
+        version: 2.11.0
       stripe:
         specifier: 23.3.0
         version: 23.3.0
@@ -2097,6 +2103,10 @@ packages:
   quickselect@3.0.0:
     resolution: {integrity: sha512-XdjUArbK4Bm5fLLvlm5KpTFOiOThgfWWI4axAZDWg4E/0mKdZyI9tNEfds27qCi1ze/vwTR16kvmmGhRra3c2g==}
 
+  re2js@2.11.0:
+    resolution: {integrity: sha512-AUEYOZh80ndDTsO4lge/I158J/3DPdBMyl1Al7v01bRbLfbrmTAYY+QzJaNNhNosEyyl0JsPw6aXL/TOCrru0Q==}
+    engines: {node: '>=20.0.0'}
+
   reflect-metadata@0.2.2:
     resolution: {integrity: sha512-urBwgfrvVP/eAyXx4hluJivBKzuEbSQs9rKWCrCkbSxNv8mxPcUZKeuoF3Uy4mJl3Lwprp6yy5/39VWigZ4K6Q==}
 
@@ -2709,7 +2719,7 @@ snapshots:
       '@babel/helper-string-parser': 8.1.8
       '@babel/helper-validator-identifier': 8.1.8
 
-  '@cfworker/json-schema@4.1.8': {}
+  '@cfworker/json-schema@4.1.8(patch_hash=eb1740c8900bbefdc4670df1f5de092b10922db17104570eb9b46a28a4f90ec0)': {}
 
   '@cloudflare/kv-asset-handler@0.5.1': {}
 
@@ -3538,7 +3548,7 @@ snapshots:
   agents@0.36.3(@babel/core@7.29.13)(@babel/runtime@7.29.20)(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/server@2.5.0)(rolldown@1.4.0)(vite@8.4.3(esbuild@0.28.2)(yaml@2.9.1))(zod@4.6.7):
     dependencies:
       '@babel/plugin-proposal-decorators': 8.1.7(@babel/core@7.29.13)
-      '@cfworker/json-schema': 4.1.8
+      '@cfworker/json-schema': 4.1.8(patch_hash=eb1740c8900bbefdc4670df1f5de092b10922db17104570eb9b46a28a4f90ec0)
       '@modelcontextprotocol/client': 2.5.0
       '@opentelemetry/api': 1.10.0
       '@rolldown/plugin-babel': 0.2.4(@babel/core@7.29.13)(@babel/runtime@7.29.20)(rolldown@1.4.0)(vite@8.4.3(esbuild@0.28.2)(yaml@2.9.1))
@@ -4134,6 +4144,8 @@ snapshots:
   pvutils@1.2.0: {}
 
   quickselect@3.0.0: {}
+
+  re2js@2.11.0: {}
 
   reflect-metadata@0.2.2: {}
 

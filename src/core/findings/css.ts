@@ -1,28 +1,46 @@
 import { CssSyntaxError, parse, type Declaration } from 'postcss';
 import type { Finding } from '../../contract';
-import { held, resolve, type Rule } from './index';
+import { missing, otherHost, resolve, type Libraries, type Rule } from './index';
 
 // The app host serves a stylesheet under `style-src 'self'`, so an `@import` can only name a file of the app.
 // Other loads (`url()` for an image or a font) are checked only for a path the app does not hold.
 
 const IMPORT_TARGET = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s)"']+))/i;
 const URL_CALL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)"']*))\s*\)/gi;
-const OTHER_HOST = /^(?:https?:)?\/\//i;
+
+/**
+ * Whether a block left open on `line` took in rules meant to stand after it. A browser closes what is open at the end of
+ * the file, so a last block works as it is; a rule set no deeper than the open block is the sign of a brace forgotten.
+ */
+function tookRules(text: string, line: number): boolean {
+  const [opener = '', ...after] = text.split('\n').slice(line - 1);
+  const depth = (s: string) => s.length - s.trimStart().length;
+  return !opener.trimStart().startsWith('@') && after.some((s) => s.includes('{') && depth(s) <= depth(opener));
+}
 
 const newlines = (text: string) => text.split('\n').length - 1;
 
 /** Rules for a stylesheet: its syntax, and what it loads. */
-export const css: Rule = (file, paths) => {
-  if (file.text === undefined || !file.path.toLowerCase().endsWith('.css')) return [];
+export const css: Rule = (file, paths, libraries) =>
+  file.text === undefined || !file.path.toLowerCase().endsWith('.css') ? [] : styles(file.text, file.path, 1, paths, libraries);
+
+/** The rules for the styles in `path`, a stylesheet or a page with a `<style>`, whose text begins on `line`. */
+export function styles(text: string, path: string, line: number, paths: ReadonlySet<string>, libraries: Libraries): Finding[] {
+  const above = line - 1;
   let root;
   try {
-    root = parse(file.text, { from: file.path });
+    // `<!--` and `-->` are allowed between rules, and mean nothing there.
+    root = parse(
+      text.replace(/<!--|-->/g, (mark) => ' '.repeat(mark.length)),
+      { from: path },
+    );
   } catch (error) {
     if (!(error instanceof CssSyntaxError)) throw error;
+    if (error.reason === 'Unclosed block' && !tookRules(text, error.line ?? 1)) return [];
     return [
       {
-        file: file.path,
-        line: error.line ?? 1,
+        file: path,
+        line: above + (error.line ?? 1),
         rule: 'css-syntax',
         message: `CSS syntax error: ${error.reason}. Fix this line; the browser drops the rules around it.`,
       },
@@ -30,15 +48,10 @@ export const css: Rule = (file, paths) => {
   }
 
   const found: Finding[] = [];
-  const missing = (ref: string, line: number, how: string) => {
-    const path = resolve(ref, file.path);
-    if (path === null || held(path, paths)) return;
-    found.push({
-      file: file.path,
-      line,
-      rule: 'missing-path',
-      message: `${how} loads ${path}, which the app does not hold. Add that file or correct the path.`,
-    });
+  const loads = (ref: string, line: number, how: string) => {
+    const target = resolve(ref, path);
+    const why = target === null ? null : missing(target, paths, libraries);
+    if (why !== null) found.push({ file: path, line: above + line, rule: 'missing-path', message: `${how} loads nothing. ${why}` });
   };
 
   root.walkAtRules('import', (rule) => {
@@ -46,14 +59,14 @@ export const css: Rule = (file, paths) => {
     const ref = match?.[1] ?? match?.[2] ?? match?.[3];
     if (ref === undefined) return;
     const line = rule.source?.start?.line ?? 1;
-    if (OTHER_HOST.test(ref.trim())) {
+    if (otherHost(ref.trim())) {
       found.push({
-        file: file.path,
-        line,
+        file: path,
+        line: above + line,
         rule: 'other-host',
         message: `@import of ${ref} is refused: a stylesheet loads only from the app's own files. Copy that stylesheet into the app and import the copy.`,
       });
-    } else missing(ref, line, `@import ${ref}`);
+    } else loads(ref, line, `@import ${ref}`);
   });
 
   root.walkDecls((decl: Declaration) => {
@@ -62,9 +75,9 @@ export const css: Rule = (file, paths) => {
     const before = newlines(decl.prop + (decl.raws.between ?? ''));
     for (const m of decl.value.matchAll(URL_CALL)) {
       const ref = m[1] ?? m[2] ?? m[3] ?? '';
-      missing(ref, first + before + newlines(decl.value.slice(0, m.index)), `url(${ref})`);
+      loads(ref, first + before + newlines(decl.value.slice(0, m.index)), `url(${ref})`);
     }
   });
 
   return found;
-};
+}

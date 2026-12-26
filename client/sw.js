@@ -423,14 +423,16 @@ async function write(event) {
     if (later(res.status)) throw new Error(`server ${res.status}`);
     return res;
   } catch {
+    let at;
     // One at a time, so writes made together keep their order and each sees the ones before it.
     await navigator.locks.request('queue-write', async () => {
       const follows = await followsQueued(copy).catch(() => false); // never a reason to lose the write
-      await queue.pushRequest({ request: copy, metadata: { follows, person } }); // also registers the Background Sync tag
+      at = Date.now();
+      await queue.pushRequest({ request: copy, metadata: { follows, person }, timestamp: at }); // also registers the Background Sync tag
     });
     await tell({ type: 'queue', count: (await shown()).length });
     event.waitUntil(flush('write').catch(() => {}));
-    return Response.json({ queued: true }, { status: 202 });
+    return Response.json({ queued: true, at }, { status: 202 });
   }
 }
 
@@ -444,9 +446,9 @@ const pending = async () =>
     await Promise.all(
       (await shown())
         .filter(({ request }) => !isFile(request.url))
-        .map(async ({ request }) => {
+        .map(async ({ request, timestamp }) => {
           const url = new URL(request.url);
-          return { method: request.method, path: url.pathname + url.search, body: await bodyOf(request) };
+          return { method: request.method, path: url.pathname + url.search, body: await bodyOf(request), at: timestamp };
         }),
     )
   ).filter((w) => !carriesRecord(w.method) || isObject(w.body));

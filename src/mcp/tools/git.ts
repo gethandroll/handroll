@@ -71,9 +71,9 @@ tool({
     const { status, commit, app: now, written } = await apps.syncPush(env, actor, (await appOf(env, actor, app)).id, note);
     const message =
       status === 'synced'
-        ? `The pushed commit${commit ? ` ${commit.slice(0, 7)}` : ''} is now the draft (version ${now.draft_version}). Nothing is live yet: check "app.files", call preview_app and look, then publish_app.`
+        ? `The pushed commit${commit ? ` ${commit.slice(0, 7)}` : ''} is now the draft (version ${now.draft_version}). Nothing is live yet: check "app.files", fix every entry of "findings.breaks", call preview_app and look, then publish_app.`
         : 'Nothing to take: "main" is already the app\'s newest version. If you expected a change, check that your push went to the branch "main" of the remote from git_token and that it succeeded.';
-    return ok({ status, commit, app: appShortView(now, true), findings: findingsOf(written, now), message });
+    return ok({ status, commit, app: appShortView(now, true), findings: await findingsOf(env, written, now), message });
   },
 });
 

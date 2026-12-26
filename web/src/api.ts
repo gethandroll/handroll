@@ -31,20 +31,27 @@ type Answer<R> = R extends { json(): Promise<infer T> } ? T : never;
 
 /**
  * The JSON of a successful answer, or an `ApiError` that says what went wrong in words for a screen. A 401 means
- * the session is gone, so the shell hears SIGNED_OUT.
+ * the session is gone, so the shell hears SIGNED_OUT. `read` takes something else than JSON from the answer.
  */
-export async function send<R extends { ok: boolean; status: number; json(): Promise<unknown> }>(request: Promise<R>): Promise<Answer<R>> {
+export async function send<R extends { ok: boolean; status: number; json(): Promise<unknown> }, T = Answer<R>>(
+  request: Promise<R>,
+  read: (res: R) => Promise<unknown> = (res) => res.json(),
+): Promise<T> {
   const res = await request.catch(() => {
     // It never reached the server (no connection, say): the browser's own words, like "Failed to fetch", are not for a screen.
     throw new ApiError(0, 'Could not reach Handroll. Check your connection and try again.', null);
   });
-  const json = (await res.json().catch(() => null)) as any;
+  const json = (await (res.ok ? read(res) : res.json()).catch(() => null)) as any;
   if (!res.ok) {
     if (res.status === 401) dispatchEvent(new Event(SIGNED_OUT));
     throw new ApiError(res.status, json?.error?.message ?? 'Something went wrong. Try again.', json);
   }
   return json;
 }
+
+/** The text of one file of a publish that waits; null when the connection dropped on the way. */
+export const pinnedText = (id: string, path: string): Promise<string | null> =>
+  send(api.approvals[':id'].file.$get({ param: { id }, query: { path } }), (res) => res.text());
 
 /** A request outside the typed API (sign-in under /auth, and static files), answered as `send` answers. */
 export const call = <T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> =>

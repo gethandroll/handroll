@@ -59,7 +59,7 @@ function MakeCopy({ app }: { app: AppDetail }) {
             value={slug}
             onInput={(e) => setAddress(e.currentTarget.value)}
           />
-          <p class="domain-preview" id="copy-address-preview">
+          <p class="muted domain-preview" id="copy-address-preview">
             Web address:{' '}
             {valid ? (
               <code>

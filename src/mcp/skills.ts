@@ -5,7 +5,6 @@ import browserSource from '../../client/guide/browser.md?raw';
 import connectorsSource from '../../client/guide/connectors.md?raw';
 import coreSource from '../../client/guide/core.md?raw';
 import designSource from '../../client/guide/design.md?raw';
-import expoSource from '../../client/guide/expo.md?raw';
 import gitSource from '../../client/guide/git.md?raw';
 import scriptsSource from '../../client/guide/scripts.md?raw';
 import sharedSource from '../../client/guide/shared.md?raw';
@@ -55,11 +54,6 @@ const PARTS = {
     about:
       "libraries and the phone's features: charts, maps, scanning, PDF, sound, video, 3D, WebAssembly, WebGPU, camera and sensors; what is tested here and what is refused. Read it before adding a library or promising one of these.",
   },
-  expo: {
-    source: expoSource,
-    about:
-      'an app built with Expo, for a user who already has an Expo project or wants iOS and Android builds from the same code; it needs a shell. Read it before choosing Expo.',
-  },
   shared: {
     source: sharedSource,
     about:
@@ -81,17 +75,12 @@ export const GUIDE_BUDGET: Record<'core' | GuideSection, number> = {
   connectors: 8_000,
   git: 5_000,
   browser: 7_000,
-  expo: 2_500,
   shared: 3_000,
 };
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];
 
-/**
- * The parts for an agent offered the git tools: both work in a clone. An agent connected through ChatGPT is not offered
- * them, so its guide leaves these parts out.
- */
-const GIT_PARTS: GuideSection[] = ['git', 'expo'];
-export const CHATGPT_SECTIONS = GUIDE_SECTIONS.filter((section) => !GIT_PARTS.includes(section)) as [GuideSection, ...GuideSection[]];
+/** An agent connected through ChatGPT is not offered the git tools, so its guide leaves their part out. */
+export const CHATGPT_SECTIONS = GUIDE_SECTIONS.filter((section) => section !== 'git') as [GuideSection, ...GuideSection[]];
 
 const ABOUT =
   "Build, change and publish an app on Handroll, the user's personal app platform: how to decide an app with the user, the work an agent keeps doing with its records, the files an app is made of, the data client, the component library, designing the screens, the preview cycle, server-side scripts and good practice. Use it before proposing, writing or changing any Handroll app.";
@@ -126,7 +115,7 @@ const core = (pointer: (section: GuideSection) => string, layerPointer: (name: s
   ].join('\n');
 
 const parts = Object.fromEntries(GUIDE_SECTIONS.map((section) => [section, hosts(PARTS[section].source)])) as Record<GuideSection, string>;
-// `git` is false for an agent connected through ChatGPT, which is offered neither the git tools nor their parts.
+// `git` is false for an agent connected through ChatGPT, which is offered neither the git tools nor their part.
 const sectionsFor = (git: boolean) => (git ? GUIDE_SECTIONS : CHATGPT_SECTIONS);
 const toolCore = (git: boolean) =>
   core(

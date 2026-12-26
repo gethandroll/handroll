@@ -72,7 +72,7 @@ A connection reads "…, using the Strava connection you set up". `GET` is "read
 - A key-for-token trade is not one of the run's 50 calls; its time counts in the 25 seconds.
 - A dry run sends `GET` only, and no key from a draft. It holds a write the grants allow, even before approval: checked, not sent, no key used, shown in `requests`. The script gets 200 and `{}`, or the next of `answers` (`{status, body}`), your guess: only a real run of the published script shows the service's reply, and an outside write has no undo.
 
-**What the user sees.** Every request the script makes or tries (never its query, headers or body) is listed under Inside the app in Handroll, "What it contacted lately".
+**What the user sees.** Each new `script.js` waits for their yes, always. Requests made or tried (never query, headers or body) are listed under Inside the app, "What it contacted lately".
 
 ```js connector-example.js
 // Once an hour, keep one `reading` record with the temperature outside.

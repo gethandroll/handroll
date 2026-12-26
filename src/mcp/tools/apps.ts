@@ -3,10 +3,10 @@ import { CoreError, LIMITS, type AppDetail, type Findings, type Owner, type Scri
 import { readAccess } from '../../core/access';
 import { apps, writeFiles } from '../../core/apps';
 import { approvals } from '../../core/approvals';
-import { auth, originOf } from '../../core/auth';
+import { auth, originOf, sha256Hex } from '../../core/auth';
 import { visit } from '../../core/behind';
 import { blobs } from '../../core/blobs';
-import { check } from '../../core/findings';
+import { checkDraft } from '../../core/findings/draft';
 import { newestId } from '../../core/findings/js';
 import { libraries } from '../../core/libraries';
 import { preferences } from '../../core/preferences';
@@ -64,7 +64,6 @@ const SECTION_ABOUT: Record<GuideSection, string> = {
   connectors: 'a script reaching another service',
   git: 'working on an app with git',
   browser: 'libraries, WebAssembly, WebGPU, camera and sensors',
-  expo: 'an app built with Expo',
   shared: 'an app other people use too',
 };
 
@@ -170,8 +169,6 @@ const BASE64_READ_BYTES = 1_000_000;
 
 type FileInput = string | { base64: string; sha256?: string | undefined } | null;
 
-const hex = (digest: ArrayBuffer) => Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, '0')).join('');
-
 /** The bytes of a `{ base64, sha256? }` file. A `sha256` that is not the digest of the bytes means they were damaged on the way: refuse them. */
 async function fromBase64(path: string, { base64, sha256 }: { base64: string; sha256?: string | undefined }) {
   let bytes: Uint8Array<ArrayBuffer>;
@@ -186,7 +183,7 @@ async function fromBase64(path: string, { base64, sha256 }: { base64: string; sh
     );
   }
   if (sha256 !== undefined) {
-    const actual = hex(await crypto.subtle.digest('SHA-256', bytes));
+    const actual = await sha256Hex(bytes);
     if (actual !== sha256)
       throw new CoreError(
         422,
@@ -240,12 +237,13 @@ async function edited(
   files: Record<string, FileInput> | undefined,
   edits: { path: string; old_string: string; new_string: string }[] = [],
 ) {
-  const out: Record<string, string> = {};
-  const from: Record<string, string> = {};
+  // Maps, and own keys alone: a file may be named `constructor`.
+  const out = new Map<string, string>();
+  const from = new Map<string, string>();
   for (const [i, { path, old_string, new_string }] of edits.entries()) {
-    if (files && path in files)
+    if (files && Object.hasOwn(files, path))
       throw new CoreError(400, 'bad_request', `"${path}" is in both files and edits. Send its full text in files, or edit it, not both.`);
-    let text = out[path];
+    let text = out.get(path);
     if (text === undefined) {
       const found = await readFile(env, owner, appId, path);
       if (!found) throw new CoreError(404, 'not_found', `edits[${i}]: no file "${path}" to edit. get_app lists the files.`);
@@ -257,7 +255,7 @@ async function edited(
           { field: `edits.${i}.path` },
         );
       text = found.text;
-      from[path] = found.entry.blob;
+      from.set(path, found.entry.blob);
     }
     const count = text.split(old_string).length - 1;
     if (count !== 1)
@@ -267,9 +265,12 @@ async function edited(
         `edits[${i}]: old_string occurs ${count} times in "${path}"; it must occur exactly once. ${count ? 'Include more surrounding text.' : 'Read the current text with get_app_file.'}`,
         { path, occurrences: count },
       );
-    out[path] = text.replace(old_string, () => new_string);
+    out.set(
+      path,
+      text.replace(old_string, () => new_string),
+    );
   }
-  return { out, from };
+  return { out: Object.fromEntries(out), from: Object.fromEntries(from) };
 }
 
 tool({
@@ -312,20 +313,20 @@ const finding = z.object({ file: z.string(), line: z.number(), rule: z.string(),
 /** What a write says about the files it stored: the files are stored all the same. Kept short: two tools carry it in the tool list. */
 export const findingsOutput = z
   .object({
-    breaks: z.array(finding).describe('What will stop a page working.'),
-    notes: z.array(finding).describe('Files too big to carry well on a phone.'),
+    breaks: z.array(finding).describe('What stops a page working.'),
+    notes: z.array(finding).describe('Too big for a phone, or to check.'),
     cut: z.number().describe('Findings left out: at most 10 a file and 50 in all.'),
   })
-  .describe('What is wrong with the files just written, which are stored all the same. Empty lists: nothing found.');
+  .describe('What is wrong with the files just written, which are stored all the same. Empty: nothing found.');
 
 /** The findings of the files a write stored, against the draft's whole file list, so a reference to a file written earlier is found. */
-export const findingsOf = (written: WrittenFile[], app: AppDetail): Findings => check(written, new Set(app.files.map((f) => f.path)), LIBRARY_INDEX, RETIRING);
+export const findingsOf = (env: Env, written: WrittenFile[], app: AppDetail): Promise<Findings> => checkDraft(env, written, app.files, LIBRARY_INDEX, RETIRING);
 
 tool({
   name: 'write_app_files',
   title: 'Write app files',
   description:
-    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. Answers "findings": "breaks" will stop the page working (syntax errors, missing paths, bare imports, what the host\'s policy refuses): fix them before preview_app; "notes" are files over 5 MB. The files are stored all the same. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
+    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. Answers "findings": "breaks" will stop the page working (syntax errors, missing paths, bare imports, what the host\'s policy refuses): fix them before preview_app; "notes" are files over 5 MB, or over 1 MB and not checked. The files are stored all the same. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
   input: z.strictObject({
     app: slug,
     files: z
@@ -375,7 +376,7 @@ tool({
       });
     };
     const { written, ...stored } = await write(EDIT_TRIES);
-    return ok({ app: appShortView(stored, !throughChatGPT()), findings: findingsOf(written, stored) });
+    return ok({ app: appShortView(stored, !throughChatGPT()), findings: await findingsOf(env, written, stored) });
   },
 });
 
@@ -476,7 +477,7 @@ tool({
   },
 });
 
-const PUBLISH = `Make the draft live, or with "version" an earlier version again. A draft that does not start when Handroll opens it is refused, or with "anyway" waits for the user. A first version that starts goes live at once: the user approved the app. Every later one: ${NEEDS_APPROVAL} The user sees each file's changes, and the request holds to those exact files: change the draft and you ask again.`;
+const PUBLISH = `Make the draft live, or with "version" an earlier version again. A draft that does not start when Handroll opens it is refused, or with "anyway" waits for the user. A first version that starts goes live at once: the user approved the app. Every later one: ${NEEDS_APPROVAL} A new script.js with a "hosts" grant always waits, a first version too. The user sees every change. Change the draft and ask again.`;
 
 tool({
   name: 'publish_app',

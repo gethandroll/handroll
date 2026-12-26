@@ -17,6 +17,7 @@ import { approvalHeadline } from '../headline';
 import { notifyUnreached } from './counters';
 import { memberIn, originOf, sha256Hex } from './auth';
 import { apns } from './apns';
+import { b64url } from './base64';
 import { mustBeRunning, storedGrants } from './scripts';
 import { appHost, superHost, vapidSubject } from '../host';
 import { call, run } from './effect';
@@ -59,11 +60,6 @@ type Bytes = Uint8Array<ArrayBuffer>;
 
 const invalid = (field: string, message: string) => new CoreError(422, 'invalid', message, { field });
 const text = (s: string) => new TextEncoder().encode(s);
-const b64url = (b: ArrayBuffer | Uint8Array) =>
-  btoa(String.fromCharCode(...new Uint8Array(b)))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
 const unb64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const join = (...parts: Bytes[]) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -420,7 +416,7 @@ export const push: PushCore = {
       const day = 86_400_000;
       throw new CoreError(
         409,
-        'quota',
+        'conflict', // as at the app's own limit, so a script catches one code
         `This account's apps have sent the ${LIMITS.user_notifications_per_day} notifications one account may send in a day. The count starts again at 00:00 UTC. Do not retry sooner.`,
         { limit: LIMITS.user_notifications_per_day, used: LIMITS.user_notifications_per_day, resets: Math.floor(now / day) * day + day },
       );

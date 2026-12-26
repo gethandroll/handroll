@@ -46,6 +46,7 @@ import { blobs } from './blobs';
 import { count } from './counters';
 import { cronWords, nextTime } from './cron';
 import { crossing, owned, type Batchable, type Handle } from './db';
+import { untilMidnight } from './history';
 import { lockedWords } from './plan-sql';
 import { plans } from './plans';
 import { push } from './push';
@@ -56,26 +57,19 @@ const BATCH_EVENTS = 100; // events handed to one onRecord call
 const BATCH_CHARS = 1_000_000; // and of their stored JSON, so one call's arguments stay small
 const ROUNDS = 5; // batches one deliver call works through before leaving the rest to the next kick or tick
 const SWEEP = 50; // scripts one tick takes on, of each sort
-/** What a dry run's held writes are answered with, as JSON the sandbox can build a reply from: one answer per write, each a status from 200 to 599 and any body. */
+/** What a dry run's held writes are answered with, JSON the sandbox can build a reply from: one answer per write, each a status from 200 to 599 and any body. */
 function checkAnswers(answers: unknown): HeldAnswer[] {
   const bad = (why: string) => new CoreError(400, 'bad_request', `answers ${why}`);
   if (!Array.isArray(answers) || answers.length > LIMITS.script_subrequests)
     throw bad(`is a list of at most ${LIMITS.script_subrequests} answers, one for each held write`);
-  let json: string;
-  try {
-    json = JSON.stringify(answers);
-  } catch {
-    throw bad('must be JSON');
-  }
-  if (json.length > LIMITS.egress_body_bytes) throw bad(`may hold at most ${LIMITS.egress_body_bytes} characters of JSON`);
-  const list = JSON.parse(json) as unknown[];
-  for (const a of list) {
+  if (JSON.stringify(answers).length > LIMITS.egress_body_bytes) throw bad(`may hold at most ${LIMITS.egress_body_bytes} characters of JSON`);
+  for (const a of answers as unknown[]) {
     const { status } = (a ?? {}) as { status?: unknown };
     if (typeof a !== 'object' || a === null || Array.isArray(a)) throw bad('holds an answer that is not an object like { status, body }');
     if (status !== undefined && !(Number.isInteger(status) && (status as number) >= 200 && (status as number) <= 599))
       throw bad('holds a status that is not a whole number from 200 to 599');
   }
-  return list as HeldAnswer[];
+  return answers as HeldAnswer[];
 }
 
 const RECORD_ACTIONS = "'record.create', 'record.update', 'record.delete', 'record.restore'";
@@ -396,13 +390,6 @@ async function spend(db: Handle<'owned'>, appId: string, counter: 'record_runs' 
   return taken.meta.changes > 0;
 }
 
-/** How long until the day's allowances start again, as a refusal says it. */
-function untilMidnight() {
-  const seconds = Math.max(1, Math.ceil((DAY - (Date.now() % DAY)) / 1000));
-  const hours = Math.ceil(seconds / 3600);
-  return { seconds, words: `It starts again at midnight UTC, in ${hours} ${hours === 1 ? 'hour' : 'hours'}.` };
-}
-
 /** Hand over one batch. True when more is waiting. */
 async function round(env: Env, appId: string): Promise<boolean> {
   // The apps and scripts of one id, before the owner is known: a delivery is kicked by an app's id alone.
@@ -543,13 +530,7 @@ export const scripts: ScriptsCore = {
     const target = await aim(env, actor, app, draft, grants);
     // Counted before it runs, so an agent cannot spend a metered key or the owner's AI at the rate it can call.
     if (!(await spend(owned(env, actor.owner), app.id, 'manual_runs', LIMITS.manual_runs_per_day))) {
-      const { seconds, words } = untilMidnight();
-      throw new CoreError(
-        429,
-        'rate_limited',
-        `This app has used its ${LIMITS.manual_runs_per_day} runs started by hand today, dry runs included. Nothing was run. ${words}`,
-        { retry_after: seconds },
-      );
+      throw untilMidnight(`This app has used its ${LIMITS.manual_runs_per_day} runs started by hand today, dry runs included. Nothing was run.`, Date.now());
     }
     const outcome = (await execute(env, app, { ...target, trigger: { type: 'manual', handler, ...(events && { events }) }, dryRun, at, answers: held }))!;
     if (await turnedOff(env, actor, app)) throw agentsOff();
@@ -600,12 +581,9 @@ export const scripts: ScriptsCore = {
     if (!(await spend(db, app.id, 'series_runs', LIMITS.series_runs_per_day, runs))) {
       const used =
         (await db.prepare('SELECT n FROM usage WHERE app_id = ? AND day = ? AND counter = ?').bind(app.id, today(), 'series_runs').first<number>('n')) ?? 0;
-      const { seconds, words } = untilMidnight();
-      throw new CoreError(
-        429,
-        'rate_limited',
-        `This app has ${Math.max(0, LIMITS.series_runs_per_day - used)} of its ${LIMITS.series_runs_per_day} runs in series left today and this series is ${runs}. Nothing was run. Ask for fewer, or wait: ${words}`,
-        { retry_after: seconds },
+      throw untilMidnight(
+        `This app has ${Math.max(0, LIMITS.series_runs_per_day - used)} of its ${LIMITS.series_runs_per_day} runs in series left today and this series is ${runs}. Nothing was run. Ask for fewer, or wait:`,
+        Date.now(),
       );
     }
 

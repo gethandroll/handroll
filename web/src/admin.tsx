@@ -11,8 +11,7 @@ import { touch, type Proof } from './settings';
 import { Back, Confirm, CopyBox, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
 import { fileSize, when } from './words';
 
-// The body type of this route asks for both fields; the server takes either alone, and a change to one must not
-// send the other's old value.
+// The server takes either field alone: a change to one must not send the other's old value.
 const put = (change: Partial<Pick<SignupState, 'open' | 'daily_cap'> & Proof>) => send(api.admin.signup.$put({ json: change }));
 
 /** The door: whether a stranger may join without an invite, how many a UTC day may take, and how many have today. */

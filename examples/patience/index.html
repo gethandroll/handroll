@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#43271a">
+  <title>Patience</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="rail">
+    <div class="who">
+      <h1>Patience</h1>
+      <p id="which"></p>
+    </div>
+    <p id="numbers"><span id="time" role="timer" aria-label="Time">0:00</span> <span id="count"></span></p>
+    <button id="open-menu" type="button" aria-label="Menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      <span id="dot" hidden></span>
+    </button>
+  </header>
+
+  <main id="table" aria-label="Card table">
+    <button id="stock" class="slot" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.5-5.6M20 3v5h-5"/></svg></button>
+    <div id="piles"></div>
+    <div id="mark" class="mark" hidden></div>
+  </main>
+
+  <div id="tray">
+    <section id="empty" class="slip" aria-label="How to play" hidden>
+      <p><b>Tap a card</b> and it goes where it fits, or drag it. Build the columns down in turns of red and black, and each suit up from its ace.</p>
+      <p>We solved this deal beforehand, so it can be won.</p>
+    </section>
+    <section id="stuck" class="slip" aria-labelledby="stuck-title" hidden>
+      <div class="title"><h2 id="stuck-title">No moves left</h2><button id="stuck-fold" type="button" aria-expanded="true" aria-describedby="stuck-title">Hide</button></div>
+      <p id="stuck-why"></p>
+      <div class="row">
+        <button id="stuck-undo" type="button" class="primary">Undo</button>
+        <button id="stuck-again" type="button">Start again</button>
+        <button id="stuck-new" type="button">New deal</button>
+      </div>
+    </section>
+    <section id="won" class="slip" aria-labelledby="won-title" hidden>
+      <h2 id="won-title">You won</h2>
+      <p id="won-how"></p>
+      <p id="won-best" hidden></p>
+      <button id="won-new" type="button" class="primary">Deal again</button>
+    </section>
+    <div id="note" class="slip" hidden><p id="note-text"></p><button id="note-do" type="button" hidden></button></div>
+    <button id="finish" type="button" class="primary" hidden>Finish: all cards up</button>
+  </div>
+
+  <nav id="bar" class="rail" aria-label="Game">
+    <button id="new" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11v15H8zM5 17V3h11M13.5 9.5v6M10.5 12.5h6"/></svg>New</button>
+    <button id="daily" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10.5h16M8 3v4M16 3v4"/></svg>Daily</button>
+    <button id="hint" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17c0-3-3-4-3-7.5a6 6 0 0 1 12 0C18 13 15 14 15 17zM10 21h4"/></svg>Hint</button>
+    <button id="undo" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-4"/></svg>Undo</button>
+  </nav>
+  <div id="showing" class="rail" hidden>
+    <p>Showing one way to win</p>
+    <button id="stop" type="button">Stop</button>
+  </div>
+  <p id="say" class="unseen" role="status"></p>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <div class="head"><h2 id="menu-title">Patience</h2><button type="button" class="close" aria-label="Close">✕</button></div>
+    <button id="update" type="button" class="primary" hidden>Load the new version</button>
+    <section>
+      <h3>This deal</h3>
+      <p id="promise"></p>
+      <div class="row">
+        <button id="again" type="button">Start it again</button>
+        <button id="show" type="button">Show me a win</button>
+      </div>
+      <div id="left" hidden>
+        <div id="left-last" class="row"></div>
+        <details id="left-more"><summary id="left-count"></summary><div id="left-rest" class="row"></div></details>
+      </div>
+    </section>
+    <section>
+      <h3>New deals</h3>
+      <div class="choice" role="group" aria-label="Cards turned from the stock">
+        <button type="button" data-set="draw" data-to="1">Draw one</button>
+        <button type="button" data-set="draw" data-to="3">Draw three</button>
+      </div>
+      <div class="choice" role="group" aria-label="Which deals">
+        <button type="button" data-set="random" data-to="false">Can be won</button>
+        <button type="button" data-set="random" data-to="true">Any deal</button>
+      </div>
+      <p id="deals-mean" class="muted"></p>
+    </section>
+    <section>
+      <h3>The table</h3>
+      <label class="switch"><span>Stock on the left</span><input type="checkbox" role="switch" data-set="left"></label>
+      <label class="switch"><span>Four colours <small>Hearts red, diamonds orange, spades black, clubs blue</small></span><input type="checkbox" role="switch" data-set="four"></label>
+      <label class="switch"><span>Show time, moves and points</span><input type="checkbox" role="switch" data-set="numbers"></label>
+      <label class="switch"><span>Sound</span><input type="checkbox" role="switch" id="sound"></label>
+      <p class="label" id="backs">Card backs</p>
+      <div class="choice" role="group" aria-labelledby="backs">
+        <button type="button" data-set="back" data-to="ink">Ink</button>
+        <button type="button" data-set="back" data-to="brick">Brick</button>
+        <button type="button" data-set="back" data-to="moss">Moss</button>
+      </div>
+    </section>
+    <section>
+      <h3>Your games</h3>
+      <p id="stats-none" class="muted" hidden></p>
+      <table id="stats" hidden>
+        <thead><tr><td></td><th scope="col">Draw one</th><th scope="col">Draw three</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section>
+      <h3>Points</h3>
+      <p class="muted">10 for a card to its foundation, 5 for one from the stock to a column, 5 for turning one over. Taking a card back off a foundation costs 15. Going through the stock again costs 100 drawing one, or 20 after the third time drawing three.</p>
+    </section>
+  </dialog>
+
+  <dialog id="days" aria-labelledby="days-title">
+    <div class="head"><h2 id="days-title">Daily deal</h2><button type="button" class="close" aria-label="Close">✕</button></div>
+    <p class="muted">One deal a day, the same on every phone, and every one can be won. Any past day can still be played.</p>
+    <div class="month">
+      <button id="earlier" type="button" aria-label="Earlier month">‹</button>
+      <h3 id="month" aria-live="polite"></h3>
+      <button id="later" type="button" aria-label="Later month">›</button>
+    </div>
+    <div id="calendar"></div>
+    <div id="day-best"></div>
+    <button id="play-day" type="button" class="primary"></button>
+    <button id="leave-day" type="button" hidden>Back to your other game</button>
+  </dialog>
+</body>
+</html>

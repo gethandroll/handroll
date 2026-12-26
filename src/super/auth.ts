@@ -4,10 +4,10 @@ import type { Context } from 'hono';
 import { CoreError } from '../contract';
 import { overLimit, tooMany } from '../core/ratelimit';
 import { ENROLL_PURPOSE, SESSION_COOKIE, SESSION_TTL_MS, auth, createSession, endSession, enrollOptions, enrollVerify, requestOrigin } from '../core/auth';
-import { asCoreError } from '../core/errors';
 import { review } from '../core/review';
 import { joinVerify, recoverVerify, users } from '../core/users';
 import { ASKED_COOKIE } from '../core/demos';
+import { answerCoreError } from './errors';
 
 type C = Context<{ Bindings: Env }>;
 
@@ -15,11 +15,7 @@ type C = Context<{ Bindings: Env }>;
 // sign-out.
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
-authRoutes.onError((error, c) => {
-  const known = asCoreError(error);
-  if (known) return c.json(known.toJSON(), known.status);
-  throw error;
-});
+authRoutes.onError(answerCoreError);
 
 // Every route here changes state, so a request from another site is refused.
 authRoutes.post('*', async (c, next) => {

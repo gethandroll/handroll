@@ -3,19 +3,16 @@
 // and is handed one preview token, as a cookie on that host.
 import { waitUntil } from 'cloudflare:workers';
 import type { Page } from '@cloudflare/playwright';
-import { CoreError, LIMITS, type BrowserCore, type BrowserRun } from '../contract';
+import { CoreError, LIMITS, type BrowserCore, type BrowserRun, type WidthCheck } from '../contract';
 import { appHost } from '../host';
 import { RUN_COOKIE, clockAt, runCookie } from '../preview-run';
 import { ownedAppBySlug } from './apps';
 import { APP_COOKIE, auth, originOf } from './auth';
 import { count } from './counters';
 import { crossing, owned, type Handle } from './db';
-import { deviceOf, player } from './play';
+import { WIDTHS, deviceOf, orNull, player, unchecked } from './play';
 import { scratch } from './scratch';
 import { users } from './users';
-
-/** The hosts a session may reach: the draft's preview host, alone. */
-export const BROWSER_HOSTS = (host: string) => [host];
 
 /**
  * The one place that touches `env.BROWSER`. Browser Run has no simulator in tests, so they replace these methods; the
@@ -42,7 +39,7 @@ export const driver = {
   ): Promise<{ page: Page; close(): Promise<void> }> {
     // Loaded here, so no other request pays for it.
     const { launch } = await import('@cloudflare/playwright');
-    const session = await launch(env.BROWSER!, { lab: o.lab, guardrails: { allowedDomains: BROWSER_HOSTS(o.host) } });
+    const session = await launch(env.BROWSER!, { lab: o.lab, guardrails: { allowedDomains: [o.host] } });
     try {
       const context = await session.newContext({
         ...deviceOf(o.computer),
@@ -63,9 +60,16 @@ export const driver = {
       throw error;
     }
   },
+
+  /** Gives every page of the session, and its service worker, another run cookie. */
+  async setRun(page: Page, host: string, run: string): Promise<void> {
+    await page.context().addCookies([{ name: RUN_COOKIE, value: run, url: `https://${host}`, httpOnly: true, secure: true, sameSite: 'Lax' }]);
+  },
 };
 
 const DAY_MS = 86_400_000;
+const SPARE_MS = 1_000; // what the checks of the widths leave of a run's time, so that running out of it is theirs alone
+const LOOK_MS = 2_000; // the longest a look at the played page's width takes
 
 const COUNT =
   "INSERT INTO usage (app_id, day, counter, n) VALUES (?, ?, 'browser', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1 WHERE n < ? RETURNING n";
@@ -161,14 +165,22 @@ async function zoneOf(page: Page): Promise<string | null> {
   }
 }
 
-/** That a computer's page scrolls sideways, in a sentence, or '' when it does not or the page cannot say. */
-async function sidewaysOf(page: Page): Promise<string> {
-  try {
-    const wide = await player.sideways(page);
-    return wide === null ? '' : `The page scrolls sideways: it is ${wide} pixels wide in a ${deviceOf(true).viewport.width}-pixel window.`;
-  } catch {
-    return '';
-  }
+const listed = (widths: WidthCheck[]) => new Intl.ListFormat('en').format(widths.map((w) => String(w.width)));
+
+/** What the checks of the widths found, in sentences. What sticks out is the page's own words, so it is left to `widths`. */
+function widthsSaid(widths: WidthCheck[]): string[] {
+  const wide = widths.filter((w) => w.page_width !== null);
+  const fits = widths.filter((w) => w.checked && w.page_width === null && w.scroller === null);
+  const inside = widths.filter((w) => w.scroller !== null);
+  const missed = widths.filter((w) => !w.checked);
+  return [
+    wide.length ? `The page scrolls sideways at ${listed(wide)} pixels wide: "widths" says how wide it is and, where that is sure, what sticks out.` : '',
+    fits.length ? `The page does not scroll sideways at ${listed(fits)} pixels wide.` : '',
+    inside.length
+      ? `At ${listed(inside)} pixels wide the page stays, but a scroller that fills most of the window moves sideways: right for a board, a wide table or swiped pages; otherwise make what "element" names in "widths" fit.`
+      : '',
+    missed.length ? `Not checked for sideways scrolling: ${listed(missed)} pixels wide, where the page did not open or the time ran out.` : '',
+  ];
 }
 
 /** The 429 for a day's count that is used up. The count starts again at the next UTC midnight. */
@@ -244,7 +256,8 @@ export const browser: BrowserCore = {
     const started = Date.now();
     // The page's clock is an offset from real time, taken once here: a run that opens a second session keeps it. Only a
     // play that cuts the network asks for a service worker; the rest run as a preview always has, with none.
-    const run = runCookie(at === undefined ? 0 : at - started, Boolean(play.steps?.some((step) => 'offline' in step)));
+    const cookie = (readOnly: boolean) => runCookie(at === undefined ? 0 : at - started, Boolean(play.steps?.some((step) => 'offline' in step)), readOnly);
+    const run = cookie(false);
     const url = `${originOf(host)}${play.page ?? '/'}`;
     const opened: Session[] = [];
     let over = false;
@@ -314,33 +327,48 @@ export const browser: BrowserCore = {
             }
           }
         }
+        const played_ms = Date.now() - started;
+        // A check page reports on the app and is no screen of it; opened again, it would run its checks again.
+        const measured = input.widths === true && !(play.page && !play.steps?.length && played.result);
+        const { width } = deviceOf(play.computer).viewport;
         // Before the checks, which may set a size of their own.
-        const sideways = play.computer ? await sidewaysOf(session.page) : '';
+        const here = measured ? await orNull(player.sideways(session.page), Math.min(Date.now() + LOOK_MS, ends - SPARE_MS)) : null;
         // On the same page, after the steps, so the checks count against the run's time like the steps do.
         const checks = input.checks?.length ? await player.runChecks(session.page, input.checks, { console: played.console, refused: played.refused }) : [];
         // The browser's own zone is asked of the page only when the message will say it.
         const own = at !== undefined && timezone === undefined ? await zoneOf(session.page) : null;
-        return { webgl, played, sideways, checks, own };
+        const widths = measured ? [here ?? unchecked(width)] : [];
+        if (measured) {
+          // Last, for it closes the played page. Without the cookie that stops writes, nothing is opened.
+          const until = Math.min(Date.now() + LIMITS.widths_ms, ends - SPARE_MS);
+          const others = WIDTHS.filter((w) => w !== width);
+          const held = await orNull(
+            driver.setRun(session.page, host, cookie(true)).then(() => true),
+            until,
+          );
+          widths.push(...(held ? await player.widths(session.page, url, play, others, until) : others.map(unchecked)));
+          widths.sort((a, b) => a.width - b.width);
+        }
+        return { webgl, played, played_ms, widths, checks, own };
       })();
-      const { webgl, played, sideways, checks, own } = await inTime(steps, ends, within).catch((error) => {
+      const { webgl, played, played_ms, widths, checks, own } = await inTime(steps, ends, within).catch((error) => {
         throw asUpstream(error);
       });
       const ms = Date.now() - started;
-      const { sheet, ...result } = played;
       return {
-        ...result,
-        sheet,
+        ...played,
         webgl,
         ms,
         runs_left: spent.left,
         checks,
+        widths,
         message: [
-          `The draft ran for ${(ms / 1000).toFixed(1)} s on a ${play.computer ? 'computer' : 'phone'}-sized screen, and ${result.frames.length} frames are in the sheet.`,
-          sideways,
+          `The draft ran for ${(played_ms / 1000).toFixed(1)} s on a ${play.computer ? 'computer' : 'phone'}-sized screen, and ${played.frames.length} frames are in the sheet.`,
+          ...widthsSaid(widths),
           webgl === 'lab' ? 'The page asked for WebGL, which the standard browser lacks, so it ran again in a browser that draws it.' : '',
           webgl === 'unavailable' ? WEBGL_UNAVAILABLE : '',
-          result.refused.length
-            ? `The page asked for ${result.refused.join(', ')}, which the browser would not reach: only the draft's own address is open to it.`
+          played.refused.length
+            ? `The page asked for ${played.refused.join(', ')}, which the browser would not reach: only the draft's own address is open to it.`
             : '',
           at === undefined && timezone === undefined
             ? ''

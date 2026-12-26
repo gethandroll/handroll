@@ -122,6 +122,7 @@ export const appUsage: AppUsageCore = {
     const usage: AppUsage = { errors, opened: { days: 0, devices: 0, last: null }, refused_writes: [], empty_searches: [], actions: {} };
     const refused = new Map<string, AppUsage['refused_writes'][number]>();
     const empty = new Map<string, AppUsage['empty_searches'][number]>();
+    const actions = new Map<string, number>();
     for (const { day, counter, n } of results) {
       const [type, ...rest] = counter.split(':');
       if (type === 'opened') {
@@ -141,12 +142,12 @@ export const appUsage: AppUsageCore = {
         empty.set(kind, row);
       } else if (!kept) {
         const name = rest.join(':');
-        usage.actions[name] = (usage.actions[name] ?? 0) + n;
+        actions.set(name, (actions.get(name) ?? 0) + n);
       }
     }
     usage.refused_writes = top([...refused.values()]);
     usage.empty_searches = top([...empty.values()]);
-    usage.actions = Object.fromEntries(top(Object.entries(usage.actions).map(([name, count]) => ({ name, count }))).map((a) => [a.name, a.count]));
+    usage.actions = Object.fromEntries(top([...actions].map(([name, count]) => ({ name, count }))).map((a) => [a.name, a.count]));
     return usage;
   },
 

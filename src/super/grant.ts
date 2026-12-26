@@ -4,9 +4,10 @@ import { deleteCookie, getCookie } from 'hono/cookie';
 import { CoreError, JOINED_COOKIE, joinedMark } from '../contract';
 import { appHost } from '../host';
 import { MARK } from '../mark';
-import { asCoreError } from '../core/errors';
 import { auth, originOf, sessionPasskey } from '../core/auth';
+import { asCoreError } from '../core/errors';
 import { checkGrant, grantApp, grantCodes, isAppAddress, isGrantPath } from '../core/grantcodes';
+import { answerCoreError } from './errors';
 
 // /grant: an app host with no cookie sends the browser here. A live session answers with a one-time code, back to the
 // app's own host. The code is worth nothing without the `__Host-grant` cookie of the browser that started, and it only
@@ -17,11 +18,7 @@ import { checkGrant, grantApp, grantCodes, isAppAddress, isGrantPath } from '../
 // cookie lives, and may be finished in another browser than the one the link opened in.
 export const grantRoutes = new Hono<{ Bindings: Env }>();
 
-grantRoutes.onError((error, c) => {
-  const known = asCoreError(error);
-  if (known) return c.json(known.toJSON(), known.status);
-  throw error;
-});
+grantRoutes.onError(answerCoreError);
 
 const STYLE = `
   :root {

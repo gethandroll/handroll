@@ -42,7 +42,7 @@ import { quota } from './quota';
 import { countWrite } from './ratelimit';
 import { scratch, scratchGuard, scratchRefused } from './scratch';
 import { mustBeRunning, scripts, storedGrants } from './scripts';
-import { validateRecord } from './validate';
+import { recordValidator } from './validate';
 
 const GUARD = "SELECT CASE changes() WHEN 1 THEN 1 ELSE json('write guard ' || changes()) END";
 const MAX_PUT = 100;
@@ -190,6 +190,55 @@ function searchText(kind: KindDef, data: Record<string, unknown>): string {
     .join(' ');
 }
 
+/** The words of a text, each quoted so that FTS syntax in it is literal. Control characters (NUL among them) mean nothing to a search, and FTS5 raises on them. */
+const quoted = (text: string) =>
+  text
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => `"${t.replace(/"/g, '""')}"`);
+
+/**
+ * Whether a search could find a text. FTS5 takes a letter or digit for part of a word, by a Unicode table older than this
+ * runtime's, so every character past ASCII counts as one here. A text without a word gets no search row: nothing finds it, and
+ * deleting it would read everyone's rows.
+ */
+const hasWord = (text: string) => /[0-9A-Za-z\u0080-\u{10ffff}]/u.test(text);
+
+/** The longest words of an indexed text that find its row: enough to leave few others, and a bound on the query. */
+const FIND_WORDS = 16;
+const FIND_WORD_CHARS = 100;
+
+/**
+ * Statements that delete a record's search row. The table holds everyone's rows and FTS5 can look one up only by its
+ * words: a delete by `record_id` reads every row there is. So the row is found by the words it was indexed under, `text`.
+ * A row those do not find is looked for by id, which only then reads the whole table: one whose words are signs alone, or
+ * that was indexed under other search fields by a change of its kind since `kind` was read. A text with no word has no row to
+ * find, unless its kind has so changed.
+ */
+function unindexStmts(env: Env, s: Store, owner: string, appId: string, id: string, kind: KindDef, text: string): Batchable<'owned'>[] {
+  const db = owned(env, owner);
+  // CROSS JOIN keeps the condition first: where it gives no row, the search table is not read.
+  const scan = (unless: string) =>
+    `DELETE FROM ${s.fts} WHERE rowid IN (SELECT f.rowid FROM json_each(CASE WHEN ${unless} THEN '[]' ELSE '[1]' END) CROSS JOIN ${s.fts} f WHERE f.record_id = ? AND f.app_id = ?)`;
+  if (!hasWord(text))
+    return [
+      db
+        .prepare(scan('(SELECT search_fields FROM kinds WHERE app_id = ? AND name = ?) IS ?'))
+        .bind(appId, kind.name, JSON.stringify(kind.search_fields ?? null), id, appId),
+    ];
+  const words = [...new Set(quoted(text))]
+    .filter((w) => w.length <= FIND_WORD_CHARS)
+    .sort((a, b) => b.length - a.length)
+    .slice(0, FIND_WORDS);
+  return [
+    db
+      .prepare(`DELETE FROM ${s.fts} WHERE rowid IN (SELECT rowid FROM ${s.fts} WHERE ${s.fts} MATCH ? AND record_id = ? AND app_id = ?)`)
+      .bind(words.join(' ') || '""', id, appId),
+    db.prepare(scan('changes() > 0')).bind(id, appId),
+  ];
+}
+
 /**
  * Statements that move a record to `next` (fts rows included), plus its event, the bytes the event adds to the
  * history (its before and after JSON), for the batch's `historyGuard`, and the bytes of the record's data it stores.
@@ -232,13 +281,10 @@ function writeStmts(
         .bind(data, next.version, next.updated, next.deleted, next.updated_by ?? null, prev.id, actor.owner, ctx.id, prev.version),
       db.prepare(GUARD),
     );
-  if (prev && !prev.deleted) out.push(db.prepare(`DELETE FROM ${s.fts} WHERE record_id = ? AND app_id = ?`).bind(r.id, ctx.id)); // A known limit: this scans the fts table; key it by rowid if apps grow past ~100k records
-  if (next && !next.deleted)
-    out.push(
-      db
-        .prepare(`INSERT INTO ${s.fts} (record_id, app_id, kind, text) VALUES (?, ?, ?, ?)`)
-        .bind(r.id, ctx.id, r.kind, searchText(ctx.kinds.get(r.kind) ?? { name: r.kind, schema: {} }, next.data)),
-    );
+  const kind = ctx.kinds.get(r.kind) ?? { name: r.kind, schema: {} };
+  if (prev && !prev.deleted) out.push(...unindexStmts(env, s, actor.owner, ctx.id, r.id, kind, searchText(kind, prev.data)));
+  const text = next && !next.deleted ? searchText(kind, next.data) : '';
+  if (hasWord(text)) out.push(db.prepare(`INSERT INTO ${s.fts} (record_id, app_id, kind, text) VALUES (?, ?, ?, ?)`).bind(r.id, ctx.id, r.kind, text));
   const before = prev && JSON.stringify(prev);
   const after = next && JSON.stringify(next);
   out.push(
@@ -283,10 +329,9 @@ function namedFiles(kind: KindDef, data: Record<string, unknown>): { field: stri
  * The check of a record write's file claims, with no write: every id a record names in its kind's file fields must be
  * a stored file of the owner, this app and the record's kind, held by no record or by this one, and named by no other
  * record of the same write; a record names at most `LIMITS.record_file_ids`. Refused with 422 `invalid` naming the
- * field. Returns the distinct ids each record claims, by record id. `put` claims them in its batch behind a guard; a
- * script's dry run calls this alone, so it refuses what the write would.
+ * field. Returns the distinct ids each record claims, by record id. `put` claims them in its batch behind a guard.
  */
-export async function fileClaim(
+async function fileClaim(
   env: Env,
   owner: string,
   ctx: AppCtx,
@@ -476,21 +521,39 @@ function build(s: Store): RecordsCore {
       const ctx = await open(env, s, actor, appId);
       const kinds = kindFilter(actor, ctx, q.kind);
       const limit = toLimit(q.limit);
-      let sql = `SELECT * FROM ${s.records} WHERE app_id = ? AND owner = ? AND deleted IS ${q.deleted ? 'NOT NULL' : 'NULL'}${inList('kind', kinds)}`;
-      const args: unknown[] = [appId, actor.owner, ...(kinds ?? [])];
+      // `updated <= ?` says nothing the rest does not, and is what lets the index start at the cursor, not at the newest.
+      let after = '';
+      const from: unknown[] = [];
       if (q.cursor) {
         let c: unknown;
         try {
           c = JSON.parse(atob(q.cursor));
         } catch {}
         if (!Array.isArray(c) || typeof c[0] !== 'number' || typeof c[1] !== 'string') throw new CoreError(400, 'bad_request', 'bad cursor');
-        sql += ' AND (updated < ? OR (updated = ? AND id < ?))';
-        args.push(c[0], c[0], c[1]);
+        after = ' AND updated <= ? AND (updated < ? OR id < ?)';
+        from.push(c[0], c[0], c[1]);
       }
-      const { results } = await owned(env, actor.owner)
-        .prepare(`${sql} ORDER BY updated DESC, id DESC LIMIT ?`)
-        .bind(...args, limit + 1)
-        .all<Row>();
+      const db = owned(env, actor.owner);
+      const newest = 'ORDER BY updated DESC, id DESC LIMIT ?';
+      const names = kinds ?? [...ctx.kinds.keys()];
+      const some = q.deleted ? kinds : names;
+      // The index holds each kind's live records newest first, and none holds a whole app's. So a page of several kinds is
+      // made of the first of each, and reads no more than a page of any. A kind is never removed, so `names` are all there are.
+      const statement =
+        q.deleted || names.length === 1
+          ? db
+              .prepare(
+                `SELECT * FROM ${s.records} WHERE app_id = ? AND owner = ? AND deleted IS ${q.deleted ? 'NOT NULL' : 'NULL'}${inList('kind', some)}${after} ${newest}`,
+              )
+              .bind(appId, actor.owner, ...(some ?? []), ...from, limit + 1)
+          : db
+              .prepare(
+                `SELECT r.* FROM json_each(?) k CROSS JOIN ${s.records} r ON r.rowid IN (
+                   SELECT rowid FROM ${s.records} WHERE app_id = ? AND owner = ? AND deleted IS NULL AND kind = k.value${after} ${newest}
+                 ) ORDER BY r.updated DESC, r.id DESC LIMIT ?`,
+              )
+              .bind(JSON.stringify(names), appId, actor.owner, ...from, limit + 1, limit + 1);
+      const { results } = await statement.all<Row>();
       const page = results.slice(0, limit).map(view);
       const last = page[page.length - 1];
       return { records: page, cursor: results.length > limit ? btoa(JSON.stringify([last.updated, last.id])) : null };
@@ -499,16 +562,10 @@ function build(s: Store): RecordsCore {
     async search(env, actor, appId, q) {
       const ctx = await open(env, s, actor, appId);
       const kinds = kindFilter(actor, ctx, q.kind);
-      // Quote every term so FTS syntax in user input is literal; prefix-match the last.
       if (typeof q.query !== 'string') throw new CoreError(400, 'bad_request', 'query must be text');
-      // Control characters (NUL among them) mean nothing to a search, and FTS5 raises on them.
-      const terms = q.query
-        .replace(/[\u0000-\u001f\u007f]/g, ' ')
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((t) => `"${t.replace(/"/g, '""')}"`);
+      const terms = quoted(q.query);
       if (!terms.length) return { records: [] };
-      const match = `${terms.join(' ')}*`;
+      const match = `${terms.join(' ')}*`; // the last matches as a prefix
       const { results } = await owned(env, actor.owner)
         .prepare(
           `SELECT r.* FROM ${s.fts} f JOIN ${s.records} r ON r.id = f.record_id AND r.app_id = f.app_id WHERE f.${s.fts} MATCH ? AND f.app_id = ? AND r.owner = ? AND r.deleted IS NULL${inList('f.kind', kinds)} ORDER BY f.rank LIMIT ?`,
@@ -534,6 +591,7 @@ function build(s: Store): RecordsCore {
       if (ids.some((id) => typeof id !== 'string' || !UUID.test(id)))
         throw new CoreError(400, 'bad_request', 'id must be a uuid; leave it out to get a fresh one');
       if (new Set(ids).size !== ids.length) throw new CoreError(400, 'bad_request', 'the same id appears twice');
+      const validate = recordValidator();
       input.forEach((p) => {
         const kind = kindOf(actor, ctx, p.kind);
         need(actor, ctx, kind.name, 'write');
@@ -543,7 +601,7 @@ function build(s: Store): RecordsCore {
             field: '',
             schema: kind.schema,
           });
-        validateRecord(kind, p.data);
+        validate(kind, p.data);
       });
       if (actor.type === 'script' && !s.scratch) await mustBeRunning(env, actor); // a dry run in a scratch is in no run's flight
       // After the scope check, so a replay is authorised exactly like the first call. The key is not read before the write:

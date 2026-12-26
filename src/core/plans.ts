@@ -12,12 +12,25 @@ import { asAdmin } from './users';
 /** Accounts that exist when billing is first turned on hold the larger plan at no charge until this date. */
 const FOUNDING_UNTIL = Date.UTC(2028, 0, 5);
 
-type Row = { plan: string; until: number; source: 'stripe' | 'grant'; customer: string | null; subscription: string | null; refund: number | null };
+type Row = {
+  plan: string;
+  until: number;
+  source: 'stripe' | 'grant';
+  customer: string | null;
+  subscription: string | null;
+  refund: number | null;
+  paid_until: number | null;
+  cancel_at: number | null;
+  renews: number | null;
+};
 
 const isPlan = (v: unknown): v is PlanKey => typeof v === 'string' && Object.hasOwn(PLANS, v);
 
 async function row(env: Env, owner: string) {
-  return owned(env, owner).prepare('SELECT plan, until, source, customer, subscription, refund FROM plans WHERE owner = ?').bind(owner).first<Row>();
+  return owned(env, owner)
+    .prepare('SELECT plan, until, source, customer, subscription, refund, paid_until, cancel_at, renews FROM plans WHERE owner = ?')
+    .bind(owner)
+    .first<Row>();
 }
 
 /**
@@ -75,10 +88,15 @@ export const plans: PlansCore = {
     if (plan === null) return null;
     const apps = await owned(env, owner).prepare('SELECT COUNT(*) AS n FROM apps WHERE owner = ? AND deleted IS NULL').bind(owner).first<number>('n');
     const held = r && r.until > now ? r : null;
+    const paid = held?.source === 'stripe' ? held : null;
+    const ahead = !!paid?.paid_until && paid.paid_until > now;
     const priced = prices(env);
     return {
       plan,
-      until: held?.until ?? null,
+      // Stripe's dates, and not the later one when the plan stops here, unless that is all there is left.
+      until: paid?.cancel_at ?? (ahead ? paid!.paid_until : (held?.until ?? null)),
+      cancelled: !!paid?.cancel_at,
+      renews: ahead && !!paid?.renews,
       source: held?.source ?? null,
       limits: { apps: PLANS[plan].apps, app_members: PLANS[plan].app_members },
       used: { apps: apps ?? 0 },

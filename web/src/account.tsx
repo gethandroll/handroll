@@ -123,9 +123,11 @@ function Waitlist({ full }: { full: boolean }) {
         <p>{full ? FULL_LEAD : INVITE_ONLY_LEAD}</p>
         <label for="email">Email</label>
         <input id="email" name="email" type="email" required autocomplete="email" />
-        <button type="submit" class="action">
-          {WAITLIST_BUTTON}
-        </button>
+        <div class="row">
+          <button type="submit" class="action">
+            {WAITLIST_BUTTON}
+          </button>
+        </div>
       </form>
     </Screen>
   );

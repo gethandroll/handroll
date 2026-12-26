@@ -1,4 +1,5 @@
 import type { HostGrant } from '../../src/contract';
+import { called } from '../../src/headline';
 import { bareAddress, lapsedConnections, missingKeys } from './words';
 
 // What Keys & connected services (`Keys` in settings.tsx) does next, apart from the page so it can be tested: what the
@@ -72,7 +73,7 @@ function needs(f: Facts): Need[] {
 export const nextStep = (f: Facts): Need | undefined => needs(f)[0];
 
 /** What the hint says to do: the page goes on with "below" and where to go back to. */
-export const hint = (n: Need) => (n.by === 'reconnect' ? `Reconnect ${n.name}` : n.by === 'connect' ? `Connect ${n.name} again` : `Add the ${n.name} key`);
+export const hint = (n: Need) => (n.by === 'reconnect' ? `Reconnect ${n.name}` : n.by === 'connect' ? `Connect ${n.name} again` : `Add ${called(n.name)}`);
 
 /** The way back from a service names a connection only when that connection is really there and working. */
 function cameBack({ connected, connection }: { connected: string | null; connection: string | null }, keys: Facts['keys']): Note | null {
@@ -116,9 +117,9 @@ export function settle(f: Facts, m: Moment): Settled {
   if ('saved' in m && f.waiting && !all.some((n) => n.by === 'save')) set.key.open = false;
   const note =
     'saved' in m
-      ? { text: `Saved the ${m.saved} key.` }
+      ? { text: `Saved ${called(m.saved)}.` }
       : 'removed' in m
-        ? { text: `Removed the ${m.removed} ${m.connection ? 'connection' : 'key'}.` }
+        ? { text: `Removed ${called(m.removed, m.connection ? 'connection' : 'key')}.` }
         : 'back' in m
           ? cameBack(m.back, f.keys)
           : null;

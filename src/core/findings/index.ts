@@ -1,7 +1,16 @@
-import { HOST_SERVED_PATHS, LIMITS, type Finding, type Findings, type RetiringLibraries, type WrittenFile } from '../../contract';
+import {
+  HOST_SERVED_PATHS,
+  LIBRARY_PREFIX,
+  LIMITS,
+  PLATFORM_PATHS,
+  type Finding,
+  type Findings,
+  type RetiringLibraries,
+  type WrittenFile,
+} from '../../contract';
 import { css } from './css';
-import { html } from './html';
-import { js } from './js';
+import { html, importNames, type ImportNames } from './html';
+import { js, newestId } from './js';
 import { retiringLibrary } from './retiring';
 import { size } from './size';
 
@@ -11,11 +20,15 @@ import { size } from './size';
 // The findings import nothing that only the Worker build gives, so core loads in plain Node (the e2e seeds) as well:
 // the served libraries and the retiring ones are arguments, which the MCP tools pass from src/libraries.ts.
 
-/** The served libraries, by id (`<name>@<exact version>`), as `LIBRARY_INDEX` holds them. */
-export type Libraries = Readonly<Record<string, unknown>>;
+/** The served libraries, by id (`<name>@<exact version>`), each with the URLs of its files, as `LIBRARY_INDEX` holds them. */
+export type Libraries = Readonly<Record<string, readonly { url: string }[]>>;
 
-/** One rule module: what is wrong with a file, given the path of every file the draft holds and the served libraries. */
-export type Rule = (file: WrittenFile, paths: ReadonlySet<string>, libraries: Libraries) => Finding[];
+/**
+ * One rule module: what is wrong with a file, given the path of every file the draft holds, the served libraries and
+ * the names the import maps of the app's pages give. A finding must be right, since a false one costs its reader a
+ * round trip: what a rule cannot be sure of it leaves out.
+ */
+export type Rule = (file: WrittenFile, paths: ReadonlySet<string>, libraries: Libraries, names?: ImportNames) => Finding[];
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
@@ -50,31 +63,125 @@ export function resolve(ref: string, from: string): string | null {
   return out.join('/');
 }
 
-/** Whether a request for `path` finds something: a draft path, anything the platform serves under `_handroll/`, or a path the app's host serves itself. */
-export function held(path: string, paths: ReadonlySet<string>): boolean {
-  return paths.has(path) || path.startsWith('_handroll/') || (HOST_SERVED_PATHS as readonly string[]).includes(path);
+const LIBRARY_FOLDER = LIBRARY_PREFIX.slice(1);
+
+/** Whether a request for `path` finds something: a draft path, a file the platform serves under `_handroll/`, or a path the app's host serves itself. */
+export function held(path: string, paths: ReadonlySet<string>, libraries: Libraries): boolean {
+  if (path.startsWith(LIBRARY_FOLDER)) {
+    const id = path.slice(LIBRARY_FOLDER.length).split('/', 1)[0]!;
+    return Object.hasOwn(libraries, id) && libraries[id]!.some((f) => f.url === `/${path}`);
+  }
+  return paths.has(path) || ([...HOST_SERVED_PATHS, ...PLATFORM_PATHS] as readonly string[]).includes(path);
 }
 
+/** Why a request for `path` finds nothing and what to do, or null when it is `held`. */
+export function missing(path: string, paths: ReadonlySet<string>, libraries: Libraries): string | null {
+  if (held(path, paths, libraries)) return null;
+  if (path.startsWith(LIBRARY_FOLDER)) {
+    const id = path.slice(LIBRARY_FOLDER.length).split('/', 1)[0]!;
+    if (Object.hasOwn(libraries, id)) return `${id} has no file at /${path}. /_handroll/libraries.json lists its files.`;
+    const newest = newestId(id.replace(/@[^@]*$/, ''), libraries);
+    return `Handroll does not serve ${id}. ${newest ? `Use ${LIBRARY_PREFIX}${newest}/index.js.` : 'Pick a library from /_handroll/libraries.json.'}`;
+  }
+  if (path.startsWith('_handroll/')) return `Handroll serves no /${path}. Its files are ${PLATFORM_PATHS.map((p) => `/${p}`).join(', ')}.`;
+  return `The app has no file ${path}. Upload it or correct the path.`;
+}
+
+/** What to say of a script that is written in a language no browser runs, or null. The file is only its author's source until a page or a script loads it. */
+export const notServed = (path: string) =>
+  /\.(?:[cm]?tsx?|jsx)$/.test(path)
+    ? `A browser does not run ${path.endsWith('x') ? 'JSX' : 'TypeScript'}, and the host does not compile it. Write ${path} as plain .js, or build it to .js, and load that.`
+    : null;
+
+/**
+ * Whether a reference is on a host other than the app's. An app host's name is `<slug>--<user>.<domain>`, and a page does
+ * not know its own domain, so a name with `--` in its first label is taken to be the app's own, and let pass.
+ */
+export function otherHost(ref: string): boolean {
+  if (!/^(?:https?:)?\/\//i.test(ref)) return false;
+  try {
+    return !new URL(ref.startsWith('//') ? `https:${ref}` : ref).hostname.split('.')[0]!.includes('--');
+  } catch {
+    return false;
+  }
+}
+
+/** The line, from 1, of an offset in a text. */
+export function linesOf(text: string): (offset: number) => number {
+  let starts: number[] | undefined;
+  return (offset) => {
+    if (!starts) {
+      starts = [0];
+      for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) starts.push(at + 1);
+    }
+    let [low, high] = [0, starts.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (starts[middle]! <= offset) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+}
+
+/** The files the rules parse. */
+export const PARSED = /\.(?:html|css|m?js)$/i;
+
 /** The rules whose finding is a note: the file works as it is. Every other rule's is a break. */
-const NOTES = new Set<string>(['large-file', 'retiring-library']);
+const NOTES = new Set<string>(['large-file', 'not-checked', 'retiring-library']);
 
 /** The app's server script. It runs on the server and no page loads it, so of the rules for a page only its syntax holds: it may fetch any host it was granted. */
 const SCRIPT: Rule = (...args) => js(...args).filter((f) => f.rule === 'js-syntax');
 
+const NOT_CHECKED: Rule = ({ path }) => [
+  {
+    file: path,
+    line: 1,
+    rule: 'not-checked',
+    message: `${path} was stored but not checked: it is too big, or came with too much else. Look for its errors in the preview.`,
+  },
+];
+
 const byPlace = (a: Finding, b: Finding) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line);
 
 /**
- * The findings of the files a call wrote, given the draft's whole file list after the call. Sorted by file, then line; at most `LIMITS.findings_per_file` a file and
- * `LIMITS.findings_max` in all, and `cut` counts what was left out. Reads nothing from storage.
+ * One line of what an app says of itself: nothing in it that ends the line, hides, or turns the text around it from
+ * right to left.
  */
-export function check(written: WrittenFile[], paths: ReadonlySet<string>, libraries: Libraries, retiring: RetiringLibraries): Findings {
+export function clean(text: string, max: number) {
+  const line = text.replace(/\s+/g, ' ').replace(/\p{C}/gu, '');
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * The findings of the files a call wrote, given the draft's whole file list after the call. `pages` are pages of the draft
+ * the call did not write, read for their import maps alone; null when one could not be read. Sorted by file, then line; at most `LIMITS.findings_per_file` a file and
+ * `LIMITS.findings_max` in all, and `cut` counts what was left out. Reads nothing from storage, and runs nothing of the files.
+ */
+export function check(
+  written: WrittenFile[],
+  paths: ReadonlySet<string>,
+  libraries: Libraries,
+  retiring: RetiringLibraries,
+  pages: WrittenFile[] | null = [],
+): Findings {
   const found: Finding[] = [];
+  const given = importNames([...written, ...(pages ?? [])]);
+  const names = pages ? given : { ...given, complete: false };
+  let parsed = 0;
   for (const file of written) {
-    const rules: Rule[] = [...(file.path === 'script.js' ? [SCRIPT] : [html, css, js]), size, (written) => retiringLibrary(written, retiring)];
+    const rules: Rule[] = [size, (written) => retiringLibrary(written, retiring)];
+    if (PARSED.test(file.path)) {
+      if (file.text === undefined || file.size > LIMITS.findings_file_bytes || parsed + file.size > LIMITS.findings_call_bytes) rules.push(NOT_CHECKED);
+      else {
+        parsed += file.size;
+        rules.push(...(file.path === 'script.js' ? [SCRIPT] : [html, css, js]));
+      }
+    }
     for (const rule of rules) {
       // A rule that fails is a bug in the rule, and the write it follows has succeeded: say so in the log, not in the answer.
       try {
-        found.push(...rule(file, paths, libraries));
+        found.push(...rule(file, paths, libraries, names));
       } catch (error) {
         console.error('findings rule failed', file.path, error);
       }
@@ -93,7 +200,7 @@ export function check(written: WrittenFile[], paths: ReadonlySet<string>, librar
     }
     perFile.set(finding.file, n + 1);
     kept++;
-    (NOTES.has(finding.rule) ? findings.notes : findings.breaks).push(finding);
+    (NOTES.has(finding.rule) ? findings.notes : findings.breaks).push({ ...finding, message: clean(finding.message, LIMITS.finding_chars) });
   }
   return findings;
 }

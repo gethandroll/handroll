@@ -1,6 +1,5 @@
 import { iconHeaders } from '../icon';
 import { Hono, type Context } from 'hono';
-import type { AppGrants } from '../contract';
 import { contentTypeOf } from '../core/apps';
 import { originOf, sha256Hex } from '../core/auth';
 import { demoOpened, platformOf, refSource } from '../core/counters';
@@ -10,7 +9,7 @@ import { parseHost, superHost } from '../host';
 import { libraryFile } from '../libraries';
 import { demoPage, messagePage } from './pages';
 import { demoClient, demoScript, isPage, platformFile } from './platform';
-import { demoCsp } from './policy';
+import { NO_GRANTS, demoCsp } from './policy';
 import { SECURITY, appPage, file, fileTarget, iconPng, libraryAnswer, nonceOf } from './serve';
 
 // A demo: an example that anyone may use with no account, on two hosts of its own, as publicHost() in src/host.ts spells
@@ -28,7 +27,6 @@ type C = Context<DemoEnv>;
 // The front door finds demos by name, so a search engine is told to list neither address.
 const OPEN = { ...SECURITY, 'x-robots-tag': 'noindex' };
 const NOTHING = "default-src 'none'; frame-ancestors 'none'";
-const NO_GRANTS: AppGrants = { records: {}, share_target: false, camera: false, microphone: false, location: false };
 
 const notFound = (c: C) => c.text('Not found', 404, { ...OPEN, 'content-security-policy': NOTHING });
 

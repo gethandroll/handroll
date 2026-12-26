@@ -255,10 +255,14 @@ export function rebuildProblems(id, made, committed) {
 }
 
 /**
- * A pattern for Playwright's `--grep` that selects the browser case of each id given and no other test. Playwright
- * matches it against the project, the file and the test's title, joined by spaces, and a case's title is its id.
+ * A pattern for Playwright's `--grep` that selects the browser case of each id given, and every test of the spec of each
+ * first-party module in `modules`, `<name>.spec.ts`, and no other test. Playwright matches it against the project, the
+ * file and the test's title, joined by spaces, and a case's title is its id.
  */
-export function casePattern(ids) {
+export function casePattern(ids, modules = []) {
   const literal = (id) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return ` libraries\\.spec\\.ts (?:${ids.map(literal).join('|')})$`;
+  return [
+    ...(ids.length ? [` libraries\\.spec\\.ts (?:${ids.map(literal).join('|')})$`] : []),
+    ...modules.map((id) => ` ${literal(parseId(id).name)}\\.spec\\.ts `),
+  ].join('|');
 }

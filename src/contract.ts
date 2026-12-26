@@ -156,7 +156,8 @@ export type Device = (typeof DEVICES)[number];
 
 export interface KindDef {
   name: string;
-  /** JSON Schema with type "object". Validated strictly: unknown fields are rejected. */
+  /** JSON Schema with type "object". Validated strictly: unknown fields are rejected. A `pattern` runs in linear time, so it
+   * has no lookaround or backreferences; one stored before that rule is not applied (`src/core/patterns.ts`). */
   schema: Record<string, unknown>;
   /** Top-level string (or string-array) fields that feed full-text search. Default: all of them. */
   search_fields?: string[];
@@ -258,7 +259,8 @@ export interface AppDetail extends AppSummary {
   /** Whether the owner has the app in Review mode, where it offers them to send a report. Only they turn it on, and every app starts with it off. */
   review_mode: boolean;
   icon: string;
-  kinds: (KindDef & { record_count: number })[];
+  /** `rules_not_applied` names what `schema` leaves out: rules with a pattern stored before patterns ran in linear time, by path. */
+  kinds: (KindDef & { record_count: number; rules_not_applied?: string[] })[];
   grants: AppGrants;
   /** `commit` is the sha-1 of the git commit that holds exactly this version's files, or null when it has none: written while Artifacts was off, or its commit failed. */
   versions: { version: number; note: string | null; created: number; created_by: string; published: number | null; commit: string | null }[];
@@ -417,6 +419,7 @@ export const LIMITS = {
   browser_runs_all_per_day: 1_000, // runs everyone together may start in a UTC day (the row `all`)
   browser_at_once: 8, // browser sessions open at once; Workers Paid includes 10, averaged over a month's daily peaks
   browser_run_ms: 45_000, // one run, from its count to its answer; a run past it is ended
+  widths_ms: 6_000, // the longest a run opens the page at other widths after its play; a width not reached is said to be unchecked
   publish_check_ms: 30_000, // the longest an agent's publish waits for the draft's page to open (src/core/publish-check.ts)
   browser_token_ms: 300_000, // how long the preview token a run mints would work if the run never revoked it
   play_ms: 12_000, // the length of one play: its waits, drags and held keys, and 100 ms a tap
@@ -491,6 +494,9 @@ export const LIMITS = {
   // what a write answers about the files it just stored (src/core/findings)
   findings_per_file: 10, // findings one file may carry in an answer
   findings_max: 50, // findings in one answer; `Findings.cut` counts the rest
+  finding_chars: 500, // one finding's message: it may quote the file
+  findings_file_bytes: 1_000_000, // a page, style or script larger than this is not parsed for findings: a dense script of 1.5 MB takes half of a Worker's 128 MB of memory to parse
+  findings_call_bytes: 4_000_000, // what one call parses in all, about two seconds of CPU; the files past it are noted as not checked
   file_note_bytes: 5_000_000, // a file larger than this is noted as too big to carry well on a phone
 } as const;
 
@@ -510,6 +516,9 @@ export const HOST_SERVED_PATHS = [
   'badge-96.png',
   'install',
 ] as const;
+
+/** The files the platform serves to every app under `_handroll/`, beside the libraries (`LIBRARY_PREFIX`): what `platformFile` in src/hosting/platform.ts answers, kept here for the same reason. */
+export const PLATFORM_PATHS = ['_handroll/client.js', '_handroll/base.css', '_handroll/ui.js', '_handroll/report.js', '_handroll/libraries.json'] as const;
 
 /** Where an app's host serves the libraries every app may import: /_handroll/lib/<id>/<file>. The list of them is src/libraries.ts. */
 export const LIBRARY_PREFIX = '/_handroll/lib/';
@@ -535,7 +544,7 @@ export interface Finding {
 
 /**
  * What a write says about the files it stored, without refusing them. `breaks` will stop a page working; `notes` are
- * files too big to carry well on a phone. At most `LIMITS.findings_per_file` a file and `LIMITS.findings_max` in all:
+ * files too big to carry well on a phone, or to check. At most `LIMITS.findings_per_file` a file and `LIMITS.findings_max` in all:
  * `cut` counts the findings left out.
  */
 export interface Findings {
@@ -599,6 +608,10 @@ export interface FileChange {
    * `LIMITS.diff_file_bytes` and the diff as a whole is within `LIMITS.diff_bytes`; else null, and the sizes say what changed.
    */
   patch: string | null;
+  /** Whether the new file can run by itself once it is live, by the type it is served with (`canRun` in src/core/apps.ts). False when removed. */
+  runs: boolean;
+  /** False when the new file was read and is not text, or the file was removed. A file past a limit is not read: opening it finds out. */
+  text: boolean;
 }
 
 /** What publishing `to` would change for someone on `from`. Made from the two manifests and R2, never from git, so it is the same with Artifacts off. */
@@ -1302,6 +1315,8 @@ export interface Gates {
 /**
  * The first version of an app that has never been live goes live without the `publish` gate: approving `create_app`
  * or `duplicate_app` approved the app. Every later version is gated as usual.
+ * A version whose script.js is not the live one always waits, a first one too and with the gate off, while the app's script
+ * may contact a site (`ScriptGrants.hosts`): the approval of the grant showed no code.
  * `sensitive_grants` is no type of request: it holds every request that gives an app the camera, the microphone or the
  * location, or adds to what its script may do, also when that request's own gate is off.
  * A change of identity has no gate of its own: `create_app`, which approved the name and look in the first place, decides.
@@ -1428,6 +1443,11 @@ export interface ApprovalView {
   routine_words?: Record<string, string>;
   /** `change_routines`: what it adds, changes and removes against the app as it is when the view is made. */
   routine_changes?: RoutineChanges;
+  /**
+   * `publish`, while it waits: the sites this version's script.js may contact, with the names of the keys it may use, when
+   * that file is not the live one. Absent when there is none. Such a request waits whatever the `publish` gate says.
+   */
+  script_sites?: HostGrant[];
   reason: string;
   status: 'pending' | 'approved' | 'denied';
   result: unknown;
@@ -1453,8 +1473,8 @@ export class CoreError extends Error {
       | 'forbidden' // outside the actor's scope
       | 'not_found'
       | 'stale' // 409: `detail.current` is the current RecordView
-      | 'conflict' // 409: slug taken, undo no longer possible, ...
-      | 'quota' // 409: a per-owner limit; `detail.limit`, `detail.used`, and a message saying what to remove
+      | 'conflict' // 409: slug taken, undo no longer possible, a day's notifications or AI requests used up, ...
+      | 'quota' // 409: a per-owner limit on what is kept; `detail.limit`, `detail.used`, and a message saying what to remove
       | 'paused' // 403: the agent read far more than agents do and waits for its owner, at `detail.url`
       | 'plan' // 403: the owner's plan does not cover this: the app is locked
       | 'invalid' // 422: `detail.field`, `detail.schema`
@@ -1595,7 +1615,8 @@ export interface AppsCore {
   /**
    * Make the draft live, or with `version` re-publish an earlier one (rollback). Gated by `publish`. `checked` is what the
    * publish check found: the files it read, held as the publish's pin, and `failed` when the version did not start, which
-   * makes the publish wait for the owner whatever the gate says, a first version's too.
+   * makes the publish wait for the owner whatever the gate says, a first version's too. A new script.js that may contact a
+   * site waits in the same way. Every way to a live version but `install`, which gives no script grants, comes through here.
    */
   publish(
     env: Env,
@@ -1960,6 +1981,22 @@ export interface PlayResult {
   sheet: Uint8Array;
 }
 
+/** Whether a page scrolls sideways at one width of the window. A table or a row inside it that scrolls is no fault of the page. */
+export interface WidthCheck {
+  width: number;
+  /** False when the page did not open at this width, or the time ran out first. */
+  checked: boolean;
+  /** How wide the page is when it scrolls sideways, in px; else null. */
+  page_width: number | null;
+  /** What sticks out, as a selector made of the page's own names; null when that cannot be told. */
+  element: string | null;
+  /**
+   * A scroller inside the page that moves sideways and fills most of the window, named as `element` is, which then says
+   * what sticks out of it. A board means to, the one scroller that holds a whole screen does not, and a page cannot say which it is.
+   */
+  scroller: string | null;
+}
+
 /** What `run_preview` answers, beside the sheet. */
 export interface BrowserRun extends Omit<PlayResult, 'sheet'> {
   /** `none`: the page asked for no WebGL. `lab`: it did, and the run moved to a session that draws it. `unavailable`: it did, and no session could. */
@@ -1969,6 +2006,8 @@ export interface BrowserRun extends Omit<PlayResult, 'sheet'> {
   runs_left: number;
   /** What the checks of the app's layers found, when they were asked for; else []. */
   checks: LayerCheck[];
+  /** The played page as its steps left it, and the page opened again at the other widths, narrowest first; [] when not asked for and for a check page. */
+  widths: WidthCheck[];
   message: string;
 }
 
@@ -1978,9 +2017,15 @@ export interface BrowserCore {
    * `records` starts the scratch again first. A session or an agent may call it; an app, a preview and a script may not.
    * 409 for an app with no draft and for a Handroll with no browser; 429 at the owner's or everyone's count for the day,
    * and when `LIMITS.browser_at_once` sessions are open. `within` is the longest the run may take, `LIMITS.browser_run_ms`
-   * when left out.
+   * when left out. `widths` also looks for sideways scrolling, at the play's width and at others the page is opened at
+   * after it: those pages can write nothing, and what goes wrong there never costs the play its answer.
    */
-  run(env: Env, actor: Actor, appSlug: string, input: PlayInput & { records?: 'copy' | 'empty'; within?: number }): Promise<BrowserRun & { sheet: Uint8Array }>;
+  run(
+    env: Env,
+    actor: Actor,
+    appSlug: string,
+    input: PlayInput & { records?: 'copy' | 'empty'; within?: number; widths?: boolean },
+  ): Promise<BrowserRun & { sheet: Uint8Array }>;
 }
 
 // ---- src/core/auth.ts ----------------------------------------------------
@@ -2012,13 +2057,7 @@ export interface AuthCore {
    */
   assertionOptions(env: Env, purpose: string, owner?: Owner): Promise<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }>;
   /** Verifies against the stored challenge and `expectedOrigin`; the challenge is single-use. */
-  verifyAssertion(
-    env: Env,
-    challengeId: string,
-    purpose: string,
-    response: unknown,
-    expectedOrigin: string,
-  ): Promise<{ owner: Owner; passkeyId: string; passkeyName: string }>;
+  verifyAssertion(env: Env, challengeId: string, purpose: string, response: unknown, expectedOrigin: string): Promise<{ owner: Owner; passkeyId: string }>;
   /**
    * Create an agents row when the client redeems its OAuth code. `opens` is the web app that opens with a first message
    * typed, known from where consent sent the browser back (`claude.ai` or `chatgpt.com`); null for any other agent.
@@ -2313,7 +2352,12 @@ export type BillingInterval = (typeof BILLING_INTERVALS)[number];
  */
 export interface PlanView {
   plan: PlanKey;
+  /** For a subscription, the day Stripe renews or ends it, or the last day of grace while a renewal is unpaid. Null on Free. */
   until: number | null;
+  /** Whether it was cancelled, and ends at `until`. */
+  cancelled: boolean;
+  /** Whether the same plan goes on at `until`: not when it was given or cancelled, a payment is due, or a smaller plan starts then. */
+  renews: boolean;
   source: 'stripe' | 'grant' | null;
   limits: { apps: number; app_members: number };
   used: { apps: number };

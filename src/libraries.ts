@@ -26,9 +26,9 @@ if (!list) throw new Error('The libraries are not made: run `pnpm build:librarie
  */
 export function libraryFile(path: string): LibraryFile | { withdrawn: string; instead: string } | undefined {
   const [id = '', ...rest] = path.startsWith(LIBRARY_PREFIX) ? path.slice(LIBRARY_PREFIX.length).split('/') : [];
-  const instead = (withdrawn as Record<string, string>)[id];
-  if (instead) return { withdrawn: id, instead };
-  return list[id]?.find((file) => file.path === rest.join('/'));
+  if (Object.hasOwn(withdrawn, id)) return { withdrawn: id, instead: (withdrawn as Record<string, string>)[id]! };
+  if (!Object.hasOwn(list, id)) return undefined;
+  return list[id]!.find((file) => file.path === rest.join('/'));
 }
 
 /** Every served library's files, as a service worker keeps them: the URL and the hash it is kept under. */

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { deleteCookie } from 'hono/cookie';
+import { jsonBody } from '../body';
 import type { Actor } from '../contract';
 import { SESSION_COOKIE, requestOrigin } from '../core/auth';
 import { ASKED_COOKIE } from '../core/demos';
@@ -24,11 +25,11 @@ export const account = new Hono<{ Bindings: Env; Variables: { me: Extract<Actor,
 
   // The body is read as `unknown` field by field: core checks each.
   .post('/account/remove', async (c) => {
-    const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
+    const body = await jsonBody(c);
     await removal.remove(c.env, c.var.me, {
-      assert_challenge_id: body?.assert_challenge_id,
-      assertion: body?.assertion,
-      username: body?.username,
+      assert_challenge_id: body.assert_challenge_id,
+      assertion: body.assertion,
+      username: body.username,
       origin: requestOrigin(c.req.raw),
     });
     // The account and its `agents` rows are already gone, so MCP calls are refused immediately; a KV failure is logged

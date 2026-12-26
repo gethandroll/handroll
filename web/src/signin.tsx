@@ -69,7 +69,6 @@ async function ceremony<T>(
   }
 }
 
-/** A ceremony that makes a passkey. */
 /** The label of the link someone arrived by (`?ref=producthunt`), carried in the address to the sign-up that counts it. */
 export const arrivedBy = () => new URLSearchParams(location.search).get('ref');
 const joinPath = () => {
@@ -77,6 +76,7 @@ const joinPath = () => {
   return ref === null ? '/join' : `/join?ref=${encodeURIComponent(ref)}`;
 };
 
+/** A ceremony that makes a passkey. */
 export const register = <T,>(kind: 'enroll' | 'join' | 'recover', body: Record<string, unknown>, only?: { options?: object; verify?: object }) =>
   ceremony<T>(kind, body, (optionsJSON) => startRegistration({ optionsJSON }), only);
 

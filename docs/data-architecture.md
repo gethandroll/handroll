@@ -2,7 +2,7 @@
 
 Dec 13, 2026
 
-SQL is in `migrations/`, shared types in `src/contract.ts`, record logic in `src/core/records.ts`. Design: [architecture](architecture.md); what an app may do with its data: [the app guide](../client/guide/core.md).
+SQL is in `migrations/`, types in `src/contract.ts`, record logic in `src/core/records.ts`. Design: [architecture](architecture.md); what an app may do with its data: [the app guide](../client/guide/core.md).
 
 ## The model
 
@@ -40,7 +40,7 @@ Lists are ordered by `updated` descending, then `id`. A list cursor is that pair
 | Field | Rule |
 |---|---|
 | `name` | `^[a-z][a-z0-9_]{0,30}$`, unique within the app |
-| `schema` | JSON Schema (draft 2020-12), `"type": "object"`. Must compile. A `pattern` longer than 256 characters or with a nested repeat (`(a+)+`) is refused (`src/core/redos.ts`) |
+| `schema` | JSON Schema (draft 2020-12), `"type": "object"`. Must compile. A `pattern` runs on RE2JS (`src/core/patterns.ts`): no lookaround or backreferences. `get_app` lists refused stored rules in `rules_not_applied` |
 | `search_fields` | Top-level string or string-array properties to search. Default: all but file fields. `[]` searches nothing |
 
 **Validation is strict.** Unknown top-level fields are refused whatever `additionalProperties` says. A failure is a 422 `invalid` naming the field and carrying the schema.
@@ -56,7 +56,7 @@ Every write is one D1 batch, one transaction. The offline queue and retries: [ar
 | Scope | Decided in core from the actor. See "Who can touch what" |
 | Validate | Each record against its kind. A batch of up to 100 is all or nothing |
 | Version | An edit or delete names the version it read. A guard after the `UPDATE` rolls the batch back unless exactly one row changed: 409 `stale` with the current record. No merge |
-| Search | The record's `records_fts` row is replaced. A trashed record has none |
+| Search | The record's `records_fts` row is replaced. A trashed or wordless record has none |
 | Event | One `events` row per record, with the whole record before and after |
 | Quotas | Guards on `record_totals`: at most 20,000 live records and 50 MB of their data per owner (`LIMITS.user_records`, `LIMITS.user_record_bytes`) |
 | History cap | The bytes of `before` and `after` count against the owner's 100 MB a UTC day (`LIMITS.user_history_bytes_per_day`, `src/core/history.ts`). Past it, every actor's writes are 429 `rate_limited` until midnight UTC; the owner's own undo is counted, never refused |
@@ -222,7 +222,7 @@ The `record_files` row is the truth about what exists; the R2 object at `att/<ow
 ## Limits and known edges
 
 - **One database** for every owner; bindings are fixed at deploy.
-- **Search rows** are deleted by `record_id`, a scan of the FTS table: slow past about 100,000 rows.
+- **Search rows** are deleted by their words: one whose words are only signs costs a scan.
 - **No links between records**, no cross-app reads, no live sync.
 - **Files are not deduplicated**: a photo on two records is kept and counted twice. A script cannot read or upload a file.
 - **History is bounded per day and by age, not in total**: about 9 GB per account.

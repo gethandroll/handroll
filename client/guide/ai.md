@@ -53,7 +53,7 @@ export async function scheduled(ctx) {
 
 **Refusals** throw a `HandrollError`. Plan for two:
 
-- `conflict`: "this app has used its 50 AI requests for today; the count starts again at 00:00 UTC", with `.resets`, that midnight in unix milliseconds.
+- `conflict`: the day's requests are used up, this app's 50 or the 100 all the user's apps share. `.resets` is when the count starts again, in unix milliseconds.
 - `upstream`: the model failed, as `.message` says. A retry costs a request. Too slow is "The AI model took longer than 20 seconds and was given up on. Ask fewer questions, about less text." Do not ask again in that run.
 
 **Speed.** Usually under a second, 3 at the slowest (measured December 2026).

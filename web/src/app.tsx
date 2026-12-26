@@ -110,11 +110,8 @@ export function App() {
         const signingIn = me.signed_in && (arrive !== null || session.state === 'out' || session.state === 'failed');
         // `/signin` is where the landing page sends you; once in, the super app's home is `/`. A share waits at
         // `/share` through sign-in, then its words go to the ask box.
-        if (arrive) {
-          // Another account may have been signed in here before: its saved Apps screen goes.
-          void forgetApps();
-          go(arrive, true, signingIn);
-        } else if (me.signed_in && location.pathname === '/share') {
+        if (arrive) go(arrive, true, signingIn);
+        else if (me.signed_in && location.pathname === '/share') {
           const p = new URLSearchParams(location.search);
           setShared([...new Set([p.get('title'), p.get('text'), p.get('url')])].filter(Boolean).join('\n'));
           go('/', true, signingIn, true); // in the page: a load would drop the shared words
@@ -254,7 +251,7 @@ export function App() {
   ) : !me ? null : parts[0] === 'admin' && n === 1 && me.admin ? (
     <AdminScreen me={me} />
   ) : onApproval ? (
-    <Approval id={parts[1]} me={me} pending={pending ?? []} onPending={decided} />
+    <Approval key={parts[1]} id={parts[1]} me={me} pending={pending ?? []} onPending={decided} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'trash' ? (
     <Trash key={parts[1]} slug={parts[1]} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'history' ? (

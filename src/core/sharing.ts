@@ -17,9 +17,9 @@ import { storedGrants } from './scripts';
 const TTL_MS = LIMITS.share_link_days * 24 * 60 * 60_000;
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-/** A link's code: 128 random bits. */
-const newCode = () => hex(crypto.getRandomValues(new Uint8Array(16)));
-export const shareCodeHash = (code: unknown) => sha256Hex(typeof code === 'string' ? code : '');
+/** The code of a link that shares or copies an app: 128 random bits. */
+export const newLinkCode = () => hex(crypto.getRandomValues(new Uint8Array(16)));
+export const linkCodeHash = (code: unknown) => sha256Hex(typeof code === 'string' ? code : '');
 
 /** The accounts an owner's share links have made, for a condition: the owner's id is its one bind. */
 export const ACCOUNTS_MADE = "(SELECT COUNT(*) FROM users WHERE invited_by = ? AND joined_via = 'share')";
@@ -66,7 +66,7 @@ export async function openShare(env: Env, code: unknown): Promise<OpenShare> {
          FROM invites i JOIN users u ON u.id = i.owner AND u.removed IS NULL AND u.suspended IS NULL AND u.username IS NOT NULL
         WHERE i.code_hash = ? AND i.kind = 'share' AND i.used IS NULL AND i.revoked IS NULL AND i.expires > ?`,
     )
-    .bind(await shareCodeHash(code), Date.now())
+    .bind(await linkCodeHash(code), Date.now())
     .first<{ id: string; owner: Owner; app_id: string; expires: number; owner_name: string }>();
   if (!link) throw noLink();
   const app = await owned(env, link.owner)
@@ -212,7 +212,7 @@ export const sharing: SharingCore = {
     if (app.live_version === null) throw conflict(`"${app.name}" has never been published, so there is nothing to share. Publish it first.`);
     // The app's first link stores the owner's choice, before the link exists; a later one leaves it as it is.
     if (!(await everShared(env, app.id))) await owned(env, session.owner).batch(agentStatements(env, session.owner, app.id, flag(agents, 'agents')));
-    const code = newCode();
+    const code = newLinkCode();
     const created = Date.now();
     const link: ShareLink = { id: crypto.randomUUID(), created, expires: created + TTL_MS };
     const across = crossing(env, 'sharing.offer');
@@ -221,7 +221,7 @@ export const sharing: SharingCore = {
         `INSERT INTO invites (id, code_hash, kind, owner, created_by, note, created, expires, app_id)
            SELECT ?, ?, 'share', ?, ?, '', ?, ?, ? WHERE ${IN_APP} < ?`,
       )
-      .bind(link.id, await shareCodeHash(code), session.owner, session.owner, created, link.expires, app.id, app.id, await mostIn(env, session.owner));
+      .bind(link.id, await linkCodeHash(code), session.owner, session.owner, created, link.expires, app.id, app.id, await mostIn(env, session.owner));
     if (!(await addDaily(across, session.owner, 'share_links', made))) throw await full(env, session.owner, app);
     return { code, url: `${originOf(superHost(env))}/shared/${code}`, link };
   },

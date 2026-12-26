@@ -54,6 +54,9 @@ export interface OpenRow {
   idle: number | null;
   locked: number;
   shared: number;
+  /** As they are now: the app's own row may be a kept one (APP_LOOKUP_TTL_MS in src/core/context.ts). */
+  name: string;
+  accent: string;
 }
 
 /**
@@ -63,7 +66,7 @@ export interface OpenRow {
 export const accessBySlug = (env: Env, slug: string, username: string) =>
   crossing(env, 'access.by-slug')
     .prepare(
-      `${SELECT}, COALESCE(a.active, a.created) AS active, a.idle, ${billingOn(env) ? lockedSql('a', '?3') : '?3 IS NULL'} AS locked,
+      `${SELECT}, a.name, a.accent, COALESCE(a.active, a.created) AS active, a.idle, ${billingOn(env) ? lockedSql('a', '?3') : '?3 IS NULL'} AS locked,
          EXISTS (SELECT 1 FROM members m JOIN users mu ON mu.id = m.member
                   WHERE m.app_id = a.id AND m.ended IS NULL AND mu.removed IS NULL AND mu.suspended IS NULL) AS shared
        FROM apps a JOIN users u ON u.id = a.owner WHERE a.slug = ?1 AND u.username = ?2 AND a.deleted IS NULL AND u.suspended IS NULL`,

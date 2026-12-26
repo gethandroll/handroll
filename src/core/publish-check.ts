@@ -5,7 +5,8 @@ import { CoreError, LIMITS, type Actor, type Broken, type AppSummary, type FileE
 import { assertSynced, filesOf, writtenFile } from './apps';
 import { blobs } from './blobs';
 import { browser } from './browser';
-import { check, type Libraries } from './findings';
+import { clean, type Libraries } from './findings';
+import { checkDraft } from './findings/draft';
 
 const LINES = 5; // failures and causes named, each
 const LINE_CHARS = 200;
@@ -14,21 +15,15 @@ const AT_ONCE = 10; // files read together while looking for the causes
 /** The rules whose break can stop a script of the page. */
 const CAUSES = new Set(['js-syntax', 'html-syntax', 'missing-path', 'bare-import', 'other-host']);
 
-/**
- * One line of what an app says of itself, for a person to read: nothing in it that ends the line, hides, or turns the
- * text around it from right to left.
- */
-function clean(text: string) {
-  const line = text.replace(/\s+/g, ' ').replace(/\p{C}/gu, '');
-  return line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS - 1)}…` : line;
-}
-const said = (f: Finding) => clean(`${f.file}, line ${f.line}: ${f.message}`);
+/** One line of the answer, which a person reads too. */
+const oneLine = (text: string) => clean(text, LINE_CHARS);
+const said = (f: Finding) => oneLine(`${f.file}, line ${f.line}: ${f.message}`);
 
 /** Why the page did not start, in a line. An address is the page's to write, so only a file of the draft is named. */
 function why({ file, line, error }: Broken, paths: Set<string>) {
   const known = file !== null && paths.has(file);
-  if (error === null) return clean(`${known ? file.replace(/^(?=.*\.html$)/, 'A script written in ') : 'A script the app does not have'} did not run`);
-  return clean(`${known ? `${file}${line === null ? '' : `, line ${line}`}: ` : ''}${error}`);
+  if (error === null) return oneLine(`${known ? file.replace(/^(?=.*\.html$)/, 'A script written in ') : 'A script the app does not have'} did not run`);
+  return oneLine(`${known ? `${file}${line === null ? '' : `, line ${line}`}: ` : ''}${error}`);
 }
 
 export interface PublishCheck {
@@ -63,7 +58,7 @@ export async function publishCheck(
         return body ? writtenFile(f.path, new Uint8Array(await new Response(body).arrayBuffer()), f.content_type) : [];
       }),
     );
-    return check(read.flat(), paths, libraries, {}).breaks;
+    return (await checkDraft(env, read.flat(), entries, libraries, {})).breaks;
   };
   const found: PublishCheck = { files: Object.fromEntries(entries.map((f) => [f.path, f.blob])), failed: [], causes: [], unknown: null };
 
@@ -82,7 +77,7 @@ export async function publishCheck(
     found.unknown = `Not known to start: ${error.message.split(/\.\s/, 1)[0]!.replace(/\.$/, '')}.`;
   }
   if (found.failed.length) {
-    const pages = entries.filter((f) => /\.(?:html|m?js)$/.test(f.path) && f.size <= LIMITS.file_note_bytes);
+    const pages = entries.filter((f) => /\.(?:html|m?js)$/.test(f.path) && f.size <= LIMITS.findings_file_bytes);
     for (let i = 0; i < pages.length && found.causes.length < LINES; i += AT_ONCE)
       found.causes.push(...(await breaksOf(pages.slice(i, i + AT_ONCE))).filter((f) => CAUSES.has(f.rule)));
     found.causes.splice(LINES);

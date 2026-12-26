@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efe4e2">
+  <title>Offcuts</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="top">
+      <h1>Offcuts</h1>
+      <div class="modes" role="group" aria-label="Which cloth">
+        <button id="mode-endless" type="button" aria-pressed="true">Endless</button>
+        <button id="mode-day" type="button" aria-pressed="false">Today</button>
+      </div>
+      <button id="menu-open" class="round" type="button" aria-label="Open the menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
+      </button>
+    </div>
+    <div class="tally">
+      <p class="now"><span class="unseen">Score </span><span id="score">0</span></p>
+      <p id="best-line" hidden><span id="best-label">Best </span><span id="best">0</span></p>
+      <button id="undo" class="round" type="button" aria-label="Undo the last piece, once a game" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <canvas id="ground" aria-hidden="true"></canvas>
+    <div id="play">
+      <div id="squares" role="group" aria-label="The cloth, eight rows of eight"></div>
+      <div id="tray" role="group" aria-label="Your hand"></div>
+    </div>
+    <div id="empty" hidden>
+      <p>Drag a piece onto the cloth.</p>
+      <p>Fill a row or a column to clear it.</p>
+    </div>
+    <p id="line"></p>
+    <section id="end" aria-labelledby="end-title" hidden>
+      <h2 id="end-title">No room left</h2>
+      <p id="end-note"></p>
+      <div class="ends">
+        <button id="again" class="primary" type="button">New cloth</button>
+        <button id="end-undo" type="button">Undo last piece</button>
+      </div>
+    </section>
+  </main>
+  <canvas id="air" aria-hidden="true"></canvas>
+  <p id="say" class="unseen" role="status"></p>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <div class="menu-top">
+      <h2 id="menu-title">Menu</h2>
+      <button id="menu-close" class="round" type="button" aria-label="Close the menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <button id="update" class="primary" type="button" hidden>Reload to update</button>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <button id="restart" type="button">Start a new cloth</button>
+
+    <section id="scores" aria-labelledby="scores-title" hidden>
+      <h3 id="scores-title">Best scores</h3>
+      <div class="lists">
+        <div id="best-all"><h4>Endless</h4><ol></ol></div>
+        <div id="best-day"><h4>Today, first tries</h4><ol></ol></div>
+      </div>
+      <p class="small">Today’s scores are a rough match: the start is the same, but later pieces can differ.</p>
+      <p id="unsent" class="notice" hidden></p>
+    </section>
+
+    <section aria-labelledby="set-title">
+      <h3 id="set-title">Settings</h3>
+      <label class="switch"><span>Sound</span><input id="sound" type="checkbox" role="switch"></label>
+      <label id="buzz-row" class="switch"><span>Buzz</span><input id="buzz" type="checkbox" role="switch"></label>
+      <div class="switch">
+        <label for="look">Colours</label>
+        <select id="look">
+          <option value="auto">Automatic</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </section>
+
+    <section aria-labelledby="how-title">
+      <h3 id="how-title">How it works</h3>
+      <p>Place all three pieces to get three more. Pieces do not turn. A row or a column with all eight squares sewn clears. The game ends when no piece you hold fits anywhere.</p>
+      <p>You can also tap a piece, tap the cloth to move it, and tap the piece to sew it on. With keys: 1, 2 or 3, then the arrows and Enter.</p>
+      <h4>Points</h4>
+      <ul>
+        <li>One for each square of a piece.</li>
+        <li>10 for one line. Two at once make 30, three 60, four 100.</li>
+        <li>Clear again before three pieces go by without a clear, and you have a run: line points count double, then three, four and at most five times.</li>
+        <li>100 for leaving the whole cloth bare.</li>
+      </ul>
+      <h4>A fair deal</h4>
+      <p id="fair">Every hand can be placed in some order: the dealer checks before it deals. For the first 25 hands it finds two that fit and deals the smaller. After that it deals the first that fits, and draws larger and more awkward pieces as the hands go by. By the hundredth they are as hard as they get. It goes by the number of hands alone, and never sees your score or your best.</p>
+      <p>Today’s cloth starts the same for everyone. Hands come from the same draw, but as your cloths grow apart, one that fits yours may not fit another’s, and then you are dealt different pieces. Your first try is the one that counts.</p>
+    </section>
+  </dialog>
+</body>
+</html>

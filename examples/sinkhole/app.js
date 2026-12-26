@@ -1,8 +1,8 @@
 import { handroll } from '/_handroll/client.js';
 import * as THREE from '/_handroll/lib/three@0.187.0/index.js';
 import RAPIER from '/_handroll/lib/rapier3d@0.21.0/index.js';
-import { createLoop } from '/_handroll/lib/loop@1.0.0/index.js';
-import { drag, keys } from '/_handroll/lib/pointer@1.0.0/index.js';
+import { createLoop } from '/_handroll/lib/loop@1.0.1/index.js';
+import { drag, keys } from '/_handroll/lib/pointer@1.1.0/index.js';
 import { LEVELS, createSim } from './sim.js';
 import { createScene3D } from './scene3d.js';
 import { createFlat } from './flat.js';

@@ -18,7 +18,7 @@ For an app that needs more than HTML and the data client: a chart, a map, a scan
 | 3D | `three@0.187.0` (0.7 MB); Babylon.js (1.6 MB) | No Draco models; pictures as separate files, not inside a `.glb` |
 | 2D physics | `planck@1.4.3` (0.2 MB), matter-js (0.1 MB) | |
 | 3D physics | `rapier3d@0.21.0` (4.3 MB); Rapier 2D (3.4 MB) | |
-| Sound and music | Web Audio; Howler (0.04 MB), Tone.js (0.2 MB) | |
+| Sound and music | `sound@1.0.0`; Howler (0.04 MB), Tone.js (0.2 MB) | |
 | Read barcodes and QR codes | `zxing@3.1.8` (1.0 MB) | |
 | Read the text in a picture | `tesseract@7.0.0` (14.8 MB) | `createWorker()` needs no paths |
 | Show a PDF | `pdfjs@6.5.438` (1.7 MB) | |

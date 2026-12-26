@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import {
   DEVICES,
   type AppBrief,
@@ -12,11 +12,12 @@ import {
   type ScriptGrants,
   type VersionDiff,
 } from '../../src/contract';
-import { approvalHeadline, grantChanges, grantSentences, grantsKept, scriptGrantsOf } from '../../src/headline';
+import { approvalHeadline, called, contacts, grantChanges, grantSentences, grantsKept, scriptGrantsOf } from '../../src/headline';
 import { ApiError, api, send, get, type Me } from './api';
 import { devicesSaid } from './device-line';
 import { touch } from './settings';
 import { AppIcon, Back, BriefView, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
+import { Unshown } from './unshown';
 import {
   PICTURES,
   cap,
@@ -342,8 +343,17 @@ function Facts({
         {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
         {a.status === 'pending' && (
           <p>
-            {p.from ? 'If it starts,' : `Once ${a.agent_name} has built it and it starts,`} its first version goes live without asking you again. Changes after
-            that wait for you, as they do now.
+            {p.app.script_grants?.hosts?.length ? (
+              <>
+                Once {a.agent_name} has built it, you are asked again each time before new code that can contact the sites below goes live. Later versions wait
+                for you too, unless you turned that off in Settings.
+              </>
+            ) : (
+              <>
+                {p.from ? 'If it starts,' : `Once ${a.agent_name} has built it and it starts,`} its first version goes live without asking you again. Changes
+                after that wait for you, as they do now.
+              </>
+            )}
           </p>
         )}
         {!!p.app.routines?.length &&
@@ -473,6 +483,17 @@ function Facts({
       )}
       <p>{goingBack ? `${name} will go back to version ${p.version}.` : `Version ${p.version} of ${name} will become the one you use.`}</p>
       {a.status === 'pending' && diff && <Changes diff={diff} name={name} open={technical} version={p.version} commit={p.commit} />}
+      {a.script_sites && (
+        <>
+          <h2>What the new code can reach</h2>
+          <ul class="plainlist">
+            {a.script_sites.map(contacts(connections)).map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ul>
+          <p>Handroll always asks before new code like this goes live.</p>
+        </>
+      )}
       {p.brief && <BriefChange a={a} app={app} brief={p.brief} name={name} />}
     </>
   );
@@ -522,9 +543,9 @@ function Technical({ a }: { a: ApprovalView }) {
 }
 
 /** `onPending` hears what still waits once this approval is decided, so the count on the home screen icon follows at once. */
-export function Approval({ id, me, pending = [], onPending }: { id: string; me: Me; pending?: ApprovalView[]; onPending?: (list: ApprovalView[]) => void }) {
-  const a = useLoad(() => get.approval(id), [id]);
-  const loaded = a.data?.id === id ? a.data : undefined;
+export function Approval({ id, me, pending, onPending }: { id: string; me: Me; pending: ApprovalView[]; onPending: (list: ApprovalView[]) => void }) {
+  const a = useLoad(() => get.approval(id));
+  const loaded = a.data;
   const app = useLoad(() => (loaded?.app_id ? get.app(loaded.app_id) : Promise.resolve(null)), [loaded?.app_id]);
   // A key the request counts on may have been removed since it was asked: approving would only fail, so say so first.
   // The saved names also say which of them are connections, so each service is worded as what it is.
@@ -532,23 +553,19 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
   const hosts = loaded?.status === 'pending' ? asked : undefined;
   const needsKeys = !!hosts?.some((h) => h.secret !== undefined);
   const named = !!asked?.some((h) => h.secret !== undefined);
-  const keys = useLoad(() => (named ? get.keys() : Promise.resolve([])), [named]);
+  // A publish names keys only to say which are connections: it takes no touch, as the key was allowed with one.
+  const worded = named || !!loaded?.script_sites?.some((s) => s.secret !== undefined);
+  const keys = useLoad(() => (worded ? get.keys() : Promise.resolve([])), [worded]);
   const missing = missingKeys(hosts, keys.data ?? []);
   const lapsed = lapsedConnections(hosts, keys.data ?? []);
   const [decided, setDecided] = useState<ApprovalView | null>(null);
   // What still waits once this one is decided, asked for afresh: another may have been decided elsewhere meanwhile.
-  // `after` is the approval it was asked for after, so a list that comes late never reaches another approval's page.
-  const [waiting, setWaiting] = useState<{ after: string; list: ApprovalView[] } | null>(null);
+  const [next, setNext] = useState<ApprovalView[]>([]);
   const act = useAction();
-  useEffect(() => {
-    setDecided(null);
-    setWaiting(null);
-  }, [id]);
   if (a.error) return <Unavailable error={a.error} />;
   const currentApp = loaded?.app_id ? (app.data?.id === loaded.app_id ? app.data : undefined) : null;
-  if (!loaded || (loaded.app_id && currentApp === undefined && !app.error) || (named && !keys.data && !keys.error)) return <Loading />;
-  const resolved = decided?.id === id ? decided : null;
-  const view = resolved ?? loaded;
+  if (!loaded || (loaded.app_id && currentApp === undefined && !app.error) || (worded && !keys.data && !keys.error)) return <Loading />;
+  const view = decided ?? loaded;
   const current = currentApp ?? null;
   // A publish that waits comes with what it would change, read with the approval from its pinned files. Its diff is
   // null while the version's files differ from the pin: core would refuse it, so the page says so before the owner taps.
@@ -578,16 +595,25 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
         .catch(() => pending)
         .then((all) => {
           const list = all.filter((x) => x.id !== id);
-          onPending?.(list);
-          setWaiting({ after: id, list });
+          onPending(list);
+          setNext(list);
         });
     });
 
-  if (resolved) {
-    const ok = resolved.status === 'approved';
-    const result = resolved.result as AppDetail | null;
-    const next = waiting?.after === id ? waiting.list : [];
+  if (decided) {
+    const ok = decided.status === 'approved';
+    const result = decided.result as AppDetail | null;
     const isPublish = ok && wanted.type === 'publish' && !!result?.url;
+    const see = ok && result?.slug && (
+      <Link to={`/apps/${result.slug}`} class="button plain">
+        See {result.name}
+      </Link>
+    );
+    const review = next.length > 0 && (
+      <Link to={`/approvals/${next[0].id}`} class={isPublish ? 'button plain' : 'button action'}>
+        Review next request ({next.length} waiting)
+      </Link>
+    );
     return (
       <>
         {(isPublish || next.length > 0) && <Back to="/" name="Apps" />}
@@ -602,35 +628,17 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
               <a href={result!.url} class="button action">
                 Open {result!.name}
               </a>
-              {result!.slug && (
-                <Link to={`/apps/${result!.slug}`} class="button plain">
-                  See {result!.name}
-                </Link>
-              )}
-              {next.length > 0 && (
-                <Link to={`/approvals/${next[0].id}`} class="button plain">
-                  Review next request ({next.length} waiting)
-                </Link>
-              )}
+              {see}
+              {review}
             </>
-          ) : next.length > 0 ? (
+          ) : review ? (
             <>
-              <Link to={`/approvals/${next[0].id}`} class="button action">
-                Review next request ({next.length} waiting)
-              </Link>
-              {ok && result?.slug && (
-                <Link to={`/apps/${result.slug}`} class="button plain">
-                  See {result.name}
-                </Link>
-              )}
+              {review}
+              {see}
             </>
           ) : (
             <>
-              {ok && result?.slug && (
-                <Link to={`/apps/${result.slug}`} class="button plain">
-                  See {result.name}
-                </Link>
-              )}
+              {see}
               <Link to="/" class="button plain">
                 Back to Apps
               </Link>
@@ -670,7 +678,7 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
           {keys.data && missing.length > 0 && (
             <Problem>
               <span>
-                This needs {list(missing.map((h) => `the ${h.secret} key for ${h.host}`))}, which you have not saved.{' '}
+                This needs {list(missing.map((h) => `${called(h.secret!)} for ${h.host}`))}, which you have not saved.{' '}
                 <Link
                   to={`/settings/services?addKey=${encodeURIComponent(missing[0].secret!)}&host=${encodeURIComponent(missing[0].host)}&returnTo=${encodeURIComponent(`/approvals/${id}`)}`}
                 >
@@ -705,6 +713,7 @@ export function Approval({ id, me, pending = [], onPending }: { id: string; me: 
               {view.agent_name} to ask again.
             </Problem>
           )}
+          {loaded.diff && <Unshown approval={id} files={loaded.diff.files} />}
           <div class="row">
             <button
               class="action"

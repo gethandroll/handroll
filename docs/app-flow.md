@@ -38,7 +38,7 @@ sequenceDiagram
     A->>P: Open the preview in its own browser
   end
 
-  Note over U,P: Publish (gated after the first version)
+  Note over U,P: Publish (gated: see 6)
   A->>M: publish_app
   U->>S: Approve
   Note over U,P: Install and use
@@ -80,7 +80,7 @@ The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends 
 
 ## 6. Publish
 
-`publish_app` opens the draft and makes it live. One that does not start is refused, or waits for the owner on request; with no browser free it goes on unopened. A first version goes live at once, as approving `create_app` covered it; later ones wait by default. The request is pinned to the draft's exact files (and commit, with git on), and refused if they change. The owner sees each file's changes. An open app then shows "Update ready, tap to reload". The app's brief comes with `create_app`, and with a `publish_app` that changes it.
+`publish_app` opens the draft and makes it live. One that does not start is refused, or waits for the owner on request; with no browser free it goes unopened. A first version goes live at once, as approving `create_app` covered it; later ones wait by default. A new `script.js` whose grants name a host always waits, as that approval showed no code. The request is pinned to the draft's exact files. The owner sees each change. An open app then shows "Update ready, tap to reload". The app's brief comes with `create_app`, and with a `publish_app` that changes it.
 
 `publish_app` with an earlier `version` is a rollback, through the same gate. An app has at most one draft and one live version; every version is kept.
 
@@ -96,7 +96,7 @@ In use, every write is checked against its kind's schema and version and lands i
 
 ## 8. Change it later
 
-The same loop, from the ask box on the app's page. The agent reads with `get_app`, `get_app_file` and `list_app_records`, then `write_app_files`, `preview_app` and `publish_app`. Publishing waits again by default, as does any change that adds to what the app stores, what it may do, or its routines.
+The same loop, from the ask box on the app's page. The agent reads with `get_app`, `get_app_file` and `list_app_records`, then `write_app_files`, `preview_app` and `publish_app`. Publishing waits again by default, as does any change that adds to the app.
 
 ## 9. Routines: the agent's own part
 
@@ -114,7 +114,7 @@ The owner hears of a waiting change three ways: the agent relays the link, their
 | Installed app's grants | `change_app_grants` | When adding, unless the `change_grants` gate is off. The camera, the microphone and the location wait as well while `sensitive_grants` is on. Removing applies at once |
 | Script grants | `change_script_grants`, or `script_grants` on `create_app` | When adding, unless the `sensitive_grants` gate is off, and with it `change_grants` (or `create_app`, for a new app). Removing applies at once |
 | Add a routine, or change what the owner reads of one | `change_app_routines` | Under the `create_app` gate. Rewording instructions or removing applies at once; `claim_routine` never waits |
-| Publish or roll back | `publish_app` | By default, but not the first version |
+| Publish or roll back | `publish_app` | By default, but not a first version. Always for a new script with hosts |
 | Draft files, records, script runs, notifications | `write_app_files`, `git_sync`, `put_app_records`, `delete_app_record`, `undo`, `dry_run_script`, `run_script`, `send_notification` | No. Record writes are in `events` and can be undone; a run acts within approved grants; a notification reaches only devices that turned them on |
 
 Each change that waits has a tool of its own, so a client can tell from the tool what it is asked to allow. The owner's own changes in the super app are never gated.

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { html } from 'hono/html';
+import { jsonBody } from '../body';
 import type { Actor } from '../contract';
 import { accountExport } from '../core/export';
 import { feedback } from '../core/feedback';
@@ -36,7 +37,7 @@ data.get('/export', async (c) => {
 });
 
 data.post('/feedback', async (c) => {
-  const { text, app_id, device } = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
+  const { text, app_id, device } = await jsonBody(c);
   await feedback.send(c.env, c.var.me, { text, app_id, device });
   return c.json({ ok: true }, 201);
 });

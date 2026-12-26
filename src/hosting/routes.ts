@@ -6,6 +6,7 @@ import type { appBySlug } from '../core/apps';
 import { apps } from '../core/apps';
 import type { OpenRow } from '../core/access';
 import { appContext } from '../core/context';
+import { randomText } from '../core/base64';
 import { platformOf } from '../core/counters';
 import { asCoreError } from '../core/errors';
 import { APP_COOKIE, appCookie, auth, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
@@ -15,7 +16,7 @@ import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { actorOf, apiRoutes } from './api';
 import { grantExpiredPage, installPage, messagePage } from './pages';
 import { isPage, platformFile, serviceWorker, webManifest } from './platform';
-import { appCsp, fileCsp, permissionsPolicy } from './policy';
+import { NO_GRANTS, appCsp, fileCsp, permissionsPolicy } from './policy';
 import { ICONS, SECURITY, appPage, blobBody, file, fileHeaders, fileTarget, iconPng, libraryAnswer, nonceOf, notModified } from './serve';
 import { iconHeaders } from '../icon';
 import { libraryFile } from '../libraries';
@@ -49,14 +50,13 @@ hostingRoutes.onError((error, c) => {
 
 const csp = (nonce: string) =>
   `default-src 'self'; img-src 'self' https: data:; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
-// What a request with no app cookie is told: nothing of the app, so no device feature.
-const STRANGER = { records: {}, share_target: false, camera: false, microphone: false, location: false };
 
 /** Every HTML response: the app policy with a fresh nonce, never cached by the browser (the nonce is per response). */
 function page(c: C, render: (nonce: string) => unknown, status: 200 | 400 | 403 | 404 | 429 = 200) {
   const nonce = nonceOf();
-  // A cookie that stands for no actor of this host is a stranger's, though the app was read with it: it is told nothing.
-  const grants = actorOf(c) ? c.get('app').grants : STRANGER;
+  // A request with no app cookie is told nothing of the app, so it gets no device feature. Nor is one whose cookie stands
+  // for no actor of this host, though the app was read with it.
+  const grants = actorOf(c) ? c.get('app').grants : NO_GRANTS;
   const extra = status === 429 ? tooManyHeaders : { 'cache-control': 'no-cache' };
   return c.html(render(nonce) as string, status, {
     'content-security-policy': csp(nonce),
@@ -97,6 +97,8 @@ hostingRoutes.use('*', async (c, next) => {
   // Every state change must come from the app's own origin.
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== requestOrigin(c.req.raw))
     throw new CoreError(403, 'forbidden', 'Cross-site request refused');
+  // What every host answers alike reads no app, so nobody is looked up for it.
+  if (c.req.path.startsWith('/_handroll/')) return next();
   const token = appCookie(c.req.raw);
   const found = token ? await appContext(c.env, token, host.slug, host.user, platformOf(c.req.raw)) : null;
   if (found) c.set('app', found.app);
@@ -169,11 +171,7 @@ const GRANT_COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'Lax', pa
 
 /** Step 1: a page opened with no cookie. The state stays in this browser; only its hash travels to the super host, with `landing`, the path to end on. */
 async function startGrant(c: C, landing: string) {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const state = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  const state = randomText();
   const { slug, user } = c.get('address');
   const to = await grantCodes.start(c.env, slug, user, await sha256Hex(state), landing);
   setCookie(c, GRANT_COOKIE, state, { ...GRANT_COOKIE_OPTIONS, maxAge: GRANT_STATE_TTL_MS / 1000 });

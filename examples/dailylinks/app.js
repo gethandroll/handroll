@@ -1,8 +1,8 @@
 import { handroll } from '/_handroll/client.js';
 import { checkHole, courseFor, createRound } from './core.js';
 import { createScene } from './scene.js';
-import { createLoop } from '/_handroll/lib/loop@1.0.0/index.js';
-import { drag } from '/_handroll/lib/pointer@1.0.0/index.js';
+import { createLoop } from '/_handroll/lib/loop@1.0.1/index.js';
+import { drag } from '/_handroll/lib/pointer@1.1.0/index.js';
 
 const $ = (s) => document.querySelector(s);
 const STEP = 1 / 60;

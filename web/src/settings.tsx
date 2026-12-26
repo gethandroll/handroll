@@ -465,7 +465,7 @@ async function visitTo(returnTo: string) {
  * there, and so the hint, the one vermilion control, what the forms are filled in with and where focus goes, all come
  * from keys-step.ts.
  */
-function Keys({ onChange }: { onChange?: () => void }) {
+function Keys({ onChange }: { onChange: () => void }) {
   const [initial] = useState(arrival);
   // What the next list to come in follows. It comes in with that list, so what a save or a removal says shows with the
   // list that shows it.
@@ -510,7 +510,7 @@ function Keys({ onChange }: { onChange?: () => void }) {
     if (!loaded) return;
     const s = settle(facts, loaded.moment);
     // A trip that connected a service can settle what an app needed, as a save or a removal can.
-    if ('back' in loaded.moment && s.note && !s.note.error) onChange?.();
+    if ('back' in loaded.moment && s.note && !s.note.error) onChange();
     setNote(s.note);
     setKeyForm((f) => ({ ...f, ...s.key }));
     setLinkForm((f) => ({ ...f, ...s.link }));
@@ -577,7 +577,7 @@ function Keys({ onChange }: { onChange?: () => void }) {
           },
         }),
       );
-      onChange?.();
+      onChange();
       form.reset();
       setKeyForm((f) => ({ ...f, name: '', host: '' }));
       moment.current = { saved: saved.name };
@@ -602,7 +602,7 @@ function Keys({ onChange }: { onChange?: () => void }) {
   const remove = (key: SavedKey) =>
     run('list', async () => {
       await send(api.secrets[':name'].$delete({ param: { name: encodeURIComponent(key.name) } }));
-      onChange?.();
+      onChange();
       // Nothing in the list will say it was a connection.
       if (key.connection) setConnections((c) => [...c, key.name]);
       moment.current = { removed: key.name, connection: !!key.connection };
@@ -969,7 +969,7 @@ export const Passkeys = () => (
 );
 
 /** `onChange` is called after a change here that can settle something an app needed its owner for. */
-export const Services: FunctionComponent<{ onChange?: () => void }> = ({ onChange }) => {
+export const Services: FunctionComponent<{ onChange: () => void }> = ({ onChange }) => {
   return (
     <>
       <Back to="/settings" name="Settings" />

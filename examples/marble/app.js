@@ -1,7 +1,7 @@
 import * as THREE from '/_handroll/lib/three@0.187.0/index.js';
 import RAPIER from '/_handroll/lib/rapier3d@0.21.0/index.js';
-import { createLoop } from '/_handroll/lib/loop@1.0.0/index.js';
-import { drag, keys } from '/_handroll/lib/pointer@1.0.0/index.js';
+import { createLoop } from '/_handroll/lib/loop@1.0.1/index.js';
+import { drag, keys } from '/_handroll/lib/pointer@1.1.0/index.js';
 import { follow, frame } from '/_handroll/lib/view3d@1.0.0/index.js';
 import { BALL_R, HOLE, HOLE_DEPTH, HOLE_R, HZ, TABLE, TILT_MAX, WALLS, WALL_H, WALL_T, createSim, floorMesh } from './sim.js';
 

@@ -385,7 +385,7 @@ export const routines: RoutinesCore = {
     const { results } = await owned(env, owner)
       .prepare(
         `SELECT r.agent_id, r.app_id, a.name AS app, r.name AS routine FROM routines r JOIN apps a ON a.id = r.app_id AND a.deleted IS NULL
-       WHERE r.owner = ? AND r.agent_id IS NOT NULL ORDER BY a.name, a.id, r.name`,
+       WHERE a.owner = ? AND r.agent_id IS NOT NULL ORDER BY a.name, a.id, r.name`,
       )
       .bind(owner)
       .all<{ agent_id: string; app_id: string; app: string; routine: string }>();

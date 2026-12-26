@@ -4,12 +4,12 @@ import { getCookie } from 'hono/cookie';
 import { SESSION_COOKIE, originOf } from '../core/auth';
 import { billing } from '../core/billing';
 import { refSource } from '../core/counters';
-import { asCoreError } from '../core/errors';
 import { demoHost, demoOf } from '../examples';
 import { api } from './api';
 import { associationRoutes } from './association';
 import { authRoutes } from './auth';
 import { demoRoutes } from './demo';
+import { answerCoreError } from './errors';
 import { grantRoutes } from './grant';
 import { healthzRoutes } from './healthz';
 import { landingPage, landingRequest, landingRoutes } from './landing';
@@ -31,9 +31,7 @@ superRoutes.post('/hooks/stripe', async (c) => {
     await billing.webhook(c.env, await c.req.text(), c.req.header('stripe-signature') ?? '');
     return c.json({ received: true });
   } catch (error) {
-    const known = asCoreError(error);
-    if (known) return c.json(known.toJSON(), known.status);
-    throw error;
+    return answerCoreError(error, c);
   }
 });
 superRoutes.route('/', grantRoutes);

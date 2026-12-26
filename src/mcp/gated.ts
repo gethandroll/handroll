@@ -35,9 +35,13 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView) {
       ? { status: 'applied' as const, value: appView(app, !throughChatGPT()) }
       : { status: 'applied' as const, message: 'The change was applied. The app has since been removed.' };
   }
+  const sites = a.script_sites?.map((s) => (s.secret === undefined ? s.host : `${s.host} with "${s.secret}"`)) ?? [];
+  const why = sites.length
+    ? ` It waits even if they turned off approval for publishing, because script.js is new and may contact ${sites.join(', ')}: tell them what the new code sends there.`
+    : '';
   const message =
     a.status === 'pending'
-      ? `Nothing has changed yet: this waits for the user's approval at ${a.url} . Only they can approve, on that page, with their passkey. Give them the link. To learn the outcome, call get_approval with approval_id "${a.id}".`
+      ? `Nothing has changed yet: this waits for the user's approval at ${a.url} . Only they can approve, on that page, with their passkey. Give them the link.${why} To learn the outcome, call get_approval with approval_id "${a.id}".`
       : 'This request was not applied: the user denied it, or it could no longer be applied (see approval.result). Do not send it again unchanged; ask the user what they want.';
   return { status: a.status === 'pending' ? ('pending' as const) : ('denied' as const), approval: approvalShort(a), message };
 }

@@ -6,6 +6,7 @@
 import { CLIENT_AUTH, type ClientAuth } from '../contract';
 import { isOutsideHost, superHost, type OwnHosts } from '../host';
 import { originOf } from './auth';
+import { b64url } from './base64';
 
 /** The non-secret half of a connection, stored in the clear. */
 export interface OAuthSettings {
@@ -62,15 +63,8 @@ export function scopeList(value: unknown): string | null {
 
 export const isClientAuth = (value: unknown): value is ClientAuth => CLIENT_AUTH.includes(value as ClientAuth);
 
-const b64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-/** 256 random bits, as text that needs no escaping in a URL. */
-export const randomText = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
 /** The S256 challenge of a PKCE verifier. */
-export const challengeOf = async (verifier: string) => b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+export const challengeOf = async (verifier: string) => b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
 
 /** Where to send the owner's browser. The address's own query is kept (some services want `access_type=offline` there); ours win. */
 export function authorizationUrl(settings: OAuthSettings, redirect: string, state: string, challenge: string) {

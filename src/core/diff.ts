@@ -1,7 +1,7 @@
 // What differs between two versions of an app, from their manifests and R2. No git: the same with Artifacts off.
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff';
 import { CoreError, LIMITS, type Actor, type DiffCore, type FileChange, type FileEntry, type VersionDiff } from '../contract';
-import { apps, filesOf } from './apps';
+import { apps, canRun, filesOf } from './apps';
 import { blobs } from './blobs';
 
 /**
@@ -23,6 +23,18 @@ async function text(env: Env, f: FileEntry | undefined) {
     return decoded.includes('\0') ? null : decoded;
   } catch {
     return null;
+  }
+}
+
+/** Whether a stored file's bytes are text, as `text` decides it, read piece by piece: a file too large for a diff may be too large to hold. */
+export async function isText(body: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  try {
+    for await (const piece of body) if (decoder.decode(piece, { stream: true }).includes('\0')) return false;
+    decoder.decode();
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -65,12 +77,14 @@ async function compare(env: Env, actor: Actor, appId: string, q: { to: number; f
       continue;
     }
     let patch: string | null = null;
+    let readable = !!b;
     if ((a?.size ?? 0) <= LIMITS.diff_file_bytes && (b?.size ?? 0) <= LIMITS.diff_file_bytes) {
       if (cut || read >= LIMITS.diff_files) {
         cut = true;
       } else {
         read++;
         const [old, fresh] = await Promise.all([text(env, a), text(env, b)]);
+        readable = !!b && fresh !== null;
         const made =
           old === null || fresh === null
             ? undefined
@@ -88,7 +102,15 @@ async function compare(env: Env, actor: Actor, appId: string, q: { to: number; f
         }
       }
     }
-    files.push({ path, change: !a ? 'added' : !b ? 'removed' : 'changed', before: side(a), after: side(b), patch });
+    files.push({
+      path,
+      change: !a ? 'added' : !b ? 'removed' : 'changed',
+      before: side(a),
+      after: side(b),
+      patch,
+      runs: !!b && canRun(b.content_type),
+      text: readable,
+    });
   }
   return { from, to, files, unchanged, cut };
 }

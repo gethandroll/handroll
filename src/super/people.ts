@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { jsonBody } from '../body';
 import type { Actor } from '../contract';
 import { sharing } from '../core/sharing';
 
@@ -7,12 +8,10 @@ import { sharing } from '../core/sharing';
 // Mounted at /s by src/super/api.ts, after its session check: `c.var.me` is the signed-in session. Paths here are written in full.
 export const people = new Hono<{ Bindings: Env; Variables: { me: Extract<Actor, { type: 'session' }> } }>();
 
-const body = (c: { req: { json<T>(): Promise<T> } }) => c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
-
 people.get('/apps/:id/people', async (c) => c.json(await sharing.people(c.env, c.var.me, c.req.param('id'))));
 
 people.post('/apps/:id/people', async (c) => {
-  const { url, link } = await sharing.offer(c.env, c.var.me, c.req.param('id'), (await body(c)).agents);
+  const { url, link } = await sharing.offer(c.env, c.var.me, c.req.param('id'), (await jsonBody(c)).agents);
   return c.json({ url, link });
 });
 
@@ -22,7 +21,7 @@ people.delete('/apps/:id/people/links/:link', async (c) => {
 });
 
 people.put('/apps/:id/people/agents', async (c) => {
-  await sharing.setAgents(c.env, c.var.me, c.req.param('id'), (await body(c)).on);
+  await sharing.setAgents(c.env, c.var.me, c.req.param('id'), (await jsonBody(c)).on);
   return c.body(null, 204);
 });
 

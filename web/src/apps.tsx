@@ -591,7 +591,7 @@ const takeAsked = () => {
 };
 
 /** `onChange` is called after a change here that can settle something the app needed its owner for. */
-export function AppPage({ slug, onChange }: { slug: string; onChange?: () => void }) {
+export function AppPage({ slug, onChange }: { slug: string; onChange: () => void }) {
   const { data: app, error, reload, refresh } = useLoad(() => get.app(slug), [slug]);
   useBeside(refresh);
   const agents = useLoad(get.agents);
@@ -623,7 +623,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
   const noAgent = agents.data?.length === 0;
   const changed = () => {
     reload();
-    onChange?.();
+    onChange();
   };
   // The button that was pressed goes, so focus moves on: to what is still needed, or else to the row that leads Inside.
   const moveOn = () => {
@@ -645,7 +645,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
   const remove = () =>
     act.run(async () => {
       await send(api.apps[':id'].$delete({ param: { id: app.id } }));
-      onChange?.();
+      onChange();
       go('/', true);
     });
   // Each tap is a new seed, so asking for the same fix again puts it back if it has left the box, below anything typed,
@@ -710,7 +710,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange?: () => voi
         />
       )}
 
-      {live && <ReviewMode app={app} />}
+      {live && <ReviewMode app={app} refresh={refresh} />}
       <Sent app={app} />
       <div class="side-col">
         <nav aria-label={app.name}>

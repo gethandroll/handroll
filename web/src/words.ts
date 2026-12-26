@@ -14,6 +14,7 @@ import {
   type RecordGrants,
   type VersionDiff,
 } from '../../src/contract';
+import { called } from '../../src/headline';
 
 const FIELD: Record<string, string> = { url: 'link', id: 'ID' };
 const text = (s: string) => s.replace(/_/g, ' ');
@@ -68,8 +69,9 @@ export function recordTitle(data: Record<string, unknown> | null | undefined) {
 // A time and its AM or PM stay on one line: some browsers put an ordinary space between them.
 const whole = (time: string) => time.replace(/\s(?=[AP]M\b)/, '\u00a0');
 export const when = (ms: number) => whole(new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
-/** With its year, for a date that may be more than one away. */
-export const dated = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+/** With its year, for a date that may be more than one away, unless `short`. */
+export const dated = (ms: number, short?: boolean) =>
+  new Date(ms).toLocaleDateString(undefined, { year: short ? undefined : 'numeric', month: 'long', day: 'numeric' });
 export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 export const clock = (ms: number) => whole(new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }));
 
@@ -122,7 +124,7 @@ export function attentionWords(
       };
     case 'script_needs_key':
       return {
-        lead: `${script} needs the ${r.secret} key for ${r.host}.`,
+        lead: `${script} needs ${called(r.secret)} for ${r.host}.`,
         rest: 'It will not run until you add it.',
         link: { text: 'Add it in Settings', to: settings(`addKey=${encodeURIComponent(r.secret)}&host=${encodeURIComponent(r.host)}`) },
       };
@@ -313,6 +315,10 @@ export function fileChange(f: Pick<FileChange, 'change' | 'before' | 'after'>) {
   if (f.change === 'added' || !f.before) return `Added, ${fileSize(f.after.size)}`;
   return `Changed, ${fileSize(f.after.size)}${f.before.size === f.after.size ? '' : ` (it was ${fileSize(f.before.size)})`}`;
 }
+
+/** The files a new version brings whose lines the page does not show, those that can run first. A removed file leaves nothing to run or read. */
+export const unshown = <F extends Pick<FileChange, 'patch' | 'after' | 'runs'>>(files: F[]) =>
+  files.filter((f) => f.patch === null && f.after).sort((a, b) => +b.runs - +a.runs);
 
 export interface PatchLine {
   type: 'add' | 'del' | 'same' | 'at';

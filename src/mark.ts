@@ -1,7 +1,7 @@
 import { html } from 'hono/html';
 
 /**
- * The folded-paper "h", for the bar of a page the Worker writes itself; the page's own styles give it size and colour.
+ * The folded-paper "h", for a page the Worker writes itself; the page's own styles give it size and colour.
  * The same polygons as web/src/mark.tsx draws: a change to the mark is made in every copy.
  */
 export const MARK = html`<svg class="mark" viewBox="16 10 32 44" aria-hidden="true">

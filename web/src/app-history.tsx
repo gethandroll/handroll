@@ -148,7 +148,7 @@ function List({ app, onChange }: { app: AppDetail; onChange: () => void }) {
  * What changed in an app lately, and its versions, each with the way back to it, and the command to clone with.
  * `onChange` is called after going back to a version, which can settle something the app needed its owner for.
  */
-export const History = ({ slug, onChange }: { slug: string; onChange?: () => void }) => (
+export const History = ({ slug, onChange }: { slug: string; onChange: () => void }) => (
   <AppScreen slug={slug} title="History" tab={(name) => `History of ${name}`}>
     {(app, reload) => (
       <>
@@ -157,7 +157,7 @@ export const History = ({ slug, onChange }: { slug: string; onChange?: () => voi
           app={app}
           onChange={() => {
             reload();
-            onChange?.();
+            onChange();
           }}
         />
       </>

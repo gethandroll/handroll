@@ -7,6 +7,7 @@ import { CoreError, LIMITS, type Actor, type Owner, type ScratchCore, type Scrat
 import { crossing, owned, type Batchable } from './db';
 import { asCoreError } from './errors';
 import { agentPaused, reads } from './reads';
+import { searchTextSql } from './search-text';
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -35,8 +36,8 @@ async function slugOf(env: Env, owner: Owner, appId: string) {
  * The statements that make the app's scratch, the last of which reads its row. A first use inserts the row, so a
  * second first use at once fails on the key and rolls back; a start replaces the row and clears what the scratch held.
  * `copy` takes the app's records outside the trash, newest first, up to `LIMITS.scratch_records` and
- * `LIMITS.scratch_bytes` of their data, with their search text, all inside the database: no record passes through the
- * Worker. The running sum of each record's data bytes makes the cut a prefix of the newest. While the app's agent switch
+ * `LIMITS.scratch_bytes` of their data, all inside the database: no record passes through the Worker. Their search text
+ * is made again from the copies, since `records_fts` holds everyone's and could only be read whole, in the order they were last written: equal matches come in that order. The running sum of each record's data bytes makes the cut a prefix of the newest. While the app's agent switch
  * is off a scratch starts empty whatever was asked, since a scratch is what the owner's agents and previews read: the
  * switch is read inside the batch, and the copy follows the source the batch stored.
  */
@@ -67,7 +68,9 @@ function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty'
       db
         .prepare(
           `INSERT INTO scratch_records_fts (record_id, app_id, kind, text)
-           SELECT f.record_id, f.app_id, f.kind, f.text FROM records_fts f JOIN scratch_records s ON s.app_id = f.app_id AND s.id = f.record_id WHERE f.app_id = ?1`,
+           SELECT r.id, r.app_id, r.kind, ${searchTextSql('r.data', 'k.search_fields')}
+           FROM scratch_records r JOIN kinds k ON k.app_id = r.app_id AND k.name = r.kind JOIN records l ON l.id = r.id
+           WHERE r.app_id = ?1 ORDER BY r.updated, l.rowid`,
         )
         .bind(appId),
       db.prepare('UPDATE scratches SET records = (SELECT count(*) FROM scratch_records WHERE app_id = ?1) WHERE app_id = ?1').bind(appId),
@@ -158,6 +161,8 @@ export const scratch: ScratchCore = {
     const before = now - LIMITS.scratch_days * DAY_MS;
     const db = crossing(env, 'scratch.sweep');
     const gone = 'SELECT app_id FROM scratches WHERE touched < ?1';
+    // Most ticks find none, and the delete from the search table reads all of it whether or not there is one.
+    if (!(await db.prepare(`${gone} LIMIT 1`).bind(before).first())) return 0;
     const results = await db.batch([
       ...ROWS.map((table) => db.prepare(`DELETE FROM ${table} WHERE app_id IN (${gone})`).bind(before)),
       db.prepare('DELETE FROM scratches WHERE touched < ?1').bind(before),

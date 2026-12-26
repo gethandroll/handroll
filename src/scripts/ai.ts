@@ -138,7 +138,7 @@ export function toCoreError(failure: AiFailure, gateway: string): CoreError {
       if (failure.owner)
         return new CoreError(
           409,
-          'quota',
+          'conflict', // as at the app's own cap, so a script catches one code
           `this account's apps have used the ${LIMITS.user_ai_per_day} AI requests one account may make in a day; the count starts again at 00:00 UTC`,
           { limit: LIMITS.user_ai_per_day, used: LIMITS.user_ai_per_day, resets: failure.resets },
         );
@@ -218,7 +218,7 @@ export const ask = (
 /**
  * What `Capabilities.ai` does once the run id is checked: `ask` against Workers AI and D1. Rejects with the
  * `CoreError` for each failure (`toCoreError`): 403 `forbidden` (also for a trial whose `ai` the owner has not approved), 400 `bad_request`, 409 `conflict` with `resets` at
- * the app's cap, 409 `quota` with `limit`, `used` and `resets` at the owner's, 502 `upstream`. The caller turns it into a refusal value.
+ * the app's cap, with `limit` and `used` too at the owner's, 502 `upstream`. The caller turns it into a refusal value.
  */
 export async function askAi(env: Env, actor: ScriptActor, grants: ScriptGrants, request: unknown): Promise<AiAnswer> {
   const stored = actor.trial && grants.ai ? await storedGrants(env, actor.owner, actor.appId) : {};

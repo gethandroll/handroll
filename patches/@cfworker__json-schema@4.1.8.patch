@@ -1,0 +1,68 @@
+diff --git a/dist/esm/validate.js b/dist/esm/validate.js
+index 78c71b00e321ff99db657484d299c1684a4ef07e..788b6de4bbad78510645a7488a885e86c5ba187b 100644
+--- a/dist/esm/validate.js
++++ b/dist/esm/validate.js
+@@ -3,6 +3,9 @@ import { dereference } from './dereference.js';
+ import { format } from './format.js';
+ import { encodePointer } from './pointer.js';
+ import { ucs2length } from './ucs2-length.js';
++// Where a Validator's lookup keeps the function that builds the tests of `pattern` and `patternProperties`.
++export const COMPILE = Symbol('compile');
++const compile = (lookup, pattern) => lookup[COMPILE] ? lookup[COMPILE](pattern) : new RegExp(pattern, 'u');
+ function hasOwnProperty(instance, key) {
+     return Object.prototype.hasOwnProperty.call(instance, key);
+ }
+@@ -457,7 +460,7 @@ export function validate(instance, schema, draft = '2019-09', lookup = dereferen
+         if (!stop && $patternProperties !== undefined) {
+             const keywordLocation = `${schemaLocation}/patternProperties`;
+             for (const [pattern, subSchema] of Object.entries($patternProperties)) {
+-                const regex = new RegExp(pattern, 'u');
++                const regex = compile(lookup, pattern);
+                 for (const key in instance) {
+                     if (!regex.test(key)) {
+                         continue;
+@@ -806,7 +809,7 @@ export function validate(instance, schema, draft = '2019-09', lookup = dereferen
+                 error: `String is too long (${length} > ${$maxLength}).`
+             });
+         }
+-        if ($pattern !== undefined && !new RegExp($pattern, 'u').test(instance)) {
++        if ($pattern !== undefined && !compile(lookup, $pattern).test(instance)) {
+             errors.push({
+                 instanceLocation,
+                 keyword: 'pattern',
+diff --git a/dist/esm/validator.d.ts b/dist/esm/validator.d.ts
+index 91bc266bd3ad5a53d456eb6baa88ce0e6a70aab4..033735e9cd938a41080171d6452b7f2444370be3 100644
+--- a/dist/esm/validator.d.ts
++++ b/dist/esm/validator.d.ts
+@@ -4,7 +4,7 @@ export declare class Validator {
+     private readonly draft;
+     private readonly shortCircuit;
+     private readonly lookup;
+-    constructor(schema: Schema | boolean, draft?: SchemaDraft, shortCircuit?: boolean);
++    constructor(schema: Schema | boolean, draft?: SchemaDraft, shortCircuit?: boolean, compile?: (pattern: string) => { test(text: string): boolean });
+     validate(instance: any): ValidationResult;
+     addSchema(schema: Schema, id?: string): void;
+ }
+diff --git a/dist/esm/validator.js b/dist/esm/validator.js
+index ebf2b7b91f37c73f6a62d0ae138dca07e51aae40..feeedcbab6e07cbe974d39b8ad614f1615f13165 100644
+--- a/dist/esm/validator.js
++++ b/dist/esm/validator.js
+@@ -1,15 +1,16 @@
+ import { dereference } from './dereference.js';
+-import { validate } from './validate.js';
++import { COMPILE, validate } from './validate.js';
+ export class Validator {
+     schema;
+     draft;
+     shortCircuit;
+     lookup;
+-    constructor(schema, draft = '2019-09', shortCircuit = true) {
++    constructor(schema, draft = '2019-09', shortCircuit = true, compile) {
+         this.schema = schema;
+         this.draft = draft;
+         this.shortCircuit = shortCircuit;
+         this.lookup = dereference(schema);
++        this.lookup[COMPILE] = compile;
+     }
+     validate(instance) {
+         return validate(instance, this.schema, this.draft, this.lookup, this.shortCircuit);

@@ -7,6 +7,7 @@
 import { CoreError, type Actor, type ConnectorKeyView, type Owner, type SecretsCore } from '../contract';
 import { isOutsideHost, isTokenPath } from '../host';
 import { freshTouch, sha256Hex } from './auth';
+import { randomText } from './base64';
 import {
   CLIENT_ID,
   CLIENT_SECRET,
@@ -14,7 +15,6 @@ import {
   challengeOf,
   isClientAuth,
   outsideUrl,
-  randomText,
   redirectUrl,
   requestTokens,
   scopeList,

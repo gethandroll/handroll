@@ -85,7 +85,6 @@ const settingsUrl = (env: Env) => `${originOf(superHost(env))}/settings?billing=
 
 // `subscription` is set exactly while one exists at Stripe, whether or not it is paid and gives a plan.
 type Row = {
-  plan: PaidPlan;
   until: number;
   source: 'stripe' | 'grant';
   customer: string | null;
@@ -94,12 +93,23 @@ type Row = {
   updated: number;
 };
 const rowOf = (env: Env, owner: Owner) =>
-  owned(env, owner).prepare('SELECT plan, until, source, customer, subscription, checkout, updated FROM plans WHERE owner = ?').bind(owner).first<Row>();
+  owned(env, owner).prepare('SELECT until, source, customer, subscription, checkout, updated FROM plans WHERE owner = ?').bind(owner).first<Row>();
+
+const live = (sub: Stripe.Subscription) => sub.status === 'active' || sub.status === 'trialing';
+/** The end of the period a subscription is in, in unix ms. */
+const periodEnd = (sub: Stripe.Subscription) => Math.max(...sub.items.data.map((i) => i.current_period_end)) * 1000;
+/**
+ * When a subscription that was cancelled ends, in unix ms; null for one that renews. With a payment due, Stripe counts from
+ * a period nobody has paid for, and the plan stops at `until` if that is sooner.
+ */
+const cancelAt = (sub: Stripe.Subscription, until: number) => sub.cancel_at && Math.min(sub.cancel_at * 1000, sub.status === 'past_due' ? until : Infinity);
+/** Whether the same plan goes on when its period ends. A schedule is a smaller or shorter plan that starts then. */
+const renews = (sub: Stripe.Subscription) => (sub.status === 'active' && !sub.cancel_at && !sub.schedule ? 1 : null);
 
 /** Until when a subscription holds its plan, as Stripe has it now; `held` is what the owner's row already says of the same one. */
 function untilOf(env: Env, sub: Stripe.Subscription, held: number | null, now: number): number {
   const grace = Number(env.BILLING_GRACE_DAYS || 0) * DAY_MS;
-  if (sub.status === 'active' || sub.status === 'trialing') return Math.max(...sub.items.data.map((i) => i.current_period_end)) * 1000 + grace;
+  if (live(sub)) return periodEnd(sub) + grace;
   // The unpaid invoice opened a period nobody has paid for, so the grace days run from that invoice and not from the end
   // of the period. A later unpaid invoice never adds to them.
   if (sub.status === 'past_due') return Math.min((sub.latest_invoice as Stripe.Invoice).created * 1000 + grace, held ?? Infinity);
@@ -123,7 +133,9 @@ async function settle(env: Env, client: Stripe, id: string, owner: Owner): Promi
   if (ENDED.has(sub.status)) {
     // Nothing is written over a grant or another subscription. The customer stays for a person who returns.
     await db
-      .prepare('UPDATE plans SET until = MIN(until, ?3), subscription = NULL, updated = MAX(?3, updated + 1) WHERE owner = ?1 AND subscription = ?2')
+      .prepare(
+        'UPDATE plans SET until = MIN(until, ?3), subscription = NULL, paid_until = NULL, cancel_at = NULL, renews = NULL, updated = MAX(?3, updated + 1) WHERE owner = ?1 AND subscription = ?2',
+      )
       .bind(owner, sub.id, now)
       .run();
     return true;
@@ -139,8 +151,14 @@ async function settle(env: Env, client: Stripe, id: string, owner: Owner): Promi
 
   const same = row?.subscription === sub.id;
   // An unpaid invoice for a change of plan is not a renewal: what the person had already paid for stays as it was until
-  // that invoice is paid, and Stripe says so with another event, or gives up on it.
-  if (same && sub.status === 'past_due' && (sub.latest_invoice as Stripe.Invoice).billing_reason !== 'subscription_cycle') return true;
+  // that invoice is paid, and Stripe says so with another event, or gives up on it. They may cancel it meanwhile.
+  if (same && sub.status === 'past_due' && (sub.latest_invoice as Stripe.Invoice).billing_reason !== 'subscription_cycle') {
+    const { meta } = await db
+      .prepare('UPDATE plans SET cancel_at = ?3, renews = NULL, updated = MAX(?4, updated + 1) WHERE owner = ?1 AND subscription = ?2 AND updated = ?5')
+      .bind(owner, sub.id, cancelAt(sub, row.until), now, row.updated)
+      .run();
+    return meta.changes > 0;
+  }
   const until = untilOf(env, sub, same ? row.until : null, now);
   const other = same ? null : (row?.subscription ?? null);
   // An account holds one subscription, or a plan it was given. Whichever is in force stays, and the other is cancelled
@@ -153,9 +171,10 @@ async function settle(env: Env, client: Stripe, id: string, owner: Owner): Promi
   const [written] = await db.batch([
     db
       .prepare(
-        `INSERT INTO plans (owner, plan, until, source, customer, subscription, updated) VALUES (?1, ?2, ?3, 'stripe', ?4, ?5, ?6)
+        `INSERT INTO plans (owner, plan, until, source, customer, subscription, updated, paid_until, cancel_at, renews)
+           VALUES (?1, ?2, ?3, 'stripe', ?4, ?5, ?6, ?9, ?10, ?11)
          ON CONFLICT (owner) DO UPDATE SET plan = excluded.plan, until = excluded.until, source = 'stripe', customer = excluded.customer,
-           subscription = excluded.subscription, note = '', updated = MAX(excluded.updated, plans.updated + 1)
+           subscription = excluded.subscription, paid_until = excluded.paid_until, cancel_at = excluded.cancel_at, renews = excluded.renews, note = '', updated = MAX(excluded.updated, plans.updated + 1)
            WHERE plans.updated = ?7 AND plans.subscription IS ?8`,
       )
       .bind(
@@ -167,6 +186,9 @@ async function settle(env: Env, client: Stripe, id: string, owner: Owner): Promi
         now,
         row?.updated ?? null,
         row?.subscription ?? null,
+        live(sub) ? periodEnd(sub) : null,
+        cancelAt(sub, until),
+        renews(sub),
       ),
     ...(until > now ? wakeAll(db, owner) : []),
   ]);
@@ -255,6 +277,9 @@ export const billing: BillingCore = {
         return client.checkout.sessions.create({
           mode: 'subscription',
           line_items: [{ price, quantity: 1 }],
+          // Of what the Stripe account takes, only these. Apple Pay and Google Pay come with cards. The portal's
+          // configuration names the same.
+          allowed_payment_method_types: ['card', 'link'],
           // The owner goes here and nowhere else, so not in client_reference_id: the webhook reads it from the subscription.
           subscription_data: { metadata: { owner } },
           // The name at the top of the page, which is otherwise the Stripe account's.

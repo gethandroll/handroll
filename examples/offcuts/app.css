@@ -1,0 +1,437 @@
+/* The page is one screen that never scrolls: the score on top, then the cloth and the hand, laid out by app.js on two
+   canvases. `ground` holds what stays still and `air`, over everything, what moves. */
+:root {
+  --bg: #efe4e2;
+  --fg: #33202b;
+  --muted: #6d5561;
+  --surface: #fbf5f2;
+  --line: #d9c6c5;
+  --field-line: #8c717d;
+  --accent: #b23a63;
+  --on-accent: #fff;
+  --mark: #8e2349;
+  --radius: 14px;
+  color-scheme: light;
+  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Quicksand', 'Varela Round', system-ui, sans-serif;
+}
+:root[data-look='dark'] {
+  --bg: #1c151e;
+  --fg: #f6eaf0;
+  --muted: #bfa8b8;
+  --surface: #2c2231;
+  --line: #4a3b50;
+  --field-line: #8d7894;
+  --accent: #e07a98;
+  --on-accent: #2a0d18;
+  --mark: #ff9db6;
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  padding: max(0.5rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom))
+    max(0.75rem, env(safe-area-inset-left));
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+header {
+  width: 100%;
+  max-width: 624px;
+  margin: 0 auto;
+}
+.top,
+.tally {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+h1 {
+  margin-right: auto;
+  font-size: 1.2rem;
+  font-weight: 800;
+  /* The name, sewn on. */
+  border-bottom: 2px dashed var(--accent);
+}
+.modes {
+  display: flex;
+  border-radius: 999px;
+  background: var(--surface);
+}
+.modes button {
+  min-height: 44px;
+  padding: 0 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+.modes button[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--bg);
+}
+.round {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+}
+.round svg {
+  width: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.round:disabled {
+  opacity: 0.3;
+}
+.now {
+  font-size: 2.4rem;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+#best-line {
+  margin-left: 0.25rem;
+  padding-top: 0.7rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+#best-line[data-new] {
+  color: var(--mark);
+}
+#undo {
+  margin-left: auto;
+}
+
+#stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+#ground,
+#air {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#air {
+  z-index: 1;
+}
+/* What a finger drags on. The panel at the end lies beside it, not in it: a drag takes every tap inside. */
+#play {
+  position: absolute;
+  inset: 0;
+}
+/* The squares and the hand are buttons for keys and screen readers, laid over what the canvas draws. */
+#squares,
+#tray {
+  position: absolute;
+  display: grid;
+}
+#squares {
+  grid-template: repeat(8, 1fr) / repeat(8, 1fr);
+}
+#squares button,
+#tray button {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  scale: 1;
+  cursor: inherit;
+}
+#tray button {
+  border-radius: 16px;
+  cursor: grab;
+  opacity: 1;
+}
+#tray button:disabled {
+  cursor: default;
+}
+#squares button:focus-visible {
+  outline: 3px solid var(--mark);
+  outline-offset: -3px;
+}
+#empty,
+#line {
+  position: absolute;
+  text-align: center;
+  pointer-events: none;
+}
+#empty {
+  display: grid;
+  align-content: center;
+  gap: 0.35rem;
+  font-size: 1.05rem;
+}
+#empty p {
+  justify-self: center;
+  padding: 0.1rem 0.6rem;
+  border-radius: 8px;
+  background: var(--surface);
+}
+#empty p:first-child {
+  font-weight: 750;
+}
+#line {
+  color: var(--mark);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  white-space: nowrap;
+}
+[data-wide] #line {
+  display: grid;
+  align-content: center;
+  line-height: 1.25;
+  white-space: normal;
+  text-wrap: balance;
+}
+[data-wide] .ends {
+  flex-direction: column;
+}
+
+#end {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.3rem;
+  text-align: center;
+}
+#end h2 {
+  font-size: 1.15rem;
+}
+#end-note {
+  color: var(--muted);
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+.ends {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.35rem;
+}
+.ends button {
+  min-height: 48px;
+  padding: 0 1.2rem;
+}
+
+dialog {
+  width: min(30rem, 100vw);
+  max-width: none;
+  max-height: 88dvh;
+  margin: auto auto 0;
+  padding: 0.75rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid transparent;
+  border-radius: 22px 22px 0 0;
+  background: var(--surface);
+  color: var(--fg);
+}
+dialog::backdrop {
+  background: rgb(20 8 16 / 0.5);
+}
+@media (min-width: 640px) {
+  dialog {
+    margin: auto;
+    border-radius: 22px;
+  }
+}
+dialog > * + * {
+  margin-top: 0.75rem;
+}
+dialog section {
+  margin-top: 1.5rem;
+}
+dialog section > * + * {
+  margin-top: 0.6rem;
+}
+dialog h2 {
+  font-size: 1.3rem;
+}
+dialog h3 {
+  font-size: 1.05rem;
+}
+dialog h4 {
+  font-size: 0.95rem;
+}
+dialog p,
+dialog li {
+  line-height: 1.5;
+}
+dialog ul {
+  padding-left: 1.2rem;
+}
+dialog > button {
+  width: 100%;
+  background: var(--bg);
+}
+dialog > button.primary {
+  background: var(--accent);
+}
+.menu-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 44px;
+  margin: 0;
+  font-weight: 500;
+}
+.switch label {
+  margin: 0;
+  font-weight: 500;
+}
+.switch select {
+  width: auto;
+  min-height: 44px;
+  background: var(--bg);
+}
+.switch input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  margin: 0;
+  border: 2px solid var(--field-line);
+  border-radius: 999px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.switch input::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--field-line);
+}
+.switch input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.switch input:checked::before {
+  translate: 20px 0;
+  background: var(--on-accent);
+}
+.lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+.lists ol {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lists li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.lists li span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.small {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.notice {
+  color: var(--mark);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .switch input::before {
+    transition: translate 150ms ease-out;
+  }
+  #end {
+    animation: rise 220ms ease-out;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 12px;
+    }
+  }
+}
+/* A phone on its side: the score goes beside the cloth, and app.js puts the hand on the right of it. */
+@media (orientation: landscape) and (max-height: 540px) {
+  body {
+    flex-direction: row;
+    gap: 0.75rem;
+  }
+  header {
+    width: 9.5rem;
+    margin: 0;
+  }
+  .top,
+  .tally {
+    flex-wrap: wrap;
+  }
+  h1 {
+    margin-right: 0;
+  }
+  #menu-open {
+    margin-left: auto;
+  }
+  .modes {
+    order: 1;
+  }
+  .modes button {
+    padding: 0 0.7rem;
+  }
+}

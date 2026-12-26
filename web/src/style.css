@@ -1,6 +1,5 @@
 /* Handroll super app. Native elements, plain CSS, in the landing page's look: square 4px corners, a vermilion
-   bar with the mark. Sumi ink on washi paper is the whole palette, except the five topic accents on Explore's
-   idea icons (.icon.t-*, the landing page's app colours); the other neutrals are tints of sumi and washi.
+   bar with the mark. Sumi ink on washi paper is the whole palette; the other neutrals are tints of sumi and washi.
    Vermilion is the bar, one action button per screen (.action) and the odd word set in .red. Errors are amber. */
 :root {
   --bg: #f2ede1;
@@ -206,7 +205,6 @@ header.bar .mark .crease {
 .mark.big {
   width: 47px;
   height: 64px;
-  margin-bottom: 1rem;
 }
 
 main {
@@ -407,7 +405,6 @@ button:not(:disabled):active,
 .copyline code {
   flex: 1 1 12rem;
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 .copyline button {
   flex: none;
@@ -434,6 +431,7 @@ button:not(:disabled):active,
   margin: 0;
 }
 
+input[type='email'],
 input[type='password'],
 input[type='text'],
 input[type='search'],
@@ -521,12 +519,6 @@ dialog h2 {
   display: inline-block;
   margin-bottom: 1rem;
 }
-.center > a .mark.big {
-  margin-bottom: 0;
-}
-.center .mark {
-  align-self: flex-start;
-}
 .center button {
   width: 100%;
   margin-top: 1rem;
@@ -579,7 +571,6 @@ dialog h2 {
 }
 .problem a {
   color: inherit;
-  text-decoration: underline;
 }
 /* More than one thing an app needs: each under a rule, with its own sentence and buttons. A key's or a host's name can
    be longer than a phone is wide. */
@@ -699,7 +690,6 @@ dialog h2 {
   padding: 0.75rem 1rem;
   border: 2px dashed var(--line);
   border-radius: var(--radius);
-  background: transparent;
 }
 .quote figcaption {
   color: var(--muted);
@@ -791,7 +781,6 @@ dialog h2 {
 }
 .app-tile.add-tile .tile-open {
   color: var(--muted);
-  font-weight: 600;
 }
 .add-plus {
   width: 56px;
@@ -982,6 +971,11 @@ details {
   background: var(--bg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A whole file, opened: it scrolls in a box of its own, so what follows it stays in reach. */
+.patch.whole {
+  max-height: 60vh;
+  overflow-y: auto;
 }
 .command {
   white-space: pre-wrap;
@@ -1196,7 +1190,6 @@ h1.hero {
   z-index: 3;
   left: 0;
   top: calc(100% + 6px);
-  bottom: auto;
   width: min(17rem, calc(100vw - 64px));
   padding: 8px;
   background: var(--bg);
@@ -1278,11 +1271,6 @@ h1.hero {
 }
 .runs .failed code {
   color: var(--muted);
-}
-.domain-preview {
-  font-size: 0.9rem;
-  color: var(--muted);
-  margin: 0.25rem 0 0;
 }
 .domain-preview code {
   color: var(--text);
