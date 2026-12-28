@@ -30,6 +30,8 @@ const DIRECTORY = [
   'signup',
 ] as const;
 const OWNED = [
+  // The apps a limited agent may reach (src/core/reach.ts).
+  'agent_apps',
   'agents',
   'app_errors',
   'app_files',

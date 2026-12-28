@@ -8,7 +8,7 @@ Works with: Claude, ChatGPT, Gemini
 
 Your agent writes each app over MCP, you approve it with a passkey, and it installs to your home screen. Its data lives as typed records in a database in your own Cloudflare account. [`docs/deploy.md`](docs/deploy.md) has what to have ready and every step.
 
-To use Handroll without deploying it, [handroll.app](https://handroll.app/?ref=github) runs it for you. It is invite-only for now, with a waitlist.
+To use Handroll without deploying it, [handroll.app](https://handroll.app/?ref=github) runs it for you.
 
 <p align="center"><img src="docs/media/demo-play.gif" width="240" alt="Husky Hop on a phone: a husky bounces up snowy ledges while the score climbs."></p>
 
@@ -52,10 +52,10 @@ What the platform adds:
 
 Works, and is tested end to end:
 
-- Accounts, each with a username and passkeys. The first account is the admin and invites others with single-use links, or opens sign-up to anyone, with a daily cap. Nobody sees another account's apps or records, except in an app its owner shares with them.
+- Accounts, each with a username and passkeys. The first account is the admin and invites others with single-use links, or opens sign-up to a set number of people. Nobody sees another account's apps or records, except in an app its owner shares with them.
 - Android (Chrome), iPhone and desktop browsers: home-screen install, offline use and notifications, and the share target on Android.
 - Claude, ChatGPT and Gemini, each connected as a custom connector over MCP with OAuth.
-- An agent you connect can read and change everything you keep. Approvals, soft deletes and undo limit what it can do without you.
+- An agent you connect can read and change everything you keep, or only the apps you choose. Approvals, soft deletes and undo limit what it can do without you.
 
 Not there yet:
 
@@ -75,7 +75,7 @@ For one person, Handroll stays inside what the Workers Paid plan includes. Each 
 
 <img src="docs/media/settings-agents.png" width="240" align="right" alt="Handroll's Settings on a phone: connected agents ChatGPT, Gemini, Codex and Claude, each with a button to disconnect it.">
 
-Your Handroll's MCP server is at `https://<your domain>/mcp` (Streamable HTTP, OAuth). Add it to your agent as a custom connector and approve the connection with your passkey. The super app's "Connect an agent" card has a tile for each agent, with its steps. [`docs/connect-your-agent.md`](docs/connect-your-agent.md) has the steps for every client.
+Your Handroll's MCP server is at `https://<your domain>/mcp` (Streamable HTTP, OAuth). Add it to your agent as a custom connector and approve the connection with your passkey. The super app's "Connect an agent" card has a tile for each agent but Gemini CLI, with its steps. [`docs/connect-your-agent.md`](docs/connect-your-agent.md) has the steps for every client.
 
 ## Develop locally
 

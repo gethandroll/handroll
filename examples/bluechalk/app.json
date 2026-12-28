@@ -1,0 +1,122 @@
+{
+  "about": "Pool in 3D with real spin: against three opponents, a friend beside you, or alone with twenty lessons and tricks.",
+  "slug": "bluechalk",
+  "name": "Blue Chalk",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><linearGradient id=\"t\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#7fa0ff\"/><stop offset=\"1\" stop-color=\"#3f63ff\"/></linearGradient><linearGradient id=\"l\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#2447f5\"/><stop offset=\"1\" stop-color=\"#1a34cf\"/></linearGradient></defs><ellipse cx=\"262\" cy=\"452\" rx=\"214\" ry=\"40\" fill=\"#14082f\" opacity=\".22\"/><path d=\"M36 150 L256 262 L256 486 L52 380 Z\" fill=\"url(#l)\"/><path d=\"M476 150 L256 262 L256 486 L460 380 Z\" fill=\"#10207f\"/><path d=\"M256 34 L476 150 L256 262 L36 150 Z\" fill=\"url(#t)\"/><ellipse cx=\"256\" cy=\"148\" rx=\"126\" ry=\"62\" fill=\"#1630b8\"/><path d=\"M130 148 A126 62 0 0 1 382 148 A126 50 0 0 0 130 148 Z\" fill=\"#0c1a78\"/><path d=\"M168 172 A108 44 0 0 0 344 172 A126 62 0 0 1 168 172 Z\" fill=\"#6f92ff\"/><path d=\"M36 150 L256 262 L256 300 L40 190 Z\" fill=\"#ffffff\" opacity=\".9\"/><path d=\"M476 150 L256 262 L256 300 L472 190 Z\" fill=\"#c9d4ff\" opacity=\".9\"/><path d=\"M84 262 l34 18 0 26 -32 -17 Z\" fill=\"#7fa0ff\"/></svg>",
+  "accent": "#ff66ff",
+  "layers": [{ "name": "games", "version": "1.2.0" }],
+  "kinds": [
+    {
+      "name": "match",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rack": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "game": {
+            "type": "string",
+            "enum": [
+              "eight",
+              "nine",
+              "clear"
+            ]
+          },
+          "against": {
+            "type": "string",
+            "enum": [
+              "rookie",
+              "regular",
+              "shark",
+              "nobody"
+            ]
+          },
+          "won": {
+            "type": "boolean"
+          },
+          "shots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "potted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "best": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fouls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rack",
+          "game",
+          "against",
+          "won",
+          "shots"
+        ]
+      },
+      "search_fields": []
+    },
+    {
+      "name": "lesson",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "tries": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "tries"
+        ]
+      },
+      "search_fields": []
+    },
+    {
+      "name": "table",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 8000
+          }
+        },
+        "required": [
+          "key",
+          "state"
+        ]
+      },
+      "search_fields": []
+    }
+  ],
+  "grants": {
+    "records": {
+      "match": "write",
+      "lesson": "write",
+      "table": "write"
+    }
+  }
+}

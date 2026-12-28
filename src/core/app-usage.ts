@@ -6,6 +6,7 @@ import { CoreError, LIMITS, type Actor, type AppUsage, type AppUsageCore } from 
 import { keptFromAgents, readAccess } from './access';
 import { appErrors } from './app-errors';
 import { crossing, owned } from './db';
+import { appNotFound, reaches } from './reach';
 
 const DAY_MS = 86_400_000;
 const PRUNE_BATCH = 500;
@@ -100,6 +101,7 @@ export const appUsage: AppUsageCore = {
 
   async view(env, actor, appId, now = Date.now()) {
     const { owner } = actor;
+    if (!reaches(actor, appId)) throw appNotFound(actor, 'No such app');
     const since = dayOf(now - (LIMITS.usage_days - 1) * DAY_MS);
     // With the app's agent switch off an agent is shown no page error and no use a page named: both are text a page
     // chooses, and so can carry what a member wrote. Only an agent asks whether it is.

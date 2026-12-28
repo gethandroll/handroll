@@ -1,5 +1,5 @@
 import { CoreError, DEVICES, LIMITS, type AppPerson, type JoinedApp, type Owner, type SharingCore, type ShareInvite, type ShareLink } from '../contract';
-import { originOf, sha256Hex } from './auth';
+import { freshTouch, originOf, sha256Hex } from './auth';
 import { superHost } from '../host';
 import { appGrantsOf, appOrigin, guard, iconVersion } from './apps';
 import { crossing, directory, owned, type Batchable, type Handle, type Statement } from './db';
@@ -8,21 +8,39 @@ import { push } from './push';
 import { addDaily } from './quota';
 import { scratch } from './scratch';
 import { storedGrants } from './scripts';
+import { SPOTS_TAKEN, WITHIN_SPOTS } from './signup';
 
 // Other people using an owner's app, on the owner's records: `SharingCore` in src/contract.ts says what each call does.
 // A shared app stays the owner's one app. A person joins by a link, a `share` row of `invites`, and is then a `members`
 // row of the directory until they leave or the owner removes them; leaving updates the same row, and joining again
 // revives it. The owner's own tables hold the app and its switch for their agents, the directory the people.
 
-const TTL_MS = LIMITS.share_link_days * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+const TTL_MS = LIMITS.share_link_days * DAY_MS;
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 /** The code of a link that shares or copies an app: 128 random bits. */
 export const newLinkCode = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 export const linkCodeHash = (code: unknown) => sha256Hex(typeof code === 'string' ? code : '');
 
-/** The accounts an owner's share links have made, for a condition: the owner's id is its one bind. */
-export const ACCOUNTS_MADE = "(SELECT COUNT(*) FROM users WHERE invited_by = ? AND joined_via = 'share')";
+/**
+ * How many more accounts an owner's share links may make, as SQL: the owner's id is its one bind. Those of an account that
+ * itself came by a share link make none, or five accounts could make five each, and so on without end.
+ */
+const ACCOUNTS_LEFT = `(SELECT CASE WHEN o.joined_via IS 'share' THEN 0 ELSE ${LIMITS.share_accounts} END
+  - (SELECT COUNT(*) FROM users m WHERE m.invited_by = o.id AND m.joined_via = 'share') FROM users o WHERE o.id = ?)`;
+
+/** Whether a link can make an account for a person with none: `full` while all the spots are taken, whoever's link it is. */
+export async function newAccounts(env: Env, owner: Owner): Promise<'yes' | 'full' | 'none'> {
+  const row = await directory(env)
+    .prepare(`SELECT ${ACCOUNTS_LEFT} AS remaining, ${SPOTS_TAKEN} < (SELECT spots FROM signup WHERE id = 1) AS room`)
+    .bind(owner)
+    .first<{ remaining: number; room: number }>();
+  return !row?.room ? 'full' : row.remaining > 0 ? 'yes' : 'none';
+}
+
+/** For the end of the batch of a join by a link that made the account: rolls it back unless the owner's links had one left and there was a spot. */
+export const accountGuard = (db: Handle<'directory'>, owner: Owner) => guard(db, `${WITHIN_SPOTS} AND ${ACCOUNTS_LEFT} >= 0`, owner);
 
 const noLink = () => new CoreError(404, 'not_found', 'This link does not work. Ask for a new one.');
 const noApp = () => new CoreError(404, 'not_found', 'No such app');
@@ -119,16 +137,19 @@ export async function joinRefusal(env: Env, code: unknown, member: Owner): Promi
 }
 
 /**
- * What turns the app's agents on or off, and with them off drops the preview's scratch, a copy of the records. A change
- * starts the count of the app's routines again (src/core/behind.ts): the time with them off is no fault of the agent's.
+ * What turns the app's agents on or off, and by whom when off: the `owner`, or making the first link. Off
+ * also drops the preview's scratch, a copy of the records. A change starts the count of the app's routines again
+ * (src/core/behind.ts): the time with them off is no fault of the agent's.
  */
-const agentStatements = (env: Env, owner: Owner, appId: string, on: boolean): Batchable<'owned'>[] => [
+const agentStatements = (env: Env, owner: Owner, appId: string, on: boolean, by: 'owner' | 'sharing'): Batchable<'owned'>[] => [
   owned(env, owner)
     .prepare(
       'UPDATE routines SET since = ?1 WHERE app_id = ?2 AND owner = ?3 AND EXISTS (SELECT 1 FROM apps WHERE id = ?2 AND owner = ?3 AND agent_records <> ?4)',
     )
     .bind(Date.now(), appId, owner, +on),
-  owned(env, owner).prepare('UPDATE apps SET agent_records = ? WHERE id = ? AND owner = ?').bind(+on, appId, owner),
+  owned(env, owner)
+    .prepare('UPDATE apps SET agent_records = ?, agents_kept_out = ? WHERE id = ? AND owner = ?')
+    .bind(+on, on ? null : +(by === 'owner'), appId, owner),
   ...(on ? [] : scratch.dropStmts(env, owner, appId)),
 ];
 
@@ -210,8 +231,10 @@ export const sharing: SharingCore = {
   async offer(env, session, appId, agents) {
     const app = await ownApp(env, session.owner, appId);
     if (app.live_version === null) throw conflict(`"${app.name}" has never been published, so there is nothing to share. Publish it first.`);
-    // The app's first link stores the owner's choice, before the link exists; a later one leaves it as it is.
-    if (!(await everShared(env, app.id))) await owned(env, session.owner).batch(agentStatements(env, session.owner, app.id, flag(agents, 'agents')));
+    // The app's first link stores the owner's choice to keep their agents out, before the link exists; a later one leaves it as
+    // it is, as does the first when they are out already. "On" is what an app starts with, so it writes nothing: a link must not let agents back in, which takes a passkey.
+    if (!(await everShared(env, app.id)) && !flag(agents, 'agents') && app.agent_records)
+      await owned(env, session.owner).batch(agentStatements(env, session.owner, app.id, false, 'sharing'));
     const code = newLinkCode();
     const created = Date.now();
     const link: ShareLink = { id: crypto.randomUUID(), created, expires: created + TTL_MS };
@@ -222,7 +245,7 @@ export const sharing: SharingCore = {
            SELECT ?, ?, 'share', ?, ?, '', ?, ?, ? WHERE ${IN_APP} < ?`,
       )
       .bind(link.id, await linkCodeHash(code), session.owner, session.owner, created, link.expires, app.id, app.id, await mostIn(env, session.owner));
-    if (!(await addDaily(across, session.owner, 'share_links', made))) throw await full(env, session.owner, app);
+    if (!(await addDaily(env, across, session.owner, 'share_links', made))) throw await full(env, session.owner, app);
     return { code, url: `${originOf(superHost(env))}/shared/${code}`, link };
   },
 
@@ -265,9 +288,13 @@ export const sharing: SharingCore = {
     if (!done.meta.changes) throw new CoreError(404, 'not_found', 'No such open link');
   },
 
-  async setAgents(env, session, appId, on) {
+  async setAgents(env, session, appId, on, assertion) {
     const app = await ownApp(env, session.owner, appId);
-    await owned(env, session.owner).batch(agentStatements(env, session.owner, app.id, flag(on, 'on')));
+    const agents = flag(on, 'on');
+    // Letting agents in takes a fresh touch of a passkey, not only the session, also when they are in already: another
+    // device may keep them out before the write.
+    if (agents) await freshTouch(env, session.owner, assertion);
+    await owned(env, session.owner).batch(agentStatements(env, session.owner, app.id, agents, 'owner'));
   },
 
   async remove(env, session, appId, member) {
@@ -285,7 +312,7 @@ export const sharing: SharingCore = {
       url: appOrigin(env, link.slug, link.owner_name),
       devices: DEVICES.filter((device) => grants[device]),
       hosts: ((await storedGrants(env, link.owner, link.app_id)).hosts ?? []).map((h) => h.host),
-      can_make_account: ((await directory(env).prepare(`SELECT ${ACCOUNTS_MADE} AS n`).bind(link.owner).first<number>('n')) ?? 0) < LIMITS.share_accounts,
+      new_accounts: await newAccounts(env, link.owner),
       full: (await inApp(env, link.app_id)) >= (await mostIn(env, link.owner)),
       expires: link.expires,
     };
@@ -327,19 +354,21 @@ export const sharing: SharingCore = {
     for (const [owner, { ids, name }] of byOwner) {
       const { results: rows } = await owned(env, owner)
         .prepare(
-          'SELECT id, slug, name, icon, accent FROM apps WHERE owner = ?1 AND deleted IS NULL AND live_version IS NOT NULL AND id IN (SELECT value FROM json_each(?2))',
+          'SELECT id, slug, name, icon, accent, grants FROM apps WHERE owner = ?1 AND deleted IS NULL AND live_version IS NOT NULL AND id IN (SELECT value FROM json_each(?2))',
         )
         .bind(owner, JSON.stringify(ids))
-        .all<{ id: string; slug: string; name: string; icon: string; accent: string }>();
+        .all<{ id: string; slug: string; name: string; icon: string; accent: string; grants: string }>();
       for (const row of rows) {
         const url = appOrigin(env, row.slug, name);
         found.set(row.id, {
           id: row.id,
+          slug: row.slug,
           name: row.name,
           url,
           icon_url: `/s/joined/${row.id}/icon.svg?v=${await iconVersion(row.icon)}`,
           accent: row.accent,
           owner_name: name,
+          shares: appGrantsOf(row.grants).share_target,
           report: reportOf(env.ABUSE_EMAIL, row.name, url),
         });
       }

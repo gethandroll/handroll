@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { LIMITS, type PlayStep } from '../../contract';
 import { apps } from '../../core/apps';
 import { browser } from '../../core/browser';
+import { scratch, scratchAge } from '../../core/scratch';
 import { checksOf } from '../../layers';
 import { ADDS, appOf, ok, tool } from '../tool';
 import { slug, toBase64 } from '../schemas';
@@ -73,8 +74,10 @@ tool({
       broken: _broken,
       ...run
     } = await browser.run(env, actor, app.slug, { ...input, widths: true, ...(steps && { steps: steps as PlayStep[] }) });
+    // Asked after the run, which may have started the scratch.
+    const message = `${run.message} ${scratchAge(await scratch.state(env, actor, app.id))}`;
     // Of the brief, the two parts a picture can be held against.
-    const answer = ok({ ...run, brief: brief && { outcome: brief.outcome, requirements: brief.requirements } });
+    const answer = ok({ ...run, message, brief: brief && { outcome: brief.outcome, requirements: brief.requirements } });
     // The sheet is a picture for the model to look at, so it is a block of its own and not part of the JSON.
     if (sheet.byteLength > 0) answer.content.push({ type: 'image', data: toBase64(sheet), mimeType: 'image/jpeg' });
     return answer;

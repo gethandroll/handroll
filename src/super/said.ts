@@ -17,6 +17,14 @@ function who(e: EventView, appName: string) {
   return e.actor_type === 'session' || e.actor_type === 'app' ? 'You' : e.actor_type === 'script' ? scriptOf(appName) : e.actor_name;
 }
 
+/** "asked for 3 pictures from a.example and b.example for" */
+function asked(addresses: string[]) {
+  // Text that is no address names no site. The rest are named even when Handroll refused to ask them: the line says what was asked for.
+  const sites = [...new Set(addresses.flatMap((address) => URL.parse(address)?.hostname || []))];
+  const from = sites.length ? ` from ${new Intl.ListFormat('en').format(sites)}` : '';
+  return `asked for ${count(addresses.length, 'picture')}${from} for`;
+}
+
 /** What was done, to follow who did it. Null for a script's run: its line has a time in it, and only the page knows the reader's time zone. */
 function did(e: EventView, appName: string): string | null {
   const thing = e.kind ? singular(e.kind) : 'item';
@@ -33,6 +41,8 @@ function did(e: EventView, appName: string): string | null {
       return `brought back ${item}`;
     case 'record.purge':
       return `deleted ${item} for good`;
+    case 'file.import':
+      return `${asked((e.after as { addresses: string[] }).addresses)} ${appName}`;
     case 'app.create':
       return `created the app ${appName}`;
     case 'app.update':

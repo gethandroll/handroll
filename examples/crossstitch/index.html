@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Cross Stitch</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-level="0">
+  <header class="unseen"><h1>Cross Stitch</h1></header>
+
+  <main id="quilt">
+    <div id="scroll">
+      <canvas id="sign" aria-hidden="true"></canvas>
+      <p id="unsaved" class="notice" hidden></p>
+      <button id="sign-in" class="notice" type="button" hidden>Sign in again to keep your quilt in Handroll</button>
+      <div class="shelf">
+        <h2 id="shelf"></h2>
+        <p id="shelf-count"></p>
+      </div>
+      <p id="shelf-line"></p>
+      <p id="empty" hidden>Nothing is sewn yet. The first picture shows you how, one step at a time.</p>
+      <div id="patches"></div>
+      <section id="yours" hidden>
+        <p>The assistant that makes your Handroll apps, such as Claude, can draw pictures for you to stitch. Copy this, put in what you would like, and send it.</p>
+        <blockquote id="ask">Draw a picture for my Cross Stitch app in Handroll: my cat, looking out of the window. Make it 15 squares by 15.</blockquote>
+        <button id="copy-ask" type="button">Copy the message</button>
+      </section>
+      <section id="refused" aria-label="Pictures that need work" hidden></section>
+    </div>
+    <div id="dock">
+      <button id="next" class="big" type="button"></button>
+      <nav id="shelves" aria-label="Levels"></nav>
+    </div>
+  </main>
+
+  <main id="frame" hidden>
+    <header>
+      <button id="back" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Quilt</button>
+      <p id="which"></p>
+      <button id="zoom" type="button" hidden></button>
+      <button id="open-menu" type="button" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </header>
+    <canvas id="cloth" tabindex="0" role="application" aria-label="The cloth. Arrow keys move from square to square, Space uses the tool chosen, X marks a square bare."></canvas>
+    <div id="below">
+      <div id="work">
+        <div id="note"><p id="note-text"></p><button id="note-do" type="button" hidden></button></div>
+        <div id="tools" role="toolbar" aria-label="Tools">
+          <button id="stitch" class="tool" type="button" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="3"/><path d="M7 7l10 10M17 7 7 17"/></svg>Stitch</button>
+          <button id="bare" class="tool" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/></svg>Bare</button>
+          <button id="hand" class="tool" type="button" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>Move</button>
+          <button id="undo" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-4"/></svg>Undo</button>
+          <button id="hint" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17c0-3-3-4-3-7.5a6 6 0 0 1 12 0C18 13 15 14 15 17zM10 21h4"/></svg>Hint</button>
+        </div>
+      </div>
+      <section id="done" aria-labelledby="done-name" hidden>
+        <h2 id="done-name" tabindex="-1"></h2>
+        <p id="done-how"></p>
+        <button id="done-next" class="big" type="button"></button>
+        <div class="row">
+          <button id="again" type="button">Stitch it again</button>
+          <button id="send" type="button">Send the picture</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <p id="say" class="unseen" role="status"></p>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <div class="head"><h2 id="menu-title">This cloth</h2><button type="button" class="close">Close</button></div>
+    <button id="clear" type="button">Start this one again</button>
+    <h3>How you like it</h3>
+    <label class="switch"><span>Put mistakes right <small>A wrong square is put right at once, and the run stops there. When this is off, mistakes stay until you ask for a hint.</small></span><input type="checkbox" role="switch" data-set="catch"></label>
+    <label class="switch"><span>Fill in the bare squares <small>When the stitches of a row or column make its numbers, the rest of it is marked bare.</small></span><input type="checkbox" role="switch" data-set="bares"></label>
+    <label class="switch"><span>Sound</span><input type="checkbox" role="switch" id="sound"></label>
+    <label id="buzz" class="switch"><span>Buzz under the finger</span><input type="checkbox" role="switch" data-set="buzz"></label>
+    <h3>How it works</h3>
+    <p>The numbers beside a row are its runs of stitches, in order: <b>3 1</b> is three together, at least one bare square, then one more. Above each column it is the same.</p>
+    <p>Drag to fill a run. It stays in the row or column it began in, and passes over what is already marked. Undo takes back the last run. With “Put mistakes right” off, a tap on a mark takes it out; with it on, the marks are known to be right and stay. Nothing is stitched until you lift your finger, and a second finger calls it off.</p>
+    <p>On a large cloth, move about with two fingers, with <b>Move</b>, or by dragging the numbers. Pinch to come closer.</p>
+    <p>No picture here needs a guess. A program solved each one a line at a time, and the levels are the work it took.</p>
+    <p>With keys: arrows, Space for the tool chosen, X for bare, U to undo, H for a hint.</p>
+  </dialog>
+</body>
+</html>

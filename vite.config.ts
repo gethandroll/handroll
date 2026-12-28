@@ -32,6 +32,7 @@ const DEFAULT_VARS = {
   TWA_PREFER_PLAY: '',
   IOS_APP_IDS: '',
   POLICIES: '',
+  TERMS_START: 'open',
   ABUSE_EMAIL: '',
   REVIEW_OWNER: '',
   TURNSTILE_SITE_KEY: '',
@@ -110,6 +111,7 @@ export default defineConfig({
       configPath: '../wrangler.jsonc',
       persistState: { path: '../.wrangler/state' },
       remoteBindings: false,
+      inspectorPort: 0, // the system picks it: two servers that start at once both find the default free, and one then fails
       config: ({ vars = {}, routes, route }) => {
         const host = vars.BASE_HOST;
         const routed = dev || routes?.length || route || typeof host !== 'string' || host === NO_DOMAIN;

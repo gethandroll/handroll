@@ -24,11 +24,13 @@ import {
 import { rpId } from '../host';
 import { openedStatement } from './app-usage';
 import { active, platformOf } from './counters';
-import { guard, quotaRefused } from './apps';
+import { endRefused, guard, quotaRefused } from './apps';
+import { TOKEN_ROW, newcomers } from './newcomers';
 import { MEMBER_OUT, asCoreError } from './errors';
 import { repos } from './git';
 import { dropUnsigned, push } from './push';
 import { quota } from './quota';
+import { agentReach, inReachSql, letGo, reachOf, reachSql, sameAgentSql, widens } from './reach';
 import { noReviewer, reviewMark } from './review';
 import { checkUsername } from './users';
 import { crossing, directory, owned, type Batchable } from './db';
@@ -75,7 +77,8 @@ export async function storedSessionHash(env: Env, token: string) {
 /** The raw app token this request's cookie carries, if any. */
 export const appCookie = (req: Request) => cookie(req, APP_COOKIE);
 
-async function saveChallenge(env: Env, challenge: string, purpose: string) {
+/** Keeps `challenge` for `purpose`, five minutes and one use. Answers the id that takes it. */
+export async function saveChallenge(env: Env, challenge: string, purpose: string) {
   const id = crypto.randomUUID();
   const now = Date.now();
   const db = directory(env);
@@ -196,18 +199,30 @@ export async function verifiedPasskey(env: Env, req: Request, challenge: string,
   return { id, insert };
 }
 
-/** Tells the owner's super-app devices that their account has one more passkey. Never rejects. */
-export async function passkeyAdded(env: Env, owner: Owner) {
+/** Tells the owner's super-app devices something about their sign-in. Never rejects. */
+async function tellAccount(env: Env, owner: Owner, note: { title: string; body: string; url: string }) {
   try {
-    await push.send(env, owner, null, {
-      title: 'A passkey was added to your Handroll',
-      body: 'If this was not you, remove it in Settings.',
-      url: '/settings/passkeys',
-    });
+    await push.send(env, owner, null, note);
   } catch (error) {
-    console.error('passkey push failed', error);
+    console.error('account push failed', error);
   }
 }
+
+/** Their account has one more passkey. */
+export const passkeyAdded = (env: Env, owner: Owner) =>
+  tellAccount(env, owner, {
+    title: 'A passkey was added to your Handroll',
+    body: 'If this was not you, remove it in Settings.',
+    url: '/settings/passkeys',
+  });
+
+/** An admin made a recovery link for their account. Home shows it, with the way to refuse it. */
+export const recoveryLinkMade = (env: Env, owner: Owner) =>
+  tellAccount(env, owner, {
+    title: 'A recovery link was made for your Handroll',
+    body: 'It starts to work in 24 hours. If you did not ask for it, open Handroll and refuse it.',
+    url: '/',
+  });
 
 /**
  * The setup secret, compared in constant time, and whether it opens anything: the admin while they have no passkey
@@ -298,7 +313,9 @@ export async function enrollVerify(env: Env, req: Request, body: EnrollBody) {
 
 /**
  * A fresh touch of one of `owner`'s passkeys (`SECRET_PURPOSE`), for what a stolen session cookie must not do alone:
- * save a key, connect a service, loosen a gate, approve script grants that name a key, open sign-up. 400
+ * save a key, connect a service, loosen a gate, approve script grants that name a key, let agents into an app again,
+ * let one agent into more apps,
+ * open sign-up, and what `forever` does (src/core/forever.ts). 400
  * `bad_request` when it is missing or spent, 401 `unauthenticated` when it does not verify, 403 `forbidden` for
  * another owner's passkey.
  */
@@ -410,9 +427,9 @@ export async function batchAs<T = unknown>(env: Env, owner: string, appId: strin
   }
 }
 
-/** The condition on a token `t` that the agent it was made for, if one was, is still connected: a preview ends with its agent. */
+/** The condition on a token `t` that the agent it was made for, if one was, is still connected and reaches the app: a preview ends with its agent. */
 const agentIn = (t: string) =>
-  `(${t}.type <> 'preview' OR NOT EXISTS (SELECT 1 FROM agents g WHERE g.id = ${t}.actor_id AND (g.revoked IS NOT NULL OR g.paused IS NOT NULL)))`;
+  `(${t}.type <> 'preview' OR NOT EXISTS (SELECT 1 FROM agents g WHERE g.id = ${t}.actor_id AND (g.revoked IS NOT NULL OR g.paused IS NOT NULL OR NOT ${inReachSql('g', `${t}.app_id`)})))`;
 
 /** What an app token's statements read: who the token is, for which app, and when it was last used. `member` is its holder when that is not the owner. */
 export interface AppTokenRow {
@@ -520,6 +537,12 @@ export async function exchangePreviewToken(env: Env, token: string, slug: string
   return { token: cookie, ttlMs };
 }
 
+/** Ends the repo tokens a limited agent holds for apps out of its reach, after the batch that took them away. */
+async function endOutside(env: Env, owner: Owner, agentId: string) {
+  const reach = await agentReach(env, owner, agentId);
+  if (reach) await auth.endGitTokens(env, owner, agentId, reach);
+}
+
 export const auth: AuthCore = {
   async session(env, req) {
     const token = cookie(req, SESSION_COOKIE);
@@ -563,6 +586,7 @@ export const auth: AuthCore = {
   async issueAppToken(env, t) {
     const token = randomToken();
     const now = Date.now();
+    if (t.type === 'preview') await newcomers.charge(env, t.owner, TOKEN_ROW);
     // Only an absent ttl takes the default: 90 days for an installed app, no end for a preview. 0 is already expired.
     const ttlMs = t.ttlMs ?? (t.type === 'installed' ? INSTALLED_TTL_MS : undefined);
     await directory(env)
@@ -649,8 +673,9 @@ export const auth: AuthCore = {
     // owner and client, and for a client whose id every installation shares only those made from the same redirect
     // URI: this owner's other installations of it stay connected, and so do their rows. A row the owner revoked is not
     // one of these, so a revoked agent's routines and requests stay where the revoke left them.
-    const replaced = 'SELECT id FROM agents WHERE owner = ?2 AND client_id = ?3 AND id != ?1 AND revoked IS NULL AND (?4 = 0 OR redirect_uri = ?5)';
+    const replaced = `SELECT g.id FROM agents g WHERE g.revoked IS NULL AND ${sameAgentSql('g', { id: '?1', owner: '?2', client: '?3', shared: '?4', redirect: '?5' })}`;
     const params = [id, a.owner, a.clientId, +!!a.shared, redirectUri];
+    const limited = a.reach ? JSON.stringify(a.reach) : null;
     const now = Date.now();
     // One batch, in this order, so an owner at the most agents they may have can authorize again a client they already
     // have, and is never one over.
@@ -670,21 +695,91 @@ export const auth: AuthCore = {
         db
           .prepare(`UPDATE approvals SET agent_id = ?1, agent_name = ?6 WHERE owner = ?2 AND status = 'pending' AND agent_id IN (${replaced})`)
           .bind(...params, a.name),
+        // The apps ticked at consent. One that is not the owner's when this runs is left out: a demo's app that could not
+        // be added, or one deleted since. One in the trash was not there to tick, so it stays if the agent had it.
+        db
+          .prepare(
+            `INSERT INTO agent_apps (agent_id, app_id, owner) SELECT ?1, a.id, a.owner FROM apps a WHERE ?6 IS NOT NULL AND a.owner = ?2
+               AND (a.id IN (SELECT value FROM json_each(?6))
+                 OR (a.deleted IS NOT NULL AND a.id IN (SELECT app_id FROM agent_apps WHERE agent_id IN (${replaced}))))`,
+          )
+          .bind(...params, limited),
         db.prepare(`UPDATE agents SET revoked = ?6 WHERE id IN (${replaced})`).bind(...params, now),
         // A pause (src/core/reads.ts) outlasts connecting again, whatever name the agent comes back under.
         db
           .prepare(
-            `INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created, paused)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT MAX(paused) FROM agents WHERE owner = ?2 AND client_id = ?4 AND revoked = ?8 AND (?9 = 0 OR redirect_uri = ?6)))`,
+            `INSERT INTO agents (id, owner, name, client_id, grant_id, redirect_uri, opens, created, limited, paused)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, (SELECT MAX(paused) FROM agents WHERE owner = ?2 AND client_id = ?4 AND revoked = ?8 AND (?9 = 0 OR redirect_uri = ?6)))`,
           )
-          .bind(id, a.owner, a.name, a.clientId, a.grantId, redirectUri, a.opens ?? null, now, +!!a.shared),
+          .bind(id, a.owner, a.name, a.clientId, a.grantId, redirectUri, a.opens ?? null, now, +!!a.shared, +(limited !== null)),
+        // What the rows it replaces held of an app this one does not reach.
+        ...letGo(env, a.owner, id, now),
         // After the insert, as every quota guard counts what its batch has written.
         ...(await quota.agentGuard(env, a.owner)),
       ])
       .catch((error: unknown) => {
         throw quotaRefused(error) ?? asCoreError(error) ?? error;
       });
+    if (limited !== null) {
+      await endOutside(env, a.owner, id);
+      await endRefused(env, a.owner);
+    }
     return { id };
+  },
+
+  async replacedReach(env, a) {
+    const row = await owned(env, a.owner)
+      .prepare(
+        `SELECT ${reachSql('g')} AS reach FROM agents g WHERE g.owner = ?1 AND g.revoked IS NULL AND g.client_id = ?2 AND (?3 = 0 OR g.redirect_uri IS ?4)
+         ORDER BY g.created DESC LIMIT 1`,
+      )
+      .bind(a.owner, a.clientId, +a.shared, a.redirectUri)
+      .first<{ reach: string | null }>();
+    return row ? reachOf(row.reach) : null;
+  },
+
+  async setReach(env, session, agentId, { seen, chosen }, assertion) {
+    if (session.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can choose which apps an agent reaches');
+    const db = owned(env, session.owner);
+    const { results } = await db.prepare('SELECT id, deleted FROM apps WHERE owner = ?').bind(session.owner).all<{ id: string; deleted: number | null }>();
+    const live = new Set(results.filter((a) => a.deleted === null).map((a) => a.id));
+    if (chosen?.some((id) => !live.has(id)))
+      throw new CoreError(422, 'invalid', 'One of those apps is not there any more. Load this page again.', { field: 'apps' });
+    // An app in the trash is not there to tick or untick, so it stays in the list for when it is restored.
+    const trashed = results.filter((a) => a.deleted !== null && seen?.includes(a.id)).map((a) => a.id);
+    const next = chosen && [...new Set([...chosen, ...trashed])];
+    if (widens(seen, next)) await freshTouch(env, session.owner, assertion);
+    const now = Date.now();
+    const list = JSON.stringify(next ?? []);
+    try {
+      await db.batch([
+        // What the owner chose from is still what the agent has. So whether this widens was decided on the truth, and a page
+        // left open brings nothing back.
+        guard(
+          db,
+          `EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND owner = ?2 AND revoked IS NULL AND limited = ?3)
+           AND (SELECT COUNT(*) FROM agent_apps WHERE agent_id = ?1) = json_array_length(?4)
+           AND (SELECT COUNT(*) FROM agent_apps WHERE agent_id = ?1 AND app_id IN (SELECT value FROM json_each(?4))) = json_array_length(?4)`,
+          agentId,
+          session.owner,
+          +(seen !== null),
+          JSON.stringify([...new Set(seen ?? [])]),
+        ),
+        db.prepare('UPDATE agents SET limited = ? WHERE id = ? AND owner = ?').bind(+(next !== null), agentId, session.owner),
+        db.prepare('DELETE FROM agent_apps WHERE agent_id = ?1 AND app_id NOT IN (SELECT value FROM json_each(?2))').bind(agentId, list),
+        db.prepare('INSERT OR IGNORE INTO agent_apps (agent_id, app_id, owner) SELECT ?1, value, ?3 FROM json_each(?2)').bind(agentId, list, session.owner),
+        ...letGo(env, session.owner, agentId, now),
+      ]);
+    } catch (error) {
+      if (!String(error).includes('malformed JSON')) throw asCoreError(error) ?? error;
+      if (!(await db.prepare('SELECT 1 FROM agents WHERE id = ? AND owner = ? AND revoked IS NULL').bind(agentId, session.owner).first()))
+        throw new CoreError(404, 'not_found', 'No such agent');
+      throw new CoreError(409, 'conflict', 'What this agent can reach changed since you opened this page. Load it again.');
+    }
+    if (next) {
+      await endOutside(env, session.owner, agentId);
+      await endRefused(env, session.owner);
+    }
   },
 
   async agentsFull(env, a) {
@@ -703,17 +798,17 @@ export const auth: AuthCore = {
       .prepare(
         `INSERT INTO app_tokens (token_hash, owner, app_id, type, actor_id, actor_name, created, expires)
          SELECT ?1, id, ?2, 'git', ?6, ?3, ?4, ?5 FROM users WHERE id = ?7 AND suspended IS NULL AND removed IS NULL
-           AND (?8 = 0 OR EXISTS (SELECT 1 FROM agents WHERE id = ?6 AND owner = ?7 AND revoked IS NULL AND paused IS NULL))`,
+           AND (?8 = 0 OR EXISTS (SELECT 1 FROM agents WHERE id = ?6 AND owner = ?7 AND revoked IS NULL AND paused IS NULL AND ${inReachSql('agents', '?2')}))`,
       )
       .bind(`git:${token.id}`, appId, actor.name, Date.now(), token.expires, actor.id, actor.owner, +(actor.type === 'agent'))
       .run();
     return done.meta.changes > 0;
   },
 
-  async endGitTokens(env, owner, agentId) {
+  async endGitTokens(env, owner, agentId, kept = []) {
     try {
-      const held = await auth.gitTokens(env, owner, agentId);
-      await Promise.all([...held].map(([appId, ids]) => repos.endTokens(env, owner, appId, ids)));
+      const held = [...(await auth.gitTokens(env, owner, agentId))].filter(([appId]) => !kept.includes(appId));
+      await Promise.all(held.map(([appId, ids]) => repos.endTokens(env, owner, appId, ids)));
     } catch (error) {
       console.error('auth.endGitTokens failed', error);
     }

@@ -1097,7 +1097,6 @@ for (const b of tabsEl.querySelectorAll('[data-tab]')) {
   b.addEventListener('click', () => go(b.dataset.tab === 'recipes' ? '#/' : `#/${b.dataset.tab}`));
 }
 $('first').addEventListener('click', () => go('#/new'));
-$('reload').addEventListener('click', () => handroll.applyUpdate());
 
 handroll.on('change', async () => {
   try {
@@ -1106,7 +1105,6 @@ handroll.on('change', async () => {
   const [page] = currentPage();
   if (!['new', 'edit', 'cook'].includes(page)) route();
 });
-handroll.on('update-ready', () => { $('update').hidden = false; });
 handroll.on('write-failed', (error) => {
   for (const k of Object.keys(store.loaded)) store.loaded[k] = false;
   say(`A change didn’t sync: ${error?.message || 'it was refused'}. Check it and try again.`, 8000);

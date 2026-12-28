@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#180a55">
+  <title>Blue Chalk</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="stage" data-mode="loading">
+    <canvas id="table" tabindex="0" aria-label="The pool table. Left and right turn the aim, with Shift by a hair; up and down set the strength; space strikes; V changes the view."></canvas>
+    <div id="safe" aria-hidden="true"></div>
+
+    <header id="hud" hidden>
+      <div class="plate" id="plate0"><b class="who"></b><span class="rack"></span></div>
+      <button id="menu-open" class="square" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M17 5v14"/></svg></button>
+      <div class="plate" id="plate1"><b class="who"></b><span class="rack"></span></div>
+    </header>
+    <p id="say" role="status" hidden></p>
+    <div id="full" hidden aria-hidden="true"><i></i><i></i></div>
+    <section id="card" hidden aria-labelledby="card-name">
+      <h2 id="card-name"></h2>
+      <p id="card-say"></p>
+      <p id="card-note" role="status" hidden></p>
+    </section>
+
+    <div id="calls" hidden role="group" aria-label="Call a pocket"></div>
+
+    <footer id="controls" hidden>
+      <div id="fine">
+      <button id="view" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9l8-5 8 5-8 5zM4 15l8 5 8-5"/></svg><span></span></button>
+      <div id="wheel" role="slider" tabindex="0" aria-label="Fine aim" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0"><span class="ticks"></span><span class="mark"></span></div>
+      <button id="push" class="extra" type="button" aria-pressed="false" hidden>Push out</button>
+      <button id="show" class="extra" type="button" hidden>Show me</button>
+      <button id="move" class="extra" type="button" hidden>Move ball</button>
+      </div>
+      <div id="bar">
+        <button id="spin-open" type="button" aria-label="Where the tip strikes: the middle"><span class="ball"><i id="dot"></i></span></button>
+        <div id="cue" role="slider" tabindex="0" aria-label="Pull the cue back and let go" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span id="fill"></span><span id="mark" hidden></span><span id="stick" aria-hidden="true"></span><span id="power">Pull back</span>
+        </div>
+      </div>
+    </footer>
+
+    <footer id="placing" hidden>
+      <p>Drag anywhere to move the cue ball</p>
+      <button id="placed" class="go" type="button">Set it down</button>
+    </footer>
+
+    <section id="spin" class="sheet" hidden aria-labelledby="spin-title">
+      <div class="head"><h2 id="spin-title">Spin</h2><button id="spin-reset" class="quiet" type="button">Reset</button><button id="spin-close" class="go small" type="button">Done</button></div>
+      <div class="pad" id="pad" role="application" tabindex="0" aria-label="Arrow keys move the tip on the ball"><span class="limit"></span><i id="tip"></i></div>
+      <p id="spin-word">Middle</p>
+      <label class="lift">Raise the cue <output id="lift-text">0°</output><input id="lift" type="range" min="0" max="60" step="1" value="0"></label>
+    </section>
+
+    <section id="loading" class="cover"><p class="brand" aria-hidden="true">Blue Chalk</p><p id="loading-text">Brushing the cloth</p></section>
+
+    <section id="menu" class="cover" hidden>
+      <h1 class="brand">Blue Chalk</h1>
+      <div class="panel">
+        <p id="empty" hidden>New here? Tap a ball to aim. Pull the cue back. Let go.</p>
+        <div class="pick" id="pick-game" role="radiogroup" aria-label="Game"></div>
+        <div class="pick four" id="pick-against" role="radiogroup" aria-label="Against"></div>
+        <p id="about"></p>
+        <button id="play" class="go" type="button">Play</button>
+        <button id="resume" class="go" type="button" hidden>Carry on</button>
+        <button id="open-games" type="button" hidden></button>
+        <div id="unsaved" hidden><p id="unsaved-why" role="status"></p><button id="unsaved-again" type="button">Try again</button></div>
+        <p id="auth" hidden>This phone is signed out. <a href="/install">Sign in again</a> to save your games.</p>
+        <div class="row">
+          <button id="open-school" type="button">Lessons and tricks</button>
+          <button id="open-record" type="button">Record</button>
+          <button id="open-settings" class="square" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="school" class="cover list" hidden aria-labelledby="school-title">
+      <div class="head"><h2 id="school-title">School</h2><button class="square back" type="button" aria-label="Close">✕</button></div>
+      <div id="shelves"></div>
+    </section>
+
+    <section id="games" class="cover list" hidden aria-labelledby="games-title">
+      <div class="head"><h2 id="games-title">Games</h2><button class="square back" type="button" aria-label="Close">✕</button></div>
+      <ol id="games-list"></ol>
+    </section>
+
+    <section id="record" class="cover list" hidden aria-labelledby="record-title">
+      <div class="head"><h2 id="record-title">Record</h2><button class="square back" type="button" aria-label="Close">✕</button></div>
+      <p id="unplayed" hidden>No games finished yet. Play one and it is kept here.</p>
+      <div id="tally"></div>
+    </section>
+
+    <section id="settings" class="cover list" hidden aria-labelledby="settings-title">
+      <div class="head"><h2 id="settings-title">Settings</h2><button class="square back" type="button" aria-label="Close">✕</button></div>
+      <div id="options"></div>
+      <button id="open-rules" type="button">Rules of the house</button>
+    </section>
+
+    <section id="rules" class="cover list" hidden aria-labelledby="rules-title">
+      <div class="head"><h2 id="rules-title">Rules</h2><button class="square back" type="button" aria-label="Close">✕</button></div>
+      <div class="prose">
+        <h3>Eight-ball</h3>
+        <p>One of you takes the solids, 1 to 7, the other the stripes, 9 to 15. Whoever first pots a ball after the break has its kind. Clear yours, then pot the 8 in the pocket you call. After the break, the 8 too soon, in another pocket, on a foul or off the table loses.</p>
+        <p>On the break any ball may be hit first. A ball must go down or four reach a cushion, else the other may have the balls racked again. The 8 on the break neither wins nor loses: it goes back up, or the balls are racked again.</p>
+        <h3>Nine-ball</h3>
+        <p>Hit the lowest number first. Anything that goes down without a foul then counts, and the 9 wins. On the break a ball must go down or four reach a cushion, else it is a foul. With none down, three must also come back over the white line, or the other may hand the shot back.</p>
+        <p>After the break you may push out: roll the cue ball anywhere, and the other decides who plays from there. Three fouls in a row lose.</p>
+        <h3>Alone</h3>
+        <p>Clear the table: any ball, any order. Fewest shots. A foul costs one more.</p>
+        <h3>Fouls</h3>
+        <p>The cue ball goes down or off the table; the wrong ball is hit first, or none; after the hit nothing goes down and no ball reaches a cushion; a ball leaves the table. The other player then puts the cue ball anywhere. After a foul on the break at eight-ball it goes behind the white line instead.</p>
+        <h3>By the book</h3>
+        <p>These are the world rules of October 2026. One thing is easier here: at eight-ball only the 8 is called. Turn on calling every shot in the settings to play them whole. Then a pull with no pocket called is a safety.</p>
+      </div>
+    </section>
+
+    <section id="pause" class="cover" hidden aria-labelledby="pause-title">
+      <div class="panel">
+        <h2 id="pause-title">Paused</h2>
+        <button id="pause-on" class="go" type="button">Carry on</button>
+        <div class="row"><button id="pause-settings" type="button">Settings</button><button id="pause-rules" type="button">Rules</button></div>
+        <div class="row"><button id="pause-again" type="button">Rack again</button><button id="pause-leave" type="button">Leave</button></div>
+        <p id="pause-note"></p>
+      </div>
+    </section>
+
+    <section id="choice" class="sheet" hidden aria-labelledby="choice-title">
+      <h2 id="choice-title"></h2>
+      <p id="choice-why"></p>
+      <div id="choice-options" class="stack"></div>
+    </section>
+
+    <div id="banner" hidden aria-hidden="true"><div></div><b></b><span></span></div>
+    <button id="skip" type="button" hidden>Skip the replay</button>
+
+    <section id="end" class="sheet" hidden aria-labelledby="end-title">
+      <h2 id="end-title"></h2>
+      <p id="end-why"></p>
+      <dl id="end-facts"></dl>
+      <button id="end-again" class="go" type="button"></button>
+      <div class="row"><button id="end-replay" type="button">See the last shot</button><button id="end-leave" type="button">Menu</button></div>
+      <p id="end-saved" role="status"></p>
+    </section>
+
+  </main>
+</body>
+</html>

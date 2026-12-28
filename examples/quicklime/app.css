@@ -1,0 +1,209 @@
+/* Quicklime is lime and ink: one loud colour, one near-black, and between them the only other colours are the substances'. The
+   game is ink, so that they are what shines, and the menu is lime, or ink too in the dark. Nothing is round past 10 pixels but
+   the brush. */
+:root {
+  color-scheme: light;
+  --lime: #c6ff00;
+  --ink: #180a35;
+  --page: var(--lime);
+  --text: var(--ink);
+  --soft: #a8dc00;
+  --quiet: #3a2b5c;
+  --panel: #ddff66;
+  --hot: #ff2e7e;
+  font: 600 100%/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: var(--page);
+  color: var(--text);
+}
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --page: #180a35; --text: #d6ff4a; --soft: #33205f; --quiet: #c5b6ea; --panel: #26144f; --edge: #5b3fa3; }
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button {
+  font: inherit; color: inherit; min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--soft); cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+button:disabled { opacity: 0.4; cursor: default; }
+button:not(:disabled):active { translate: 0 2px; }
+:focus-visible { outline: 3px solid var(--hot); outline-offset: 2px; }
+.ink, .main { background: var(--text); color: var(--page); font-weight: 800; }
+svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; display: block; }
+#told { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* ---- playing ---- */
+#play {
+  --page: #180a35; --text: #d6ff4a; --soft: #33205f; --quiet: #c5b6ea; --panel: #26144f; --edge: #5b3fa3;
+  background: var(--page); color: var(--text);
+  position: fixed; inset: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto;
+  padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+}
+#play > header { flex: none; display: flex; align-items: center; gap: 8px; }
+#play > header > button { flex: none; min-width: 44px; padding: 0 12px; }
+#hub-open { background: transparent; padding: 0 10px !important; }
+#hub-open svg { fill: currentColor; stroke: none; }
+/* With large text the words get a part of the screen and scroll in it, and the world and the tools keep theirs. */
+.title { flex: 1; min-width: 0; max-height: 26dvh; overflow-y: auto; line-height: 1.15; }
+/* The app's own name, over a world's. A puzzle needs the room for what it asks. */
+.title h1 { font-size: 0.75rem; font-weight: 800; color: var(--quiet); }
+#play[data-of='puzzle'] h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#name { font-weight: 900; font-size: 1.125rem; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#say { font-size: 0.875rem; color: var(--quiet); }
+#say:empty { display: none; }
+#say.hold { color: var(--text); font-weight: 800; }
+/* Room for two lines whatever it says, so that the world does not jump from one puzzle to the next. */
+#play[data-of='puzzle'] .title { min-height: 3.5rem; }
+#help { font-size: 1.25rem; }
+#goals { display: flex; flex: none; gap: 6px; max-height: 20dvh; overflow-y: auto; }
+#goals li { flex: 1 1 0; min-width: 0; position: relative; display: flex; justify-content: space-between; gap: 6px; padding: 2px 8px 9px; border-radius: 6px; background: var(--soft); overflow: hidden; font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#goals li::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: var(--text); transform-origin: left; scale: var(--part, 0) 1; }
+#goals .met { background: var(--text); color: var(--page); }
+/* Two goals side by side: each on two lines, so that neither is cut short. */
+#goals li:not(:only-child) { flex-direction: column; gap: 0; line-height: 1.25; }
+#goals li:not(:only-child) span:last-child { white-space: normal; }
+#goals span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#goals span:last-child { flex: none; }
+/* What does not fit on one line, as with large text, takes two. */
+#goals li:only-child { flex-wrap: wrap; white-space: normal; }
+#goals li:only-child span:last-child { flex: 0 1 auto; }
+
+#stage { position: relative; flex: 1 0 30dvh; min-height: 0; container-type: size; display: grid; place-items: center; }
+#frame { position: relative; width: min(100cqw, 100cqh * 208 / 288); aspect-ratio: 208 / 288; border-radius: 8px; overflow: hidden; background: #1c0b3d; box-shadow: 0 0 0 3px var(--edge, var(--ink)); }
+#frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#world { touch-action: none; cursor: crosshair; -webkit-touch-callout: none; }
+#world:focus-visible { outline: none; }
+#frame:has(#world:focus-visible) { box-shadow: 0 0 0 3px var(--hot); }
+#marks { pointer-events: none; }
+#ring { position: absolute; left: 0; top: 0; border: 2px solid #fff; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 2px #180a3588, inset 0 0 0 2px #180a3566; }
+#ring.no { border-color: var(--hot); border-style: dashed; opacity: 0.8; }
+#reading { position: absolute; left: 8px; bottom: 8px; padding: 6px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
+/* Three tenths down the world, and as wide as the stage: large text leaves the world itself no room for words. */
+#empty { position: absolute; inset: calc(50% - 0.2 * min(100cqh, 100cqw * 288 / 208)) 0 auto; text-align: center; color: #fff; font-size: max(0.75rem, min(1.125rem, 4.6cqw, 3.4cqh)); font-weight: 800; pointer-events: none; text-shadow: 0 2px 0 #180a35; }
+/* Little room for large text: from the top, and in lines as they come. */
+@container (max-height: 14rem) {
+  #empty { inset: 4px 2px auto; line-height: 1.2; }
+  #empty br { display: none; }
+}
+/* Over the title, where nothing is played. */
+#found { position: absolute; z-index: 1; top: max(4px, env(safe-area-inset-top)); left: 56px; right: 74px; min-height: 3.75rem; padding: 5px 12px; border-radius: 8px; background: var(--lime); color: var(--ink); font-size: 0.9375rem; font-weight: 800; line-height: 1.15; pointer-events: none; }
+#found::before { content: 'New in the book'; display: block; font-size: 0.75rem; font-weight: 700; opacity: 0.8; }
+/* As wide as the world, or as the words need when large text leaves it little. */
+#watching, #stuck { flex-wrap: wrap; position: absolute; left: 50%; translate: -50% 0; width: min(100cqw - 16px, max(100cqh * 208 / 288 - 16px, 18rem)); top: 8px; display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 12px; border-radius: 8px; background: #fff; color: var(--ink); }
+#watching button, #stuck button { white-space: normal; max-width: 100%; background: var(--ink); color: #fff; }
+
+#desk { position: relative; isolation: isolate; flex: none; display: flex; flex-direction: column; gap: 6px; }
+#tools { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+#tools button { display: grid; place-items: center; padding: 0; min-width: 0; }
+#tools [aria-pressed='true'] { background: var(--hot); color: #fff; }
+#pause .off, #pause[aria-pressed='true'] .on { display: none; }
+#pause[aria-pressed='true'] .off { display: inline; }
+#families { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+#families button { flex: 1 0 auto; min-height: 44px; padding: 0 4px; font-size: 0.8125rem; background: transparent; box-shadow: inset 0 0 0 2px var(--soft); }
+#families [aria-pressed='true'] { background: var(--soft); }
+#brush span { border-radius: 50%; background: currentColor; }
+#tray { --tile: max(46px, 2.6rem); display: grid; grid-template-rows: repeat(var(--rows, 2), var(--tile)); grid-auto-flow: column; grid-auto-columns: max(80px, 5rem); gap: 5px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 calc(-1 * max(6px, env(safe-area-inset-right))) 0 calc(-1 * max(6px, env(safe-area-inset-left))); padding: 6px 8px; margin-block: -3px !important; }
+#tray::-webkit-scrollbar { display: none; }
+#tray button { position: relative; padding: 0 3px; font-size: 0.8125rem; letter-spacing: -0.015em; font-weight: 800; line-height: 1.05; background-size: 44px 44px; image-rendering: pixelated; overflow: hidden; touch-action: pan-x; }
+#tray button span { position: relative; }
+#tray [aria-pressed='true'] { box-shadow: 0 0 0 3px var(--page), 0 0 0 6px var(--text); z-index: 1; border-radius: 5px; }
+#tray.few { grid-template-rows: minmax(64px, auto); grid-auto-columns: minmax(min-content, 1fr); }
+#tray.few button { padding-block: 6px 10px; font-size: 0.9375rem; }
+#tray.few small { display: block; position: relative; font-size: 0.875rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+#tray.few i { position: absolute; left: 0; bottom: 0; height: 6px; width: 100%; background: currentColor; transform-origin: left; scale: var(--left, 1) 1; }
+#tray button.gone { background: var(--soft) !important; color: var(--quiet) !important; }
+#tray.few:has(:nth-child(4)) button { font-size: 0.8125rem; }
+#tray.few:has(:nth-child(5)) button { font-size: 0.75rem; letter-spacing: -0.03em; }
+
+#end { position: absolute; z-index: 2; inset: auto -6px -4px; min-height: 100%; max-height: calc(100dvh - env(safe-area-inset-top)); overflow-y: auto; padding: 12px; border-radius: 10px; background: var(--lime); color: var(--ink); display: flex; flex-direction: column; justify-content: safe center; gap: 10px; }
+#end h2 { font-size: 1.75rem; line-height: 1; font-weight: 900; letter-spacing: -0.03em; }
+#end-marks { display: grid; font-size: 0.875rem; }
+#end .row { display: flex; flex-wrap: wrap; gap: 8px; }
+#end button { flex: 1 1 auto; min-height: 50px; background: #a8dc00; color: var(--ink); }
+#end .main { flex-grow: 2; background: var(--ink); color: var(--lime); font-size: 1.125rem; }
+/* It cannot be pressed until the finger that was pouring has gone, and a moment more: the buttons fill as it wakes. */
+#end[inert] button { opacity: 0.35; }
+.mark { display: flex; gap: 8px; align-items: baseline; }
+.mark::before { content: '○'; width: 1em; flex: none; }
+.mark.got::before { content: '●'; }
+@media (prefers-reduced-motion: no-preference) {
+  #end { animation: rise 260ms ease-out; }
+  #found { animation: drop 220ms ease-out; }
+  @keyframes rise { from { translate: 0 100%; } }
+  @keyframes drop { from { translate: 0 -60px; } }
+}
+
+#cannot { margin: auto; max-width: 30rem; padding: 24px; font-size: 1.125rem; font-weight: 800; }
+
+/* ---- the menu ---- */
+#hub { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--page); padding-top: env(safe-area-inset-top); }
+#hub > header { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between; padding: 10px 14px 6px; }
+#hub h1 { font-size: 2rem; line-height: 1; font-weight: 900; letter-spacing: -0.04em; }
+#page { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 14px 20px; overscroll-behavior: contain; }
+#hub nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px max(8px, env(safe-area-inset-bottom)); background: var(--page); border-top: 3px solid var(--text); }
+#hub nav button { flex: 1 1 30%; min-height: 50px; font-weight: 800; }
+#hub nav [aria-current] { background: var(--text); color: var(--page); }
+#page h2 { font-size: 1.375rem; font-weight: 900; letter-spacing: -0.02em; line-height: 1.1; margin: 22px 0 2px; }
+#page h2:first-child { margin-top: 6px; }
+#page h2 + p { font-size: 0.9375rem; color: var(--quiet); margin-bottom: 10px; max-width: 60ch; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(82px, 5rem), 1fr)); gap: 8px; }
+.tile { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0; background: var(--panel); text-align: left; overflow: hidden; }
+.tile canvas { display: block; width: 100%; aspect-ratio: 208 / 200; object-fit: cover; object-position: 50% 85%; image-rendering: pixelated; background: #1c0b3d; }
+.tile b { display: block; padding: 5px 6px 6px; line-height: 1.1; font-size: 0.8125rem; font-weight: 800; overflow-wrap: anywhere; }
+.tile :is(b, small) { overflow: hidden; }
+/* What stands last, with its margins in it: the room it keeps when it empties is all it had. */
+#page .last { display: flow-root; }
+#page .state { font-size: 0.9375rem; color: var(--quiet); }
+.tile small { display: block; padding: 0 6px 7px; font-size: 0.75rem; color: var(--quiet); }
+.tile .dots { letter-spacing: 2px; color: var(--text); }
+.wide + .grid { margin-top: 10px; }
+.wide { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: var(--panel); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.wide > :first-child { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.wide button { flex: none; }
+.wrong { background: var(--ink); color: #fff; }
+.wrong p { font-weight: 500; font-size: 0.875rem; margin-top: 4px; }
+.kin { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-weight: 900; font-size: 1.125rem; }
+.kin i { flex: none; width: 28px; height: 28px; border-radius: 6px; background-size: 28px 28px; image-rendering: pixelated; }
+.kin + p { font-size: 0.9375rem; margin: 2px 0 6px; font-weight: 500; }
+.lines li { padding: 6px 10px; margin-top: 4px; border-radius: 6px; background: var(--panel); font-size: 0.9375rem; }
+.lines .not { background: none; box-shadow: inset 0 0 0 2px var(--soft); color: var(--quiet); font-weight: 500; }
+.switches { display: grid; gap: 8px; margin-top: 10px; }
+.switches label { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 12px; border-radius: 8px; background: var(--panel); }
+input[type='checkbox'] { width: 28px; height: 28px; accent-color: var(--ink); }
+
+#card { width: min(26rem, calc(100vw - 24px)); max-height: calc(100dvh - 48px); overflow-y: auto; margin: auto auto max(12px, env(safe-area-inset-bottom)); padding: 18px; border: 0; border-radius: 10px; background: var(--page); color: var(--text); box-shadow: 0 0 0 3px var(--ink), 0 -10px 60px #180a3588; overscroll-behavior: contain; }
+#card::backdrop { background: #180a3599; }
+#card h2 { font-size: 1.5rem; font-weight: 900; line-height: 1.1; letter-spacing: -0.02em; margin-bottom: 6px; overflow-wrap: anywhere; }
+#card p { margin: 6px 0; font-weight: 500; }
+#card label { display: block; margin: 10px 0 4px; }
+#card input[type='text'] { width: 100%; min-height: 48px; font: inherit; font-size: 1.0625rem; padding: 0 12px; border: 3px solid var(--text); border-radius: 8px; background: #fff; color: #180a35; }
+#card .stack { display: grid; gap: 8px; margin-top: 14px; }
+button.hint { width: 100%; box-shadow: inset 0 0 0 3px var(--text); background: transparent; }
+p.hint { padding: 10px 12px; border-radius: 8px; background: var(--panel); }
+#card .error { color: #fff; background: #b3003c; padding: 8px 10px; border-radius: 6px; }
+#card .kin { font-size: 1rem; margin-top: 12px; }
+
+/* On a computer the desk stands beside the world. */
+@media (min-width: 900px), (orientation: landscape) and (max-height: 520px) {
+  #play { display: grid; grid-template: auto auto 1fr / 1fr minmax(250px, 340px); gap: 8px 14px; max-width: 1080px; margin: 0 auto; }
+  /* What does not fit beside the world, as with large text, scrolls past it. */
+  #stage { grid-area: 1 / 1 / 4 / 2; position: sticky; top: 0; height: calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .title, #goals { max-height: none; overflow: visible; }
+  #desk { grid-area: 3 / 2; justify-content: flex-start; }
+  #goals { flex-direction: column; }
+  #goals li { flex: none; }
+  #families { display: none; }
+  #found { left: auto; width: 320px; }
+  #tray, #tray.few { grid-auto-flow: row; grid-template: none; grid-template-columns: repeat(auto-fill, minmax(max(80px, 5rem), 1fr)); grid-auto-rows: var(--tile); overflow: visible; margin: 0; }
+  #tray.few { grid-auto-rows: minmax(64px, auto); }
+  /* On the screen and not on the desk, which may be scrolled away. */
+  #end { position: fixed; inset: auto max(6px, 50vw - 534px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) auto; width: min(340px, 50vw); min-height: 0; }
+  #page { width: 100%; max-width: 900px; margin: 0 auto; }
+}
+/* Five kinds to pour do not fit side by side on the narrowest phones. */
+@media (max-width: 359px) {
+  #tray.few:has(:nth-child(5)) { grid-auto-flow: row; grid-template: none / repeat(auto-fill, minmax(max(96px, 4.3rem), 1fr)); grid-auto-rows: minmax(46px, auto); }
+  #tray.few:has(:nth-child(5)) button { padding-block: 5px 9px; }
+}

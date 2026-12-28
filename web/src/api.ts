@@ -92,6 +92,8 @@ export const releaseRoutine = (app: string, routine: string) => send(api.apps[':
 type Loaded<F extends (...args: any[]) => Promise<unknown>> = Awaited<ReturnType<F>>;
 /** `username` is '' for an account that has yet to pick one. `first_run`: there is no user yet. */
 export type Me = Extract<Loaded<typeof get.me>, { signed_in: true }>;
+/** What `/s/me` says to someone signed out. */
+export type Visitor = Extract<Loaded<typeof get.me>, { signed_in: false }>;
 /**
  * `opens`: the web app that takes a first message in its address, by where the agent was connected from. `routines`:
  * what it holds, each with its app's id to group by and its name to show.

@@ -11,6 +11,6 @@ export async function submitFeedback(env: Env, actor: Actor, f: { type: (typeof 
   const note = db
     .prepare('INSERT INTO feedback (id, owner, agent_id, agent_name, app_id, type, message, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(id, actor.owner, actor.id, actor.name, f.appId, f.type, f.message, Date.now());
-  await addDaily(db, actor.owner, 'agent_feedback', note);
+  await addDaily(env, db, actor.owner, 'agent_feedback', note, f.message);
   return { id };
 }

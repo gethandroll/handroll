@@ -63,10 +63,10 @@ const instructions = (
 Building an app:
 - list_apps shows what exists, and "preferences": how the user likes their apps, in their words. Follow it unless they ask otherwise. get_app shows one app whole; get_app_file reads one file.
 - Before proposing or building an app, load the skill "${GUIDE_SKILL}" or call read_guide: the same authoring guide.
-- Before create_app, settle the app with the user: what it is for, what it stores, its name and look, and whether you will keep reading or writing its records once it is live. Offer choices where taste matters; when they just want it made, decide yourself and say what you chose. The guide says how.
+- Before create_app, settle the app with the user: what it is for, what it stores, its name and look, and whether you will keep reading or writing its records once it is live. Offer choices where taste matters; when they just want it made, decide and say what you chose.
 - write_app_files writes to a draft and applies at once. preview_app gives a private link to the draft for a browser you control, with its own copy of the records: try add, edit and delete there, and fix what you find. publish_app makes the draft live, and refuses one that does not start.
 
-Approval: create_app, publish_app (a first version only if its script has a "hosts" grant), duplicate_app, change_app_kinds, change_app_identity, and change_app_grants and change_script_grants when they add anything, wait for the user, who decides on a Handroll page with their passkey. The change is applied the moment they approve. Such a call returns "pending" with approval.url: give the user that link. Some clients follow the call as a background task instead and hand you its result once the user has decided: until then tell the user a request waits for them, and get its link from list_approvals. get_approval and list_approvals report on a request at any time.
+Approval: create_app, publish_app (a first version only if its script has a "hosts" grant), duplicate_app, change_app_kinds, change_app_identity, and change_app_grants and change_script_grants when they add anything, wait for the user, who decides on a Handroll page with their passkey. It applies the moment they approve. Such a call returns "pending" with approval.url: give the user that link. Some clients follow the call as a background task and hand you its result once the user has decided: until then tell the user a request waits, with its link from list_approvals. get_approval reports on one at any time.
 
 Records: list_app_records, search_app_records, get_app_record, put_app_records (create or edit, up to 100 a call, all or nothing), delete_app_record (to the trash) and undo. Every record tool names one app by its slug, and data never crosses apps. A refusal comes back as JSON: "invalid" names the failing field and the kind's schema; "stale" carries the current record.
 
@@ -76,12 +76,18 @@ Routines: work you keep doing for an app. Declare them with create_app or change
 
 ${
   git
-    ? `Git needs a shell on a machine that reaches Handroll. An agent without one, as in a chat app, sends files with write_app_files and never calls git_token or git_sync, which may not be offered. With a shell: when get_app shows "git" (not null), every version is also a commit; git_token gives the clone and push commands, and git_sync makes a push the draft. duplicate_app starts a new app from a copy of another.`
+    ? `Git needs a shell on a machine that reaches Handroll. An agent without one, as in a chat app, sends files with write_app_files and never calls git_token or git_sync, which may not be offered. When get_app shows "git" (not null), every version is also a commit; git_token gives the clone and push commands, and git_sync makes a push the draft. duplicate_app starts a new app from a copy of another.`
     : 'Copies: duplicate_app starts a new app from a copy of another.'
 }
 
-Also: send_notification pushes to devices of the user and people in the app with notifications on. list_user_requests returns what the user typed into Handroll's "ask" boxes and the reports they sent from an app; a message that starts "In Handroll" came from a box. If it names a saved request, find that id there. submit_feedback sends a note about Handroll to the people who build it. get_example gives working apps to start from: list them, get one to see its files, and read those you need one at a time. The resources handroll://examples/{name} hold each one whole.`;
+Also: send_notification pushes to devices of the user and people in the app with notifications on. list_user_requests returns what the user typed into Handroll's "ask" boxes and the reports they sent from an app; a message that starts "In Handroll" came from a box. If it names a saved request, find that id there. submit_feedback sends a note to Handroll's makers. get_example gives working apps to start from: list them, get one to see its files, and read those you need. handroll://examples/{name} holds each whole.`;
 
 export const SERVER_INSTRUCTIONS = /* @__PURE__ */ instructions(true);
+/**
+ * What an agent on the hosted Handroll is told of its price, after the instructions and within the same limit. Another
+ * Handroll is its owner's own and has no price. The amounts are on the help page, so a change of one leaves this true.
+ */
+export const costWords = (origin: string) =>
+  `\n\nCost: nothing until January 5, 2027, when paid plans start. An account made before then has Pro free until January 5, 2028. Prices: ${origin}/help#cost`;
 /** For an agent connected through ChatGPT, which is not offered the git tools. */
 export const CHATGPT_INSTRUCTIONS = /* @__PURE__ */ instructions(false);

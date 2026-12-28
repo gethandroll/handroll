@@ -1,7 +1,6 @@
 // `ctx.ai.decide({ state, questions })`: one Workers AI request for a script, through the AI Gateway named in `env.AI_GATEWAY`.
 // SQL outside src/core is allowed here for the `ai` counters in `usage` alone: the app's and its owner's.
 import * as Clock from 'effect/Clock';
-import * as Context from 'effect/Context';
 import * as Data from 'effect/Data';
 import * as Effect from 'effect/Effect';
 import { z } from 'zod';
@@ -96,33 +95,23 @@ async function spend(env: Env, appId: string, day: string, owner: string): Promi
   }
 }
 
-/** Workers AI for `ask`. The live one is `model.run`, so a test that replaces that method still reaches every request. */
-export class AiRunner extends Context.Service<AiRunner, { run(input: AiInput, signal: AbortSignal): Promise<unknown> }>()('handroll/scripts/AiRunner') {}
-/**
- * The `ai` counters in `usage`. `spend` takes one of the app's requests and one of its owner's for `day` (YYYY-MM-DD,
- * UTC); it answers false at the app's cap and 'owner' at the owner's, and then takes neither.
- */
-export class AiCounter extends Context.Service<AiCounter, { spend(appId: string, day: string, owner: string): Promise<boolean | 'owner'> }>()(
-  'handroll/scripts/AiCounter',
-) {}
-
 /** Why `ctx.ai.decide` gave no answer. Each becomes one `CoreError` at the boundary (`toCoreError`). */
-export class AiForbidden extends Data.TaggedError('AiForbidden') {}
+class AiForbidden extends Data.TaggedError('AiForbidden') {}
 /** A trial proposed `ai`, but the grants the owner approved do not have it. */
-export class AiUnapproved extends Data.TaggedError('AiUnapproved') {}
-export class AiBadRequest extends Data.TaggedError('AiBadRequest')<{ message: string }> {}
+class AiUnapproved extends Data.TaggedError('AiUnapproved') {}
+class AiBadRequest extends Data.TaggedError('AiBadRequest')<{ message: string }> {}
 /** A day's cap was reached: the app's, or with `owner` set the owner's across all their apps. */
-export class AiSpent extends Data.TaggedError('AiSpent')<{ resets: number; owner?: boolean }> {}
-export class AiTimedOut extends Data.TaggedError('AiTimedOut') {}
+class AiSpent extends Data.TaggedError('AiSpent')<{ resets: number; owner?: boolean }> {}
+class AiTimedOut extends Data.TaggedError('AiTimedOut') {}
 /** The model failed or answered something unusable. `cause` is the provider's error, or a sentence saying what was wrong. */
-export class AiUpstream extends Data.TaggedError('AiUpstream')<{ cause: unknown }> {}
-export type AiFailure = AiForbidden | AiUnapproved | AiBadRequest | AiSpent | AiTimedOut | AiUpstream;
+class AiUpstream extends Data.TaggedError('AiUpstream')<{ cause: unknown }> {}
+type AiFailure = AiForbidden | AiUnapproved | AiBadRequest | AiSpent | AiTimedOut | AiUpstream;
 
 /**
  * The refusal a script sees for each failure. An upstream one is logged, and its provider message is written for
  * the account holder: the gateway's name and anything shaped like an account id are taken out before it is cut.
  */
-export function toCoreError(failure: AiFailure, gateway: string): CoreError {
+function toCoreError(failure: AiFailure, gateway: string): CoreError {
   switch (failure._tag) {
     case 'AiForbidden':
       return new CoreError(403, 'forbidden', 'this script may not use AI');
@@ -174,12 +163,7 @@ export function toCoreError(failure: AiFailure, gateway: string): CoreError {
  * one that reached the model is, whatever came back: the model was paid for either way, and a count given back on
  * failure would make a script that always fails free to retry without end.
  */
-export const ask = (
-  actor: ScriptActor,
-  grants: ScriptGrants,
-  request: unknown,
-  stored: ScriptGrants = {},
-): Effect.Effect<AiAnswer, AiFailure, AiRunner | AiCounter> =>
+const ask = (env: Env, actor: ScriptActor, grants: ScriptGrants, request: unknown, stored: ScriptGrants = {}): Effect.Effect<AiAnswer, AiFailure> =>
   Effect.gen(function* () {
     if (!grants.ai) return yield* new AiForbidden();
     if (actor.trial && !stored.ai) return yield* new AiUnapproved();
@@ -194,14 +178,12 @@ export const ask = (
     if (bytes > LIMITS.ai_input_bytes) return yield* new AiBadRequest({ message: `the input is ${bytes} bytes as JSON; the most is ${LIMITS.ai_input_bytes}` });
 
     const now = yield* Clock.currentTimeMillis;
-    const usage = yield* AiCounter;
-    const taken = yield* Effect.promise(() => usage.spend(actor.appId, new Date(now).toISOString().slice(0, 10), actor.owner));
+    const taken = yield* Effect.promise(() => spend(env, actor.appId, new Date(now).toISOString().slice(0, 10), actor.owner));
     if (taken !== true) return yield* new AiSpent({ resets: Math.floor(now / DAY) * DAY + DAY, ...(taken === 'owner' && { owner: true }) });
 
     // A model that is busy may hold a request longer than a run lasts, and the run would then die with nothing for the
     // script to catch. Interruption aborts the signal, so the request itself is dropped.
-    const ai = yield* AiRunner;
-    const answered = yield* Effect.tryPromise({ try: (signal) => ai.run(input, signal), catch: (cause) => new AiUpstream({ cause }) }).pipe(
+    const answered = yield* Effect.tryPromise({ try: (signal) => model.run(env, input, signal), catch: (cause) => new AiUpstream({ cause }) }).pipe(
       Effect.timeoutOrElse({ duration: LIMITS.ai_call_ms, orElse: () => Effect.fail(new AiTimedOut()) }),
     );
     // Only what was asked is read, so an answer to anything else never reaches the script.
@@ -222,9 +204,5 @@ export const ask = (
  */
 export async function askAi(env: Env, actor: ScriptActor, grants: ScriptGrants, request: unknown): Promise<AiAnswer> {
   const stored = actor.trial && grants.ai ? await storedGrants(env, actor.owner, actor.appId) : {};
-  const program = ask(actor, grants, request, stored).pipe(
-    Effect.provideService(AiRunner, { run: (input, signal) => model.run(env, input, signal) }),
-    Effect.provideService(AiCounter, { spend: (appId, day, owner) => spend(env, appId, day, owner) }),
-  );
-  return runPromise(program, (failure) => toCoreError(failure, env.AI_GATEWAY));
+  return runPromise(ask(env, actor, grants, request, stored), (failure) => toCoreError(failure, env.AI_GATEWAY));
 }

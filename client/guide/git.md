@@ -4,14 +4,14 @@
 
 With git kept, every app has its own repo and every version is a commit on `main`. `get_app` shows `"git"`: `{head, error}`, or `null` when this Handroll keeps no git.
 
-**The repo holds the app's files and nothing else.** Read this before you clone:
+**The repo holds the app's files and nothing else.**
 
-- Every file in the tree is a file of the app, at the path it is served from. `index.html` at the root is `/`.
+- Every file in the tree is a file of the app, at the path it is served from.
 - No `.gitignore`, no dot files, no dot directories, no `node_modules/`, no notes to yourself.
-- No symlinks and no submodules. An executable file is stored as a plain file.
+- No symlinks and no submodules.
 - None of the platform's paths (`api/`, `auth/`, `_handroll/`, `sw.js`, `manifest.webmanifest`, `icon.svg`, the icons).
 - Limits, as for `write_app_files`: 25 MB a file, 50 MB for all files together, 2,000 files, and 1 GB of new files an account a day (`rate_limited` past it).
-- Keep sources and build tools **outside the clone** and build into it. To keep a stray file out of git, list it in `.git/info/exclude`, never pushed.
+- Keep sources and build tools **outside the clone** and build into it.
 
 ## When to use it
 
@@ -41,17 +41,26 @@ For an agent with a shell that reaches Handroll, such as Claude Code: many files
 - **`invalid` with `field` `files`, saying to push in smaller commits:** one sync reads at most 300 added or changed files.
 - **`upstream`:** git did not answer. Call again.
 - **`conflict`:** the draft changed while you synced. Call `git_sync` again.
-- **`conflict` from `publish_app`:** `main` holds a commit that is not the draft. `git_sync`, preview, publish. An earlier `version` is not held up.
+- **`conflict` from `publish_app`:** `main` holds a commit that is not the draft. `git_sync`, preview, publish.
 
 If `write_app_files` writes while a pushed commit is unsynced, `main` goes back to the draft's files, losing your commit. `git pull`, redo the change on top, push and `git_sync`.
 
 ## What `get_app` shows
 
-Each of `versions` has `commit`, the commit that holds exactly that version's files; a draft's moves with each write, a published version's never changes. `null`: none yet (the version predates git here, its commit failed, with `git.error` saying why, or it is still being made).
+Each of `versions` has `commit`, the commit that holds exactly that version's files. `null`: none yet (the version predates git here, its commit failed, with `git.error` saying why, or it is still being made).
+
+## A file of yours on a record
+
+With a shell, git or not: open a `preview_app` link, send the file, then write its id with `put_app_records`.
+
+```sh
+curl -c jar "<url>"
+curl -b jar -X PUT -H "Origin: <its origin>" -H "Content-Type: image/png" --data-binary @a.png "<its origin>/api/files/<new UUID>?kind=<kind>"
+```
 
 ## When this Handroll keeps no git
 
-`get_app` shows `"git": null`, every `commit` is `null`, and `git_token`, `git_sync` and `duplicate_app` answer the following. Retrying does not help; use `write_app_files`.
+`get_app` shows `"git": null`, every `commit` is `null`, and `git_token`, `git_sync` and `duplicate_app` answer the following.
 
 ```json
 {"error": {"code": "conflict", "message": "This Handroll does not keep app versions in git, so there is nothing to clone, push to or copy from. Upload files with write_app_files; versions, publishing and going back to an earlier version work without git.", "feature": "git"}}

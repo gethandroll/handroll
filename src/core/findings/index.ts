@@ -11,6 +11,7 @@ import {
 import { css } from './css';
 import { html, importNames, type ImportNames } from './html';
 import { js, newestId } from './js';
+import { lean } from './lean';
 import { retiringLibrary } from './retiring';
 import { size } from './size';
 
@@ -23,14 +24,26 @@ import { size } from './size';
 /** The served libraries, by id (`<name>@<exact version>`), each with the URLs of its files, as `LIBRARY_INDEX` holds them. */
 export type Libraries = Readonly<Record<string, readonly { url: string }[]>>;
 
+/** A finding as a rule gives it: `note` when this one is a thing to check, though the rule's others are breaks. */
+export interface Found extends Finding {
+  note?: true;
+}
+
 /**
  * One rule module: what is wrong with a file, given the path of every file the draft holds, the served libraries and
  * the names the import maps of the app's pages give. A finding must be right, since a false one costs its reader a
  * round trip: what a rule cannot be sure of it leaves out.
  */
-export type Rule = (file: WrittenFile, paths: ReadonlySet<string>, libraries: Libraries, names?: ImportNames) => Finding[];
+export type Rule = (file: WrittenFile, paths: ReadonlySet<string>, libraries: Libraries, names?: ImportNames) => Found[];
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** An address as a browser reads it: without the line ends in it, and with `\\` for `/`, up to its query. */
+const asRead = (ref: string) =>
+  ref
+    .trim()
+    .replace(/[\t\n\r]/g, '')
+    .replace(/^[^?#]*/, (path) => path.replaceAll('\\', '/'));
 
 /**
  * The draft path a reference names, with no leading slash, or null when it names none. `/x.js` is from the root; `./x.js`,
@@ -40,8 +53,9 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
  * `./`), a `../` that climbs above the root, and a reference to a folder. A null can only miss a finding, never invent one.
  */
 export function resolve(ref: string, from: string): string | null {
-  const target = ref.trim().split(/[?#]/, 1)[0]!;
-  if (target === '' || SCHEME.test(target) || target.startsWith('//')) return null;
+  if (SCHEME.test(ref.trimStart())) return null;
+  const target = asRead(ref).split(/[?#]/, 1)[0]!;
+  if (target === '' || target.startsWith('//')) return null;
   let decoded: string;
   try {
     decoded = decodeURIComponent(target);
@@ -98,7 +112,8 @@ export const notServed = (path: string) =>
  * not know its own domain, so a name with `--` in its first label is taken to be the app's own, and let pass.
  */
 export function otherHost(ref: string): boolean {
-  if (!/^(?:https?:)?\/\//i.test(ref)) return false;
+  if (!/^\s*(?:https?:)?[\\/]{2}/i.test(ref)) return false;
+  ref = asRead(ref);
   try {
     return !new URL(ref.startsWith('//') ? `https:${ref}` : ref).hostname.split('.')[0]!.includes('--');
   } catch {
@@ -127,8 +142,18 @@ export function linesOf(text: string): (offset: number) => number {
 /** The files the rules parse. */
 export const PARSED = /\.(?:html|css|m?js)$/i;
 
-/** The rules whose finding is a note: the file works as it is. Every other rule's is a break. */
-const NOTES = new Set<string>(['large-file', 'not-checked', 'retiring-library']);
+/**
+ * The rules whose finding is a note: the file works as it is, or something else in the app may make up for what the rule
+ * saw, so it is a thing to check. A break is said only of what nothing else on the page can make work.
+ */
+const NOTES = new Set<string>(['large-file', 'not-checked', 'refused-load', 'retiring-library', 'written-handler', 'written-style']);
+
+/** The rules whose break can stop a script of the page. */
+export const STOPS: ReadonlySet<string> = new Set(['js-syntax', 'html-syntax', 'missing-path', 'bare-import', 'other-host']);
+
+/** What is left out first when an answer has too many: a note, then a break that stops no script. */
+const isNote = ({ rule, note }: Found) => note === true || NOTES.has(rule);
+const weight = (f: Found) => (isNote(f) ? 2 : STOPS.has(f.rule) ? 0 : 1);
 
 /** The app's server script. It runs on the server and no page loads it, so of the rules for a page only its syntax holds: it may fetch any host it was granted. */
 const SCRIPT: Rule = (...args) => js(...args).filter((f) => f.rule === 'js-syntax');
@@ -155,7 +180,7 @@ export function clean(text: string, max: number) {
 
 /**
  * The findings of the files a call wrote, given the draft's whole file list after the call. `pages` are pages of the draft
- * the call did not write, read for their import maps alone; null when one could not be read. Sorted by file, then line; at most `LIMITS.findings_per_file` a file and
+ * the call did not write, read for their import maps alone; null when one could not be read. Sorted by file, then line, and the lightest left out first; at most `LIMITS.findings_per_file` a file and
  * `LIMITS.findings_max` in all, and `cut` counts what was left out. Reads nothing from storage, and runs nothing of the files.
  */
 export function check(
@@ -165,17 +190,19 @@ export function check(
   retiring: RetiringLibraries,
   pages: WrittenFile[] | null = [],
 ): Findings {
-  const found: Finding[] = [];
-  const given = importNames([...written, ...(pages ?? [])]);
+  const found: Found[] = [];
+  const read = written.map(lean);
+  const given = importNames([...read.map((r) => r.file), ...(pages ?? [])]);
   const names = pages ? given : { ...given, complete: false };
   let parsed = 0;
-  for (const file of written) {
-    const rules: Rule[] = [size, (written) => retiringLibrary(written, retiring)];
+  for (const [i, whole] of written.entries()) {
+    const { file, notes } = read[i]!;
+    const rules: Rule[] = [() => size(whole, paths, libraries), () => retiringLibrary(whole, retiring)];
     if (PARSED.test(file.path)) {
       if (file.text === undefined || file.size > LIMITS.findings_file_bytes || parsed + file.size > LIMITS.findings_call_bytes) rules.push(NOT_CHECKED);
       else {
         parsed += file.size;
-        rules.push(...(file.path === 'script.js' ? [SCRIPT] : [html, css, js]));
+        rules.push(() => notes, ...(file.path === 'script.js' ? [SCRIPT] : [html, css, js]));
       }
     }
     for (const rule of rules) {
@@ -187,7 +214,7 @@ export function check(
       }
     }
   }
-  found.sort(byPlace);
+  found.sort((a, b) => weight(a) - weight(b) || byPlace(a, b));
 
   const findings: Findings = { breaks: [], notes: [], cut: 0 };
   const perFile = new Map<string, number>();
@@ -200,7 +227,10 @@ export function check(
     }
     perFile.set(finding.file, n + 1);
     kept++;
-    (NOTES.has(finding.rule) ? findings.notes : findings.breaks).push({ ...finding, message: clean(finding.message, LIMITS.finding_chars) });
+    const { file, line, rule, message } = finding;
+    (isNote(finding) ? findings.notes : findings.breaks).push({ file, line, rule, message: clean(message, LIMITS.finding_chars) });
   }
+  findings.breaks.sort(byPlace);
+  findings.notes.sort(byPlace);
   return findings;
 }

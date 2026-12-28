@@ -170,7 +170,6 @@ fieldset input:focus-visible + span { outline: 3px solid var(--go); outline-offs
 #toast:empty { display: none; }
 #toast { position: fixed; z-index: 5; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2rem); display: flex; align-items: center; gap: 0.8rem; padding: 0.5rem 1rem; min-height: 48px; color: #fffdf6; background: #14304a; border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.4); }
 dialog #toast button { color: inherit; background: none; text-decoration: underline; box-shadow: none; }
-#reload { position: fixed; z-index: 4; top: 4rem; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2rem); }
 
 @media (prefers-reduced-motion: no-preference) {
   #words p { animation: laid 0.7s 0.25s backwards ease-out; }

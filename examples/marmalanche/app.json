@@ -1,0 +1,57 @@
+{
+  "about": "Tower defence on a street of steps: a lorry spills its fruit, and your stalls smash, freeze and cook it before it reaches the wedding table.",
+  "slug": "marmalanche",
+  "name": "Marmalanche",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"o\" x1=\"0.1\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffb52e\"/><stop offset=\"0.55\" stop-color=\"#ff7a00\"/><stop offset=\"1\" stop-color=\"#e84a00\"/></linearGradient></defs><path d=\"M2 62h30v16h32v16h34v6H2z\" fill=\"#8d0078\"/><path d=\"M0 58h30v16h32v16h36v8H0z\" fill=\"#ffffff\"/><path d=\"M0 58h30v5H0zM30 74h32v5H30zM62 90h36v4H62z\" fill=\"#ffe01a\"/><circle cx=\"56\" cy=\"39\" r=\"33\" fill=\"url(#o)\"/><path d=\"M35 30c3-9 10-14 18-15-6 5-10 9-12 17z\" fill=\"#ffe0a0\"/><path d=\"M66 9C74-3 90-2 98 6 92 18 78 20 66 9z\" fill=\"#b6ff2e\"/><path d=\"M66 9c10 1 20 0 32-3-8 12-20 13-32 3z\" fill=\"#58c70c\"/><circle cx=\"9\" cy=\"40\" r=\"6\" fill=\"#ffe01a\"/><circle cx=\"15\" cy=\"20\" r=\"4\" fill=\"#ffe01a\"/></svg>",
+  "accent": "#8f0099",
+  "layers": [{ "name": "games", "version": "1.2.0" }],
+  "kinds": [
+    {
+      "name": "win",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A street kept to its last spill. The game writes one each time a person does better on it.",
+        "properties": {
+          "run": { "type": "string", "maxLength": 40, "description": "The game's own name for the run, so that one sent twice counts once" },
+          "street": { "type": "string", "maxLength": 30, "description": "ladder, fountain, twins, orchard, corner or wedding" },
+          "cloth": { "type": "integer", "minimum": 1, "maximum": 40, "description": "Clean squares of tablecloth left, of 20, or of 40 on the gentle hill" },
+          "helped": { "type": "boolean", "description": "True when it was kept on the gentle hill or after going back a spill" }
+        },
+        "required": ["street", "cloth", "helped"]
+      },
+      "search_fields": ["street"]
+    },
+    {
+      "name": "day",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A person's first try at a day's street. Only their first record of a date counts.",
+        "properties": {
+          "run": { "type": "string", "maxLength": 40, "description": "The game's own name for the run, so that one sent twice counts once" },
+          "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "stopped": { "type": "integer", "minimum": 0, "maximum": 99999, "description": "Fruit stopped. More than the day's spills held is not shown" },
+          "spills": { "type": "integer", "minimum": 0, "maximum": 99, "description": "Spills sent before the cloth was gone" }
+        },
+        "required": ["date", "stopped", "spills"]
+      },
+      "search_fields": ["date"]
+    },
+    {
+      "name": "recipe",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A recipe a person has found by playing.",
+        "properties": {
+          "run": { "type": "string", "maxLength": 40 },
+          "recipe": { "type": "string", "maxLength": 30, "description": "granita, jam, caramel, sorbet, brittle, salad, flambe or candy" }
+        },
+        "required": ["recipe"]
+      },
+      "search_fields": ["recipe"]
+    }
+  ],
+  "grants": { "records": { "win": "write", "day": "write", "recipe": "write" } }
+}

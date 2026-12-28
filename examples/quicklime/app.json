@@ -1,0 +1,446 @@
+{
+  "about": "A world of 46 substances that melt, burn, freeze, grow and blow up when they meet, to play with freely and to solve 34 puzzles in.",
+  "slug": "quicklime",
+  "name": "Quicklime",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"p\" x1=\"0\" y1=\"1\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#7a4be0\"/><stop offset=\"0.5\" stop-color=\"#4a24a8\"/><stop offset=\"1\" stop-color=\"#180a35\"/></linearGradient><linearGradient id=\"m\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffb300\"/><stop offset=\"1\" stop-color=\"#ff2e7e\"/></linearGradient></defs><path d=\"M58 36C70 32 84 38 84 54V82H64V60C64 52 60 50 54 52Z\" fill=\"url(#m)\"/><path d=\"M30 100V90H42V82H56V76H92V82H98V100Z\" fill=\"url(#m)\"/><g transform=\"translate(8 9) scale(0.86) rotate(58 36 34)\"><path d=\"M8 18H66L58 66Q57 72 50 72H24Q17 72 16 66Z\" fill=\"url(#p)\"/><path d=\"M2 6H72V20H2Z\" fill=\"#180a35\"/><path d=\"M2 6H72V11H2Z\" fill=\"#7a4be0\"/></g><path d=\"M68 44C74 42 78 48 78 56V68\" stroke=\"#fff3c0\" stroke-width=\"4.5\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M86 10h12v12H86zM10 82h10v10H10z\" fill=\"#ff2e7e\"/><path d=\"M74 6h8v8h-8zM16 68h11v11H16z\" fill=\"#0f7bff\"/><path d=\"M90 28h9v9h-9zM2 72h9v9H2z\" fill=\"#5b2fc0\"/></svg>",
+  "accent": "#78e1c3",
+  "layers": [
+    {
+      "name": "games",
+      "version": "1.2.0"
+    }
+  ],
+  "kinds": [
+    {
+      "name": "world",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "say": {
+            "type": "string",
+            "maxLength": 140,
+            "description": "A line about it"
+          },
+          "build": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 400,
+            "description": "The world as shapes, put in order, a later one over an earlier. The world is 208 cells wide and 288 high, with 0, 0 at the top left; the floor and the sides hold. Each shape has put and one of box, frame, cup, line and disc",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "put"
+              ],
+              "properties": {
+                "put": {
+                  "type": "string",
+                  "description": "A substance: air, wall, stone, limestone, wood, metal, glass, ice, gold, fuse, battery, echo, drain, sand, soil, salt, coal, ash, rust, gunpowder, thermite, quicklime, snow, seed, water, brine, oil, acid, mortar, lava, molten-glass, molten-metal, mercury, nitro, cryo, steam, smoke, hydrogen, carbon-dioxide, fire, spark, plant, bloom, slime, ant, bee, fish"
+                },
+                "box": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[left, top, width, height], filled"
+                },
+                "frame": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[left, top, width, height], a closed box, hollow"
+                },
+                "cup": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[left, top, width, height], a box with no lid, hollow"
+                },
+                "line": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[x, y, x, y], from one place to another"
+                },
+                "disc": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "description": "[x, y, radius]"
+                },
+                "thick": {
+                  "type": "integer",
+                  "description": "How thick a frame, cup or line is. 4 when left out"
+                },
+                "every": {
+                  "type": "integer",
+                  "description": "Puts about one cell in so many: for seeds, ants, bees and fish"
+                },
+                "at": {
+                  "type": "number",
+                  "description": "Its temperature in °C, when not the usual one"
+                }
+              }
+            }
+          },
+          "cells": {
+            "type": "string",
+            "maxLength": 200000,
+            "description": "What the app itself saves. Write build instead"
+          }
+        }
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "puzzle",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "say",
+          "build",
+          "give",
+          "goals"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "say": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "description": "What to do, in a sentence"
+          },
+          "hint": {
+            "type": "string",
+            "maxLength": 140,
+            "description": "Shown when the player asks for one. It points, and does not solve"
+          },
+          "build": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 400,
+            "description": "The world as shapes, put in order, a later one over an earlier. The world is 208 cells wide and 288 high, with 0, 0 at the top left; the floor and the sides hold. Each shape has put and one of box, frame, cup, line and disc",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "put"
+              ],
+              "properties": {
+                "put": {
+                  "type": "string",
+                  "description": "A substance: air, wall, stone, limestone, wood, metal, glass, ice, gold, fuse, battery, echo, drain, sand, soil, salt, coal, ash, rust, gunpowder, thermite, quicklime, snow, seed, water, brine, oil, acid, mortar, lava, molten-glass, molten-metal, mercury, nitro, cryo, steam, smoke, hydrogen, carbon-dioxide, fire, spark, plant, bloom, slime, ant, bee, fish"
+                },
+                "box": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[left, top, width, height], filled"
+                },
+                "frame": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[left, top, width, height], a closed box, hollow"
+                },
+                "cup": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[left, top, width, height], a box with no lid, hollow"
+                },
+                "line": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[x, y, x, y], from one place to another"
+                },
+                "disc": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "description": "[x, y, radius]"
+                },
+                "thick": {
+                  "type": "integer",
+                  "description": "How thick a frame, cup or line is. 4 when left out"
+                },
+                "every": {
+                  "type": "integer",
+                  "description": "Puts about one cell in so many: for seeds, ants, bees and fish"
+                },
+                "at": {
+                  "type": "number",
+                  "description": "Its temperature in °C, when not the usual one"
+                }
+              }
+            }
+          },
+          "give": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20000
+            },
+            "description": "What the player may pour, and how many cells of each, such as {\"water\": 800, \"fire\": 100}. Two to four are plenty"
+          },
+          "goals": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "What must be true at the same time, for a second. Each has one of least, most, hotter and colder",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "of": {
+                  "type": [
+                    "string",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The substance to count, or a list of which any counts"
+                },
+                "least": {
+                  "type": "integer",
+                  "description": "At least so many cells"
+                },
+                "most": {
+                  "type": "integer",
+                  "description": "At most so many cells"
+                },
+                "hotter": {
+                  "type": "number",
+                  "description": "The mean in °C is at least this"
+                },
+                "colder": {
+                  "type": "number",
+                  "description": "The mean in °C is at most this"
+                },
+                "in": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[left, top, width, height] to look in. The whole world when left out"
+                }
+              }
+            }
+          },
+          "closed": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 4,
+              "maxItems": 4,
+              "description": "[left, top, width, height]"
+            },
+            "description": "Where nothing can be poured"
+          },
+          "open": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 4,
+              "maxItems": 4,
+              "description": "[left, top, width, height]"
+            },
+            "description": "The only places where something can be poured"
+          },
+          "par": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "So few cells, or fewer, is a mark more"
+          },
+          "answer": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "at",
+                "with",
+                "from"
+              ],
+              "properties": {
+                "at": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 36000,
+                  "description": "The tick it starts at, 60 a second"
+                },
+                "with": {
+                  "type": "string",
+                  "description": "What is poured, one of give"
+                },
+                "r": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 12,
+                  "description": "The brush: 1 is fine, 4 medium, 9 wide. 4 when left out"
+                },
+                "from": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "[x, y]"
+                },
+                "to": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "[x, y], when the finger moves"
+                },
+                "for": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "How many ticks. 1 when left out"
+                }
+              }
+            },
+            "description": "Strokes that solve it. The app plays them, and shows the puzzle only if they do"
+          }
+        }
+      },
+      "search_fields": [
+        "name",
+        "say"
+      ]
+    },
+    {
+      "name": "solve",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "puzzle",
+          "spent",
+          "used"
+        ],
+        "properties": {
+          "puzzle": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "spent": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Cells poured"
+          },
+          "used": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50
+          },
+          "log": {
+            "type": "string",
+            "maxLength": 60000,
+            "description": "Every move of the finger, from which the app plays it again"
+          }
+        }
+      },
+      "search_fields": [
+        "puzzle"
+      ]
+    },
+    {
+      "name": "book",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "found"
+        ],
+        "properties": {
+          "found": {
+            "type": "array",
+            "maxItems": 400,
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          }
+        }
+      },
+      "search_fields": []
+    }
+  ],
+  "grants": {
+    "records": {
+      "world": "write",
+      "puzzle": "read",
+      "solve": "write",
+      "book": "write"
+    }
+  }
+}

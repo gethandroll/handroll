@@ -1,9 +1,10 @@
 // Web Push, for approvals: this device only. The browser holds the subscription; the server keeps a copy, and a
 // device finds itself there by the hash of its own endpoint, so no endpoint ever comes back from the server.
+import { base64URLStringToBuffer } from '@simplewebauthn/browser';
 import { useEffect, useState } from 'preact/hooks';
 import type { PushSubscriptionInput } from '../../src/contract';
 import { api, get, send, type Me } from './api';
-import { inApp, pushAvailable } from './native';
+import { inApp, nativePush, pushAvailable } from './native';
 import { useAction } from './ui';
 
 export const BLOCKED = 'Notifications are blocked for Handroll in this browser. Allow them in the browser’s settings for this site, then come back.';
@@ -12,7 +13,6 @@ export const BLOCKED_IOS =
 export type PushState = 'checking' | 'unsupported' | 'blocked' | 'off' | 'on';
 const hash = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
-const bytes = (b64url: string) => Uint8Array.from(atob(b64url.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 /** The box that asks for tips in a new person's first four weeks as notifications too, beside a device's switch in Settings and in the question Handroll asks once. */
 export const TIPS_PUSH = 'Also send me tips about my apps in my first four weeks, one a week at most';
@@ -64,7 +64,7 @@ export function usePush() {
     void act
       .run(async () => {
         if (app) {
-          const status = await (await import('./native-push')).pushStatus();
+          const status = await (await nativePush()).pushStatus();
           return setState(status?.state === 'denied' ? 'blocked' : (status?.state ?? 'off'));
         }
         if (inApp() || !('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) return setState('unsupported');
@@ -82,7 +82,9 @@ export function usePush() {
   const subscribe = async (): Promise<PushState> => {
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') return permission === 'denied' ? 'blocked' : 'off';
-    const sub = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) });
+    const sub = await (
+      await navigator.serviceWorker.ready
+    ).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64URLStringToBuffer(key) });
     await tell(sub, await myId());
     return 'on';
   };
@@ -93,7 +95,7 @@ export function usePush() {
     let next: PushState = 'off';
     setState('on');
     const done = await act.run(async () => {
-      next = app ? await (await import('./native-push')).register() : await subscribe();
+      next = app ? await (await nativePush()).register() : await subscribe();
       if (next === 'on') await then?.();
     });
     setState(next);
@@ -103,7 +105,7 @@ export function usePush() {
     setState('off');
     void act
       .run(async () => {
-        if (app) return (await import('./native-push')).unregister();
+        if (app) return (await nativePush()).unregister();
         const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
         if (sub) {
           await send(api.push.$delete({ json: { endpoint: sub.endpoint } }));

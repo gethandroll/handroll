@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { api, send } from './api';
+import { touch } from './signin';
 import { Confirm, Failed, Problem, useAction, useLoad } from './ui';
 import { count, day, fileSize } from './words';
 
@@ -40,13 +41,13 @@ export function RemovedApps() {
           yes="Delete forever"
           onYes={() =>
             void act.run(async () => {
-              await send(api['removed-apps'][':id'].$delete({ param: { id: forever.id } }));
+              await send(api['removed-apps'][':id'].$delete({ param: { id: forever.id }, json: await touch('nothing was deleted') }));
               removed.reload();
             })
           }
           onNo={() => setForever(null)}
         >
-          What you saved in it is deleted. This cannot be undone.
+          What you saved in it is deleted. This cannot be undone. Handroll asks for your passkey first.
         </Confirm>
       )}
     </section>

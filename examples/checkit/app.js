@@ -468,10 +468,8 @@ $('capture').onclick = () => openEditor();
 $('pick').onclick = $('reroll').onclick = pick;
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 $('retry').onclick = load;
-$('reload').onclick = () => handroll.applyUpdate();
 handroll.on('change', load);
 handroll.on('shared', data => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); openEditor(null, data); });
-handroll.on('update-ready', () => { $('reload').hidden = false; });
 handroll.on('auth-required', () => { $('auth').hidden = false; });
 handroll.on('write-failed', e => { setStatus('Sync failed. ' + e.message); });
 

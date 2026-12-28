@@ -317,6 +317,18 @@ async function* requestsOf(env: Env, owner: Owner): Text {
   });
 }
 
+/** The owner's agents, those disconnected too. `only_apps` holds the slugs of the apps a limited one may reach; null for every app. */
+const agentsOf = async (env: Env, owner: Owner) =>
+  (
+    await rows<{ name: string; created: number; revoked: number | null; only_apps: string | null }>(
+      owned(env, owner),
+      `SELECT g.name, g.created, g.revoked, CASE g.limited WHEN 1 THEN
+         (SELECT json_group_array(a.slug) FROM agent_apps x JOIN apps a ON a.id = x.app_id WHERE x.agent_id = g.id) END AS only_apps
+       FROM agents g WHERE g.owner = ? ORDER BY g.created`,
+      owner,
+    )
+  ).map((g) => ({ ...g, only_apps: g.only_apps && (JSON.parse(g.only_apps) as string[]) }));
+
 async function* account(env: Env, session: Session, now: number): Text {
   const { owner } = session;
   const user = await directory(env)
@@ -332,7 +344,7 @@ async function* account(env: Env, session: Session, now: number): Text {
     ...unlessEmpty('joined_apps', joined),
     ['approvals', json(await approvals.list(env, session))],
     ['requests', requestsOf(env, owner)],
-    ['agents', json(await rows(owned(env, owner), 'SELECT name, created, revoked FROM agents WHERE owner = ? ORDER BY created', owner))],
+    ['agents', json(await agentsOf(env, owner))],
     ['passkeys', json(await rows(directory(env), 'SELECT name, created, last_used FROM passkeys WHERE owner = ? ORDER BY created', owner))],
     ['connector_keys', json(await secrets.list(env, session))],
     ['gates', json(await gatesOf(env, owner))],

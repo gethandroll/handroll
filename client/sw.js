@@ -521,20 +521,21 @@ async function readFile(request) {
   return ranged(request, res);
 }
 
-// How many pages are given one notice: one the browser closes at once, the next, and one more in case that one moves on too.
-// It ends there, since a page whose handler reloads it never says that the person was told.
-const GIVES = 3;
+// How many pages hand one notice to the app: one the browser closes at once, the next, and one more in case that one moves on
+// too. It ends there, since a page whose handler reloads it never says that the person was told.
+const HANDS = 3;
 
 /** Runs `change` of the kept notices alone: each reads one and writes it back. */
 const noticing = (change) => navigator.locks.request('notices', change);
 
 /**
- * The notices for whoever is here. The page with the id `asker`, whose client says of each when it was reported and when
- * the person was told, by its `id`: only then does it go, since a page on its way out would take it along. It goes all
- * the same once GIVES pages were given it, or seven days after its report. A page with an older client has no `asker`
- * and never says: what it is given goes at once. So does what cannot be saved (a full disk), or it would never end.
+ * The notices for whoever is here. The client of a page that sent `keep` says of each, by its `id`, when it was reported,
+ * when it is about to hand it to the app and when the person was told: only then does it go, since a page on its way out
+ * would take it along. It goes all the same once HANDS pages handed it over, or seven days after its report. A page with no
+ * handler hands nothing over, so it leaves the notice for one that has. A page with an older client never says: what it is
+ * given goes at once.
  */
-async function takeRejected(asker) {
+async function takeRejected(keep) {
   const cache = await rejected();
   const { person, since, alone } = await who();
   const out = [];
@@ -549,16 +550,22 @@ async function takeRejected(asker) {
     if (others) continue;
     // With no name, and from before somebody signed in here: it may not be theirs, so it goes without what it says.
     if (kept && !kept.person && (kept.at ?? 0) < since && !alone) delete kept.request?.body;
-    if (asker && kept) {
-      const { given = [], ...notice } = kept;
+    if (keep && kept) {
+      const { given, ...notice } = kept;
       out.push({ ...notice, id: new URL(key.url).pathname });
-      if (given.includes(asker)) continue; // it asks at each word of a notice, and tells of one once
-      given.push(asker);
-      if (given.length === GIVES) await cache.delete(key);
-      else await cache.put(key, Response.json({ ...notice, given })).catch(() => cache.delete(key));
     } else if (await cache.delete(key)) out.push(kept);
   }
   return out;
+}
+
+/** The page `asker` is about to hand a notice to the app. One that cannot be saved (a full disk) goes, or it would never end. */
+async function markHanded(id, asker) {
+  const cache = await rejected();
+  const kept = await (await cache.match(id))?.json();
+  if (!kept) return;
+  const given = [...(kept.given ?? []), asker];
+  if (given.length >= HANDS) await cache.delete(id);
+  else await cache.put(id, Response.json({ ...kept, given })).catch(() => cache.delete(id));
 }
 
 async function markReported(id) {
@@ -627,11 +634,21 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') && event.request.method === 'GET') return event.respondWith(read(event.request));
 });
 
+/**
+ * Takes charge of the pages already open, so that an app opened for the first time works offline from then on. An install
+ * page alone is left as it is: it needs no worker, and a page in a worker's charge holds back every later version while
+ * it is open, which in a forgotten browser tab is for good.
+ */
+async function claim() {
+  const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (pages.some((page) => new URL(page.url).pathname !== '/install')) await self.clients.claim();
+}
+
 // The libraries are not part of the activation: a page waits for an activating worker to answer its requests, and the
 // files can be megabytes. So the run starts here outside `waitUntil`, and a navigation starts it again, kept alive.
 self.addEventListener('activate', (event) => {
   known = undefined; // read while the worker before this one was in charge, which may have seen a sign-in since
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(claim());
   keepLibraries();
 });
 
@@ -644,8 +661,9 @@ self.addEventListener('message', (event) => {
   }
   if (type === 'FLUSH') event.waitUntil(flush(why).catch(() => {}));
   if (type === 'PENDING') event.waitUntil(pending().then((list) => event.ports[0].postMessage(list)));
-  if (type === 'REJECTED') event.waitUntil(noticing(() => takeRejected(event.data.keep && event.source.id)).then((list) => event.ports[0].postMessage(list)));
+  if (type === 'REJECTED') event.waitUntil(noticing(() => takeRejected(event.data.keep)).then((list) => event.ports[0].postMessage(list)));
   if (type === 'REPORTED') event.waitUntil(noticing(() => markReported(event.data.id)));
+  if (type === 'HANDED') event.waitUntil(noticing(() => markHanded(event.data.id, event.source.id)).then(() => event.ports[0].postMessage(null)));
   if (type === 'TOLD') event.waitUntil(noticing(async () => (await rejected()).delete(event.data.id)));
   if (type === 'COUNT') event.waitUntil(shown().then((list) => event.ports[0].postMessage(list.length)));
   if (type === 'SHARED') event.waitUntil(waitingShare().then((share) => event.ports[0].postMessage(share)));

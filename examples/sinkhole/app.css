@@ -123,7 +123,5 @@ button.big:active { transform: translateY(3px); box-shadow: 0 2px 0 #8a2a0a; }
   position: absolute; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 8px);
   margin: 0; text-align: center; font-size: 13px; font-weight: 700; color: #ffd9c4; pointer-events: none;
 }
-#update { position: absolute; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 34px); margin: 0; text-align: center; }
-#update button { border-color: #c8ff3d; color: #c8ff3d; }
 
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }

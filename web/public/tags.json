@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Game",
+    "line": "Yours to change: the rules, the look, the hero.",
+    "start": "Make me a game where "
+  },
+  {
+    "name": "3D",
+    "line": "Scenes with depth and light, drawn on your phone.",
+    "start": "Make me a 3D game where "
+  },
+  {
+    "name": "Daily",
+    "line": "Something new each day, and the same all day.",
+    "start": "Make me a daily puzzle where "
+  },
+  {
+    "name": "Tracker",
+    "line": "Log it in a tap or two, and look back on it later.",
+    "start": "Make me a tracker that logs "
+  },
+  {
+    "name": "Timer",
+    "line": "A clock that runs while you do something else.",
+    "start": "Make me a timer that "
+  },
+  {
+    "name": "Routine",
+    "line": "Work your agent comes back to do, if it can run on a schedule.",
+    "start": "Make me an app where, every morning, you "
+  },
+  {
+    "name": "Reminders",
+    "line": "A notification at the hour you choose.",
+    "start": "Make me an app that reminds me to "
+  },
+  {
+    "name": "Shared",
+    "line": "For more than one of you, each on your own phone: a list you all keep, or a game played in turns.",
+    "start": "Make me a multiplayer game, played in turns on our own phones, where "
+  }
+]

@@ -6,7 +6,7 @@ import { crossing, owned } from './db';
 import { billingOn, lockedSql } from './plan-sql';
 
 /** The columns of every access statement; `where` picks the app. */
-const SELECT = `SELECT a.grants, a.review_mode, a.agent_records,
+const SELECT = `SELECT a.grants, a.review_mode, a.agent_records, a.agents_kept_out,
   (SELECT json_group_array(json_object('name', k.name, 'schema', json(k.schema), 'search_fields', json(k.search_fields), 'file_fields', json(k.file_fields)))
      FROM kinds k WHERE k.app_id = a.id) AS kinds,
   EXISTS (SELECT 1 FROM scripts s WHERE s.app_id = a.id AND s.paused IS NULL AND json_array_length(s.grants, '$.on_record') > 0) AS listens`;
@@ -17,6 +17,7 @@ export interface AccessRow {
   listens: number;
   review_mode: number;
   agent_records: number;
+  agents_kept_out: number | null;
 }
 
 /** What an access statement's first row says, or null when it found no app. */
@@ -28,6 +29,7 @@ export const accessOf = (row: AccessRow | null | undefined): AppAccess | null =>
         listens: row.listens === 1,
         review_mode: row.review_mode === 1,
         agent_records: row.agent_records === 1,
+        agents_kept_out: row.agents_kept_out,
       }
     : null;
 
@@ -37,13 +39,26 @@ export const accessOf = (row: AccessRow | null | undefined): AppAccess | null =>
  */
 export const keptFromAgents = (actor: Pick<Actor, 'type'>, agentRecords: boolean) => !agentRecords && (actor.type === 'agent' || actor.type === 'preview');
 
+/** What turned the app's agent switch off, from its `agents_kept_out`. */
+export const offBy = (keptOut: number | null) => (keptOut === null ? 'unknown' : keptOut ? 'owner' : 'sharing');
+
+const WHY_OFF = {
+  owner: 'its owner turned it off',
+  sharing: 'sharing the app turned it off, which its owner may not have noticed',
+  unknown: 'sharing the app turned it off, or its owner did',
+};
+/** Why the switch is off, for an agent. */
+export const whyOff = (keptOut: number | null) => WHY_OFF[offBy(keptOut)];
+
 /** The refusal of a call `keptFromAgents` rules out. */
-export const agentsOff = () =>
+export const agentsOff = (keptOut: number | null) =>
   new CoreError(
     403,
     'forbidden',
-    "This app's agent switch is off: its owner keeps its records, and what its pages and script met, from their agents. Only the owner can turn it on again, in Handroll.",
+    `This app's agent switch is off: ${whyOff(keptOut)}. Its records, and what its pages and script met, are kept from you. Only the owner can turn it on again: on the app's page in Handroll, under "Use it together".`,
   );
+
+export const isAgentsOff = (error: unknown) => error instanceof CoreError && [1, 0, null].some((keptOut) => error.message === agentsOff(keptOut).message);
 
 /**
  * When an app was last opened, whether it sleeps, whether its owner's plan has locked it, and whether anyone besides its

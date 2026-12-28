@@ -11,6 +11,19 @@ import { inApp } from './native';
 /** Set when go() opens a screen, until that screen's heading is shown and takes focus (see Heading). */
 let focusHeading = false;
 
+/** Takes away the server's words for the first screen (src/super/about.ts): that screen is here, or the address is another. */
+const unstand = () => document.querySelector('#page')?.remove();
+
+/** Listens for each of these events on the window; answers what stops it, and `timer` with it, for an effect to return. */
+export function listen(on: Record<string, (e: any) => unknown>, timer?: ReturnType<typeof setInterval>) {
+  const stop = new AbortController();
+  for (const name in on) addEventListener(name, on[name], stop);
+  return () => {
+    stop.abort();
+    clearInterval(timer);
+  };
+}
+
 /**
  * The address, and a render each time it changes, also to the same screen, so the screen's heading can take focus and
  * name the tab again (see Heading). Until it does, such as while the screen loads, the tab says only Handroll.
@@ -18,14 +31,14 @@ let focusHeading = false;
 export function usePath() {
   const [, render] = useState(0);
   useEffect(() => {
-    const sync = (e: Event) => {
+    const popstate = (e: Event) => {
       // Back and forward, the browser's own (go() sends its own event), leave focus and scrolling to the browser.
       if (e.isTrusted) focusHeading = false;
       document.title = 'Handroll';
+      unstand();
       render((n) => n + 1);
     };
-    addEventListener('popstate', sync);
-    return () => removeEventListener('popstate', sync);
+    return listen({ popstate });
   }, []);
   return location.pathname + location.search;
 }
@@ -72,6 +85,7 @@ export function Heading({ title, children, class: cls }: { title: string; childr
   // such as an app's name once it loads or a filter's.
   useLayoutEffect(() => {
     document.title = `${title} · Handroll`;
+    unstand();
     if (!focusHeading) return;
     focusHeading = false;
     const at = document.activeElement;
@@ -185,33 +199,23 @@ export function useBeside(fn: () => false | Promise<unknown>, inUse?: () => unkn
       unanswered = asked;
       if (asked) void asked.finally(() => asked === unanswered && (unanswered = false));
     };
-    const left = () => (used = Date.now());
+    const blur = () => (used = Date.now());
     // A return is often both events, and counts once.
-    const back = () => {
+    const visibilitychange = () => {
       if (document.hidden || Date.now() - returned < 1000) return;
       returned = Date.now();
       ask();
     };
-    const focused = () => {
-      left();
-      back();
+    const focus = () => {
+      blur();
+      visibilitychange();
     };
     const timer = setInterval(
       () => unanswered || document.hidden || (document.hasFocus() && !inUse?.()) || !navigator.onLine || Date.now() - used > 600_000 || ask(),
       15_000,
     );
     // visibilitychange bubbles from the document up to the window, so the window hears both.
-    addEventListener('visibilitychange', back);
-    addEventListener('focus', focused);
-    addEventListener('blur', left);
-    addEventListener('change', left);
-    return () => {
-      clearInterval(timer);
-      removeEventListener('visibilitychange', back);
-      removeEventListener('focus', focused);
-      removeEventListener('blur', left);
-      removeEventListener('change', left);
-    };
+    return listen({ visibilitychange, focus, blur, change: blur }, timer);
   }, []);
 }
 
@@ -257,9 +261,12 @@ export function useAgents(signedIn: boolean) {
   return { agents: signedIn ? agents : [], check, joined };
 }
 
+/** The code of the Connect card and the tips, loaded by the first screen that shows either. */
+export const newcomerCode = () => import('./newcomer');
+
 /** Says which agent has just connected, and what is left to do in it. It is always on the page, so that it is read out. */
 export function Joined({ agent }: { agent?: Agent }) {
-  const { data } = useLoad(async () => agent && (await import('./connect')).nextIn(agent), [agent]);
+  const { data } = useLoad(async () => agent && (await newcomerCode()).nextIn(agent), [agent]);
   return (
     <div class={agent && 'joined'} role="status">
       {agent && (
@@ -326,6 +333,52 @@ export function useAction() {
   return { busy, error, run };
 }
 
+/**
+ * A list read a page at a time, whose items can be taken away one by one. `read` gives the page at a cursor, the first
+ * without one. `more` goes under the list: "Show more" while there is another page. One thing runs at a time (`busy`), as
+ * each sets the list from the one it saw. The list is read afresh when one of `deps` changes, such as what is searched for;
+ * a page still on its way then belongs to the list before, and is dropped.
+ */
+export function usePages<T>(read: (cursor?: string) => Promise<{ items: T[]; cursor: string | null }>, deps?: unknown[]) {
+  const { data, error } = useLoad(() => read(), deps);
+  // The pages read so far, less what was taken away here.
+  const [shown, setShown] = useState(data);
+  useEffect(() => setShown(data), [data]);
+  const act = useAction();
+  const paging = useAction(); // its own, so what goes wrong is said by its button, below the whole list
+  const busy = act.busy || paging.busy;
+  const next = () =>
+    paging.run(async () => {
+      const page = await read(shown!.cursor!);
+      setShown((now) => (now === shown ? { items: [...now!.items, ...page.items], cursor: page.cursor } : now));
+    });
+  return {
+    error,
+    items: shown?.items,
+    /** Nothing is listed, and no page is left to read. */
+    none: !shown?.items.length && !shown?.cursor,
+    busy,
+    problem: <Problem>{act.error}</Problem>,
+    /** Does `fn`, then takes `item` off the list. */
+    take: (item: T, fn: () => Promise<unknown>) =>
+      act.run(async () => {
+        await fn();
+        // From the list as it is by now: another item may have gone meanwhile.
+        setShown((now) => ({ ...now!, items: now!.items.filter((i) => i !== item) }));
+      }),
+    more: (
+      <>
+        <Problem>{paging.error}</Problem>
+        {shown?.cursor && (
+          <button class="plain" disabled={busy} onClick={next}>
+            Show more
+          </button>
+        )}
+      </>
+    ),
+  };
+}
+
 export const Problem = ({ children }: { children?: ComponentChildren }) =>
   children ? (
     <p class="problem" role="alert">
@@ -343,25 +396,17 @@ export function Failed({ error }: { error: ApiError }) {
   return <Problem>{error.status === 404 ? 'We could not find that.' : error.message}</Problem>;
 }
 
-/** The screen for an address that leads nowhere, or to an app or approval that is not there: a heading, and the way back. */
-export const NotFound = ({ to = '/', name = 'Apps' }: { to?: string; name?: string }) => (
+/**
+ * The screen for an address that leads nowhere, or to something that is not there or, with `error`, could not be loaded:
+ * a heading, what went wrong, and the way back.
+ */
+export const NotFound = ({ to = '/', name = 'Apps', error }: { to?: string; name?: string; error?: ApiError }) => (
   <>
     <Back to={to} name={name} />
-    <Heading title="Not found" />
-    <p>We could not find that.</p>
+    <Heading title={error && error.status !== 404 ? 'Handroll did not load' : 'Not found'} />
+    {error ? <Failed error={error} /> : <p>We could not find that.</p>}
   </>
 );
-
-/** A screen that could not load what it is about: the not-found screen when that is not there, else what went wrong. */
-export const Unavailable = ({ error }: { error: ApiError }) =>
-  error.status === 404 ? (
-    <NotFound />
-  ) : (
-    <>
-      <Back to="/" name="Apps" />
-      <Failed error={error} />
-    </>
-  );
 
 // ---- pieces -----------------------------------------------------------------
 
@@ -385,9 +430,6 @@ export const Row = ({ to, label, hint, badge }: { to: string; label: string; hin
         {hint && <span class="muted">{hint}</span>}
         {badge && <span class="row-badge">{badge}</span>}
       </span>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M9 6l6 6-6 6" />
-      </svg>
     </Link>
   </li>
 );
@@ -410,7 +452,7 @@ export function AppScreen({
   children: (app: AppDetail, reload: () => void) => ComponentChildren;
 }) {
   const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
-  if (error) return <Unavailable error={error} />;
+  if (error) return <NotFound error={error} />;
   if (!app) return <Loading />;
   return (
     <>
@@ -505,12 +547,14 @@ export function Confirm({
   yes,
   onYes,
   onNo,
+  choices,
   children,
 }: {
   title: string;
   yes: string;
   onYes: () => void;
   onNo: () => void;
+  choices?: ComponentChildren;
   children: ComponentChildren;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
@@ -518,6 +562,7 @@ export function Confirm({
   return (
     <Dialog title={title} onClose={onNo}>
       <p>{children}</p>
+      {choices}
       <div class="row">
         <button
           type="button"
@@ -538,13 +583,13 @@ export function Confirm({
 }
 
 /**
- * How to connect an agent. What is in the card is loaded when it is first shown (connect.tsx); its heading is here, for
- * the screens that send someone to it. Inside the iOS app nothing is connected: the card says where that is done.
+ * How to connect an agent. What is in the card is loaded when it is first shown (connect.tsx, in the file newcomer.ts
+ * makes); its heading is here, for the screens that send someone to it. Inside the iOS app nothing is connected: the card says where that is done.
  */
 export function ConnectCard(props: CardProps) {
   const app = inApp();
-  const { joined } = props;
-  const { data: Inside, error, reload } = useLoad(async () => (app ? null : (await import('./connect')).card()));
+  const { joined, title = 'Connect an agent' } = props;
+  const { data: Inside, error, reload } = useLoad(async () => (app ? null : (await newcomerCode()).card()));
   // The news is unfolded, and comes into view with focus on it unless the person is busy elsewhere on the page.
   useEffect(() => {
     const title = document.getElementById('connect-title')!;
@@ -557,7 +602,7 @@ export function ConnectCard(props: CardProps) {
   return (
     <section class="card" id="connect" aria-labelledby="connect-title">
       <h2 id="connect-title" tabIndex={-1} class={joined && !app ? 'done' : undefined}>
-        {app ? 'Agents are connected in your browser' : joined ? `${joined.name} is connected` : 'Connect an agent'}
+        {app ? 'Agents are connected in your browser' : joined ? `${joined.name} is connected` : title}
       </h2>
       {app ? (
         <p>

@@ -1,0 +1,191 @@
+/* Glow-in-the-dark stickers on a bedroom ceiling. One paint, on black, by day as well: the app is for the dark. A sticker
+   that is off is only its cut edge. One that is on is charged, as bright as it is loud (--l), and goes dim as the timer
+   fades the sound (--fade on the body). */
+:root {
+  color-scheme: dark;
+  --bg: #000;
+  --fg: #b9f5cd;
+  --muted: #7fb893;
+  --line: #1d4a30;
+  --field-line: #3f8a5c;
+  --surface: #071b10;
+  --paint: #5dff9b;
+  --slab: #2f9f62; /* a large face never as bright as a sticker: this is what one sees in a dark room */
+  --edge: #3a7f55;
+  --accent: #5dff9b;
+  --on-accent: #001a0b;
+  --danger: #ff9b8a;
+  --radius: 8px;
+  font-family: 'Avenir Next', Avenir, Futura, 'Century Gothic', Jost, system-ui, sans-serif;
+}
+body {
+  min-height: 100dvh;
+  display: grid;
+  grid-template: auto 1fr auto / minmax(0, 60rem);
+  justify-content: center;
+  padding-block: max(0.5rem, env(safe-area-inset-top)) 0;
+  --fade: 1;
+  container-type: inline-size;
+}
+h1, h2, p, ul, ol { margin: 0; }
+button { font-weight: 600; border: 0; background: none; border-radius: var(--radius); }
+
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-inline: 0.25rem; }
+h1 { font-size: 1.5rem; letter-spacing: -0.02em; color: var(--paint); }
+#status { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---- the ceiling ---- */
+#sky { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(5.7rem, 47%), 1fr)); align-content: space-evenly; gap: 0.25rem; padding-block: 0.25rem; }
+.sticker {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.15rem;
+  min-height: 5.25rem;
+  padding: 0.2rem 0.1rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.2;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.sticker svg {
+  width: clamp(3.4rem, 9.8dvh, 6rem);
+  aspect-ratio: 1;
+  overflow: visible;
+  rotate: var(--turn);
+  fill: #0c2c1a;
+  stroke: var(--edge);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.sticker::before {
+  content: '';
+  position: absolute;
+  inset: -12%;
+  background: radial-gradient(closest-side, rgb(60 255 140 / 0.42), rgb(40 220 110 / 0.13) 55%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.sticker[aria-pressed='true'] { color: var(--paint); }
+.sticker[aria-pressed='true'] svg { fill: #2f8a55; stroke: #2f8a55; }
+.sounding .sticker[aria-pressed='true'] svg { --is: calc((0.3 + 0.7 * var(--l)) * (0.25 + 0.75 * var(--fade)) * 100%); fill: color-mix(in srgb, #7dffb0 var(--is), #1c5c38); stroke: color-mix(in srgb, #7dffb0 var(--is), #1c5c38); }
+.sounding .sticker[aria-pressed='true']::before { opacity: calc(var(--l) * var(--fade)); }
+.sticker span { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sticker:nth-child(7n + 1) { --turn: -7deg; }
+.sticker:nth-child(7n + 2) { --turn: 4deg; }
+.sticker:nth-child(7n + 3) { --turn: 9deg; }
+.sticker:nth-child(7n + 4) { --turn: -3deg; }
+.sticker:nth-child(7n + 5) { --turn: 6deg; }
+.sticker:nth-child(7n + 6) { --turn: -10deg; }
+.sticker:nth-child(7n) { --turn: 2deg; }
+
+/* ---- under the thumb ---- */
+footer { position: sticky; bottom: 0; background: #000; padding: 0.25rem 0 max(0.75rem, env(safe-area-inset-bottom)); display: grid; gap: 0.5rem; }
+#notes { position: absolute; inset: auto 0 100%; max-height: 60dvh; overflow: auto; display: grid; gap: 0.5rem; }
+#notes > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; padding: 0.6rem 0.75rem; border-radius: var(--radius); background: var(--surface); border: 2px solid var(--line); }
+#notes p { flex: 1 1 12rem; }
+#notes a, #notes button { flex: none; min-height: 44px; display: inline-grid; align-items: center; color: var(--paint); font-weight: 600; padding-inline: 0.5rem; }
+#level.none { visibility: hidden; }
+#level { min-height: 44px; display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }
+#level label { margin: 0; color: var(--paint); max-width: 8rem; line-height: 1.2; }
+#level button { color: var(--fg); padding-inline: 0.75rem; }
+input[type='range'] { appearance: none; -webkit-appearance: none; width: 100%; height: 44px; margin: 0; padding: 0; border: 0; background: none; --at: 50%; }
+input[type='range']::-webkit-slider-runnable-track { height: 14px; border-radius: 7px; background: linear-gradient(to right, var(--slab) var(--at), #164a2c var(--at)); }
+input[type='range']::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 30px; height: 30px; margin-top: -8px; border-radius: 8px; background: #48c17c; }
+input[type='range']::-moz-range-track { height: 14px; border-radius: 7px; background: #164a2c; }
+input[type='range']::-moz-range-progress { height: 14px; border-radius: 7px; background: var(--slab); }
+input[type='range']::-moz-range-thumb { width: 30px; height: 30px; border: 0; border-radius: 8px; background: #48c17c; }
+#bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: 0.5rem; }
+#bar button { min-height: 4.25rem; background: var(--surface); padding: 0.25rem; line-height: 1.2; }
+#bar span:empty { display: none; }
+#bar span { display: block; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+#bar #play { background: var(--slab); color: var(--on-accent); }
+.sounding #bar #play { background: var(--surface); color: var(--paint); box-shadow: inset 0 0 0 2px var(--slab); }
+#play svg { width: 2.25rem; fill: currentColor; display: block; margin: auto; }
+#play .stay, .sounding #play .go { display: none; }
+.sounding #play .stay { display: block; }
+#bar #play:disabled { background: var(--surface); color: var(--edge); opacity: 1; }
+
+/* Left alone while it plays, the screen goes nearly dark. */
+body > * { transition: filter 0.2s linear; }
+.asleep > * { filter: brightness(0.25); transition-duration: 3s; }
+
+/* ---- sheets ---- */
+dialog { inset: auto 0 0; margin: 0 auto; width: min(34rem, 100%); max-width: none; max-height: calc(100dvh - 2.5rem); overflow: auto; overscroll-behavior: contain; padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom)); border: 2px solid var(--paint); border-bottom: 0; border-radius: 10px 10px 0 0; background: #000; color: var(--fg); }
+dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.85rem; }
+dialog::backdrop { background: rgb(0 0 0 / 0.7); }
+h2 { font-size: 1.35rem; color: var(--paint); }
+dialog button { background: var(--surface); border-color: var(--surface); color: var(--fg); }
+dialog button.bright, dialog button[aria-pressed='true']:not(.take) { background: var(--slab); color: var(--on-accent); }
+#times { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(5.5rem, 30%), 1fr)); gap: 0.5rem; }
+#times button { min-height: 3.5rem; padding-inline: 0.25rem; }
+#timerSays, #mixesState, #noMixes, summary, details p { color: var(--muted); }
+#mixesState:empty { display: none; }
+#faders { display: grid; gap: 0.25rem; }
+#faders label { margin: 0; display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.row > * { flex: 0 1 auto; }
+.row input { flex: 1 1 min(11rem, 100%); width: auto; min-width: 0; min-height: 3rem; }
+input { color: #e4ffee; }
+.error { color: var(--danger); }
+.error:empty, #awakeSays:empty { display: none; }
+dialog button > span { display: block; font-size: 0.875rem; font-weight: 400; }
+#mixList { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
+#mixList li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
+#mixList .take { text-align: left; display: grid; gap: 0.35rem; overflow-wrap: anywhere; line-height: 1.25; padding-block: 0.6rem; }
+#mixList .take[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--paint); }
+.minis { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.minis svg { width: 1.5rem; fill: var(--paint); }
+#mixList small { color: var(--muted); font-size: 0.875rem; font-weight: 400; }
+#mixList form { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding-bottom: 0.75rem; }
+.delete { color: var(--danger); }
+#test li + li { margin-top: 0.4rem; }
+#test ol { padding-left: 1.4rem; }
+#testSays { font-size: 1.1rem; font-weight: 600; color: var(--paint); }
+#testSays:empty { display: none; }
+summary { min-height: 44px; align-content: center; cursor: pointer; }
+details p + p { margin-top: 0.6rem; }
+
+@media (min-width: 640px) {
+  #sky { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .sticker svg { width: clamp(4rem, 15dvh, 7.5rem); }
+  footer { width: min(34rem, 100%); justify-self: center; }
+}
+@media (min-width: 900px) {
+  dialog { inset: 0; margin: auto; height: fit-content; border-bottom: 2px solid var(--paint); border-radius: 10px; }
+}
+@media (hover: hover) {
+  .sticker:hover svg { stroke: var(--paint); }
+}
+
+/* Large text on a small phone. Stop stays under the thumb, so what is around it grows less than the rest. */
+@container (max-width: 14rem) {
+  #level, #bar { font-size: min(1rem, 7vw); gap: 0.25rem; }
+  #level { grid-template-columns: 34% minmax(0, 1fr) auto; }
+  #level button, #bar button { padding-inline: 0.1rem; }
+  #level button { padding-inline: 0.3rem; }
+  #bar button { min-height: 3.2rem; }
+  #bar span { font-size: 0.85em; }
+  #mixList li { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* A phone on its side: the buttons stand beside the ceiling. */
+@media (orientation: landscape) and (max-height: 31rem) {
+  body { grid-template: auto 1fr / minmax(0, 1fr) minmax(0, min(19rem, 48%)); column-gap: 1rem; }
+  header { grid-column: 1 / -1; }
+  #sky { grid-template-columns: repeat(auto-fill, minmax(min(5.7rem, 47%), 1fr)); align-content: start; }
+  footer { width: auto; justify-self: stretch; align-self: start; top: 0; bottom: auto; }
+  /* Under the buttons, and never past the end of the page: what is long is scrolled to. */
+  footer { display: flex; flex-direction: column; max-height: 100dvh; }
+  #notes { position: static; order: 1; max-height: none; }
+  /* Large text grows less here, so that Stop, the loudness and whole words stay in sight. */
+  #level, #bar { font-size: min(1rem, 2.6vw); }
+  #level { grid-template-columns: auto minmax(5rem, 1fr) auto; gap: 0.4em; }
+  #level button { min-width: 44px; padding-inline: 0.25rem; }
+  #bar button { min-height: min(4.25rem, 25dvh); padding-inline: 0.1rem; }
+  #bar span { font-size: 0.85em; }
+}

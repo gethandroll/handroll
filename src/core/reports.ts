@@ -4,6 +4,9 @@ import { askUrl, LINKED_AGENTS, reportPrompt } from '../agents';
 import { CoreError, LIMITS, type PlayInput, type PlayStep, type ReportEvidence, type ReportInput, type ReportStep, type ReportsCore } from '../contract';
 import { keptFromAgents } from './access';
 import { crossing, owned } from './db';
+import { jsonBytes } from './history';
+import { newcomerGuard, newcomerRefused } from './newcomers';
+import { reaches } from './reach';
 import { REQUEST_MAX, requestView, UUID, type RequestRow } from './requests';
 
 const DAY_MS = 86_400_000;
@@ -237,37 +240,43 @@ export const reports: ReportsCore = {
     const db = owned(env, owner);
     const now = Date.now();
     const day = now - (now % DAY_MS);
+    const evidence = JSON.stringify(input.evidence);
     // One transaction. The request is saved only while the app is in Review mode and its day has room, both read in
     // the statement so that two at once cannot both pass; the evidence only when that statement saved a row; then the
     // app keeps the evidence of its newest reports. What happened is read after, in the same batch.
-    const [saved, , , found, linked] = await db.batch([
-      db
-        .prepare(
-          `INSERT INTO requests (id, owner, app_id, text, source, created)
+    const [saved, , , found, linked] = await db
+      .batch([
+        db
+          .prepare(
+            `INSERT INTO requests (id, owner, app_id, text, source, created)
            SELECT ?1, ?2, ?3, ?4, 'app', ?5
             WHERE EXISTS (SELECT 1 FROM apps WHERE id = ?3 AND owner = ?2 AND deleted IS NULL AND review_mode = 1)
               AND (SELECT COUNT(*) FROM requests WHERE app_id = ?3 AND owner = ?2 AND source = 'app' AND created >= ?6) < ?7
            ON CONFLICT (id) DO NOTHING`,
-        )
-        .bind(input.id, owner, appId, input.text, now, day, LIMITS.reports_per_day),
-      db
-        .prepare('INSERT INTO report_evidence (request_id, owner, app_id, evidence, picture, created) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1')
-        .bind(input.id, owner, appId, JSON.stringify(input.evidence), input.picture, now),
-      db
-        .prepare(
-          `DELETE FROM report_evidence WHERE app_id = ?1 AND owner = ?2 AND request_id NOT IN
+          )
+          .bind(input.id, owner, appId, input.text, now, day, LIMITS.reports_per_day),
+        db
+          .prepare('INSERT INTO report_evidence (request_id, owner, app_id, evidence, picture, created) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1')
+          .bind(input.id, owner, appId, evidence, input.picture, now),
+        db
+          .prepare(
+            `DELETE FROM report_evidence WHERE app_id = ?1 AND owner = ?2 AND request_id NOT IN
              (SELECT request_id FROM report_evidence WHERE app_id = ?1 AND owner = ?2 ORDER BY created DESC, rowid DESC LIMIT ?3)`,
-        )
-        .bind(appId, owner, LIMITS.reports_kept),
-      db
-        .prepare(
-          `SELECT a.name, a.review_mode,
+          )
+          .bind(appId, owner, LIMITS.reports_kept),
+        db
+          .prepare(
+            `SELECT a.name, a.review_mode,
                   (SELECT r.owner = ?2 AND r.app_id IS ?1 AND r.source = 'app' FROM requests r WHERE r.id = ?3) AS mine
              FROM apps a WHERE a.id = ?1 AND a.owner = ?2 AND a.deleted IS NULL`,
-        )
-        .bind(appId, owner, input.id),
-      db.prepare('SELECT DISTINCT opens FROM agents WHERE owner = ? AND revoked IS NULL AND opens IS NOT NULL').bind(owner),
-    ]);
+          )
+          .bind(appId, owner, input.id),
+        db.prepare('SELECT DISTINCT opens FROM agents WHERE owner = ? AND revoked IS NULL AND opens IS NOT NULL').bind(owner),
+        newcomerGuard(env, owner, 500 + jsonBytes(input.text) + jsonBytes(evidence) + (input.picture?.byteLength ?? 0), now),
+      ])
+      .catch((error: unknown) => {
+        throw newcomerRefused(error, now) ?? error;
+      });
     const app = found!.results[0] as { name: string; review_mode: number; mine: number | null } | undefined;
     if (!app) throw noApp();
     if (!saved!.meta.changes && app.mine !== 1) {
@@ -303,7 +312,7 @@ export const reports: ReportsCore = {
       )
       .bind(id, actor.owner)
       .first<ReadRow>();
-    if (!row) throw notFound();
+    if (!row || (row.app_id !== null && !reaches(actor, row.app_id))) throw notFound();
     // With the app's agent switch off an agent gets the owner's words alone: what the page met, and a picture of it, show
     // what members wrote.
     if (keptFromAgents(actor, row.agent_records !== 0)) return { request: requestView(row), evidence: null, replay: null, picture: null };

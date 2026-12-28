@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ff9ecf" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#8f0018" media="(prefers-color-scheme: dark)">
+  <title>Tallyho</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+<div id="app">
+<header id="top"><h1>Tallyho</h1></header>
+<div id="notices"></div>
+<main id="main">
+  <section id="empty" data-key="empty" hidden>
+    <svg class="digits" viewBox="0 0 60 104" aria-hidden="true"><path d="M10 22 22 10H38L50 22V78L38 90H22L10 78Z"/></svg>
+    <h2>Count anything</h2>
+    <p>Coffees, laps, birds, late trains. One tap each, with the time.</p>
+  </section>
+</main>
+<nav id="bar" aria-label="Actions"></nav>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<p id="said" class="hide" role="status"></p>
+
+<dialog id="counter" data-left="The counter was not saved." aria-labelledby="counter-title">
+  <form id="counter-form" method="dialog" novalidate autocomplete="off">
+    <header><h2 id="counter-title"></h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <label>What do you count? <input name="name" maxlength="120" placeholder="like Coffees" enterkeyhint="done"></label>
+    <fieldset><legend>Colours</legend><div id="inks"></div></fieldset>
+    <div class="pair">
+      <label>A tap adds <input name="step" inputmode="decimal" placeholder="1"></label>
+      <label id="start-box">Starts at <input name="start" inputmode="decimal" placeholder="0"></label>
+    </div>
+    <div class="pair">
+      <label>Goal, if any <input name="goal" inputmode="decimal" placeholder="like 8"></label>
+      <label>The goal is to <select name="under"><option value="">reach it</option><option value="yes">stay under it</option></select></label>
+    </div>
+    <label>Starts over <select name="every"><option value="">when I say so</option><option value="day">every day, at midnight</option><option value="week">every week, on Monday</option><option value="month">every month, on the 1st</option></select></label>
+    <p class="hint">Its history stays when it starts over.</p>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="strong">Save counter</button></footer>
+    <div id="counter-more"><p id="counter-place" class="hint"></p><button type="button" data-do="move" data-id="-1">Move up</button><button type="button" data-do="move" data-id="1">Move down</button><button type="button" data-do="put-away">Put away</button><button type="button" data-do="delete">Delete</button></div>
+  </form>
+</dialog>
+
+<dialog id="amount" data-left="The number was not saved." aria-labelledby="amount-title">
+  <form id="amount-form" method="dialog" novalidate autocomplete="off">
+    <header><h2 id="amount-title"></h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <label>Number <input name="n" inputmode="decimal" placeholder="like 12" enterkeyhint="done"></label>
+    <details>
+      <summary>Another time, or a note</summary>
+      <label>When <input type="datetime-local" name="at"></label>
+      <label>Note <input name="note" maxlength="500" placeholder="like At the station"></label>
+    </details>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="strong" value="add">Add it</button><button type="submit" value="less">Take it off</button><button type="submit" value="set">Set to this</button></footer>
+  </form>
+</dialog>
+
+<dialog id="more" aria-labelledby="more-title">
+  <header><h2 id="more-title">More</h2><button type="button" data-close aria-label="Close">✕</button></header>
+  <label class="check"><input type="checkbox" id="awake"> Keep the screen on while a counter is open</label>
+  <button type="button" data-do="export">Save everything as a spreadsheet</button>
+  <div id="away"></div>
+</dialog>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <p id="ask-text"></p>
+  <footer><button type="button" id="ask-yes" class="strong"></button><button type="button" data-close>Cancel</button></footer>
+</dialog>
+</body>
+</html>

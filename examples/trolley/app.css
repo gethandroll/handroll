@@ -1,0 +1,302 @@
+/* Trolley. A supermarket on offer day: a yellow page, and every aisle a slab of one loud colour that is read from arm's
+   length. What is in the trolley leaves a yellow gap on its shelf. At night the page goes black and the colours stay on the signs. */
+:root {
+  --bg: #ffd60a;
+  --fg: #17130a;
+  --muted: #4d4208;
+  --line: #17130a;
+  --field-line: #17130a;
+  --surface: #ffe662;
+  --sheet: #fffdf2;
+  --sheet-line: #d9cf9e;
+  --sheet-muted: #5c5432;
+  --danger: #b3140a;
+  --accent: #17130a;
+  --on-accent: #ffd60a;
+  --radius: 8px;
+  --shade: 0%; /* how much of the page is mixed into a shelf */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14110a;
+    --fg: #fff3c4;
+    --muted: #c9bb86;
+    --line: #4a4128;
+    --field-line: #8d7f52;
+    --surface: #2a2415;
+    --sheet: #1e1a0f;
+    --sheet-line: #453c22;
+    --sheet-muted: #c9bb86;
+    --danger: #ff8a78;
+    --accent: #ffd60a;
+    --on-accent: #17130a;
+    --shade: 78%;
+  }
+}
+/* A tone is the colour of a sign and `--on` what is read on it; `--shelf` and `--ink` are the same for the things below it. */
+[data-tone] { --tone: #ffffff; --on: #17130a; --shelf: var(--tone); --ink: var(--on); }
+[data-tone='green'] { --tone: #3ddb63; }
+[data-tone='orange'] { --tone: #ff9d24; }
+[data-tone='red'] { --tone: #ff6a5a; }
+[data-tone='sky'] { --tone: #62c2ff; }
+[data-tone='pink'] { --tone: #ff98ca; }
+[data-tone='lilac'] { --tone: #c0a6ff; }
+[data-tone='lime'] { --tone: #b2ec14; }
+[data-tone='aqua'] { --tone: #22dccf; }
+[data-tone='magenta'] { --tone: #cf0f78; --on: #ffffff; }
+[data-tone='cobalt'] { --tone: #2a43f2; --on: #ffffff; }
+[data-tone='forest'] { --tone: #0b6b3a; --on: #ffffff; }
+[data-tone='violet'] { --tone: #7420d0; --on: #ffffff; }
+[data-tone='ink'] { --tone: #17130a; --on: #ffd60a; }
+@media (prefers-color-scheme: dark) {
+  [data-tone] { --shelf: color-mix(in srgb, var(--tone) 26%, #14110a); --ink: #fff6d6; }
+  [data-tone='ink'] { --tone: #ffd60a; --on: #17130a; }
+}
+
+html, body { height: 100%; overflow: hidden; }
+body {
+  /* What the keyboard leaves of the screen: `fit` in app.js measures it, since an iPhone lays the page out behind the keys. */
+  position: fixed;
+  inset: var(--top, 0px) 0 auto;
+  height: var(--height, 100dvh);
+  min-height: 0;
+  display: grid;
+  /* Where there is too little room, as with large text on a small phone, the top gives way, never the add bar. */
+  grid-template-rows: minmax(0, auto) auto minmax(min(6rem, var(--height, 100dvh) * 0.25), 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  padding: max(0.5rem, env(safe-area-inset-top)) 0 0;
+}
+h1, h2, h3, p { margin: 0; }
+button { font-weight: 700; border: 0; background: var(--surface); }
+svg { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- the top: how much is left, and a trolley that fills ---- */
+header { overflow: hidden; display: flex; align-items: end; justify-content: space-between; gap: 0.5rem; padding: 0 max(0.9rem, env(safe-area-inset-right)) 0.6rem max(0.9rem, env(safe-area-inset-left)); }
+header > div { min-width: 0; }
+h1 { font-size: 1rem; font-weight: 800; }
+#count { font-size: min(2.35rem, 13vw); line-height: 1; font-weight: 900; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+/* With nothing on the list the name is the headline. */
+.none h1 { font-size: min(2.35rem, 13vw); line-height: 1; font-weight: 900; letter-spacing: -0.045em; }
+.none #count { display: none; }
+#sync { font-size: 0.85rem; font-weight: 600; line-height: 1.25; color: var(--muted); }
+#sync:not(:empty) { margin-top: 0.3rem; }
+#cart { width: 104px; flex-shrink: 0; overflow: visible; }
+#cart .basket { fill: #ffffff; stroke: none; }
+#cart .wire { stroke-width: 6; }
+#cart circle { fill: currentColor; stroke: none; }
+#cart rect { fill: var(--tone); stroke: none; }
+@media (prefers-color-scheme: dark) {
+  h1, #count, #cart { color: #ffd60a; }
+  #cart .basket { fill: #2a2415; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #cart rect.new { animation: drop 260ms cubic-bezier(0.3, 0, 0.6, 1.3); }
+  @keyframes drop { from { transform: translateY(-44px); } }
+}
+/* The keyboard takes half the screen, so the top gives way to the list. */
+.typing header { padding-bottom: 0.3rem; }
+.typing :is(#cart, h1) { display: none; }
+.typing #shops { display: none; }
+.typing #count { font-size: 1.3rem; }
+
+#alerts { display: grid; gap: 0.4rem; padding: 0 0.6rem; }
+#alerts > * { padding: 0.6rem 0.8rem; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-weight: 700; text-align: left; }
+#alerts > :last-child { margin-bottom: 0.4rem; }
+#failed { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+#failed button { background: var(--on-accent); color: var(--accent); }
+
+/* ---- the shelves ---- */
+#list { overflow: hidden auto; overscroll-behavior: contain; overflow-anchor: none; padding: 0 max(0.5rem, env(safe-area-inset-right)) 0 max(0.5rem, env(safe-area-inset-left)); outline: none; }
+#aisles { display: grid; gap: 7px; align-items: start; padding-bottom: 10px; }
+.aisle h2 {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.8rem 0.2rem;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--tone);
+  color: var(--on);
+  font-size: 0.9rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+}
+.aisle ul { list-style: none; margin: 0; padding: 0; border-radius: 0 0 var(--radius) var(--radius); overflow: hidden; }
+.aisle li { display: flex; background: var(--shelf); color: var(--ink); }
+.aisle li + li { border-top: 2px solid color-mix(in srgb, var(--shelf) 84%, #000); }
+.tick {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  /* An amount with no room beside the name, as in large text, goes below it: the name is never squeezed to letters. */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.7rem;
+  align-items: center;
+  align-content: center;
+  padding: 0.25rem 0 0.25rem 0.8rem;
+  background: none;
+  text-align: left;
+  border-radius: 0;
+  touch-action: manipulation;
+}
+.box + span { flex: 1 1 min(7rem, calc(100% - 30px - 0.7rem)); min-width: 0; }
+.box { flex-shrink: 0; width: 30px; height: 30px; border: 3px solid currentColor; border-radius: 6px; display: grid; place-items: center; }
+.box svg { width: 40px; height: 40px; margin: -9px -4px -4px; stroke-width: 5; visibility: hidden; max-width: none; }
+.name { font-size: 1.25rem; font-weight: 750; line-height: 1.2; overflow-wrap: anywhere; hyphens: auto; }
+.sub { display: block; font-size: 0.875rem; font-weight: 550; line-height: 1.3; color: color-mix(in srgb, var(--ink) 88%, var(--shelf)); overflow-wrap: anywhere; }
+.qty { font-size: 1.25rem; font-weight: 900; font-variant-numeric: tabular-nums; max-width: 7.5rem; margin-left: auto; text-align: right; line-height: 1.1; overflow-wrap: anywhere; }
+.more { flex-shrink: 0; width: 52px; background: none; padding: 0; display: grid; place-items: center; border-radius: 0; }
+.more svg { width: 24px; stroke-width: 4.500; }
+:is(.tick, .more):focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }
+.aisle button:not(:disabled):active { scale: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+/* In the trolley: the shelf is bare there. */
+li.got { background: var(--bg); color: var(--fg); --shelf: var(--bg); --ink: var(--fg); }
+li.got .box svg { visibility: visible; }
+li.got .name { font-weight: 600; }
+li.gone { opacity: 0.75; }
+.aisle.trolley h2 { background: none; color: var(--fg); padding-inline: 0.3rem; }
+.aisle.trolley .wide { margin-top: 0.5rem; }
+.aisle.trolley li + li { border: 0; }
+li.look { animation: look 900ms ease-out; }
+@keyframes look { 0%, 60% { box-shadow: inset 0 0 0 5px var(--ink); } 100% { box-shadow: inset 0 0 0 0 transparent; } }
+
+/* ---- nothing on it ---- */
+#empty { padding: 0.6rem 0.5rem 1.2rem; }
+#empty h2 { font-size: min(2.6rem, 14vw); line-height: 0.98; font-weight: 900; letter-spacing: -0.045em; max-width: 9ch; }
+#empty p { font-size: 1.05rem; font-weight: 550; margin: 0.7rem 0 1rem; max-width: 32ch; }
+#empty .wide { margin-top: 0.6rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { min-height: 46px; padding: 0.4rem 0.85rem; border-radius: 6px; background: var(--tone, var(--surface)); color: var(--on, var(--fg)); font-size: 1.05rem; overflow-wrap: anywhere; text-align: left; }
+.chip[aria-pressed='true'], .chip.on { background: var(--accent); color: var(--on-accent); }
+.wide { width: 100%; min-height: 54px; background: var(--accent); color: var(--on-accent); font-size: 1.1rem; font-weight: 800; }
+.wide.quiet { background: none; color: inherit; border: 3px solid currentColor; }
+
+/* ---- the bottom: everything a thumb needs ---- */
+footer { background: var(--bg); padding: 0 max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left)); }
+/* With large text the keyboard leaves too little for all of it: what was said and the suggestions give way, never the add bar. */
+@media (max-width: 559px) {
+  body.typing { grid-template-rows: minmax(0, auto) auto minmax(min(6rem, var(--height, 100dvh) * 0.15), 1fr) auto; }
+  .typing footer { display: flex; flex-direction: column; max-height: calc(var(--height, 100dvh) * 0.85 - 0.8rem); padding-bottom: 0.5rem; }
+  .typing :is(#add, #hints) { flex-shrink: 0; }
+  .typing #said { min-height: 0; overflow: hidden auto; align-items: safe center; }
+  .typing #said::after { content: ''; height: 44px; margin-left: -0.5rem; }
+}
+.typing #alerts > * { display: none; }
+#shops { display: flex; gap: 6px; overflow-x: auto; padding: 0.4rem 0 0; scrollbar-width: none; }
+#shops button { flex-shrink: 0; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 0.8rem; }
+#shops [aria-pressed='true'] { background: var(--accent); color: var(--on-accent); }
+#said { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 3px 0 3px 0.4rem; }
+#said p { min-width: 0; font-weight: 650; font-size: 0.95rem; line-height: 1.2; overflow-wrap: anywhere; }
+#said-do { flex-shrink: 0; display: flex; gap: 0.4rem; }
+#said button { background: var(--accent); color: var(--on-accent); padding: 0.4rem 0.9rem; }
+#hints { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; height: min(6.25rem, var(--height, 100dvh) * 0.28); overflow: hidden; margin-bottom: 8px; }
+#hints .chip { max-width: 100%; min-height: 47px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#add { display: flex; gap: 6px; padding: 6px; border-radius: 10px; background: #17130a; }
+#add button { width: 50px; min-height: 50px; padding: 0; display: grid; place-items: center; flex-shrink: 0; background: none; color: #ffd60a; }
+#add #put { background: #ffd60a; color: #17130a; border-radius: 5px; }
+#add svg { width: 28px; }
+#what { flex: 1; min-width: 0; border: 0; background: #ffffff; color: #17130a; border-radius: 5px; font-size: 1.15rem; font-weight: 650; min-height: 50px; }
+#what::placeholder { color: #6a6248; font-weight: 550; }
+#add :focus-visible { outline-color: #ffd60a; outline-width: 3px; }
+@media (prefers-color-scheme: dark) { #add { background: #2a2415; } }
+
+/* ---- sheets ---- */
+dialog {
+  border: 0;
+  padding: 0;
+  margin: auto auto 0;
+  width: 100%;
+  max-width: 34rem;
+  max-height: min(92dvh, var(--height, 92dvh));
+  border-radius: 10px 10px 0 0;
+  background: var(--sheet);
+  color: var(--fg);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+dialog::backdrop { background: rgb(23 19 10 / 0.6); }
+.sheet { display: grid; gap: 1rem; padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom)); grid-template-columns: minmax(0, 1fr); }
+.sheet > .top { justify-content: space-between; display: flex; align-items: center; padding: 0; gap: 0.5rem; }
+.sheet h2 { font-size: 1.7rem; font-weight: 900; letter-spacing: -0.035em; line-height: 1.1; min-width: 0; overflow-wrap: anywhere; }
+.sheet h3 { font-size: 1rem; font-weight: 800; margin-bottom: 0.5rem; }
+.sheet p { color: var(--sheet-muted); font-weight: 500; }
+.sheet input, .sheet textarea { background: var(--sheet); font-size: 1.1rem; font-weight: 600; min-height: 48px; --field-line: var(--sheet-muted); }
+.sheet textarea { min-height: 11rem; font-weight: 500; resize: vertical; }
+.sheet button { min-height: 48px; }
+.gap { margin-top: 0.6rem; }
+.sheet .plain { background: var(--surface); }
+.sheet .x { flex-shrink: 0; width: 48px; padding: 0; display: grid; place-items: center; background: var(--surface); }
+.sheet .x svg { width: 24px; }
+.sheet .bad { color: var(--danger); background: none; box-shadow: inset 0 0 0 2px currentColor; }
+.sheet .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.sheet .row > * { flex: 1 1 min(8rem, 100%); min-width: 0; }
+/* What ends a sheet is always under the thumb. */
+.sheet .bar { position: sticky; bottom: 0; z-index: 1; margin: 0 -1rem calc(-1 * max(1rem, env(safe-area-inset-bottom))); padding: 0.7rem 1rem max(1rem, env(safe-area-inset-bottom)); background: var(--sheet); border-top: 2px solid var(--sheet-line); }
+.sheet ::placeholder { font-weight: 450; }
+.steps { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 8px; }
+.steps button { font-size: 1.6rem; line-height: 1; padding: 0 0 0.15rem; background: var(--accent); color: var(--on-accent); }
+.steps input { text-align: center; font-weight: 800; }
+/* The first row under an iPhone's thumb: where a thing lives, one tap. */
+.places { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(8.5rem, 100%), 1fr)); gap: 6px; }
+.places button { background: var(--tone); color: var(--on); text-align: left; padding: 0.4rem 0.7rem; min-height: 50px; line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; overflow-wrap: anywhere; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tone) 80%, #000); }
+.places [aria-pressed='true'] { box-shadow: inset 0 0 0 4px var(--fg); }
+.places svg { width: 22px; flex-shrink: 0; stroke-width: 4; }
+.had { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.had li { display: flex; border-radius: 6px; overflow: hidden; background: var(--tone); color: var(--on); }
+.had .take { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.7rem; background: none; text-align: left; min-height: 50px; font-size: 1.1rem; padding: 0.3rem 0 0.3rem 0.7rem; border-radius: 0; }
+.had .take span { min-width: 0; overflow-wrap: anywhere; }
+.had .take svg { width: 26px; flex-shrink: 0; stroke-width: 4; }
+.had small { display: block; font-weight: 550; font-size: 0.85rem; }
+.had .on { background: var(--accent); color: var(--on-accent); }
+.order { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.order li { display: grid; grid-template-columns: 48px minmax(0, 1fr) 46px 46px; align-items: center; background: var(--tone); color: var(--on); border-radius: 6px; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tone) 80%, #000); }
+.order li > button { background: none; padding: 0; min-height: 52px; border-radius: 0; display: grid; place-items: center; }
+.order li > button.name { text-align: left; justify-items: start; font-size: 1.1rem; font-weight: 800; }
+.order .form .out { background: none; color: inherit; box-shadow: inset 0 0 0 2px currentColor; }
+/* What was just done stays in sight however far down the aisles somebody is. */
+.note:empty { display: none; }
+.note { position: sticky; top: 0.5rem; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; min-height: 56px; padding: 4px 4px 4px 0.8rem; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.note button { background: var(--on-accent); color: var(--accent); }
+.order .grip { touch-action: none; cursor: grab; }
+.order svg { width: 24px; stroke-width: 3; }
+.order li.held { z-index: 1; position: relative; outline: 4px solid var(--fg); outline-offset: -4px; }
+.order .form { grid-column: 1 / -1; display: grid; gap: 0.5rem; padding: 0 0.6rem 0.6rem; }
+.order .form input { background: #ffffff; color: #17130a; }
+.order .form button { background: #17130a; color: #ffffff; }
+.order :focus-visible { outline-color: currentColor; outline-offset: -4px; }
+.err { color: var(--danger) !important; font-weight: 700 !important; }
+.err:empty { display: none; }
+
+/* ---- a phone on its side ---- */
+@media (max-height: 480px) {
+  /* The height is the list's: the top is one line, and what was said stands beside the add bar. */
+  #cart, h1 { display: none; }
+  body { padding-top: max(0.2rem, env(safe-area-inset-top)); }
+  header { padding-bottom: 0.2rem; }
+  header > div { display: flex; align-items: baseline; gap: 0.8rem; }
+  #count { font-size: 1.1rem; }
+  .none h1 { display: block; font-size: 1.1rem; }
+}
+@media (max-height: 480px) and (min-width: 560px) {
+  footer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 0.5rem; align-items: center; width: 100%; padding-bottom: max(0.3rem, env(safe-area-inset-bottom)); }
+  #shops, #hints { grid-column: 1 / -1; order: -1; }
+  /* A long message scrolls in its half, so that it cannot push the add bar off the screen. */
+  #said { padding-top: 0; padding-bottom: 0; max-height: calc(var(--height, 100dvh) * 0.35); overflow: hidden auto; align-items: safe center; }
+  #hints { height: min(3rem, var(--height, 100dvh) * 0.28); }
+}
+
+/* ---- wider than a phone ---- */
+@media (min-width: 700px) { #aisles { grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); } }
+@media (min-width: 700px) and (min-height: 481px) {
+  body { grid-template-columns: minmax(0, 1fr); padding-inline: max(1rem, calc((100vw - 80rem) / 2)); }
+  #aisles { grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 14px; }
+  .aisle.trolley { grid-column: 1 / -1; }
+  footer { justify-self: center; width: min(100%, 46rem); padding-bottom: 1rem; }
+  #cart { width: 130px; }
+  #count { font-size: 3rem; }
+  dialog { margin: auto; border-radius: 10px; }
+}
+@media (hover: hover) {
+  .tick:hover, .more:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+}

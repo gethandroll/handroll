@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#1fdb35" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b0629" media="(prefers-color-scheme: dark)">
+  <title>Swot</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header id="top" class="top">
+  <h1>Swot</h1>
+  <p id="sync" class="sync" role="status"></p>
+</header>
+<div id="notices"></div>
+<main id="view" tabindex="-1"></main>
+<section id="empty" class="empty" aria-labelledby="ask" hidden>
+  <h2 id="ask">What do you want to remember?</h2>
+  <p>Put it on cards. Each one comes back just before you would forget it.</p>
+  <button type="button" class="slab pink" data-first="card"><b>Write a card</b><span>A question and its answer</span></button>
+  <button type="button" class="slab blue" data-first="notes"><b>Hand over notes</b><span>Your agent makes the cards</span></button>
+  <button type="button" class="slab violet" data-first="bring"><b>Bring in a deck</b><span>From Anki, Quizlet or a spreadsheet</span></button>
+  <button type="button" class="slab plain" data-first="taste"><b>Try ten first</b><span>Capitals people get wrong</span></button>
+</section>
+<nav id="bar" class="bar" aria-label="What to do"></nav>
+<div id="toast" class="toast" role="status"></div>
+</body>
+</html>

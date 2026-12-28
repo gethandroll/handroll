@@ -1,0 +1,314 @@
+/* Loud on purpose: one hot ground, and on it sixteen flat colours with a creature in each. Dark ink is the only other
+   thing. The same by day and by night. */
+:root {
+  --bg: #d912ff;
+  --fg: #1b0033;
+  --muted: #1b0033;
+  --surface: #ffffff;
+  --line: #1b0033;
+  --field-line: #1b0033;
+  --accent: #1b0033;
+  --on-accent: #ffffff;
+  --lime: #c8ff00;
+  --radius: 6px;
+  color-scheme: light;
+  font-family: 'Arial Black', 'Roboto', system-ui, sans-serif;
+  font-family: ui-rounded, system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: max(0.5rem, env(safe-area-inset-top)) max(0.625rem, env(safe-area-inset-right)) 0 max(0.625rem, env(safe-area-inset-left));
+  font-weight: 700;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+h1, h2, h3, p { margin: 0; }
+button { border: 0; font-weight: 900; letter-spacing: -0.01em; background: #fff; color: var(--fg); }
+button[aria-pressed='true'] { background: var(--fg); color: var(--lime); }
+:focus-visible { outline: 3px solid #fff; outline-offset: 0; box-shadow: 0 0 0 6px var(--fg); z-index: 2; }
+input[type='text'] { background: #fff; font-weight: 800; user-select: text; -webkit-user-select: text; }
+input[type='range'] { padding: 0; border: 0; background: none; height: 44px; accent-color: var(--fg); }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* ---- the top ---- */
+header { display: flex; align-items: center; gap: 0.375rem; }
+/* The beat's name is what one reads there; the app's is for a screen reader. */
+h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.name { flex: 1; min-width: 0; font-size: 1.75rem; line-height: 1.1; }
+#openBeats { display: flex; align-items: center; gap: 0.25rem; max-width: 100%; padding: 0; background: none; letter-spacing: -0.05em; text-align: left; }
+#title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0.1em 0.06em 0.1em 0; }
+#openBeats svg { width: 1.1rem; flex-shrink: 0; }
+#openTempo { padding: 0 0.7rem; font-size: 0.8125rem; white-space: nowrap; }
+#openTempo b { font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+#openSend { width: 44px; padding: 0; display: grid; place-items: center; flex-shrink: 0; }
+#openSend svg { width: 24px; }
+header svg, footer svg { fill: currentColor; }
+header [hidden] { display: none; }
+#openNew { width: 44px; padding: 0; display: grid; place-items: center; flex-shrink: 0; }
+#openNew svg { width: 22px; }
+#click { min-width: 5.5rem; padding: 0 0.5rem; }
+#click::before { content: '○ '; }
+#click[aria-checked='true'] { background: var(--fg); color: var(--lime); }
+#click[aria-checked='true']::before { content: '● '; }
+#deck { position: relative; display: grid; gap: 0.5rem; margin-top: -0.375rem; }
+#state { min-height: 1.3em; font-size: 0.8125rem; line-height: 1.3; font-weight: 800; }
+/* From the lower edge of the loop upwards, over the top of the page if it is long: never over a pad. */
+#say { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; min-height: 100%; display: grid; pointer-events: none; }
+#say div { display: flex; align-items: center; gap: 0.375rem; padding: 0.25rem 0.125rem 0.25rem 0.625rem; border-radius: var(--radius); background: #ffe600; font-size: 0.875rem; line-height: 1.3; pointer-events: auto; }
+#say p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#say a, #say button { display: grid; place-items: center; flex-shrink: 0; min-height: 44px; padding: 0 0.7rem; border-radius: var(--radius); background: var(--fg); color: #fff; font-weight: 900; text-decoration: none; }
+#say button[aria-label] { min-width: 44px; padding: 0; background: none; color: var(--fg); }
+dialog #say { position: sticky; bottom: 0; min-height: 0; margin-top: 0.75rem; }
+#loop { position: relative; width: 100%; height: 3.5rem; min-height: 3.5rem; padding: 0; overflow: hidden; background: var(--fg); }
+#loop:active { scale: 1; }
+#picture { position: absolute; inset: 0; width: 100%; height: 100%; }
+#head { position: absolute; inset: 0 auto 0 0; width: 3px; background: #fff; }
+
+/* ---- the pads ---- */
+main { flex: 1; display: flex; flex-direction: column; gap: 0.5rem; }
+#pads { flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(4.25rem, 1fr); gap: 5px; touch-action: none; }
+.pad, .pick { position: relative; display: block; min-width: 0; min-height: 0; padding: 0; overflow: hidden; background: var(--ground); color: var(--word); }
+.pad:active, .pick:active, .slab:active { scale: 1; }
+.pad svg { position: absolute; inset: 2% 4% 1.1rem; width: 92%; height: calc(98% - 1.1rem); overflow: visible; transform-origin: 50% 90%; }
+.call { position: absolute; left: 0; right: 0; bottom: 0.15rem; padding: 0 0.3rem; font-size: 0.8125rem; line-height: 1.2; letter-spacing: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.body { fill: var(--ink); }
+.eye { fill: #fff; stroke: #1b0033; stroke-width: 1.6; }
+.pupil { fill: #1b0033; }
+.mouth { fill: #1b0033; stroke: #fff; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 30%; transform: scale(0.8, 0.16); }
+.hit .mouth { transform: scale(1.25, 1.35); }
+/* A hit turns a pad's two colours round, so that two side by side still differ. */
+.pad.hit, .pick.hit { background: var(--ink); color: var(--ground); }
+.pad.hit .body, .pick.hit .body { fill: var(--ground); }
+.mute .body { opacity: 0.45; }
+.mute .eye { transform-box: fill-box; transform-origin: center; transform: scaleY(0.25); }
+.mute .pupil { opacity: 0; }
+.shell { fill: var(--ink); }
+.crack { fill: none; stroke: var(--ground); stroke-width: 5; stroke-linejoin: round; }
+[data-state='egg'] .crack { opacity: 0; }
+[data-state='loading'] svg { opacity: 0.35; }
+[data-state='lost'] .crack { opacity: 1; }
+.pad[aria-current='true']::after { content: ''; position: absolute; inset: 0; border: 4px solid #fff; border-radius: var(--radius); pointer-events: none; }
+.pad.wait .crack, .pad.live .crack { opacity: 1; }
+.pad.live { background: #ff1f3d; color: #fff; font-variant-numeric: tabular-nums; }
+.pad.live .call { font-size: 1rem; }
+.pad.live .body, .pad.live .shell { fill: #fff; }
+.pad.live .crack { stroke: #ff1f3d; }
+@media (prefers-reduced-motion: no-preference) {
+  .pad.live svg { transform: scale(calc(0.72 + 0.4 * var(--loud, 0))); transition: transform 60ms linear; }
+  .pad.wait svg { animation: shake 160ms linear infinite; }
+  [data-state='egg'] svg { animation: rock 3.4s ease-in-out infinite; }
+  [data-state='egg']:nth-child(even) svg { animation-delay: -1.3s; }
+}
+@keyframes shake { 25% { transform: rotate(-3deg); } 75% { transform: rotate(3deg); } }
+@keyframes rock { 0%, 78%, 100% { transform: none; } 84% { transform: rotate(-7deg); } 90% { transform: rotate(6deg); } 95% { transform: rotate(-2deg); } }
+
+@media (hover: hover) and (pointer: fine) {
+  .pad::before { content: attr(data-key); position: absolute; z-index: 1; top: 0.3rem; left: 0.45rem; font-size: 0.8125rem; line-height: 1; text-transform: uppercase; }
+}
+
+/* ---- steps ---- */
+#picker { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.pick { height: 2.75rem; }
+.pick svg { width: 100%; height: 100%; padding: 2px; display: block; overflow: visible; }
+#picker .call { display: none; }
+#picker [aria-current='true'] { outline: 4px solid #fff; outline-offset: -1px; z-index: 1; }
+#steps { flex: 1; display: flex; flex-direction: column; gap: 0.5rem; }
+#steps .row { align-items: center; gap: 0.375rem; }
+#steps h2 { flex: 1; min-width: 3.25rem; font-size: 1.375rem; letter-spacing: -0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#steps .row button { padding: 0 0.55rem; font-size: 0.9375rem; }
+#bars { display: flex; gap: 3px; }
+#grid { flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(2.75rem, 1fr); gap: 5px; }
+#grid button { position: relative; min-height: 0; padding: 0; background: #a800cc; }
+/* The first step of each beat, where a foot taps. */
+#grid button:nth-child(4n + 1) { background: #7d00a3; }
+#grid button[data-mark]:not([data-mark=''])::before { content: ''; position: absolute; inset: 0; border-radius: var(--radius); background: var(--ground); box-shadow: inset 0 0 0 5px var(--ink); }
+#grid button[data-mark='o']::before { inset: 26%; }
+#grid button.now { background: #fff; }
+#grid button.now::before { inset: 9%; }
+
+/* ---- one sound ---- */
+#sound { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; align-content: start; }
+#sound h2 { font-size: 1.75rem; letter-spacing: -0.05em; }
+.wave { min-height: 0; display: flex; align-items: center; gap: 1px; width: 100%; height: 5rem; padding: 0.4rem; background: var(--ground); }
+.wave i { flex: 1; min-width: 1px; background: var(--ink); }
+.wave i.cut { opacity: 0.25; }
+.slider { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) 4rem; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.9375rem; font-weight: 800; }
+.slider output { text-align: right; font-variant-numeric: tabular-nums; }
+#sound .row { gap: 0.3125rem; }
+#sound .row button { flex: 1 1 auto; padding: 0 0.5rem; }
+#sound .rec { background: #ff1f3d; color: #1b0033; }
+
+/* ---- effects: above the pads, which go on playing under them ---- */
+#effects { order: -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(2.75rem, 4.5rem); gap: 5px; touch-action: none; }
+#effects[hidden] { display: none; }
+[data-mode='effects'] #pads { grid-auto-rows: minmax(2.875rem, 1fr); }
+.slab { display: flex; align-items: center; justify-content: center; gap: 0.3rem; min-width: 0; min-height: 0; padding: 0 0.2rem; background: var(--ground); color: var(--word); font-size: 1rem; letter-spacing: -0.03em; }
+.slab svg { width: 1.375rem; flex-shrink: 0; fill: var(--ink); }
+.slab[aria-pressed='true'] { background: var(--ink); color: var(--ground); }
+.slab[aria-pressed='true'] svg { fill: var(--ground); }
+
+/* ---- the bottom ---- */
+nav, footer { display: grid; gap: 5px; }
+nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+nav button { padding: 0 0.1rem; background: none; box-shadow: inset 0 0 0 2px var(--fg); }
+nav button[aria-current='page'] { background: var(--fg); color: #fff; }
+footer { position: sticky; bottom: 0; z-index: 3; background: var(--bg); padding-top: 0.25rem; margin-top: -0.25rem; grid-template-columns: 1fr 2.2fr 1.4fr; padding-bottom: max(0.625rem, env(safe-area-inset-bottom)); }
+footer button { min-height: 3.75rem; padding: 0 0.25rem; }
+#undo { display: grid; place-items: center; }
+#undo svg { width: 28px; }
+#undo:disabled { opacity: 1; color: #9a86a8; }
+#play { background: var(--lime); font-size: 1.75rem; letter-spacing: -0.05em; }
+#play.on { background: var(--fg); color: var(--lime); }
+#tapIn[aria-pressed='true'] { background: #ff1f3d; color: #fff; }
+#tapIn { font-size: 1.0625rem; }
+
+/* ---- boxes ---- */
+dialog { width: min(30rem, 100%); max-width: none; max-height: 92dvh; margin: auto auto 0; padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom)); border: 0; border-radius: 10px 10px 0 0; background: #fff; color: var(--fg); overscroll-behavior: contain; }
+dialog::backdrop { background: rgb(27 0 51 / 0.6); }
+dialog button { background: #f4c9ff; }
+dialog h3 { margin: 1rem 0 0.375rem; font-size: 1rem; }
+dialog h2 { font-size: 1.75rem; letter-spacing: -0.05em; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+.top button { width: 44px; padding: 0; flex-shrink: 0; }
+#beatList { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+#beatList li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.375rem; border-radius: var(--radius); background: #f9e3ff; }
+#beatList li[aria-current='true'] { box-shadow: inset 0 0 0 3px var(--fg); }
+#beatList .open { flex: 1 1 0; min-width: 0; display: flex; align-items: baseline; gap: 0.5rem; padding: 0.6rem 0 0.6rem 0.75rem; background: none; text-align: left; font-size: 1.0625rem; letter-spacing: -0.02em; }
+#beatList b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#beatList .more[aria-expanded='true'] { background: var(--fg); color: #fff; }
+#beatList small { flex-shrink: 0; font-size: 0.8125rem; font-weight: 700; }
+#beatList .more { width: 44px; padding: 0; background: none; }
+#beatList .row { flex: 1 1 100%; gap: 0.375rem; padding: 0 0.5rem 0.5rem; }
+#beatList .row button { flex: 1; padding: 0 0.5rem; font-size: 0.875rem; background: #fff; }
+#beatList form { flex: 1; min-width: 0; padding: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.375rem; }
+#beatList form input { flex: 1 1 9rem; width: auto; }
+.crowd { display: flex; }
+.crowd i { width: 30px; height: 30px; border-radius: 4px; background: var(--ground); }
+.crowd i + i { margin-left: -6px; }
+#starts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.375rem; }
+#starts button { display: grid; justify-items: start; padding: 0.6rem 0.75rem; text-align: left; }
+#starts b { font-size: 1.125rem; }
+#starts small { font-size: 0.8125rem; font-weight: 700; }
+#starts [data-start='strut'] { background: #ff7a00; }
+#starts [data-start='stomp'] { background: var(--lime); }
+#starts [data-start='slouch'] { background: #4cd2ff; }
+.big { display: flex; align-items: center; justify-content: space-between; }
+.big output { font-size: 4.5rem; line-height: 1; letter-spacing: -0.07em; font-variant-numeric: tabular-nums; font-weight: 900; }
+.big button { width: 4rem; min-height: 4rem; font-size: 1.75rem; }
+#tapTempo { width: 100%; min-height: 4rem; margin-bottom: 0.75rem; background: var(--lime); touch-action: manipulation; }
+#length { display: flex; gap: 5px; margin-bottom: 0.75rem; }
+#length button { flex: 1; padding: 0 0.25rem; }
+#length button[aria-pressed='true'] { background: var(--fg); }
+#sendNow { width: 100%; }
+#sendText { margin-bottom: 1rem; }
+#sendNow { min-height: 3.75rem; font-size: 1.125rem; background: var(--lime); }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr)); gap: 0.375rem; }
+.shelf .pick { width: 100%; height: 5.5rem; box-shadow: 0 0 0 1px var(--fg); background: var(--ground); color: var(--word); }
+.shelf .pick svg { position: absolute; inset: 2px 0 auto; height: calc(100% - 1.4rem); }
+.shelf .pick[aria-pressed='true'] { box-shadow: 0 0 0 4px var(--fg); }
+.shelf div > button + button { width: 100%; padding: 0; margin-top: 4px; font-size: 0.8125rem; }
+
+/* ---- a small phone with large text: what stood side by side goes below ---- */
+@media (max-height: 640px) {
+  #loop { height: 2.5rem; min-height: 2.5rem; }
+  #effects { grid-auto-rows: 2.875rem; }
+}
+.huge header { flex-wrap: wrap; }
+.huge .name { flex: 1 1 100%; }
+.huge #openTempo { flex: 1; }
+.huge .pad .call { font-size: min(0.8125rem, 5.2vw); padding: 0; }
+.huge .pad svg { height: calc(98% - 1.6rem); }
+/* A drag here scrolls the page: the pads fill the screen. */
+.huge #pads { touch-action: pan-y; }
+.huge #effects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.huge .slab { font-size: min(1rem, 6.6vw); }
+.huge #say { position: fixed; top: 0; bottom: auto; min-height: 0; }
+.huge dialog #say { position: sticky; bottom: 0; }
+.huge #say div { flex-wrap: wrap; border-radius: 0; font-size: min(0.875rem, 6vw); }
+.huge #say p { flex: 1 1 60%; }
+.huge #starts { grid-template-columns: minmax(0, 1fr); }
+.huge .crowd { display: none; }
+.huge #beatList .row button { flex: 1 1 100%; }
+.huge .slider { grid-template-columns: minmax(0, 1fr) auto; }
+.huge .slider input { grid-row: 2; grid-column: 1 / -1; }
+.huge nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.huge footer button { min-height: 56px; }
+.huge #tapIn { font-size: min(1.0625rem, 5.4vw); }
+.huge #play { font-size: min(1.75rem, 11vw); }
+.huge .big output { font-size: min(4.5rem, 24vw); }
+.huge .big button { width: 20vw; padding: 0; }
+.huge #length { flex-direction: column; }
+.huge dialog h2 { font-size: 1.5rem; }
+.huge .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.huge .shelf .pick { height: 7rem; }
+
+/* ---- wider: the pads stay, and what they are about is beside them ---- */
+@media (min-width: 700px) and (min-height: 501px) {
+  body { max-width: 76rem; margin: 0 auto; padding-inline: 1.25rem; }
+  main { flex-direction: row; gap: 0.75rem; }
+  main > section { flex: 1 1 0; min-width: 0; max-height: none; }
+  #pads { grid-auto-rows: minmax(4.25rem, 1fr); max-height: 48rem; }
+  #grid, #effects { max-height: 48rem; }
+  #effects { order: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; }
+  .slab { font-size: 1.5rem; }
+  .slab svg { width: 3rem; }
+  nav [data-go='pads'] { display: none; }
+  nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  dialog { margin: auto; border-radius: 10px; }
+  #loop { height: 5rem; }
+}
+/* ---- a phone on its side: the pads on the left, all sixteen, and the rest beside them ---- */
+@media (min-width: 560px) and (max-height: 500px) {
+  body { display: grid; grid-template: auto auto minmax(0, 1fr) auto auto / minmax(0, 1.1fr) minmax(0, 1fr); gap: 0.375rem 0.625rem; height: 100dvh; min-height: 0; padding-bottom: 0; }
+  main { display: contents; }
+  #pads, [data-mode='effects'] #pads { grid-area: 1 / 1 / -1; grid-auto-rows: minmax(0, 1fr); min-height: 0; padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+  body > :not(main), main > :not(#pads) { grid-column: 2; }
+  main > :not(#pads) { grid-row: 3; min-height: 0; overflow-y: auto; }
+  #loop { height: 2rem; min-height: 2rem; }
+  #grid { grid-template-columns: repeat(8, minmax(0, 1fr)); grid-auto-rows: minmax(2.75rem, 1fr); }
+  #grid button:nth-child(4n + 1) { background: #7d00a3; }
+  #effects { order: 0; grid-auto-rows: minmax(2.75rem, 1fr); }
+  .wave { height: 2.75rem; }
+  #sound h2 { display: none; }
+  nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  nav [data-go='pads'] { display: none; }
+  footer { padding: 0 0 max(0.5rem, env(safe-area-inset-bottom)); margin: 0; }
+  footer button { min-height: 2.875rem; }
+  .pad svg { inset-block-start: 0; }
+  /* With large text the right side is longer than the phone is high: it scrolls, and the pads and Stop stay. */
+  .low { grid-template-rows: repeat(5, auto); height: auto; min-height: 100dvh; padding-top: 0; }
+  .low #pads, .low[data-mode='effects'] #pads { position: sticky; top: 0; align-self: start; height: 100dvh; padding-block: 0.375rem; }
+  .low main > :not(#pads) { overflow: visible; }
+  .low .row { flex-wrap: wrap; }
+  /* The pads are not below it here, and the page goes on: a long message goes down, where it can be read and closed. */
+  .low #deck #say { top: 0; bottom: auto; }
+  .low #say div { flex-wrap: wrap; font-size: min(0.875rem, 3.2vw); }
+  .low #say p { flex: 1 1 100%; }
+  .low header { gap: 4px; }
+  .low .name { font-size: min(1.75rem, 3.4vw); }
+  .low #openBeats svg { width: min(1.1rem, 2.2vw); }
+  .low #loop { height: 44px; min-height: 44px; }
+  .low #openTempo { padding: 0 0.25rem; font-size: min(0.8125rem, 2vw); }
+  .low #openTempo b { font-size: 1.3em; }
+  .low #click { min-width: 0; font-size: min(0.8125rem, 2vw); }
+  .low #state { font-size: min(0.8125rem, 2.1vw); }
+  .low .slider { grid-template-columns: minmax(0, 1fr) auto; }
+  .low .slider input { grid-row: 2; grid-column: 1 / -1; }
+/* The views and Stop stay at the lower edge, one above the other. */
+  .low footer { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 max(6px, env(safe-area-inset-bottom)); grid-template-columns: 44px minmax(0, 1.5fr) minmax(0, 1fr); }
+  .low nav { position: sticky; bottom: calc(58px + max(6px, env(safe-area-inset-bottom))); z-index: 3; background: var(--bg); padding-top: 6px; }
+  .low footer button { padding: 0; min-width: 44px; height: 52px; min-height: 0; }
+  .low #tapIn { font-size: min(1.125rem, 3vw); }
+  .low #play { font-size: min(1.75rem, 5vw); line-height: 1; }
+  .low nav button { padding: 0; min-height: 44px; font-size: min(0.75rem, 2.2vw); }
+  .low .pad .call { padding: 0; font-size: min(0.8125rem, 2vw); }
+  .low #grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .low #effects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .low .slab { font-size: min(0.75rem, 2.5vw); }
+}
+@media (hover: hover) {
+  button:not(.pad, .pick, .slab, :disabled):hover { filter: brightness(1.06); }
+}

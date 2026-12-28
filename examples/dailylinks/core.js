@@ -11,6 +11,8 @@
 //   parts  `ramp`, `windmill`, `gate` and `bumper`. `x`, `z` is the middle, `turn` the heading, `size` the width in
 //          metres, `speed` radians a second. `shapeOf(part)` gives what a screen needs to draw one.
 
+import { LAYOUTS, UNIT } from './layouts.js';
+
 const DT = 1 / 60;
 const GRAVITY = 9.81;
 /** The ball's radius and the cup's, in metres: a screen draws them at these sizes, so the ball it shows is the ball that drops. */
@@ -143,6 +145,13 @@ const TITLES = [
   ['The Gauntlet', 'Grand Finale', 'The Long Haul', 'Last Orders', 'All the Trimmings'],
 ];
 
+/**
+ * The first date whose holes 1 to 5 come from layouts.js. A date before it keeps the course it always had, so a round left half
+ * way and the scores already on a board stay true. Once it is past, no page asks for an earlier course but for its par,
+ * which is the same on every date: the first five recipes and their titles can then go.
+ */
+export const LAYOUTS_FROM = '2027-01-18';
+
 // Each recipe makes the plan of one hole from its own random stream. Lengths are in cells, positions in cells too.
 // No lane runs beside itself, which would leave a gap in the wall between its two parts.
 const RECIPES = [
@@ -244,33 +253,96 @@ const RECIPES = [
   },
 ];
 
+// The layouts of a hole are dealt like cards, so that none comes back soon: every date takes the next one, in an order that
+// changes a little each time through, and every other time through they are mirrored. DEALT neighbours swap places.
+const DEALT = 2;
+const dayNumber = (date) => {
+  const [y, m, d] = date.split('-').map(Number);
+  return Math.round(Date.UTC(y, m - 1, d) / 864e5);
+};
+
+/** The layout of hole `k` on a date from LAYOUTS_FROM on. */
+function layoutOn(date, k) {
+  const deck = LAYOUTS[k];
+  const day = dayNumber(date) - dayNumber(LAYOUTS_FROM);
+  const time = Math.floor(day / deck.length);
+  const place = day % deck.length;
+  const first = place - (place % DEALT);
+  const hand = deck.slice(first, first + DEALT);
+  const swap = random(hash(`${time}#${first}#${k}`)).int(0, hand.length - 1);
+  const [title, rows] = hand[(place - first + swap) % hand.length];
+  return { title, plan: { par: LAYOUT_PARS[k], ...readLayout(rows, time % 2 === 1) } };
+}
+const LAYOUT_PARS = [2, 3, 3, 2, 3]; // those of the recipes they follow
+
+const MARKS = { '=': ['ramp', 2, 0], '-': ['ramp', 1, 0], H: ['ramp', 2, QUARTER], '|': ['ramp', 1, QUARTER], o: ['bumper', 1] };
+
+/** The plan drawn by the `rows` of a layout (layouts.js), upside down when `mirrored`. A cell cut by a wall has the `cut` side that is no felt. */
+function readLayout(rows, mirrored) {
+  const at = (i, j) => rows[j]?.[i] ?? ' ';
+  const felt = (i, j) => !' #/\\'.includes(at(i, j));
+  const flip = mirrored ? -1 : 1;
+  const V = (v) => (mirrored ? rows.length - v : v);
+  const plan = { unit: UNIT, cells: [], parts: [] };
+  rows.forEach((row, j) =>
+    [...row].forEach((mark, i) => {
+      if (mark === ' ' || mark === '#') return;
+      const cell = { i, j: mirrored ? rows.length - 1 - j : j };
+      plan.cells.push(cell);
+      if (mark === '/' || mark === '\\') {
+        const down = mark === '/' ? 1 : -1; // from the left side of the cell to the felt below or above it
+        const right = felt(i + 1, j) + felt(i, j + down);
+        const left = felt(i - 1, j) + felt(i, j - down);
+        const x = right > left ? -1 : 1;
+        cell.cut = [x, x * down * flip];
+      } else if (mark === 't' || mark === 'T') plan.tee = mark === 't' ? [i + 0.5, V(j + 0.5)] : [i + 1, V(j + 1)];
+      else if (mark === 'c' || mark === 'C') plan.cup = mark === 'c' ? [i + 0.5, V(j + 0.5)] : [i + 1, V(j + 1)];
+      else if (MARKS[mark]) {
+        const [type, wide, turn] = MARKS[mark];
+        plan.parts.push({ type, u: i + wide / 2, v: V(j + wide / 2), size: type === 'ramp' ? wide * UNIT : undefined, turn });
+      }
+    }),
+  );
+  return plan;
+}
+
 /** The walls, the felt and the positions of a plan, in metres and centred on the origin. */
 function assemble(plan, title) {
-  const cells = plan.cells;
-  const has = new Set(cells.map((c) => `${c.i},${c.j}`));
-  const is = (i, j) => has.has(`${i},${j}`);
+  const { cells, unit = CELL } = plan;
+  const has = new Map(cells.map((c) => [`${c.i},${c.j}`, c]));
+  // Whether a cell has felt along its side toward (dx, dz).
+  const open = (c, dx, dz) => Boolean(c) && !(c.cut && (c.cut[0] === dx || c.cut[1] === dz));
+  const is = (i, j, dx, dz) => open(has.get(`${i},${j}`), dx, dz);
   const iMin = Math.min(...cells.map((c) => c.i));
   const iMax = Math.max(...cells.map((c) => c.i));
   const jMin = Math.min(...cells.map((c) => c.j));
   const jMax = Math.max(...cells.map((c) => c.j));
-  const ox = ((iMin + iMax + 1) * CELL) / 2;
-  const oz = ((jMin + jMax + 1) * CELL) / 2;
-  const X = (u) => u * CELL - ox;
-  const Z = (v) => v * CELL - oz;
+  const ox = ((iMin + iMax + 1) * unit) / 2;
+  const oz = ((jMin + jMax + 1) * unit) / 2;
+  const X = (u) => u * unit - ox;
+  const Z = (v) => v * unit - oz;
 
-  // Every edge of a cell with no cell beyond it is wall. Edges on one line that touch are one wall.
-  const along = new Map(); // "x:z" or "z:x" -> [start, end] pairs in cells
+  // Every edge of a cell with no felt beyond it is wall, and so is its cut. Edges on one line that touch are one wall.
+  const along = new Map(); // the axis and its line -> where each edge starts, in cells
   const edge = (axis, line, from) => {
     const k = `${axis}${line}`;
     if (!along.has(k)) along.set(k, []);
     along.get(k).push(from);
   };
-  for (const { i, j } of cells) {
-    if (!is(i, j - 1)) edge('h', j, i);
-    if (!is(i, j + 1)) edge('h', j + 1, i);
-    if (!is(i - 1, j)) edge('v', i, j);
-    if (!is(i + 1, j)) edge('v', i + 1, j);
+  for (const cell of cells) {
+    const { i, j, cut } = cell;
+    if (open(cell, 0, -1) && !is(i, j - 1, 0, 1)) edge('h', j, i);
+    if (open(cell, 0, 1) && !is(i, j + 1, 0, -1)) edge('h', j + 1, i);
+    if (open(cell, -1, 0) && !is(i - 1, j, 1, 0)) edge('v', i, j);
+    if (open(cell, 1, 0) && !is(i + 1, j, -1, 0)) edge('v', i + 1, j);
+    if (cut) edge(...(cut[0] === cut[1] ? ['/', i + j + 1, i] : ['\\', j - i, i]));
   }
+  const ends = {
+    h: (line, u) => [X(u), Z(line)],
+    v: (line, v) => [X(line), Z(v)],
+    '/': (line, u) => [X(u), Z(line - u)],
+    '\\': (line, u) => [X(u), Z(line + u)],
+  };
   const walls = [];
   for (const [k, starts] of along) {
     const line = Number(k.slice(1));
@@ -278,9 +350,7 @@ function assemble(plan, title) {
     for (let n = 0; n < starts.length; ) {
       let m = n;
       while (m + 1 < starts.length && starts[m + 1] === starts[m] + 1) m++;
-      const a = starts[n];
-      const b = starts[m] + 1;
-      walls.push(k[0] === 'h' ? [X(a), Z(line), X(b), Z(line)] : [X(line), Z(a), X(line), Z(b)]);
+      walls.push([...ends[k[0]](line, starts[n]), ...ends[k[0]](line, starts[m] + 1)]);
       n = m + 1;
     }
   }
@@ -288,12 +358,21 @@ function assemble(plan, title) {
 
   const floor = [];
   for (let j = jMin; j <= jMax; j++) {
-    const row = cells.filter((c) => c.j === j).map((c) => c.i).sort((a, b) => a - b);
+    const row = cells.filter((c) => c.j === j && !c.cut).map((c) => c.i).sort((a, b) => a - b);
     for (let n = 0; n < row.length; ) {
       let m = n;
       while (m + 1 < row.length && row[m + 1] === row[m] + 1) m++;
       floor.push([X(row[n]), Z(j), X(row[m] + 1), Z(j + 1)]);
       n = m + 1;
+    }
+  }
+  // The felt of a cut cell is laid in strips, so narrow that the wall across it covers their steps.
+  const STRIPS = 6;
+  for (const { i, j, cut } of cells.filter((c) => c.cut)) {
+    for (let s = 0; s < STRIPS; s++) {
+      const wide = (cut[1] === 1 ? STRIPS - s - 0.5 : s + 0.5) / STRIPS;
+      const from = cut[0] === 1 ? i : i + 1 - wide;
+      floor.push([X(from), Z(j + s / STRIPS), X(from + wide), Z(j + (s + 1) / STRIPS)]);
     }
   }
 
@@ -315,6 +394,10 @@ function assemble(plan, title) {
 export function courseFor(date) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RangeError('A date is YYYY-MM-DD.');
   return RECIPES.map((recipe, k) => {
+    if (k < LAYOUTS.length && date >= LAYOUTS_FROM) {
+      const { plan, title } = layoutOn(date, k);
+      return assemble(plan, title);
+    }
     const r = random(hash(`${date}#${k}`));
     const plan = recipe(r);
     return assemble(plan, r.pick(TITLES[k]));

@@ -1,0 +1,383 @@
+{
+  "about": "Clocks you in and out with one tap, takes off breaks, adds up hours and pay for your pay period, and makes a timesheet to send.",
+  "slug": "clocked",
+  "name": "Clocked",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"c\" x1=\"0\" y1=\"0\" x2=\"0.5\" y2=\"1\"><stop offset=\"0\" stop-color=\"#fff6d9\"/><stop offset=\"1\" stop-color=\"#ecd08e\"/></linearGradient></defs><ellipse cx=\"62\" cy=\"114\" rx=\"40\" ry=\"4.5\" fill=\"#2a0552\" opacity=\"0.35\"/><g transform=\"rotate(7 60 60)\"><path d=\"M40 7h50a7 7 0 0 1 7 7v90a7 7 0 0 1-7 7H31a7 7 0 0 1-7-7V23z\" fill=\"#a9894a\"/><path d=\"M38 4h50a7 7 0 0 1 7 7v90a7 7 0 0 1-7 7H29a7 7 0 0 1-7-7V20z\" fill=\"url(#c)\"/><path d=\"M38 4v11a5 5 0 0 1-5 5H22z\" fill=\"#c9a75c\"/><circle cx=\"58.5\" cy=\"56\" r=\"25\" fill=\"none\" stroke=\"#5a2d82\" stroke-width=\"7\"/><path d=\"M58.5 41v16l11 7\" fill=\"none\" stroke=\"#5a2d82\" stroke-width=\"7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><g fill=\"#0b3b3c\"><circle cx=\"35\" cy=\"95\" r=\"5\"/><circle cx=\"50.5\" cy=\"95\" r=\"5\"/><circle cx=\"66\" cy=\"95\" r=\"5\"/></g><circle cx=\"81.5\" cy=\"95\" r=\"4\" fill=\"none\" stroke=\"#c9a75c\" stroke-width=\"2.5\"/></g></svg>",
+  "accent": "#8a2be2",
+  "kinds": [
+    {
+      "name": "job",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1
+          },
+          "ink": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "Its colour in the app"
+          },
+          "terms": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rate": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000,
+                "description": "Pay for an hour in the currency's smallest unit: 1550 is 15.50"
+              },
+              "day_limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1440,
+                "description": "Minutes of one day after which work is overtime"
+              },
+              "week_limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10080,
+                "description": "Minutes of one week after which work is overtime"
+              },
+              "over": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 1000,
+                "description": "What overtime pays, in percent of the rate: 150 is time and a half"
+              },
+              "round": {
+                "type": "string",
+                "enum": [
+                  "times",
+                  "total"
+                ],
+                "description": "times rounds the start and the end, total the minutes worked. Left out, nothing is rounded"
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60,
+                "description": "Minutes to round to"
+              },
+              "way": {
+                "type": "string",
+                "enum": [
+                  "nearest",
+                  "up",
+                  "down"
+                ],
+                "description": "up is more time worked, down is less"
+              }
+            },
+            "required": [],
+            "description": "How work is paid. A shift keeps the terms it was worked under, so a new rate does not change old shifts"
+          },
+          "auto_break": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 480,
+            "description": "Minutes of break taken off a shift that has none"
+          },
+          "auto_after": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "Only for a shift longer than this many minutes"
+          },
+          "paid_breaks": {
+            "type": "boolean",
+            "description": "A break started in this job is paid"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "shift",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The id of its job record"
+          },
+          "start": {
+            "type": "string",
+            "maxLength": 22,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$",
+            "description": "The local time and its distance from UTC, to the minute: 2026-03-28T22:00+01:00"
+          },
+          "end": {
+            "type": "string",
+            "maxLength": 22,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$",
+            "description": "Left out while the person is still working"
+          },
+          "breaks": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "minutes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2880
+                },
+                "at": {
+                  "type": "string",
+                  "maxLength": 22,
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$",
+                  "description": "When it began, if known"
+                },
+                "paid": {
+                  "type": "boolean",
+                  "description": "A paid break is not taken off"
+                },
+                "auto": {
+                  "type": "boolean",
+                  "description": "Taken off by the job's own rule"
+                }
+              },
+              "required": [
+                "minutes"
+              ]
+            }
+          },
+          "break_from": {
+            "type": "string",
+            "maxLength": 22,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$",
+            "description": "When the break going on now began"
+          },
+          "break_paid": {
+            "type": "boolean"
+          },
+          "terms": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rate": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000,
+                "description": "Pay for an hour in the currency's smallest unit: 1550 is 15.50"
+              },
+              "day_limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1440,
+                "description": "Minutes of one day after which work is overtime"
+              },
+              "week_limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10080,
+                "description": "Minutes of one week after which work is overtime"
+              },
+              "over": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 1000,
+                "description": "What overtime pays, in percent of the rate: 150 is time and a half"
+              },
+              "round": {
+                "type": "string",
+                "enum": [
+                  "times",
+                  "total"
+                ],
+                "description": "times rounds the start and the end, total the minutes worked. Left out, nothing is rounded"
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60,
+                "description": "Minutes to round to"
+              },
+              "way": {
+                "type": "string",
+                "enum": [
+                  "nearest",
+                  "up",
+                  "down"
+                ],
+                "description": "up is more time worked, down is less"
+              }
+            },
+            "required": [],
+            "description": "How work is paid. A shift keeps the terms it was worked under, so a new rate does not change old shifts"
+          },
+          "extra": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "Tips or other pay on top, in the currency's smallest unit"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "job",
+          "start"
+        ]
+      },
+      "search_fields": [
+        "note"
+      ]
+    },
+    {
+      "name": "setting",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "week_start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6,
+            "description": "The day a week begins: 0 is Sunday, 1 Monday"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "week",
+              "2weeks",
+              "4weeks",
+              "halfmonth",
+              "monthly"
+            ],
+            "description": "The pay period. halfmonth is the 1st to the 15th and the 16th to the end"
+          },
+          "period_start": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The first day of any one pay period"
+          }
+        },
+        "required": [
+          "currency",
+          "week_start",
+          "period"
+        ]
+      }
+    },
+    {
+      "name": "invoice",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "sender": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Who sends it, with address"
+          },
+          "client": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Who it is for, with address"
+          },
+          "job": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The id of the one job it is about. Left out, all jobs"
+          },
+          "from": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The first day of the work"
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The last day of the work"
+          },
+          "lines": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "minutes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cents": {
+                  "type": "integer",
+                  "minimum": -1000000000,
+                  "description": "In the currency's smallest unit"
+                }
+              },
+              "required": [
+                "text",
+                "cents"
+              ]
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": -1000000000000,
+            "description": "The sum of the lines. The app compares it, and the minutes, with the shifts of these days"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "lines",
+          "total"
+        ]
+      },
+      "search_fields": [
+        "number",
+        "client"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "job": "write",
+      "shift": "write",
+      "setting": "write",
+      "invoice": "write"
+    }
+  }
+}

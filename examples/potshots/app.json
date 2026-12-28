@@ -1,0 +1,29 @@
+{
+  "about": "Two gardens, a wall, and vegetables to throw over it: a throwing game for two people and one phone, or one against the phone.",
+  "slug": "potshots",
+  "name": "Potshots",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"p\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#3f86ff\"/><stop offset=\"1\" stop-color=\"#0b3fd0\"/></linearGradient><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#2fd673\"/><stop offset=\"1\" stop-color=\"#068a4a\"/></linearGradient></defs><path d=\"M47 44C38 24 24 18 8 24C14 40 30 46 47 44Z\" fill=\"url(#g)\"/><path d=\"M52 44C62 24 76 18 92 24C86 40 70 46 52 44Z\" fill=\"#078a4b\"/><path d=\"M50 46C36 30 38 12 50 0C62 12 64 30 50 46Z\" fill=\"#19bd63\"/><path d=\"M50 46C46 30 47 14 50 0C62 12 64 30 50 46Z\" fill=\"#0ba355\"/><path d=\"M19 53H81L73 94C72.300 98 70 100 66 100H34C30 100 27.700 98 27 94Z\" fill=\"url(#p)\"/><path d=\"M68 56H80.500L73 94C72.300 98 70 100 66 100H57C65 90 69 74 68 56Z\" fill=\"#072a96\"/><path d=\"M15 38H85C88 38 90 40 90 43V54C90 57 88 59 85 59H15C12 59 10 57 10 54V43C10 40 12 38 15 38Z\" fill=\"#c4dcff\"/><path d=\"M58 38H85C88 38 90 40 90 43V54C90 57 88 59 85 59H54C58 52 59 45 58 38Z\" fill=\"#84b2ff\"/><circle cx=\"38\" cy=\"74\" r=\"10.500\" fill=\"#fff\"/><circle cx=\"62\" cy=\"74\" r=\"10.500\" fill=\"#fff\"/><circle cx=\"41.500\" cy=\"71\" r=\"5\" fill=\"#1c0b33\"/><circle cx=\"65.500\" cy=\"71\" r=\"5\" fill=\"#1c0b33\"/><ellipse cx=\"50\" cy=\"91\" rx=\"5\" ry=\"4.500\" fill=\"#1c0b33\"/><path d=\"M18 43H40\" stroke=\"#fff\" stroke-width=\"4\" stroke-linecap=\"round\"/></svg>",
+  "accent": "#ff1230",
+  "layers": [{ "name": "games", "version": "1.2.0" }],
+  "kinds": [
+    {
+      "name": "match",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "match": { "type": "string" },
+          "against": { "enum": ["person", "easy", "fair", "fierce"], "type": "string" },
+          "winner": { "enum": ["7", "9", "nobody"], "type": "string" },
+          "throws": { "type": "integer", "minimum": 0 },
+          "seconds": { "type": "integer", "minimum": 0 },
+          "headline": { "type": "string" },
+          "story": { "type": "string" }
+        },
+        "required": ["match", "against", "winner", "throws", "seconds", "headline", "story"]
+      },
+      "search_fields": ["headline", "story"]
+    }
+  ],
+  "grants": { "records": { "match": "write" } }
+}

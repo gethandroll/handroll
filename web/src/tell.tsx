@@ -38,13 +38,11 @@ export function Tell({
   const send = (e: Event) => {
     e.preventDefault();
     setSent(false);
-    void act
-      .run(() => call('/s/feedback', 'POST', { text, device, app_id: about }))
-      .then((ok) => {
-        if (!ok) return;
-        setText('');
-        setSent(true);
-      });
+    void act.run(async () => {
+      await call('/s/feedback', 'POST', { text, device, app_id: about });
+      setText('');
+      setSent(true);
+    });
   };
   return (
     <>

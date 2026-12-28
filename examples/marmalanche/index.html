@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1429b8">
+  <title>Marmalanche</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-screen="home">
+  <svg width="0" height="0" class="defs" aria-hidden="true">
+    <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#b36200"/><circle cx="12" cy="11" r="10" fill="#ffc800"/><path d="M12 5.4l1.9 3.9 4.2.5-3.1 3 .8 4.2-3.8-2.1-3.8 2.1.8-4.2-3.1-3 4.2-.5z" fill="#fff6c2"/></symbol>
+    <symbol id="i-cloth" viewBox="0 0 24 24"><path d="M2 4h20v14l-2.5 3-2.5-3-2.5 3-2.5-3-2.5 3L7 18l-2.5 3L2 18z" fill="#fff"/><path d="M2 4h20v4H2z" fill="#9fdcff"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5l14 8.5-14 8.5z" fill="currentColor"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 4L3 9.5 9 15v-3.6h4.5a3.8 3.8 0 010 7.6H7v3h6.5a6.8 6.8 0 000-13.6H9z" fill="currentColor"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18v3H3zM3 10.5h18v3H3zM3 16h18v3H3z" fill="currentColor"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M5.5 3.400L12 9.900l6.5-6.5 2.1 2.1-6.5 6.5 6.5 6.5-2.1 2.1-6.5-6.5-6.5 6.5-2.1-2.100L9.9 12 3.4 5.5z" fill="currentColor"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 1.5l3.2 6.7 7.3 1-5.3 5.1 1.3 7.300L12 18.100l-6.5 3.5 1.3-7.300L1.5 9.200l7.3-1z" fill="currentColor"/></symbol>
+  </svg>
+
+  <section id="stage" aria-label="The street"><canvas id="street" tabindex="-1" aria-label="The street, eleven steps down and seven across. Arrow keys choose a step, and the numbers a stall."></canvas></section>
+  <p id="say" class="sr" role="status"></p>
+  <p id="toast" role="status" hidden></p>
+
+  <main id="home">
+    <header class="label">
+      <h1>Marmalanche</h1>
+      <p>The fruit lorry is on its side. The wedding is at the bottom.</p>
+    </header>
+    <div id="card">
+      <p id="signed" class="note" hidden>This phone is signed out. Everything you play stays on it. <a href="/install">Sign in again</a> to share it.</p>
+      <p id="waiting" class="note" hidden></p>
+      <button id="on" type="button" class="big" hidden></button>
+      <section aria-labelledby="today-name">
+        <div class="day">
+          <h2 id="today-name"></h2>
+          <p id="today-about"></p>
+          <p id="empty" hidden>No first try here yet. Be the one to beat.</p>
+          <ol id="today-board" class="board" hidden></ol>
+          <button id="today" type="button" class="big sun"></button>
+          <button id="give-up" type="button" hidden></button>
+        </div>
+      </section>
+      <section aria-labelledby="streets-name">
+        <h2 id="streets-name">The streets</h2>
+        <ul id="streets"></ul>
+        <label class="switch"><input id="gentle" type="checkbox"> <span><b>Gentle hill</b> Twice the cloth, slower fruit, one star at most.</span></label>
+      </section>
+      <div class="pair">
+        <button id="open-book" type="button"></button>
+        <button id="open-set" type="button">Sound and help</button>
+      </div>
+    </div>
+  </main>
+
+  <header id="top" hidden>
+    <button id="menu-open" type="button" class="icon" aria-label="Open the menu"><svg><use href="#i-menu"/></svg></button>
+    <p id="coins" class="count"><svg aria-hidden="true"><use href="#i-coin"/></svg><span class="sr">Coins </span><b></b></p>
+    <p id="cloth" class="count"><svg aria-hidden="true"><use href="#i-cloth"/></svg><span class="sr">Clean squares of cloth </span><b></b></p>
+    <p id="spill" class="count"><span></span></p>
+  </header>
+  <button id="next" type="button" hidden><span id="next-word"></span><span id="next-fruit"></span></button>
+
+  <button id="bucket" type="button" hidden><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 14h26l-4 23H11z" fill="#1d3fe0"/><path d="M7 14h26l-1 6H8z" fill="#0d1c74"/><path d="M10 13l3-7 7 2 4-5 5 5 2 5z" fill="#8fe4ff"/><path d="M13 6l7 2-1 5h-9z" fill="#dff6ff"/></svg><span class="sr">Tip the bucket of ice</span></button>
+
+  <section id="deck" aria-label="Stalls" hidden>
+    <div id="line"><p id="line-text"></p><button id="drop" type="button" class="icon" aria-label="Put it away" hidden><svg><use href="#i-close"/></svg></button></div>
+    <div id="tray" role="group" aria-label="Stalls to build"></div>
+    <div id="stall" hidden>
+      <div id="sides"></div>
+      <div class="pair"><button id="aim" type="button"></button><button id="sell" type="button"></button></div>
+    </div>
+    <div id="acts">
+      <button id="pause" type="button" class="icon"><svg><use href="#i-pause"/></svg></button>
+      <button id="speed" type="button" class="icon"></button>
+      <button id="undo" type="button" class="icon" aria-label="Undo the last thing bought or sold"><svg><use href="#i-undo"/></svg></button>
+      <button id="go" type="button"></button>
+    </div>
+  </section>
+
+  <dialog id="end" aria-labelledby="end-title">
+    <p id="end-stars" class="stars" role="img"></p>
+    <h2 id="end-title"></h2>
+    <p id="end-note"></p>
+    <div id="end-why"><img id="end-fruit" alt="" width="72" height="72"><p id="end-tip"></p></div>
+    <p id="end-harm"></p>
+    <ol id="end-board" class="board" hidden></ol>
+    <div class="stack">
+      <button id="end-next" type="button" class="big sun"></button>
+      <button id="end-back" type="button"></button>
+      <button id="end-again" type="button"></button>
+      <button id="end-share" type="button"></button>
+      <button id="end-home" type="button">All streets</button>
+    </div>
+  </dialog>
+
+  <dialog id="facts" aria-labelledby="facts-title">
+    <h2 id="facts-title"></h2>
+    <ul id="facts-list" class="facts"></ul>
+    <button id="facts-close" type="button" class="big">Back to the street</button>
+  </dialog>
+
+  <dialog id="book" aria-labelledby="book-title">
+    <h2 id="book-title">Recipe book</h2>
+    <p>Two stalls that reach the same fruit can make something neither makes alone.</p>
+    <ul id="recipes" class="facts"></ul>
+    <h3>The fruit</h3>
+    <ul id="fruits" class="facts"></ul>
+    <button id="book-close" type="button" class="big">Close the book</button>
+  </dialog>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Paused</h2>
+    <label class="switch"><input id="effects" type="checkbox"> <b>Sounds</b></label>
+    <label class="switch"><input id="music" type="checkbox"> <b>Music</b></label>
+    <details>
+      <summary>How to play</summary>
+      <ul>
+        <li>Fruit rolls down the steps and along them, never up. The arrows show its way.</li>
+        <li>Pick a stall, tap a step, and press the big button. Slide your thumb on the street to try other steps. Nothing is bought until you press the button.</li>
+        <li>Fruit goes round what you build. Make its way longer, or lead it past your best stalls.</li>
+        <li>Tap a stall to improve or sell it. A side can go all the way only if the other stays at one.</li>
+        <li>The bucket of ice freezes the fruit round one step. You have one for each spill.</li>
+        <li>Sending a spill while fruit still rolls pays extra coins.</li>
+        <li>Three stars take 18 clean squares, two take 10.</li>
+        <li>Undo gives back all you paid, for as long as its arrow is lit.</li>
+        <li>A second stall of a kind costs a quarter more than the first, and so on. Two kinds side by side can do what neither does alone.</li>
+        <li>Each fruit that gets through ruins squares of the tablecloth. With none left, the street is lost.</li>
+        <li class="keys">Keyboard: arrows and numbers choose, Enter buys, Space sends the spill, B takes the bucket, P pauses, U undoes, Escape puts away.</li>
+      </ul>
+    </details>
+    <div class="stack">
+      <button id="menu-close" type="button" autofocus class="big sun"></button>
+      <button id="menu-book" type="button">Recipe book</button>
+      <button id="menu-again" type="button"></button>
+      <button id="menu-home" type="button">Leave it for later</button>
+    </div>
+  </dialog>
+
+  <div id="broken" role="alert" hidden><h2>The street cannot be drawn</h2><p id="broken-note"></p><button id="broken-again" type="button" class="big sun">Try again</button></div>
+</body>
+</html>

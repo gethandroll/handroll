@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#24123f">
+  <title>Westering</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="stage" tabindex="0" role="application" aria-label="The glider. Left and right lean it, down dives, up holds the nose up. Escape pauses. A screen reader hears how a flight went, and cannot fly one.">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <span id="thumb" aria-hidden="true" hidden><i></i></span>
+  </div>
+  <p id="live" class="sr" role="status"></p>
+
+  <header id="hud" hidden>
+    <div class="how-far">
+      <p id="far">0 m</p>
+      <p id="next" hidden></p>
+      <p id="fast" hidden></p>
+    </div>
+    <p id="sun" role="img" aria-label="Light left">
+      <svg viewBox="0 0 56 34" aria-hidden="true"><path class="arc" d="M6 28A22 22 0 0 1 50 28" /><circle id="sun-at" r="6" cx="28" cy="6" /><path class="sea" d="M0 29h56v5H0z" /></svg>
+    </p>
+    <button id="pause" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg></button>
+  </header>
+  <div id="word" hidden><p id="word-text"></p></div>
+
+  <main>
+    <section id="home" class="screen">
+      <div class="title">
+        <h1>Westering</h1>
+        <p id="today" class="tag"></p>
+      </div>
+      <div class="actions">
+        <p id="loading" class="tag" role="status">Making the islands</p>
+        <p id="empty" class="tag">How far can you get before the light goes?</p>
+        <p id="marks-line" class="tag" hidden></p>
+        <button id="fly" class="main" type="button" disabled>Fly</button>
+        <div class="two">
+          <button id="own" type="button">New islands</button>
+          <button id="calm" type="button">Calm flight</button>
+        </div>
+        <nav class="three" aria-label="More">
+          <button id="open-log" type="button">Flights</button>
+          <button id="open-sails" type="button">Sails</button>
+          <button id="open-set" type="button">Settings</button>
+        </nav>
+      </div>
+    </section>
+
+    <section id="paused" class="screen" hidden aria-labelledby="paused-title">
+      <div class="title">
+        <h2 id="paused-title">Paused</h2>
+        <p id="paused-far" class="tag"></p>
+      </div>
+      <div class="actions">
+        <button id="resume" class="main" type="button">Fly on</button>
+        <div class="two">
+          <button id="finish" type="button">End this flight</button>
+          <button id="paused-set" type="button">Settings</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="over" class="screen" hidden aria-labelledby="over-title">
+      <div class="title">
+        <h2 id="over-title">Down in the sea</h2>
+        <p id="over-far" class="figure">0 m</p>
+        <p id="over-line" class="tag"></p>
+      </div>
+      <div class="actions">
+        <ul id="over-marks"></ul>
+        <ol id="over-table" class="table" aria-label="Everybody’s farthest today"></ol>
+        <p id="over-note" class="tag" role="status" hidden></p>
+        <button id="again" class="main" type="button">Fly again</button>
+        <div class="two">
+          <button id="share" type="button">Share picture</button>
+          <button id="leave" type="button">Home</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="log" aria-labelledby="log-title">
+    <h2 id="log-title" tabindex="-1" autofocus>Flights</h2>
+    <p id="log-empty" hidden>No flights yet. The first one you finish is the one to beat.</p>
+    <div id="log-best" hidden><p>Your farthest</p><p id="log-far" class="figure"></p><p id="log-when"></p></div>
+    <section id="log-shared" hidden aria-labelledby="log-today"><h3 id="log-today">Today, everybody</h3><ol id="log-table" class="table"></ol></section>
+    <section id="log-week" hidden aria-labelledby="log-days"><h3 id="log-days">Your days</h3><ol id="log-list" class="bars"></ol></section>
+    <p id="log-note" class="note" hidden></p>
+    <form id="number-form">
+      <h3><label for="number">Islands by their number</label></h3>
+      <p id="number-says" class="note">Every number from 1 to 999,999 makes its own chain. Tell a friend yours.</p>
+      <div class="row"><input id="number" name="number" inputmode="numeric" autocomplete="off" placeholder="284113" aria-describedby="number-says"><button type="submit">Fly them</button></div>
+    </form>
+    <div class="foot"><button class="close" type="button">Close</button></div>
+  </dialog>
+
+  <dialog id="sails" aria-labelledby="sails-title">
+    <h2 id="sails-title" tabindex="-1" autofocus>Sails</h2>
+    <p class="note">Each mark you earn in a flight dyes you a new sail.</p>
+    <ul id="sail-list"></ul>
+    <div class="foot"><button class="close" type="button">Close</button></div>
+  </dialog>
+
+  <dialog id="set" aria-labelledby="set-title">
+    <h2 id="set-title" tabindex="-1" autofocus>Settings</h2>
+    <button id="set-effects" class="switch" type="button" role="switch" aria-checked="true">Wind and sounds</button>
+    <button id="set-music" class="switch" type="button" role="switch" aria-checked="true">Music</button>
+    <button id="set-up" class="switch" type="button" role="switch" aria-checked="false"><span>Slide up to dive<small>Off: slide down to dive</small></span></button>
+    <h3>How to fly</h3>
+    <ul class="how">
+      <li>Put a thumb anywhere. Slide it sideways to lean, down to dive, up to hold the nose up.</li>
+      <li>Let go after a dive, and the speed carries you up.</li>
+      <li>Arrows under a cloud are rising air. Purple strokes are air that sinks.</li>
+      <li>The side of a hill that the wind blows on lifts you, and the side behind it pulls you down: watch the strokes.</li>
+      <li>Come low over a whale, and its breath throws you up.</li>
+      <li>Sparks are white at your own height and amber above or below it. Each holds the sun up a little, and a whole string gives a push.</li>
+      <li>The lantern under you lifts you up once, when you would come down. A hoop gives you other wings and a new lantern.</li>
+      <li>On land you kick off again, for 15 seconds of light. With less than that left, land ends the flight.</li>
+      <li>The sea ends it too, unless you come in fast and skip.</li>
+    </ul>
+    <div class="foot"><button class="close" type="button">Close</button></div>
+  </dialog>
+
+  <div id="notices">
+    <p id="signin" class="bar" hidden>This phone is signed out. Your flights are safe on it. <a href="/install">Sign in to save them</a></p>
+  </div>
+  <section id="nogl" class="screen" hidden>
+    <div class="title"><h2>No picture</h2><p id="nogl-text" class="tag">This browser cannot draw in WebGL 2, which Westering needs. Try the latest Safari or Chrome.</p></div>
+    <div class="actions"><button id="redraw" class="main" type="button">Open it again</button></div>
+  </section>
+</body>
+</html>

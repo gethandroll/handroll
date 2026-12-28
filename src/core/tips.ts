@@ -20,7 +20,7 @@ import { DEFAULT_GATES } from './auth';
 import { tip as counted } from './counters';
 import { crossing, directory, owned } from './db';
 import { push } from './push';
-import { OPEN_TODAY, turnstileReady, utcDayStart } from './signup';
+import { SPOTS_TAKEN, turnstileReady } from './signup';
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -194,13 +194,12 @@ async function read(env: Env, owners: Owner[] | null, now: number): Promise<Fact
   return rows.results.map((r) => ({ ...r, did: JSON.parse(r.did), apps: JSON.parse(r.apps ?? '[]') }));
 }
 
-/** Whether a stranger may join Handroll now: the door is open, has its Turnstile keys, and today's number is not reached. */
-async function door(env: Env, now: number): Promise<boolean> {
+/** Whether a stranger may join Handroll now: the door is open, has its Turnstile keys, and a spot is free. */
+async function door(env: Env): Promise<boolean> {
   const row = await directory(env)
-    .prepare(`SELECT open, daily_cap, ${OPEN_TODAY} AS joined FROM signup WHERE id = 1`)
-    .bind(utcDayStart(now))
-    .first<{ open: number; daily_cap: number; joined: number }>();
-  return row?.open === 1 && turnstileReady(env) && row.joined < row.daily_cap;
+    .prepare(`SELECT open, spots, ${SPOTS_TAKEN} AS taken FROM signup WHERE id = 1`)
+    .first<{ open: number; spots: number; taken: number }>();
+  return row?.open === 1 && turnstileReady(env) && row.taken < row.spots;
 }
 
 // ---- the rule ----------------------------------------------------------------------------------------------------
@@ -471,7 +470,7 @@ export const tips: TipsCore = {
     const may = ios ? TIPS.filter((t) => !ASKS.includes(t)) : TIPS;
     now = Math.floor(now);
     for (let i = 0; i < ATTEMPTS; i++) {
-      const [[f], friend] = await Promise.all([read(env, [owner], now), door(env, now)]);
+      const [[f], friend] = await Promise.all([read(env, [owner], now), door(env)]);
       if (!f) return null;
       const state = JSON.parse(f.tips) as TipState;
       const p = plan(f, state, now, friend, may);
@@ -530,7 +529,7 @@ export const tips: TipsCore = {
 
   async sweep(env, now) {
     now = Math.floor(now);
-    const [everyone, friend] = await Promise.all([read(env, null, now), door(env, now)]);
+    const [everyone, friend] = await Promise.all([read(env, null, now), door(env)]);
     let sends = 0;
     // One owner's trouble, such as an account removed since the read, is theirs alone: the others still get their turn.
     for (const f of everyone) {

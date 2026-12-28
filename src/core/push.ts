@@ -22,6 +22,7 @@ import { mustBeRunning, storedGrants } from './scripts';
 import { appHost, superHost, vapidSubject } from '../host';
 import { call, run } from './effect';
 import { crossing, directory, owned, type Batchable, type Handle } from './db';
+import { appNotFound, reaches } from './reach';
 
 const MAX_DEVICES = 10; // per app and person: a runaway page cannot grow the fan-out
 const MAX_TTL = 86_400; // seconds: the longest a push service holds a message for a device that is off, and the default
@@ -85,9 +86,10 @@ async function scoped(env: Env, actor: Actor, appId: string | null) {
   if (appId !== null && actor.type !== 'session' && 'appId' in actor && actor.appId !== appId) throw new CoreError(404, 'not_found', 'No such app');
   if (
     appId !== null &&
-    !(await owned(env, actor.owner).prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first())
+    (!reaches(actor, appId) ||
+      !(await owned(env, actor.owner).prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
   )
-    throw new CoreError(404, 'not_found', 'No such app');
+    throw appNotFound(actor, 'No such app');
   const ok = actor.type === 'session' ? appId === null : actor.type === 'app' && actor.appId === appId;
   if (!ok)
     throw new CoreError(
@@ -360,8 +362,8 @@ export const push: PushCore = {
       throw new CoreError(403, 'forbidden', 'this script may not send notifications');
     const { title, body, url, ttl, urgency, badge } = checkNotification(input);
     const db = owned(env, actor.owner);
-    if (!(await db.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
-      throw new CoreError(404, 'not_found', 'No such app');
+    if (!reaches(actor, appId) || !(await db.prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, actor.owner).first()))
+      throw appNotFound(actor, 'No such app');
     if (actor.type === 'script') await mustBeRunning(env, actor);
 
     // Nobody subscribed: nothing to send, so nothing is taken from either limit. That it reached nobody is noted once, until a

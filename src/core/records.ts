@@ -21,6 +21,7 @@ import { waitUntil } from 'cloudflare:workers';
 import {
   CoreError,
   LIMITS,
+  NEW_ACCOUNT,
   type Actor,
   type EventAction,
   type KindDef,
@@ -38,8 +39,10 @@ import { crossing, owned, type Batchable } from './db';
 import { asCoreError } from './errors';
 import { key as fileKey } from './files';
 import { historyGuard, historyRefused, jsonBytes } from './history';
+import { newcomerGuard } from './newcomers';
 import { quota } from './quota';
 import { countWrite } from './ratelimit';
+import { appNotFound, reaches } from './reach';
 import { scratch, scratchGuard, scratchRefused } from './scratch';
 import { mustBeRunning, scripts, storedGrants } from './scripts';
 import { recordValidator } from './validate';
@@ -60,12 +63,14 @@ export interface AppCtx {
   grants: ScriptGrants;
   /** Whether the owner's agents may use the app's records: its agent switch. */
   agent_records: boolean;
+  agents_kept_out: number | null;
 }
 
 /** Load an app the actor may address: 404 if missing, another owner's, or not the app, preview or script actor's own, so
  * an app's token cannot tell whether another app exists. */
 export async function loadApp(env: Env, actor: Actor, appId: string): Promise<AppCtx> {
   if ('appId' in actor && actor.appId !== appId) throw new CoreError(404, 'not_found', `no app ${appId}`);
+  if (!reaches(actor, appId)) throw appNotFound(actor, `no app ${appId}`);
   // An actor that carries its access was read with its token, so it is not older than the request.
   const access =
     (actor.type === 'app' || actor.type === 'preview') && actor.appId === appId && actor.access ? actor.access : await readAccess(env, actor.owner, appId);
@@ -76,12 +81,13 @@ export async function loadApp(env: Env, actor: Actor, appId: string): Promise<Ap
     listens: access.listens,
     grants: actor.type === 'script' ? (actor.trial ?? (await storedGrants(env, actor.owner, appId))) : {},
     agent_records: access.agent_records,
+    agents_kept_out: access.agents_kept_out,
   };
 }
 
 /** Refuses an agent or a preview the app's records, and their files, while its agent switch is off. */
 export function reachRecords(actor: Actor, ctx: AppCtx) {
-  if (keptFromAgents(actor, ctx.agent_records)) throw agentsOff();
+  if (keptFromAgents(actor, ctx.agent_records)) throw agentsOff(ctx.agents_kept_out);
 }
 
 /** The member an actor stands for, the person whose id a record's authors hold; none for the owner's side. */
@@ -152,6 +158,8 @@ const view = (r: Row): RecordView => ({
   ...(r.updated_by !== null && { updated_by: r.updated_by }),
 });
 
+type Put = Awaited<ReturnType<RecordsCore['put']>>;
+
 /** The four tables a store works over, and whether it is the scratch. */
 interface Store {
   scratch: boolean;
@@ -210,6 +218,13 @@ const FIND_WORDS = 16;
 const FIND_WORD_CHARS = 100;
 
 /**
+ * A delete of a record's search row by its id and app, which reads the whole search table unless `unless` holds.
+ * CROSS JOIN keeps the condition first: where it gives no row, the search table is not read.
+ */
+const scanSql = (s: Store, unless: string) =>
+  `DELETE FROM ${s.fts} WHERE rowid IN (SELECT f.rowid FROM json_each(CASE WHEN ${unless} THEN '[]' ELSE '[1]' END) CROSS JOIN ${s.fts} f WHERE f.record_id = ? AND f.app_id = ?)`;
+
+/**
  * Statements that delete a record's search row. The table holds everyone's rows and FTS5 can look one up only by its
  * words: a delete by `record_id` reads every row there is. So the row is found by the words it was indexed under, `text`.
  * A row those do not find is looked for by id, which only then reads the whole table: one whose words are signs alone, or
@@ -218,9 +233,7 @@ const FIND_WORD_CHARS = 100;
  */
 function unindexStmts(env: Env, s: Store, owner: string, appId: string, id: string, kind: KindDef, text: string): Batchable<'owned'>[] {
   const db = owned(env, owner);
-  // CROSS JOIN keeps the condition first: where it gives no row, the search table is not read.
-  const scan = (unless: string) =>
-    `DELETE FROM ${s.fts} WHERE rowid IN (SELECT f.rowid FROM json_each(CASE WHEN ${unless} THEN '[]' ELSE '[1]' END) CROSS JOIN ${s.fts} f WHERE f.record_id = ? AND f.app_id = ?)`;
+  const scan = (unless: string) => scanSql(s, unless);
   if (!hasWord(text))
     return [
       db
@@ -240,6 +253,47 @@ function unindexStmts(env: Env, s: Store, owner: string, appId: string, id: stri
 }
 
 /**
+ * Statements that take a purged record's data out of a store's history: its events keep who did what and when, and the
+ * answers kept for a retry, a remove's and a put's, keep their keys: without its key, a put sent again would make the
+ * record again.
+ */
+function forgetStmts(env: Env, s: Store, owner: string, appId: string, id: string): Batchable<'owned'>[] {
+  const db = owned(env, owner);
+  return [
+    db.prepare(`UPDATE ${s.events} SET before = NULL, after = NULL WHERE owner = ? AND app_id = ? AND record_id = ?`).bind(owner, appId, id),
+    db
+      .prepare(
+        `UPDATE ${s.idempotency} SET response = json_set(response, '$.record.data', json('{}')) WHERE owner = ?1 AND app_id = ?2 AND instr(response, ?3) > 0 AND response ->> '$.record.id' = ?3`,
+      )
+      .bind(owner, appId, id),
+    db
+      .prepare(
+        `UPDATE ${s.idempotency} SET response = json_set(response, (SELECT r.fullkey || '.data' FROM json_each(response, '$.records') r WHERE r.value ->> 'id' = ?3), json('{}')) WHERE owner = ?1 AND app_id = ?2 AND instr(response, ?3) > 0 AND EXISTS (SELECT 1 FROM json_each(response, '$.records') r WHERE r.value ->> 'id' = ?3)`,
+      )
+      .bind(owner, appId, id),
+  ];
+}
+
+/**
+ * Statements that take a purged record's copy out of the app's scratch, whatever the preview made of it. `copy` is the
+ * copy as read before the batch, which finds its search row. A preview may change it before the batch runs: the copy is
+ * deleted at any version, and its search row is then looked for by id.
+ */
+function uncopyStmts(env: Env, owner: string, ctx: AppCtx, id: string, copy: RecordView | undefined): Batchable<'owned'>[] {
+  const s = SCRATCH;
+  const db = owned(env, owner);
+  const kind = copy && (ctx.kinds.get(copy.kind) ?? { name: copy.kind, schema: {} });
+  return [
+    ...(kind && !copy.deleted ? unindexStmts(env, s, owner, ctx.id, id, kind, searchText(kind, copy.data)) : []),
+    db
+      .prepare(scanSql(s, `(SELECT version FROM ${s.records} WHERE app_id = ? AND owner = ? AND id = ?) IS ?`))
+      .bind(ctx.id, owner, id, copy?.version ?? null, id, ctx.id),
+    db.prepare(`DELETE FROM ${s.records} WHERE id = ? AND owner = ? AND app_id = ?`).bind(id, owner, ctx.id),
+    ...forgetStmts(env, s, owner, ctx.id, id),
+  ];
+}
+
+/**
  * Statements that move a record to `next` (fts rows included), plus its event, the bytes the event adds to the
  * history (its before and after JSON), for the batch's `historyGuard`, and the bytes of the record's data it stores.
  * The event comes last: idempotency reads last_insert_rowid(). Every statement that finds the record by id names its
@@ -254,6 +308,7 @@ function writeStmts(
   prev: RecordView | null,
   next: RecordView | null,
   undoes: number | null = null,
+  run = actor.type === 'script' ? actor.run : null,
 ): { stmts: Batchable<'owned'>[]; bytes: number; data: number } {
   const db = owned(env, actor.owner);
   const r = (next ?? prev)!;
@@ -292,21 +347,7 @@ function writeStmts(
       .prepare(
         `INSERT INTO ${s.events} (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, before, after, undoes, run_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       )
-      .bind(
-        actor.owner,
-        ctx.id,
-        actor.type,
-        actor.id,
-        actor.name,
-        action,
-        r.id,
-        r.kind,
-        before,
-        after,
-        undoes,
-        actor.type === 'script' ? actor.run : null,
-        stampOf(s, actor),
-      ),
+      .bind(actor.owner, ctx.id, actor.type, actor.id, actor.name, action, r.id, r.kind, before, after, undoes, run, stampOf(s, actor)),
   );
   return { stmts: out, bytes: jsonBytes(before) + jsonBytes(after), data: jsonBytes(data) };
 }
@@ -435,16 +476,28 @@ async function takenIds(env: Env, s: Store, owner: string, appId: string, ids: s
   if (row) throw taken(row.id);
 }
 
-/** What a batch writes, in bytes: the events' before and after JSON, and the records' data. */
+/** What a batch writes, in bytes: the events' before and after JSON, and the records' data; and the key a retry is answered by. */
 interface Written {
   history: number;
   data: number;
+  key?: string;
 }
+
+/** What a changed record adds beside its data: its rows, its event's, and what the indexes hold of both. */
+const RECORD_ROWS = 1_000;
+
+/**
+ * About what D1 stores for a batch, for what a new account may add (src/core/newcomers.ts): the events; the data in its
+ * row, its search text, the index of that and the answer kept for a retry; and that answer's key, in its row and index.
+ * It was 0.85 to 1.1 of what D1 grew by for records of 300 characters to 100 kB.
+ */
+const storedSize = (records: number, { history, data, key = '' }: Written) => records * RECORD_ROWS + history + 4 * data + 2 * jsonBytes(key);
 
 /**
  * The guards that go last in a batch. In the live store the owner's quotas and the day's history; in a scratch the one
  * guard on what the scratch has taken, which counts the events and the data both. The owner's own undo is counted in the
- * history but never refused (`refuse`), which a scratch has no use for: it is started again instead.
+ * history but never refused (`refuse`), which a scratch has no use for: it is started again instead. In both, a new
+ * account is held to what it may add, with some room for its owner's undo.
  */
 async function guards(
   env: Env,
@@ -456,8 +509,9 @@ async function guards(
   now: number,
   refuse = true,
 ): Promise<Batchable<'owned'>[]> {
-  if (s.scratch) return scratchGuard(env, actor.owner, appId, written.history + written.data, now);
-  return [...(await quotaGuards(env, actor, changes)), historyGuard(env, actor.owner, written.history, now, refuse)];
+  const newcomer = newcomerGuard(env, actor.owner, storedSize(changes.length, written), now, refuse ? 0 : NEW_ACCOUNT.owner_bytes);
+  if (s.scratch) return [...scratchGuard(env, actor.owner, appId, written.history + written.data, now), newcomer];
+  return [...(await quotaGuards(env, actor, changes)), historyGuard(env, actor.owner, written.history, now, refuse), newcomer];
 }
 
 /** Runs the actor's batch; returns the ids from every `RETURNING id` statement, in order. */
@@ -609,7 +663,7 @@ function build(s: Store): RecordsCore {
       // A check that refuses the write reads it first, since a replay is refused by what the first call did (the record's
       // version moved on, its id is taken).
       const key = idempotencyKey && idemKey(actor, 'put', idempotencyKey);
-      const priorOf = () => (key ? stored<{ records: RecordView[]; event_ids: number[] }>(env, s, actor.owner, appId, key) : null);
+      const priorOf = () => (key ? stored<Put>(env, s, actor.owner, appId, key) : null);
       const refused = async (err: unknown) => {
         const prior = await priorOf();
         if (prior) return prior;
@@ -651,8 +705,11 @@ function build(s: Store): RecordsCore {
       const now = Date.now();
       const stamp = stampOf(s, actor);
       const stmts: Batchable<'owned'>[] = [];
-      const written: Written = { history: 0, data: 0 };
+      const written: Written = { history: 0, data: 0, key: key || undefined };
       const member = memberOf(actor);
+      // An agent's write of several records is taken back as one, so its events share an id, as those of a script's run do.
+      const run = actor.type === 'script' ? actor.run : actor.type === 'agent' && input.length > 1 ? crypto.randomUUID() : null;
+      const call = actor.type === 'agent' && run ? { run_id: run } : {};
       const changes = input.map((p: PutRecord): [RecordView | null, RecordView] => {
         const prev = p.version === undefined ? null : current.get(p.id!)!;
         // Built field by field, so nothing else the caller sent, such as an author, reaches the record.
@@ -668,7 +725,7 @@ function build(s: Store): RecordsCore {
               deleted: null,
               ...(member && { created_by: member, updated_by: member }),
             };
-        const write = writeStmts(env, s, actor, ctx, prev ? 'record.update' : 'record.create', prev, next);
+        const write = writeStmts(env, s, actor, ctx, prev ? 'record.update' : 'record.create', prev, next, null, run);
         stmts.push(...write.stmts);
         written.history += write.bytes;
         written.data += write.data;
@@ -685,14 +742,14 @@ function build(s: Store): RecordsCore {
             .prepare(
               `INSERT INTO ${s.idempotency} (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_ids', json((SELECT json_group_array(id) FROM (SELECT id FROM ${s.events} WHERE id > last_insert_rowid() - ? ORDER BY id)))), ?)`,
             )
-            .bind(actor.owner, appId, key, JSON.stringify({ records: out }), input.length, now),
+            .bind(actor.owner, appId, key, JSON.stringify({ records: out, ...call }), input.length, now),
         );
       }
       stmts.push(...(await guards(env, s, actor, appId, changes, written, now)));
       try {
         const event_ids = await commit(env, actor, appId, stmts);
         if (!s.scratch) kick(env, actor, ctx);
-        return { records: out, event_ids };
+        return { records: out, event_ids, ...call };
       } catch (err) {
         // A removed owner's rows are gone, someone let out may not read, a day's history used up and a full scratch are about no one record: re-reading would explain nothing.
         if (err instanceof CoreError && (err.status === 401 || err.status === 429 || err.status === 413)) throw err;
@@ -745,7 +802,7 @@ function build(s: Store): RecordsCore {
             .bind(actor.owner, appId, key, JSON.stringify({ record: next }), now),
         );
       }
-      stmts.push(...(await guards(env, s, actor, appId, [[prev, next]], { history: bytes, data }, now)));
+      stmts.push(...(await guards(env, s, actor, appId, [[prev, next]], { history: bytes, data, key: key || undefined }, now)));
       try {
         const [event_id] = await commit(env, actor, appId, stmts);
         if (!s.scratch) kick(env, actor, ctx);
@@ -806,10 +863,10 @@ function build(s: Store): RecordsCore {
     },
 
     async undoRun(env, actor, appId, runId) {
-      // Never a member's: a run's changes are the script's.
+      // Never a member's: a run's changes are the script's, and a call's the agent's.
       const ctx = await open(env, s, actor, appId);
       if (actor.type !== 'session' && actor.type !== 'agent')
-        throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can undo a script run');
+        throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can undo a whole run or call');
       const { results } = await owned(env, actor.owner)
         .prepare(
           `SELECT id, action, record_id, before, after, undone_by FROM ${s.events} WHERE run_id = ? AND owner = ? AND app_id = ? AND action IN (${Object.keys(
@@ -835,7 +892,11 @@ function build(s: Store): RecordsCore {
       const changes: [RecordView, RecordView][] = [];
       const written: Written = { history: 0, data: 0 };
       for (const ev of todo) {
-        if (!ev.after) throw new CoreError(409, 'conflict', `record ${ev.record_id} was purged, so run ${runId} cannot be undone`);
+        if (!ev.after)
+          throw new CoreError(409, 'conflict', `record ${ev.record_id} was purged, so run ${runId} cannot be undone`, {
+            current: null,
+            record_id: ev.record_id,
+          });
         const after = JSON.parse(ev.after) as RecordView;
         const prev = at.get(ev.record_id);
         const expected = walked.get(ev.record_id)?.version ?? prev?.version;
@@ -873,7 +934,8 @@ function build(s: Store): RecordsCore {
       const prev = (await readRows(env, s, ctx, actor.owner, [id])).get(id);
       if (!prev) throw new CoreError(404, 'not_found', `no record ${id}`);
       if (!prev.deleted) throw new CoreError(409, 'conflict', `record ${id} is not in the trash`);
-      // Permanent includes the event log: earlier events keep who did what and when, but lose the data.
+      const copy = s.scratch ? undefined : (await readRows(env, SCRATCH, ctx, actor.owner, [id])).get(id);
+      // Permanent includes the history and, for the owner's record, the copy a preview's scratch may hold.
       // The record's files go with it: each row is deleted and its key left in `file_removals`, where the cron deletes
       // the bytes. `fileKey(owner, '')` is the owner's prefix, so the key is built from each row's id in the batch.
       // A scratch record claimed no file, so a scratch purge has none to remove.
@@ -889,20 +951,9 @@ function build(s: Store): RecordsCore {
                   .prepare('INSERT OR REPLACE INTO file_removals (key, at) SELECT ?1 || id, ?2 FROM record_files WHERE owner = ?3 AND record_id = ?4')
                   .bind(fileKey(actor.owner, ''), Date.now(), actor.owner, id),
                 db.prepare('DELETE FROM record_files WHERE owner = ? AND record_id = ?').bind(actor.owner, id),
+                ...uncopyStmts(env, actor.owner, ctx, id, copy),
               ]),
-          db.prepare(`UPDATE ${s.events} SET before = NULL, after = NULL WHERE owner = ? AND app_id = ? AND record_id = ?`).bind(actor.owner, ctx.id, id),
-          // So do the answers kept for a retry, a remove's and a put's. The keys stay: without its key, a put sent again
-          // would make the record again.
-          db
-            .prepare(
-              `UPDATE ${s.idempotency} SET response = json_set(response, '$.record.data', json('{}')) WHERE owner = ?1 AND app_id = ?2 AND instr(response, ?3) > 0 AND response ->> '$.record.id' = ?3`,
-            )
-            .bind(actor.owner, ctx.id, id),
-          db
-            .prepare(
-              `UPDATE ${s.idempotency} SET response = json_set(response, (SELECT r.fullkey || '.data' FROM json_each(response, '$.records') r WHERE r.value ->> 'id' = ?3), json('{}')) WHERE owner = ?1 AND app_id = ?2 AND instr(response, ?3) > 0 AND EXISTS (SELECT 1 FROM json_each(response, '$.records') r WHERE r.value ->> 'id' = ?3)`,
-            )
-            .bind(actor.owner, ctx.id, id),
+          ...forgetStmts(env, s, actor.owner, ctx.id, id),
           db
             .prepare(
               `INSERT INTO ${s.events} (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

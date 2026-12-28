@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#00b84a" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#05381f" media="(prefers-color-scheme: dark)">
+  <title>Tablecloth</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="grown.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <p id="said" class="unseen" role="status"></p>
+
+  <main id="home">
+    <header>
+      <h1 id="whose">Tablecloth</h1>
+      <button id="grown-ups" type="button">Grown-ups<span id="look" hidden><span class="unseen">, please look</span><b aria-hidden="true">!</b></span></button>
+    </header>
+    <div class="slot" id="home-cloth"></div>
+    <section id="standing" aria-label="How the cloth is going">
+      <p id="note" hidden></p>
+      <p id="count"></p>
+      <p id="empty"></p>
+      <ul id="dishes" aria-label="At the picnic"></ul>
+      <button id="see" type="button" hidden>See the picnic</button>
+    </section>
+    <footer><button id="start" type="button" class="big">Start</button></footer>
+  </main>
+
+  <main id="play" hidden aria-label="A round">
+    <header>
+      <button id="leave" type="button" aria-label="Stop for now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+      <div id="seam" role="img"></div>
+      <button id="say" type="button" aria-label="Read it out" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h4l5 4.5V5L8 9.5zM16.5 9a4.5 4.5 0 0 1 0 6M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+    </header>
+    <div id="ground">
+      <div id="card">
+        <h1 id="question"></h1>
+        <span id="equals" aria-hidden="true">=</span>
+        <p id="answer"></p>
+      </div>
+      <p id="reply"></p>
+    </div>
+    <div id="pad" role="group" aria-label="Your answer">
+      <button id="show-me" type="button">Show me</button>
+    </div>
+    <section id="help" aria-labelledby="question" hidden>
+      <div id="dots" role="img"></div>
+      <div id="how"></div>
+      <button id="go-on" type="button" class="big">Go on</button>
+    </section>
+  </main>
+
+  <main id="done" hidden>
+    <h1 id="done-title"></h1>
+    <div class="slot" id="done-cloth"></div>
+    <section id="done-words" aria-label="This round"></section>
+    <footer>
+      <button id="again" type="button" class="big">Another round</button>
+      <button id="home-again" type="button">Finish</button>
+    </footer>
+  </main>
+
+  <main id="grown" hidden></main>
+
+  <dialog id="square" aria-labelledby="square-title">
+    <div id="square-patch"></div>
+    <h2 id="square-title" tabindex="-1" autofocus></h2>
+    <p id="square-says"></p>
+    <div id="square-days" role="img"></div>
+    <p id="square-state"></p>
+    <div id="square-dots" role="img"></div>
+    <div id="square-how"></div>
+    <nav aria-label="Other squares">
+      <button type="button" data-go="0,-1" aria-label="Square to the left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 5l-7 7 7 7"/></svg></button>
+      <button type="button" data-go="-1,0" aria-label="Square above"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5 11l7-7 7 7"/></svg></button>
+      <button type="button" data-go="1,0" aria-label="Square below"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15M5 13l7 7 7-7"/></svg></button>
+      <button type="button" data-go="0,1" aria-label="Square to the right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 5l7 7-7 7"/></svg></button>
+    </nav>
+    <button id="square-close" type="button" class="big">Back to the cloth</button>
+  </dialog>
+
+  <dialog id="gate" aria-labelledby="gate-title">
+    <h2 id="gate-title" tabindex="-1" autofocus>For grown-ups</h2>
+    <p>Hold the button for two seconds. That keeps small fingers out. It is not a lock.</p>
+    <button id="hold" type="button" class="big"><span id="held"></span><span>Hold to open</span></button>
+    <button id="gate-close" type="button">Back to the cloth</button>
+  </dialog>
+</body>
+</html>

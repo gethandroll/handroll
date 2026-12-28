@@ -2,11 +2,11 @@
 
 Dec 13, 2026
 
-How one app gets made: create, preview, approve, publish, install, change. The tools are in `src/mcp/tools/`, what an agent is told in `src/mcp/instructions.ts` and `client/guide/`. Where things are kept is in [data-architecture](data-architecture.md); the MCP server itself is in [architecture](architecture.md#agents-over-mcp).
+How an app gets made: create, preview, approve, publish, install, change. Tools are in `src/mcp/tools/`, what an agent is told in `src/mcp/instructions.ts` and `client/guide/`. Where things are kept is in [data-architecture](data-architecture.md); the MCP server itself is in [architecture](architecture.md#agents-over-mcp).
 
 - **The owner** acts in a chat with their agent and in Handroll: the super app on `example.com`, and each app on `<slug>--<user>.example.com` (`example.com` stands for your Handroll's domain).
 - **The agent** is Claude, ChatGPT, Gemini or another MCP client on the owner's subscription. It calls tools on `example.com/mcp` and opens previews in a browser of its own.
-- **Handroll** is the one Worker. It calls no model to build anything.
+- **Handroll** is the one Worker. It calls no model to build.
 
 ```mermaid
 sequenceDiagram
@@ -21,7 +21,7 @@ sequenceDiagram
   U->>A: Add the MCP server in the agent's settings
   A->>M: Connect as an OAuth client
   M->>U: Consent page, approved with a passkey
-  M-->>A: OAuth grant, good for every app
+  M-->>A: OAuth grant, for every app or those ticked
 
   Note over U,M: Ask and create (gated)
   U->>S: Type the ask
@@ -80,7 +80,7 @@ The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends 
 
 ## 6. Publish
 
-`publish_app` opens the draft and makes it live. One that does not start is refused, or waits for the owner on request; with no browser free it goes unopened. A first version goes live at once, as approving `create_app` covered it; later ones wait by default. A new `script.js` whose grants name a host always waits, as that approval showed no code. The request is pinned to the draft's exact files. The owner sees each change. An open app then shows "Update ready, tap to reload". The app's brief comes with `create_app`, and with a `publish_app` that changes it.
+`publish_app` opens the draft and makes it live. One that does not start is refused, or waits for the owner on request; with no browser free it goes unopened. A first version goes live at once, as approving `create_app` covered it; later ones wait by default. Two always wait: a new `script.js` whose grants name a host, and any version while the owner keeps agents out. The request is pinned to the draft's exact files. The owner sees each change. An open app shows "New version ready". The app's brief comes with `create_app`, and with a `publish_app` that changes it.
 
 `publish_app` with an earlier `version` is a rollback, through the same gate. An app has at most one draft and one live version; every version is kept.
 
@@ -92,11 +92,11 @@ Only the owner can install, and no device reaches the app's records until they d
 2. Handroll returns the browser to the app's host with a one-time code, good only in that browser, and swaps it for an installed-app token: a host-only, HttpOnly `__Host-app` cookie for 400 days, limited to the app's `grants`.
 3. The owner installs the page to the home screen. When Chrome's prompt is slow, dismissed or never offered, the page shows the steps. From Add to the installed icon, system taps included, it took 7 taps on Android (a Pixel emulator with an older Chrome) and 6 on an iPad in Safari, against a target of 3.
 
-In use, every write is checked against its kind's schema and version and lands in `events`. Offline, the app opens from its cache and queues writes, sent in order once it is back. A change to a kind the script listens to is handed to `onRecord`; a schedule runs `scheduled`. The owner can undo a write or a whole script run.
+In use, every write is checked against its kind's schema and version and lands in `events`. Offline, the app opens from its cache and queues writes, sent in order once it is back. A change to a kind the script listens to is handed to `onRecord`; a schedule runs `scheduled`. The owner can undo one write, script run or agent call.
 
 ## 8. Change it later
 
-The same loop, from the ask box on the app's page. The agent reads with `get_app`, `get_app_file` and `list_app_records`, then `write_app_files`, `preview_app` and `publish_app`. Publishing waits again by default, as does any change that adds to the app.
+The same loop, from the ask box on the app's page: `get_app`, `get_app_file` and `list_app_records`, then `write_app_files`, `preview_app` and `publish_app`. Publishing waits by default, as does any change that adds to the app; both can wait at once.
 
 ## 9. Routines: the agent's own part
 
@@ -114,7 +114,7 @@ The owner hears of a waiting change three ways: the agent relays the link, their
 | Installed app's grants | `change_app_grants` | When adding, unless the `change_grants` gate is off. The camera, the microphone and the location wait as well while `sensitive_grants` is on. Removing applies at once |
 | Script grants | `change_script_grants`, or `script_grants` on `create_app` | When adding, unless the `sensitive_grants` gate is off, and with it `change_grants` (or `create_app`, for a new app). Removing applies at once |
 | Add a routine, or change what the owner reads of one | `change_app_routines` | Under the `create_app` gate. Rewording instructions or removing applies at once; `claim_routine` never waits |
-| Publish or roll back | `publish_app` | By default, but not a first version. Always for a new script with hosts |
+| Publish or roll back | `publish_app` | By default, but not a first version. Always as section 6 says |
 | Draft files, records, script runs, notifications | `write_app_files`, `git_sync`, `put_app_records`, `delete_app_record`, `undo`, `dry_run_script`, `run_script`, `send_notification` | No. Record writes are in `events` and can be undone; a run acts within approved grants; a notification reaches only devices that turned them on |
 
 Each change that waits has a tool of its own, so a client can tell from the tool what it is asked to allow. The owner's own changes in the super app are never gated.
@@ -128,7 +128,7 @@ Core leaves an approval in D1 and pushes the owner's phone without the call wait
 | Follows tasks (`io.modelcontextprotocol/tasks`) | A task, `working`, with the approval link in its status. The agent goes on working | `tasks/get`; when decided, the task is `completed` with the tool's result |
 | Any other | `{"status": "pending", "approval": {id, url}, "message"}` | `get_approval` with the id |
 
-- **The task is the approval.** Its id is `apr-<approval id>`; nothing else is stored. Cancelling the task does not withdraw the request.
+- **The task is the approval.** Its id is `apr-<approval id>`; nothing else is stored. Cancelling a pending task withdraws the request.
 - **The client is never asked a question**, by elicitation or inside a task: the owner may be on their phone, not in front of the agent.
 - **Only the owner's passkey session can approve**, and the change applies the moment they do.
 - **A decided request** reads `applied` with the app as it is now, or `denied`. A denied request is not to be sent again unchanged.

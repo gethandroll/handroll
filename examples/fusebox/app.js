@@ -768,8 +768,6 @@ $('#add-deed').addEventListener('click', () => editDeed(null));
 runtime();
 function runtime() {
   handroll.on('change', load);
-  handroll.on('update-ready', () => { $('#update').hidden = false; });
-  $('#reload').addEventListener('click', () => handroll.applyUpdate());
   handroll.on('write-failed', (error) => { toast(`Not saved: ${error.message}`); load(); });
 }
 

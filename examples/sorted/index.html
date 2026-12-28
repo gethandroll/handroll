@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#00b84a">
+  <title>Sorted</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="home" inert>
+    <header class="top">
+      <h1>Sorted</h1>
+      <button id="open-help" class="square" type="button" aria-label="How to play">?</button>
+    </header>
+    <p id="notice" class="notice" hidden></p>
+    <button id="today" type="button">
+      <span class="plate"><span id="today-date"></span><b id="today-name"></b></span>
+      <span class="pull" id="today-do"></span>
+    </button>
+    <button id="open-count" type="button"><span id="run"></span><span class="more" aria-hidden="true">Your count</span></button>
+
+    <section id="written" class="none" aria-labelledby="own-title">
+      <h2 id="own-title" tabindex="-1">Written for you</h2>
+      <ul id="own"></ul>
+      <div id="empty">
+        <p id="empty-words"></p>
+        <p class="ask" id="ask"></p>
+        <button type="button" class="copy" data-copy="ask">Copy the sentence</button>
+      </div>
+      <p id="own-failed" class="notice" hidden>Your agent’s puzzles could not be read just now. They are looked for again when there is a connection.</p>
+    </section>
+
+    <section id="drawers" aria-labelledby="all-title">
+      <h2 id="all-title"></h2>
+      <p id="all-line"></p>
+      <p><button id="more" class="link" type="button"></button></p>
+      <ol id="cabinet"></ol>
+    </section>
+  </main>
+
+  <main id="game" hidden>
+    <header class="top">
+      <button id="back" class="square" type="button" aria-label="Back to all the drawers">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg>
+      </button>
+      <h1 id="game-name" tabindex="-1"></h1>
+      <p id="left"><span id="left-words"></span><span id="screws" aria-hidden="true"></span></p>
+    </header>
+    <p id="over" class="over" hidden></p>
+    <ol id="shut" aria-label="Drawers shut"></ol>
+    <div id="play">
+      <div id="strips" role="group" aria-label="Words to sort"></div>
+      <p id="say" role="status"></p>
+      <div id="desk">
+        <div class="tools">
+          <button id="shuffle" type="button">Shuffle</button>
+          <button id="clear" type="button">Clear</button>
+        </div>
+        <div id="drawer">
+          <div id="slots" aria-hidden="true"></div>
+          <button id="submit" type="button"></button>
+        </div>
+      </div>
+    </div>
+    <div id="result" hidden>
+      <section id="wrong" aria-labelledby="wrong-title">
+        <h2 id="wrong-title">What you tried</h2>
+        <ul></ul>
+        <div id="fits"></div>
+      </section>
+      <section id="traps" aria-labelledby="traps-title">
+        <h2 id="traps-title">What was there to fool you</h2>
+        <ul></ul>
+      </section>
+      <p id="kept"></p>
+      <div class="ends">
+        <button id="share" class="hot" type="button">Tell a friend</button>
+        <button id="next" type="button"></button>
+        <button id="again" type="button"></button>
+        <button id="home-again" type="button">All the drawers</button>
+      </div>
+      <p id="shared" class="unseen" role="status"></p>
+      <textarea id="share-text" readonly rows="4" aria-label="The text to copy" hidden></textarea>
+    </div>
+  </main>
+
+  <dialog id="help" aria-labelledby="help-title">
+    <h2 id="help-title">How to play</h2>
+    <ol class="rules">
+      <li>Sixteen words, four drawers. Every drawer takes the four words that <b>share something</b>.</li>
+      <li>Tap four words and <b>shut the drawer</b>. If they belong together, it shuts and says why.</li>
+      <li>If only three of them do, it says <b>one away</b>. Four mistakes end the puzzle.</li>
+      <li>Some words look at home in the wrong drawer. That is no accident.</li>
+    </ol>
+    <p>The holes in a shut drawer say how hard it was: one is plain, four will make you groan.</p>
+    <p id="help-days"></p>
+    <label class="switch"><input id="sound" type="checkbox"> Sound</label>
+    <button class="hot close" type="button">Start sorting</button>
+  </dialog>
+
+  <dialog id="count" aria-labelledby="count-title">
+    <h2 id="count-title">Your count</h2>
+    <p id="count-run"></p>
+    <dl id="numbers"></dl>
+    <p id="count-line"></p>
+    <button class="hot close" type="button">Close</button>
+  </dialog>
+</body>
+</html>

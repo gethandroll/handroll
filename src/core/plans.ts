@@ -1,16 +1,16 @@
-import { BILLING_INTERVALS, CoreError, LIMITS, PAID_PLANS, PLANS, type PlanKey, type PlansCore, type PlanView } from '../contract';
+import { BILLING_INTERVALS, CoreError, LIMITS, PAID_PLANS, PLANS, type HeldPlan, type PlanKey, type PlansCore, type PlanView } from '../contract';
 import { crossing, directory, owned } from './db';
 import { wakeAll } from './idle';
 import { billingOn, lockedSql, planSql } from './plan-sql';
-import { asAdmin } from './users';
+import { asAdmin, isAdmin } from './users';
 
 // Which plan an account is on, and what that allows. One table, `plans`, holds at most one row per account: a Stripe
 // subscription (src/core/billing.ts) and an admin's grant write the same row, so a lapse, a grant running out and a
 // cancel at the period's end all come down to `until` passing, and nothing needs a job to notice. With billing off,
 // as on every Handroll that has not set BILLING to "on", no plan applies and every limit is the one in LIMITS.
 
-/** Accounts that exist when billing is first turned on hold the larger plan at no charge until this date. */
-const FOUNDING_UNTIL = Date.UTC(2028, 0, 5);
+/** Accounts that exist when billing is first turned on hold the larger plan at no charge until then: noon UTC, so that it is the same day in the United States. */
+export const FOUNDING_UNTIL = Date.UTC(2028, 0, 5, 12);
 
 type Row = {
   plan: string;
@@ -45,6 +45,14 @@ export function prices(env: Env): Record<string, { amount?: string; ids: string[
   } catch {
     return {};
   }
+}
+
+/** A `plans` row in the admin's words: see `HeldPlan`. */
+export function heldPlan(row: { plan: PlanKey; until: number; source: 'stripe' | 'grant'; note: string } | null): HeldPlan {
+  if (!row || row.plan === 'free' || row.until <= Date.now()) return { says: 'Free', can: 'give' };
+  const until = new Date(row.until).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+  const paid = row.source === 'stripe';
+  return { says: `${{ hobby: 'Hobby', pro: 'Pro' }[row.plan]} until ${until} (${paid ? 'paid' : row.note || 'given'})`, can: paid ? null : 'end' };
 }
 
 export const plans: PlansCore = {
@@ -84,7 +92,7 @@ export const plans: PlansCore = {
   async view(env, owner) {
     if (!billingOn(env)) return null;
     const now = Date.now();
-    const [r, plan] = await Promise.all([row(env, owner), plans.effective(env, owner)]);
+    const [r, plan, admin] = await Promise.all([row(env, owner), plans.effective(env, owner), isAdmin(env, owner)]);
     if (plan === null) return null;
     const apps = await owned(env, owner).prepare('SELECT COUNT(*) AS n FROM apps WHERE owner = ? AND deleted IS NULL').bind(owner).first<number>('n');
     const held = r && r.until > now ? r : null;
@@ -98,7 +106,7 @@ export const plans: PlansCore = {
       cancelled: !!paid?.cancel_at,
       renews: ahead && !!paid?.renews,
       source: held?.source ?? null,
-      limits: { apps: PLANS[plan].apps, app_members: PLANS[plan].app_members },
+      limits: { apps: admin ? null : PLANS[plan].apps, app_members: PLANS[plan].app_members },
       used: { apps: apps ?? 0 },
       manage: r?.subscription ? 'portal' : plan === 'free' ? 'checkout' : null,
       refund: r?.refund && r.refund > now - 30 * 86_400_000 ? r.refund : null,
@@ -113,7 +121,7 @@ export const plans: PlansCore = {
 
   async locked(env, owner, appId) {
     if (!billingOn(env)) return false;
-    const locked = await owned(env, owner)
+    const locked = await crossing(env, 'plans.locked')
       .prepare(`SELECT ${lockedSql('a', '?3')} AS locked FROM apps a WHERE a.id = ?1 AND a.owner = ?2 AND a.deleted IS NULL`)
       .bind(appId, owner, Date.now())
       .first<number>('locked');
@@ -137,7 +145,7 @@ export const plans: PlansCore = {
     if (plan === 'free') {
       // The Stripe customer stays, so a person who pays later keeps one customer at Stripe.
       await db.prepare("UPDATE plans SET until = ?2, updated = ?2 WHERE owner = ?1 AND source = 'grant'").bind(owner, now).run();
-      return;
+      return heldPlan(null);
     }
     // Again in the write: a payment may land between the read and here, and a subscription is never written over.
     const [written] = await db.batch([
@@ -151,5 +159,6 @@ export const plans: PlansCore = {
       ...wakeAll(db, owner),
     ]);
     if (!written!.meta.changes) throw paying;
+    return heldPlan({ plan, until: until as number, source: 'grant', note });
   },
 };

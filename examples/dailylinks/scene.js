@@ -1109,19 +1109,20 @@ export function createScene(THREE, canvas, { dark = false, reduced = false, view
    * The follow view's yaw for the ball at rest at (`x`, `z`): the one whose view, which always holds the ball and the way
    * ahead, shows the most felt, so the stretch of the hole the ball is on fills the screen. Between two that nearly tie, the
    * one with the way ahead up the screen. The last yaw stays unless another shows clearly more, so the camera does not swing
-   * round between two views that are about as good.
+   * round between two views that are about as good; from the overview it does not turn right round between two such either.
    */
   function chooseFollowYaw(x, z) {
     let best = null;
-    let kept = null;
+    const scores = new Map();
     for (const turn of TURNS) {
       const { v, ahead } = followView(x, z, turn);
       const up = (ahead[0] - x) * Math.cos(turn) + (ahead[1] - z) * Math.sin(turn);
       const s = feltShown(v) + 0.03 * Math.sign(up);
       if (!best || s > best.s) best = { s, turn };
-      if (turn === followYaw) kept = s;
+      scores.set(turn, s);
     }
-    if (kept === null || best.s > kept + 0.08) followYaw = best.turn;
+    const last = followYaw ?? (Math.cos(best.turn - yaw) < -0.5 ? yaw : best.turn);
+    followYaw = best.s > scores.get(last) + 0.08 ? best.turn : last;
   }
 
   /** Sets the goal of the camera for the ball at `x`, `z`. */

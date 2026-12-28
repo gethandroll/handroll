@@ -3,6 +3,7 @@ import * as THREE from '/_handroll/lib/three@0.187.0/index.js';
 import RAPIER from '/_handroll/lib/rapier3d@0.21.0/index.js';
 import { createLoop } from '/_handroll/lib/loop@1.0.1/index.js';
 import { drag, keys } from '/_handroll/lib/pointer@1.1.0/index.js';
+import { settle } from '/_handroll/lib/settle@1.0.1/index.js';
 import { LEVELS, createSim } from './sim.js';
 import { createScene3D } from './scene3d.js';
 import { createFlat } from './flat.js';
@@ -179,9 +180,10 @@ function onWin() {
   $('#saved').textContent = '';
   clears.push({ level: lv, ms, falls });
   hud.hidden = true;
+  // A tap meant for the game presses none of the result's buttons: they wait until the tapping stops.
   won.hidden = false;
+  settle(won);
   game.mode = 'won';
-  ($('#next').hidden ? $('#retry') : $('#next')).focus({ preventScroll: true });
   handroll.records.create('clear', { level: lv, ms, falls })
     .then((res) => { if (res?.queued) $('#saved').textContent = 'Saved on this phone, syncs when you are back online.'; })
     .catch((e) => { $('#saved').textContent = `Time not saved: ${e.message || e}`; });
@@ -355,8 +357,6 @@ addEventListener('resize', resize);
 screen.orientation?.addEventListener?.('change', () => setTimeout(resize, 100));
 
 handroll.on('change', loadClears);
-handroll.on('update-ready', () => { $('#update').hidden = false; });
-$('#reload').addEventListener('click', () => handroll.applyUpdate());
 handroll.on('write-failed', (e) => { $('#saved').textContent = `Time not saved: ${e.message}`; });
 handroll.on('auth-required', () => { $('#saved').textContent = 'Open the app from Handroll again to save times.'; });
 

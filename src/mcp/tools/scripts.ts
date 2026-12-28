@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { LIMITS, type HeldAnswer, type ScriptBrief, type ScriptEvent, type ScriptGrants, type ScriptOutcome } from '../../contract';
 import { apps } from '../../core/apps';
-import { scratch } from '../../core/scratch';
+import { scratch, scratchAge } from '../../core/scratch';
 import { brief, scripts } from '../../core/scripts';
 import { clockAt } from '../../preview-run';
 import { gated } from '../gated';
@@ -72,8 +72,8 @@ const outcome = z.looseObject({
 
 type RunArgs = { app: string; handler: 'scheduled' | 'onRecord'; events?: z.infer<typeof scriptEvent>[]; draft?: boolean; answers?: HeldAnswer[] };
 
-/** Runs the handler once and says in a sentence what came of it. `at` is the time the script has, when a dry run was given one. */
-async function runOnce({ env, actor }: Call, { app, handler, events, draft, answers }: RunArgs, dryRun: boolean, trial?: ScriptGrants, at?: number) {
+/** Runs the handler once and says in a sentence what came of it. `age` is a dry run's scratch's, and `at` the time the script has, when it was given one. */
+async function runOnce({ env, actor }: Call, { app, handler, events, draft, answers }: RunArgs, dryRun: boolean, age = '', trial?: ScriptGrants, at?: number) {
   const now = Date.now();
   const { id } = await appOf(env, actor, app);
   const filled = events?.map((e, i): ScriptEvent => ({
@@ -113,7 +113,7 @@ async function runOnce({ env, actor }: Call, { app, handler, events, draft, answ
   const held = requests.length
     ? ` ${requests.length} outside ${requests.length === 1 ? 'write was' : 'writes were'} held and not sent: "requests" shows ${requests.length === 1 ? 'it' : 'them'}. The script went on with the answers you gave, else 200 and {}.`
     : '';
-  return ok({ ok: passed, result, error, logs, writes, notifications, requests, usage, ms, run_id, message: message + held + had });
+  return ok({ ok: passed, result, error, logs, writes, notifications, requests, usage, ms, run_id, message: `${message}${held}${had} ${age}`.trimEnd() });
 }
 
 const ANSWER_CHARS = 150_000; // a tool's whole result on the wire, which holds its answer twice: as text and as structured content
@@ -126,7 +126,7 @@ type SeriesEntry = { at: string; outcome: ScriptOutcome | ScriptBrief };
  * last run lose its own detail, one field at a time.
  */
 function fitted(answer: Record<string, unknown> & { series: SeriesEntry[] }) {
-  const room = ANSWER_CHARS - 1_000;
+  const room = ANSWER_CHARS - 1_300;
   const wire = (a: object) => JSON.stringify(ok(a)).length;
   const without = (k: number) => ({
     ...answer,
@@ -150,7 +150,7 @@ function fitted(answer: Record<string, unknown> & { series: SeriesEntry[] }) {
 }
 
 /** `runs` runs of the schedule, as `scripts.series` makes them, and in a sentence what came of them. */
-async function runSeries({ env, actor }: Call, { app, handler, draft, answers }: RunArgs, runs: number, trial?: ScriptGrants, at?: number) {
+async function runSeries({ env, actor }: Call, { app, handler, draft, answers }: RunArgs, runs: number, age: string, trial?: ScriptGrants, at?: number) {
   const done = await scripts.series(env, actor, (await appOf(env, actor, app)).id, {
     handler,
     runs,
@@ -182,7 +182,7 @@ async function runSeries({ env, actor }: Call, { app, handler, draft, answers }:
   ].join('');
   const message =
     `Dry run of the schedule at its next ${ran} due ${ran === 1 ? 'time' : 'times'}, each under its own clock, on one scratch: the app's records are unchanged, no notification or outside write was sent (GET requests and AI are real)${trial ? ', and the grants you proposed were not stored' : ''}. ` +
-    `The top level is the last run; "series" lists the ${series.length} that wrote, notified, held a request or failed, each with its due time "at". ${stop}${left}`;
+    `The top level is the last run; "series" lists the ${series.length} that wrote, notified, held a request or failed, each with its due time "at". ${stop}${left} ${age}`;
   return ok({ ...shown, message });
 }
 
@@ -241,9 +241,9 @@ tool({
     const time = at === undefined ? undefined : clockAt(at, Date.now());
     const { id } = await appOf(call.env, call.actor, args.app);
     // A first copy is made here, for the agent, and not by the script, so that it counts as read (src/core/scratch.ts).
-    await (records ? scratch.start(call.env, call.actor, id, records) : scratch.state(call.env, call.actor, id));
+    const age = scratchAge(await (records ? scratch.start(call.env, call.actor, id, records) : scratch.state(call.env, call.actor, id)));
     const proposed = script_grants as ScriptGrants | undefined;
-    return runs === undefined ? runOnce(call, args, true, proposed, time) : runSeries(call, args, runs, proposed, time);
+    return runs === undefined ? runOnce(call, args, true, age, proposed, time) : runSeries(call, args, runs, age, proposed, time);
   },
 });
 

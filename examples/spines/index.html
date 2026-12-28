@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#b90000" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#4a000c" media="(prefers-color-scheme: dark)">
+  <title>Spines</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body data-tab="shelf">
+<header id="top">
+  <h1 id="name">Spines</h1>
+  <p id="standing" role="status"></p>
+  <div id="tools"></div>
+</header>
+<nav id="tabs" aria-label="Screens"></nav>
+<main id="main" tabindex="-1">
+  <div id="notices"></div>
+  <p id="wait" hidden></p>
+  <section id="shelf">
+    <div id="empty" hidden>
+      <h2>Room for every book you’ve read</h2>
+      <p>Type a title and an author. Its spine is made for you.</p>
+      <button type="button" class="go" data-do="add">Add your first book</button>
+      <button type="button" data-do="bring">Bring them in from Goodreads or StoryGraph</button>
+    </div>
+    <div id="boards"></div>
+  </section>
+  <section id="pile" hidden></section>
+  <section id="year" hidden></section>
+</main>
+<section id="bed" aria-label="Reading now" hidden></section>
+<div id="toast" role="status"></div>
+
+<dialog id="add" aria-labelledby="add-name">
+  <form id="add-form" novalidate autocomplete="off">
+    <header><h2 id="add-name">Add a book</h2><button type="button" class="square" data-do="close" aria-label="Close"></button></header>
+    <canvas id="add-spine" aria-hidden="true"></canvas>
+    <label for="add-title">Title</label>
+    <input id="add-title" name="title" maxlength="300" placeholder="Piranesi" enterkeyhint="next" autocapitalize="words">
+    <p id="add-title-error" class="error" role="alert"></p>
+    <p id="add-hint" role="status"></p>
+    <div class="pair">
+      <div><label for="add-author">Author</label><input id="add-author" name="author" maxlength="200" placeholder="Susanna Clarke" enterkeyhint="done" autocapitalize="words"></div>
+      <div><label for="add-pages">Pages</label><input id="add-pages" name="pages" inputmode="numeric" maxlength="5" placeholder="245" enterkeyhint="done"></div>
+    </div>
+    <p id="add-pages-error" class="error" role="alert"></p>
+    <div id="add-authors"></div>
+    <label class="when">If finished, when <select id="add-when"></select></label>
+    <div class="three" role="group" aria-label="Where does it go?">
+      <button type="submit" value="reading">Reading it</button>
+      <button type="submit" value="finished">Finished it</button>
+      <button type="submit" value="want">Want it</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="at" aria-labelledby="at-name">
+  <form id="at-form" novalidate autocomplete="off">
+    <header><h2 id="at-name"></h2><button type="button" class="square" data-do="close" aria-label="Close"></button></header>
+    <canvas id="at-spine" aria-hidden="true"></canvas>
+    <div class="where"><label for="at-n" id="at-unit">Page</label><input id="at-n" inputmode="numeric" maxlength="5" enterkeyhint="done"><span id="at-of"></span></div>
+    <p id="at-n-error" class="error" role="alert"></p>
+    <input id="at-slide" type="range" min="0" step="1" aria-label="How far you are">
+    <div class="steps" role="group" aria-label="Turn pages"><button type="button" data-step="-1">−1</button><button type="button" data-step="1">+1</button><button type="button" data-step="10">+10</button><button type="button" data-step="25">+25</button></div>
+    <div id="at-total"><label for="at-pages">How many pages has it?</label><input id="at-pages" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="320" enterkeyhint="done"><p id="at-pages-error" class="error" role="alert"></p></div>
+    <p id="at-pace"></p>
+    <button type="submit" class="go" id="at-save"></button>
+    <div class="row"><button type="button" data-do="finish">Finished it</button><button type="button" data-do="unit" id="at-other"></button><button type="button" data-do="open-this">About the book</button></div>
+  </form>
+</dialog>
+
+<dialog id="book" aria-labelledby="book-name"><div id="book-in"></div></dialog>
+
+<dialog id="find" aria-labelledby="find-name">
+  <header><h2 id="find-name">Find a book</h2><button type="button" class="square" data-do="close" aria-label="Close"></button></header>
+  <div id="hits"></div>
+  <div class="ask"><div id="only" role="group" aria-label="Show only"></div><label for="find-words">Title, author, tag or who has it</label><input id="find-words" type="search" autocomplete="off" enterkeyhint="search" placeholder="Le Guin"></div>
+</dialog>
+
+<dialog id="order" aria-labelledby="order-name">
+  <header><h2 id="order-name">Arrange the shelf</h2><button type="button" class="square" data-do="close" aria-label="Close"></button></header>
+  <div id="orders" role="radiogroup" aria-labelledby="order-name"></div>
+</dialog>
+
+<dialog id="more" aria-labelledby="more-name">
+  <header><h2 id="more-name">More</h2><button type="button" class="square" data-do="close" aria-label="Close"></button></header>
+  <button type="button" data-do="bring">Bring in books from a file</button>
+  <button type="button" data-do="take-out">Export all your books</button>
+  <h3>Your agent can help</h3>
+  <p>Say it to your agent in words like these:</p>
+  <ul>
+    <li>“Look up the pages, year and series of my books in Spines.”</li>
+    <li>“Put three books on my pile that suit what I gave five stars, and say why.”</li>
+    <li>“Write about my reading year in Spines.”</li>
+  </ul>
+  <h3>Good to know</h3>
+  <p>A book is as thick as its pages, and a series gets a matching set. Open a book to change how its spine looks.</p>
+  <p id="sharing"></p>
+</dialog>
+
+<dialog id="bring" aria-labelledby="bring-name">
+  <header><h2 id="bring-name">Bring in your books</h2><button type="button" class="square" data-do="close" aria-label="Close"></button></header>
+  <div id="bring-how">
+    <p>Both of these give you a file with all your books, ending in .csv. Get it, then choose it here.</p>
+    <p><b>Goodreads</b>, on its website: My Books, Import and export, Export library.</p>
+    <p><b>StoryGraph</b>: your profile, Manage account, Export StoryGraph library.</p>
+  </div>
+  <label class="file go"><span>Choose the file</span><input id="bring-file" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain"></label>
+  <div id="bring-found" role="status"></div>
+</dialog>
+</body>
+</html>

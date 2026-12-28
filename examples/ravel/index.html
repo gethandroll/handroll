@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffc800">
+  <title>Ravel</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <canvas id="ground" aria-hidden="true"></canvas>
+  <canvas id="air" aria-hidden="true"></canvas>
+
+  <header>
+    <button id="menu-open" class="square" type="button" aria-label="Open the menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
+    </button>
+    <div class="place">
+      <h1 class="unseen">Ravel</h1>
+      <p id="where"></p>
+      <p id="cloth-name"></p>
+    </div>
+    <button id="extras-open" class="square" type="button">
+      <span id="pips" aria-hidden="true"></span>
+      <span class="word" aria-hidden="true">Extra</span>
+    </button>
+  </header>
+
+  <main id="play">
+    <ol id="words" class="unseen" aria-label="The words on the cloth"></ol>
+    <div id="letters" role="group" aria-label="The letters on the loop"></div>
+    <p id="empty" hidden>Trace the letters of a word with one finger</p>
+    <p id="note" aria-hidden="true"></p>
+  </main>
+  <button id="sew" type="button" hidden>Sew it</button>
+  <div id="corners">
+    <button id="mix" class="square" type="button" aria-label="Mix the letters">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c5 0 5.5 10 10.5 10H21M3 17h3.5c1.700 0 2.900-1.200 3.900-2.700M21 7h-4c-1.700 0-2.900 1.200-3.900 2.700M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>
+      <span class="word" aria-hidden="true">Mix</span>
+    </button>
+    <button id="hint" class="square" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M8.5 15c-1.8-1.3-3-3.3-3-5.5a6.5 6.5 0 0 1 13 0c0 2.2-1.2 4.2-3 5.5z"/></svg>
+      <span class="word" aria-hidden="true">Hint</span>
+      <span id="needles" aria-hidden="true"></span>
+    </button>
+  </div>
+
+  <section id="end" aria-labelledby="end-title" hidden>
+    <canvas id="end-picture" aria-hidden="true"></canvas>
+    <div class="end-words">
+      <h2 id="end-title"></h2>
+      <p id="end-note"></p>
+      <p id="end-dots" aria-hidden="true"></p>
+      <p id="end-extras"></p>
+    </div>
+    <button id="next" class="primary" type="button" aria-disabled="true">Next level</button>
+  </section>
+  <p id="say" class="unseen" role="status"></p>
+  <section id="notice" class="notice" aria-label="Saving" hidden>
+    <p id="notice-text" role="alert"></p>
+    <button id="notice-close" type="button">Close</button>
+  </section>
+
+  <dialog id="extras" aria-labelledby="extras-title">
+    <div class="dialog-top">
+      <h2 id="extras-title" tabindex="-1" autofocus>Extra words</h2>
+      <button class="square close" type="button" aria-label="Close extra words">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <p id="extras-list"></p>
+    <p>A real word that is not on the cloth is an extra word. Five of them make a hint that keeps the gold edge. The first five of each level count.</p>
+    <p id="extras-count" class="strong"></p>
+  </dialog>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <div class="dialog-top">
+      <h2 id="menu-title" tabindex="-1" autofocus>Ravel</h2>
+      <button class="square close" type="button" aria-label="Close the menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+
+    <section aria-labelledby="cloths-title">
+      <h3 id="cloths-title">Your cloths</h3>
+      <p id="cloths-note"></p>
+      <ul id="cloths"></ul>
+    </section>
+
+    <section aria-labelledby="made-title">
+      <h3 id="made-title">Sewn for you</h3>
+      <p id="made-note">Ask your agent for a level of your own, from names and places you know: “Make a Ravel pattern from our family’s names.”</p>
+      <ul id="made"></ul>
+    </section>
+
+    <section aria-labelledby="set-title">
+      <h3 id="set-title">Settings</h3>
+      <label class="switch"><span>Sound</span><input id="sound" type="checkbox" role="switch"></label>
+      <label id="buzz-row" class="switch"><span>Buzz</span><input id="buzz" type="checkbox" role="switch"></label>
+    </section>
+
+    <section aria-labelledby="how-title">
+      <h3 id="how-title">How it works</h3>
+      <p>Trace a word on the loop and lift your finger. Go back over the letter before to undo one. Find every word on the cloth to finish the level. There is no clock and nothing to lose.</p>
+      <p>Hint sews one letter on. The number is how many you have in hand: extra words and finished cloths earn them. With none left you can still have hints, but that picture gets no gold edge.</p>
+      <p>You can also tap letters one at a time, then “Sew it”. With keys: type a word and press Enter, Backspace to take a letter back, Escape to start again.</p>
+    </section>
+  </dialog>
+</body>
+</html>

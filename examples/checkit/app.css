@@ -179,7 +179,7 @@ h1::after{content:".";color:#bceaca}
   box-shadow:2px 2px 0 #514056;
 }
 
-/* Taped / pinned notebook slips for updates, auth, and load errors */
+/* Taped / pinned notebook slips for auth and load errors */
 #alerts:not(:empty){padding-top:14px}
 .note-banner{
   position:relative;
@@ -210,7 +210,6 @@ h1::after{content:".";color:#bceaca}
   border:1px solid rgba(48,36,58,.24);
   pointer-events:none;
 }
-.note-update{background:#fff0b3}
 .note-auth{background:#fad7e4}
 .note-error{
   background:#f9d8d8;

@@ -7,7 +7,7 @@ Handroll is a remote [Model Context Protocol (MCP)](https://modelcontextprotocol
 * **Authentication:** OAuth, approved in your browser with your passkey
 * **Protocol:** MCP revision 2026-07-28, and earlier revisions
 
-A client that loads skills gets the authoring guide as the skill `build-a-handroll-app`. One that follows tasks hears of your approvals itself; others get the approval link to pass on.
+A client that loads skills gets the authoring guide as `build-a-handroll-app`. One that follows tasks hears of your approvals itself; others get a link to pass on.
 
 ## Supported Agents at a Glance
 
@@ -18,25 +18,25 @@ A client that loads skills gets the authoring guide as the skill `build-a-handro
 | **Claude** | Dec 3, 2026 | Installed | Nothing found | Its tile in Handroll, or **Customize → Connectors** |
 | **ChatGPT** | Dec 3, 2026 | Installed | Nothing found | `chatgpt.com/plugins` → **+ → Add custom MCP server** |
 | **Gemini** | Dec 3, 2026 | Installed | Nothing found | `gemini.google.com` → **Settings → Connected Apps → Custom apps** |
-| **Gemini CLI** | Not yet | — | — | `gemini mcp add --transport http` |
-| **Codex** | Not yet | — | — | `codex mcp add --url` |
+| **Gemini CLI** | Not tested | — | — | `gemini mcp add --transport http` |
+| **Codex** | Not tested | — | — | `codex mcp add --url` |
 | **Muse** | Dec 23, 2026 | Connected | Nothing found | Ask Muse in a chat |
-| **Grok** | Not yet | — | — | `grok.com/connectors` → **New Connector → Custom** |
+| **Grok** | Not tested | — | — | `grok.com/connectors` → **New Connector → Custom** |
 | **Grok Bot** | Dec 22, 2026 | Connected | Nothing found | Ask Grok Bot in a chat |
 
 ## Setup by Agent
 
-Each section but Muse's follows the client's own documentation, read on Dec 23, 2026. If a menu has changed, follow that. Every client ends on Handroll's page in your browser, where you approve with your passkey.
+Each section but Muse's follows the client's own documentation, read on Dec 27, 2026. If a menu has changed, follow that. Every client ends on Handroll's page: approve with your passkey.
 
 ### Claude
 
-Web, Desktop and Code, on every plan ([custom connectors](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp)). On Team or Enterprise, an owner adds the connector under **Organization settings → Connectors** first.
+Web, Desktop and Code, on every plan ([custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp): one on Free). On Team or Enterprise, an owner adds it under **Organization settings → Connectors** first.
 
-The super app's "Connect an agent" card has a tile for each agent.
+The super app's "Connect an agent" card has a tile for each agent but Gemini CLI.
 
-**On the hosted Handroll** Claude's opens [Handroll's listing](https://claude.ai/directory/connectors/handroll) in Claude's directory. Choose **Connect to Claude** or **Add**, and approve. Or search for it under **Customize → Connectors** ([steps](https://claude.com/docs/connectors/getting-started)).
+**On the hosted Handroll** Claude's opens [its directory listing](https://claude.ai/directory/connectors/handroll). Choose **Connect to Claude** or **Add**, and approve. Or search under **Customize → Connectors** ([steps](https://claude.com/docs/connectors/getting-started)).
 
-**On your own Handroll** it opens Claude's **Add custom connector** box filled in ([link form](https://claude.com/docs/connectors/building/directory-vs-custom)):
+**On your own** it opens Claude's **Add custom connector** box filled in ([link form](https://claude.com/docs/connectors/building/directory-vs-custom)):
 
 ```text
 https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Handroll&connectorUrl=https%3A%2F%2Fexample.com%2Fmcp
@@ -45,12 +45,12 @@ https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=
 Choose **Add**, then **Connect**. By hand:
 
 1. **Customize → Connectors**, **+ Add**, **Add custom connector**.
-2. Name **Handroll**, URL `https://example.com/mcp`, **Continue**.
-3. Keep **OAuth**, choose **Add**, then **Connect**, and approve.
+2. Enter `https://example.com/mcp`, **Continue**.
+3. Name it **Handroll**, keep **OAuth**, choose **Add**, then **Connect**, and approve.
 
-Then turn Handroll on from a chat's `+` menu.
+Turn it on from a chat's `+` menu.
 
-**Claude Code** uses your `claude.ai` connectors. To add Handroll to it alone ([docs](https://code.claude.com/docs/en/mcp)), untried:
+**Claude Code**, signed in to the same account, has your `claude.ai` connectors. To add Handroll there alone ([docs](https://code.claude.com/docs/en/mcp)), untried:
 
 ```sh
 claude mcp add --transport http --scope user handroll https://example.com/mcp
@@ -59,7 +59,7 @@ claude mcp login handroll
 
 ### ChatGPT
 
-On the web. Works on Plus. On Business, Enterprise or Edu, admins add it or allow members ([custom MCP servers](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta), [connect your plugin](https://developers.openai.com/apps-sdk/deploy/connect-chatgpt)).
+Added on the web only. Works on Plus. On Business an admin adds it; on Enterprise or Edu, so can members an admin allows ([custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)).
 
 1. At `chatgpt.com/plugins`, choose **+**, then **Add custom MCP server**.
 2. Name **Handroll**, and under **Connection** `https://example.com/mcp`.
@@ -69,22 +69,22 @@ On the web. Works on Plus. On Business, Enterprise or Edu, admins add it or allo
 
 ### Gemini
 
-Needs a personal Google Account, 18+, US, English, history on. Added on the web, it works on mobile too ([custom apps](https://support.google.com/gemini/answer/17209137)).
+Needs a personal Google Account, 18+, US, English, history on. Added on the web, it works on phones too ([custom apps](https://support.google.com/gemini/answer/17209137)).
 
 1. On `gemini.google.com`, open **Settings → Connected Apps** (or **Personal Intelligence → Connected Apps**).
-2. Under **Custom apps**, choose **Add a custom app**, enter `https://example.com/mcp`, and leave **Advanced features** closed.
+2. Under **Custom apps**, enter `https://example.com/mcp`. With a custom app already there, choose **Add a custom app** first.
 3. Choose **Next** and approve.
 4. In a chat, type `@` and pick **Handroll**.
 
 ### Gemini CLI
 
-Only for Gemini Code Assist Standard and Enterprise, with a browser on the same computer ([MCP servers](https://geminicli.com/docs/tools/mcp-server/)).
+Needs Gemini Code Assist Standard or Enterprise, or a paid API key ([who can use it](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)), and a local browser ([MCP servers](https://geminicli.com/docs/tools/mcp-server/)).
 
 ```sh
-gemini mcp add --transport http handroll https://example.com/mcp
+gemini mcp add --scope user --transport http handroll https://example.com/mcp
 ```
 
-Then run `/mcp auth handroll` and approve.
+Run `/mcp auth handroll` and approve.
 
 ### Codex
 
@@ -97,9 +97,9 @@ codex mcp login handroll
 
 ### Muse
 
-Building an app from it is untried. [Meta](https://www.meta.com/help/artificial-intelligence/1687253048996149/) publishes few steps; these are what we saw.
+Building from it is untried. [Meta](https://www.meta.com/help/superintelligence/1687253048996149/) publishes few steps; these are what we saw.
 
-Muse asks for a Client ID, which is public and the same for everybody on one Handroll. On your own, make it once:
+Muse asks for a public Client ID, one for each Handroll. On your own, make it once:
 
 ```sh
 curl https://example.com/oauth/register -H 'content-type: application/json' -d '{"client_name":"Muse","redirect_uris":["https://agent.meta.ai/api/hatch/oauth/callback","https://muse.ai/api/hatch/oauth/callback"],"token_endpoint_auth_method":"none"}'
@@ -107,7 +107,7 @@ curl https://example.com/oauth/register -H 'content-type: application/json' -d '
 
 Put its `client_id` in `MUSE_CLIENT_ID` in `wrangler.jsonc`, and deploy. It lapses after 90 days without use.
 
-You must be signed in at [muse.ai](https://muse.ai) in your browser first, even with the app.
+First sign in at [muse.ai](https://muse.ai) in your browser, even with the app.
 
 1. Ask Muse in a chat to create a custom connector for `https://example.com/mcp`, and say "Streamable HTTP, OAuth".
 2. Choose **Connect**, enter the Client ID from Handroll's Muse tile, choose **Add**, and approve.
@@ -121,14 +121,12 @@ Untried ([Grok's page](https://docs.grok.com/grok/connectors)). On Business or E
 
 ### Grok Bot
 
-[An app apart from Grok](https://x.ai/bot). Building an app from it is untried.
+[An app apart from Grok](https://grok.com/product/bot), on [some paid plans](https://docs.grok.com/grok-bot/faq#how-much-does-grok-bot-cost). Building from it is untried.
 
-1. In a chat, ask it to add the MCP server at `https://example.com/mcp`. Or on a computer: **Connect apps → Add a custom connector**, **Remote HTTPS**, the address as **Server URL**, **Add plugin**.
+1. In a chat, ask it to add the MCP server at `https://example.com/mcp`. Or [on a computer](https://docs.grok.com/grok-bot/computer-and-apps#connect-an-app): **Connect apps → Add a custom connector**, name **Handroll**, **Remote HTTPS**, the address as **Server URL**, **Add plugin**.
 2. Approve in the browser within about 10 minutes.
 
-## Starter Prompt
-
-Optional.
+## Starter Prompt (Optional)
 
 ```text
 Handroll is my personal app platform. Each app is a small web app installed on my phone or computer plus the records it keeps, and you build and maintain those apps for me over MCP.

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0a0605">
+  <title>Small Hours</title>
+  <script>
+    // Before the first paint, so the page never opens white in a dark room. app.js keeps it right from then on.
+    (() => {
+      let mode = 'night';
+      try { mode = JSON.parse(localStorage.getItem('small-hours.screen')) || mode; } catch {}
+      const h = new Date().getHours();
+      const dark = mode === 'dark' || matchMedia('(prefers-color-scheme: dark)').matches || (mode === 'night' && (h >= 20 || h < 7));
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <h1 id="name" data-private>Small Hours</h1>
+  <p id="sync" role="status"></p>
+  <button id="settings" type="button" class="plain" aria-label="Open settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
+</header>
+<div id="alerts">
+  <p id="old" class="old" role="status" hidden></p>
+  <div id="refused" role="alert" hidden></div>
+  <p id="absent" hidden data-private></p>
+  <p id="unkept" hidden>This phone has no room to keep what is logged. Leave this open until nothing is waiting to be sent.</p>
+  <a id="auth" href="/install" hidden>Sign in again on this phone. What you logged is safe and will be sent.</a>
+  <div id="failed" hidden><p>The log did not load.</p><button id="again" type="button">Try again</button></div>
+</div>
+
+<main id="now">
+  <section class="last" aria-label="Last of each">
+    <button type="button" id="last-feed" class="feed"></button>
+    <button type="button" id="last-nappy" class="nappy"></button>
+    <button type="button" id="last-sleep" class="sleep"></button>
+  </section>
+  <section id="day" aria-labelledby="day-title">
+    <h2 id="day-title">The last 24 hours</h2>
+    <div id="day-strip"></div>
+    <p id="day-totals"></p>
+  </section>
+  <p id="empty" hidden>Tap what is happening. You can change the time, or take it back, afterwards. The garden fills as you go: a blossom for each feed, a nappy on the line for each change.</p>
+  <div id="twice" hidden></div>
+  <button type="button" id="scene" class="garden" data-private aria-label="Say what the garden shows" aria-describedby="says"></button>
+</main>
+<main id="log" hidden>
+  <div class="head"><h2>Log</h2><button type="button" id="log-add">Add an entry</button></div>
+  <div id="days"></div>
+  <button type="button" id="earlier">Show earlier days</button>
+</main>
+<main id="week" hidden>
+  <div class="head"><h2 id="week-title">Week</h2><div><button type="button" id="week-back" aria-label="Show the week before">‹</button><button type="button" id="week-on" aria-label="Show the week after">›</button></div></div>
+  <div id="week-days"></div>
+  <p id="key" aria-hidden="true"><span class="feed">feeds</span><span class="sleep">sleep</span><span class="nappy">nappies</span></p>
+  <section id="usual"></section>
+</main>
+
+<footer>
+  <div id="said"><div><p id="said-text" role="status"></p><p id="says"></p></div><div id="said-do"></div></div>
+  <div id="pad">
+    <div role="group" aria-label="Feed" class="feed">
+      <button type="button" id="left"></button>
+      <button type="button" id="right"></button>
+      <button type="button" id="bottle"></button>
+    </div>
+    <div role="group" aria-label="Nappy" class="nappy">
+      <button type="button" id="wet"><b>Wet</b></button>
+      <button type="button" id="dirty"><b>Dirty</b></button>
+      <button type="button" id="both"><b>Both</b></button>
+    </div>
+    <div role="group" aria-label="Sleep and more" class="sleep">
+      <button type="button" id="nap"></button>
+      <button type="button" id="more" class="quiet"><b>More</b></button>
+    </div>
+  </div>
+  <nav aria-label="Screens">
+    <button type="button" data-tab="now">Now</button>
+    <button type="button" data-tab="log">Log</button>
+    <button type="button" data-tab="week">Week</button>
+  </nav>
+</footer>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+</body>
+</html>

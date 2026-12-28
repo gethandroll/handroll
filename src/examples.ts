@@ -37,7 +37,7 @@ for (const [source, text] of Object.entries(sources)) {
 /** An example with samples to start from, which anyone may use with no account: a demo (src/hosting/public.ts). */
 export type Demo = Example & { samples: Sample[] };
 
-/** The username demos are under, one nobody can take (RESERVED_USERNAMES in src/host.ts). */
+/** The username demos are under, one nobody can take (src/core/reserved-names.ts). */
 export const DEMO_USER = 'handroll';
 
 /** The demo of the example called `name`, or null. */

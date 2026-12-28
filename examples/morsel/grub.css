@@ -71,12 +71,11 @@
   .cook-uses { border-radius: 0; border: 2px solid var(--ink); background: var(--card); box-shadow: 4px 4px 0 var(--hard); }
   .cook-uses h3 { font-family: var(--sans); }
 
-  /* timers, status, notices */
+  /* timers, status */
   .timer { border-radius: 0; background: var(--ink); color: var(--card); box-shadow: 4px 4px 0 var(--band); }
   .timer.done { background: var(--butter); color: var(--on-butter); }
   .status { border-radius: 0; box-shadow: 4px 4px 0 var(--band); }
   .status .undo { border-radius: 0; box-shadow: none; }
-  .notice { border-radius: 0; border: 2px solid var(--ink); background: var(--soft); }
 
   /* bottom tabs */
   .tabs { background: var(--card); border-top: 2px solid var(--ink); -webkit-backdrop-filter: none; backdrop-filter: none; }

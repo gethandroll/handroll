@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Hindsight</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="hide"><h1>Hindsight</h1></header>
+<div id="alerts">
+  <a id="auth" href="/install" hidden>Sign in again on this device. What you wrote is kept here, and is sent once you have.</a>
+  <button id="failed" type="button" hidden>Your older days did not load. Tap to try again. You can write meanwhile.</button>
+</div>
+
+<main id="day" class="view">
+  <section id="page" aria-labelledby="date">
+    <header>
+      <div id="figures"></div>
+      <div><h2 id="date" tabindex="-1"></h2><p id="state" role="status"></p></div>
+    </header>
+    <div id="notice" hidden><p></p><button type="button"></button></div>
+    <textarea id="line" rows="2" aria-label="Your line for this day" autocapitalize="sentences" data-private></textarea>
+    <div id="photo" data-private hidden></div>
+    <div class="tools">
+      <label class="tool" id="add-photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg><span></span><input id="photo-file" type="file" accept="image/*"></label>
+      <button type="button" class="tool" id="ask">New question</button>
+      <button type="button" class="tool" id="finish" hidden>Done</button>
+      <div class="steps">
+        <button type="button" id="before" aria-label="Go to the day before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button type="button" id="after" aria-label="Go to the day after"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+      </div>
+    </div>
+    <div id="pieces" data-private></div>
+  </section>
+  <p id="empty" hidden></p>
+  <section id="past" aria-label="What comes back" data-private></section>
+</main>
+
+<main id="days" class="view" hidden>
+  <h2 class="title">Days</h2>
+  <div id="years" role="group" aria-label="Year"></div>
+  <p id="written"></p>
+  <p id="blank-year" hidden></p>
+  <div id="months" role="group" aria-label="Month"></div>
+  <section id="month" aria-labelledby="month-name">
+    <header><h2 id="month-name"></h2><div class="steps">
+      <button type="button" id="month-before" aria-label="Go to the month before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+      <button type="button" id="month-after" aria-label="Go to the month after"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div></header>
+    <div id="cells" data-private></div>
+  </section>
+  <form id="jump"><label for="jump-day">Go to a date</label><div><input id="jump-day" type="date" required><button type="submit">Open the day</button></div></form>
+</main>
+
+<main id="find" class="view" hidden>
+  <h2 class="title">Find</h2>
+  <label for="query" class="hide">A word, a month or a year</label>
+  <input id="query" type="search" enterkeyhint="search" autocomplete="off" placeholder="lighthouse, or March 2024" data-private>
+  <p id="found" role="status"></p>
+  <div id="results" data-private></div>
+</main>
+
+<main id="more" class="view" hidden>
+  <h2 class="title">More</h2>
+  <section>
+    <h2>Bring in a Day One journal</h2>
+    <p>Choose the zip that Day One makes when you export as JSON. You see what is in it before anything comes in.</p>
+    <label class="button go" id="bring"><span>Choose the file</span><input id="journal" type="file" accept=".zip,.json,application/zip,application/json"></label>
+    <p id="bringing" role="status"></p>
+    <ul id="batches"></ul>
+  </section>
+  <section>
+    <h2>Start from an old photo</h2>
+    <p>Pick one from your phone. It goes on the day it was taken, and you write what it was.</p>
+    <label class="button"><span>Choose a photo</span><input class="old-photo" type="file" accept="image/*"></label>
+  </section>
+  <section>
+    <h2>Take everything out</h2>
+    <p>One zip with every line to read, the same in Day One’s layout for another app, and your photos.</p>
+    <button type="button" id="export">Save it all as a zip</button>
+    <p id="exporting" role="status"></p>
+  </section>
+  <section>
+    <h2>Who can read this</h2>
+    <p>Your lines are in your Handroll account, not only on this phone. They are not encrypted end to end: whoever runs the Handroll server can read them, and so can the agents you connected to Handroll, and anyone who holds your unlocked phone.</p>
+  </section>
+  <section>
+    <h2>No evening nudge</h2>
+    <p>Hindsight does not remind you to write. An alarm of your phone’s own does that job. And a day without a line is only that: you can fill it in whenever it comes back to you.</p>
+  </section>
+</main>
+
+<nav aria-label="Screens">
+  <button type="button" data-view="day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M6 15.500V12L15 3l4 4-9 8.500z"/></svg>Today</button>
+  <button type="button" data-view="days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Days</button>
+  <button type="button" data-view="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5.500 5.500"/></svg>Find</button>
+  <button type="button" data-view="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>More</button>
+</nav>
+<div id="toast" role="status"></div>
+<dialog id="box" aria-labelledby="box-title"></dialog>
+</body>
+</html>

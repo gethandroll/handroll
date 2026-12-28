@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#00dcc3">
+  <meta name="color-scheme" content="light">
+  <title>Whereabouts</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-screen="home">
+  <main id="home">
+    <header>
+      <h1>Whereabouts</h1>
+      <button id="open-about" class="icon" type="button" aria-label="About the map, and sound">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+    </header>
+    <p id="notice" class="notice" hidden></p>
+    <button id="go-on" class="band" type="button" hidden></button>
+
+    <div id="kinds" class="pick" role="radiogroup" aria-label="What to find">
+      <label><input type="radio" name="kind" value="places"><span>Places</span></label>
+      <label><input type="radio" name="kind" value="capitals"><span>Capitals</span></label>
+      <label><input type="radio" name="kind" value="rivers"><span>Rivers</span></label>
+    </div>
+    <div id="sizes" class="pick small" role="radiogroup" aria-label="How to play">
+      <label><input type="radio" name="size" value="ten"><span>10 to find</span></label>
+      <label><input type="radio" name="size" value="all"><span>All of them</span></label>
+      <label><input type="radio" name="size" value="learn"><span>Just look</span></label>
+    </div>
+
+    <section aria-label="Regions">
+      <div id="missed"></div>
+      <div id="regions"></div>
+      <p id="legend"></p>
+      <button id="wide" class="plain" type="button" hidden></button>
+    </section>
+
+    <section aria-labelledby="own-title">
+      <h2 id="own-title">Your own</h2>
+      <div id="sets"></div>
+      <p id="empty">No places of your own yet. Ask your agent for a set, in words like these: <q>Add the towns of our holiday in Crete to Whereabouts.</q></p>
+    </section>
+  </main>
+
+  <main id="play">
+    <h1 class="unseen" id="play-title">Map</h1>
+    <div id="stage" tabindex="0" role="application" aria-roledescription="map" aria-labelledby="play-title" aria-describedby="keys">
+      <canvas aria-hidden="true"></canvas>
+      <svg class="cross" viewBox="-22 -22 44 44" aria-hidden="true"><path d="M-21 0h14M7 0h14M0-21v14M0 7v14"/></svg>
+    </div>
+    <p id="keys"><span><b>Arrows</b> move the cross</span> <span><b>Enter</b> taps</span> <span><b>+ −</b> zoom</span> <span><b>0</b> whole map</span> <span><b>Tab</b> buttons</span> <span><b>Esc</b> leaves</span></p>
+    <header id="top">
+      <div class="facts">
+        <button id="leave" class="icon" type="button" aria-label="Leave the round"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+        <p id="where"></p>
+        <p id="score"></p>
+        <p id="time" role="timer" aria-label="Time"></p>
+      </div>
+      <p id="ask"></p>
+      <p id="line"></p>
+    </header>
+    <p id="say" role="status"></p>
+    <nav id="bar" aria-label="Map">
+      <button id="out" class="icon" type="button" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/></svg></button>
+      <button id="in" class="icon" type="button" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button>
+      <button id="whole" class="icon" type="button" aria-label="Show the whole map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <span id="hold"><button id="help" class="word" type="button">Show me</button></span>
+    </nav>
+  </main>
+
+  <main id="result" aria-labelledby="result-title">
+    <h1 id="result-title" tabindex="-1"></h1>
+    <p id="result-how"></p>
+    <p id="result-best"></p>
+    <p id="result-saved"></p>
+    <section id="result-misses" aria-labelledby="misses-title">
+      <h3 id="misses-title"></h3>
+      <ul></ul>
+    </section>
+    <nav aria-label="Next">
+      <button id="do-misses" class="word" type="button">Play your misses</button>
+      <button id="again" class="word" type="button">Again</button>
+      <button id="to-home" class="word" type="button">All regions</button>
+    </nav>
+  </main>
+
+  <dialog id="about" aria-labelledby="about-title">
+    <header><h2 id="about-title">About</h2><button class="icon close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
+    <label class="switch"><input id="sound" type="checkbox"><span>Sound</span></label>
+    <h3>How it goes</h3>
+    <p>Tap the place that is named. You have three tries, then it shows you, and it comes back a few questions later. What you miss comes back sooner in later rounds, and what you know comes seldom.</p>
+    <p>The world goes round: swipe it sideways. Pinch to zoom, or tap twice, or tap and then slide a thumb up or down. A tap in open sea costs nothing. Where small places crowd under your finger, the map moves closer and lets you tap again.</p>
+    <h3>The map</h3>
+    <p>Places are the 249 of the ISO 3166 list. Borders follow the United Nations’ world map, drawn by Natural Earth. That is a source, not an opinion of ours.</p>
+    <p>A round asks the 193 members of the United Nations and its two observers, or every one of the list with people living there. Four striped areas have a status that map leaves open: a tap there counts for each place that claims it.</p>
+    <p>Kosovo, Somaliland, Northern Cyprus, Abkhazia, South Ossetia and Transnistria govern themselves inside a country on that map and are not in the ISO list. A tap there counts for the country, and the app says which of them it was. That takes no side.</p>
+    <p>Regions are the United Nations’ own: Türkiye, Cyprus and Georgia are in Asia, and Russia is in Europe.</p>
+    <h3>Capitals and rivers</h3>
+    <p>Checked in December 2026 against Wikidata and Natural Earth. For a place that is not one of the 195, its seat of government is asked. No capital is asked where it is disputed or not settled, or where city and state are one: <b>Just look</b> says why for each.</p>
+    <p>Rivers are Natural Earth’s courses. The St. Lawrence and the Murrumbidgee are missing, for that map has too little of them, and the Amazon and the Hudson stop short of the sea, where it draws a wide mouth.</p>
+    <h3>Without a finger, or without sight</h3>
+    <p>With a keyboard, arrow keys move a cross on the map and Enter taps under it. Finding a place on a map needs sight, and a screen reader cannot play a round. It can read every name, with its capital, in the list under <b>Just look</b>.</p>
+  </dialog>
+
+  <dialog id="list" aria-labelledby="list-title">
+    <header><h2 id="list-title"></h2><button class="icon close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
+    <label for="find">Find a name</label>
+    <input id="find" type="search" autocomplete="off" enterkeyhint="search">
+    <p id="none" hidden></p>
+    <ul id="names"></ul>
+  </dialog>
+</body>
+</html>

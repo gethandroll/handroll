@@ -3,8 +3,8 @@ import { api, send } from './api';
 import { installLink } from './install';
 import { Link, Problem, useAction } from './ui';
 
-// The card for a tip in a new person's first four weeks, and its words. Loaded only for someone in those weeks, so it is
-// not in anyone else's first load. Each tip's button is an address with `?tip=<tip>`, which app.tsx counts as a tap, so
+// The card for a tip in a new person's first four weeks, and its words. Loaded only for someone in those weeks or with
+// no agent (newcomer.ts), so it is not in anyone else's first load. Each tip's button is an address with `?tip=<tip>`, which app.tsx counts as a tap, so
 // a card and a notification are counted by the same code.
 type Words = [heading: string, says: string, button: string, to: string];
 const CARDS: Record<Tip, (app: TipView['app'], agent: boolean) => Words> = {

@@ -2,12 +2,11 @@
 // lets that actor reach. They are read in one D1 batch, one call where three were.
 import type { Actor, Platform } from '../contract';
 import { accessBySlug, accessOf, type AccessRow, type OpenRow } from './access';
-import { appGrantsOf, appBySlugStatement, appBySlug, appOfRow } from './apps';
+import { appGrantsOf, appBySlugStatement, appOfRow, type HostedApp } from './apps';
 import { appTokenBySlug, sha256Hex, usedAppToken, type AppTokenRow } from './auth';
 import { crossing } from './db';
 
 type AppRow = Parameters<typeof appOfRow>[1];
-export type HostedApp = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
 export type AppContext = { app: HostedApp; actor: Extract<Actor, { type: 'app' | 'preview' }>; open: OpenRow } | { app: HostedApp; actor: null };
 
 /**

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c0a6b">
+  <title>Gloamburst</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+  <canvas id="game" aria-label="The night. Drag anywhere to move, or use the arrow keys. This game is played by sight."></canvas>
+  <div id="stick" aria-hidden="true" hidden><i></i></div>
+  <div id="wound" aria-hidden="true"></div>
+  <div id="low" aria-hidden="true" hidden></div>
+
+  <div id="hud" hidden>
+    <div id="xp" aria-hidden="true"><i></i></div>
+    <div class="top">
+      <p id="level"><span class="unseen">Level </span><b>1</b></p>
+      <div id="sky" aria-hidden="true"><i id="moon"></i></div>
+      <p id="time"><span class="unseen">Time </span><b>0:00</b></p>
+      <button id="pause" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+    </div>
+    <div id="great" hidden><p id="great-name"></p><div class="bar"><i></i></div></div>
+    <p id="hint"></p>
+  </div>
+
+  <section id="home" class="screen" aria-label="Gloamburst" hidden>
+    <h1 class="unseen">Gloamburst</h1>
+    <svg id="mark" viewBox="-4 -4 316 156" aria-hidden="true"></svg>
+    <p id="empty" class="pitch">You carry the last lantern. Hold it till dawn.</p>
+    <p id="best" class="pitch" hidden></p>
+    <div class="base">
+      <div id="waiting" role="status"></div>
+      <section aria-labelledby="lantern-name">
+        <div id="lanterns" role="group" aria-label="Your lantern"></div>
+        <p class="about"><b id="lantern-name"></b> <span id="lantern-line"></span></p>
+      </section>
+      <div id="nights" hidden>
+        <button id="easier" type="button" aria-label="An easier night"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <p><b id="night-name"></b><span id="night-line"></span></p>
+        <button id="harder" type="button" aria-label="A harder night"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      </div>
+      <button id="go-on" class="big" type="button" hidden>Go on with your night</button>
+      <button id="begin" class="big" type="button">Light the lantern</button>
+      <div class="row">
+        <button id="open-book" type="button">Night book</button>
+        <button id="open-settings" type="button">Settings</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="pick" class="screen sheet" aria-labelledby="pick-title" hidden>
+    <h2 id="pick-title"></h2>
+    <div id="cards"></div>
+    <div class="row">
+      <div id="held" role="img"></div>
+      <button id="reroll" type="button"></button>
+    </div>
+  </section>
+
+  <section id="paused" class="screen sheet" aria-labelledby="paused-title" hidden>
+    <h2 id="paused-title">The night waits</h2>
+    <p id="paused-line" class="note"></p>
+    <ul id="paused-held" class="build"></ul>
+    <button id="resume" class="big" type="button">Go on</button>
+    <div class="row">
+      <button id="paused-settings" type="button">Settings</button>
+      <button id="give-up" type="button">End this night</button>
+    </div>
+  </section>
+
+  <section id="end" class="screen sheet" aria-labelledby="end-title" hidden>
+    <h2 id="end-title"></h2>
+    <p id="end-line" class="note"></p>
+    <dl id="end-tally"></dl>
+    <ul id="end-tools" class="build"></ul>
+    <div id="end-lit"></div>
+    <div id="saved" role="status"></div>
+    <button id="again" class="big" type="button">Another night</button>
+    <button id="end-home" type="button">Back to the lanterns</button>
+  </section>
+
+  </main>
+
+  <dialog id="book" aria-labelledby="book-title">
+    <header><h2 id="book-title">Night book</h2><button class="close" type="button" aria-label="Close the night book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <h3>Best nights</h3>
+    <p id="no-nights" class="note">No nights yet. The first one goes here.</p>
+    <ol id="nights-kept"></ol>
+    <h3>What lies in the grass</h3>
+    <ul id="finds"></ul>
+    <h3>Blends <span id="blend-count"></span></h3>
+    <p class="note">A tool at level 5 blends with its charm, once the first great creature has fallen. The cards then offer it.</p>
+    <ul id="blends"></ul>
+  </dialog>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <header><h2 id="settings-title">Settings</h2><button class="close" type="button" aria-label="Close the settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <button class="switch" id="set-music" type="button" role="switch"><b>Music</b></button>
+    <button class="switch" id="set-effects" type="button" role="switch"><b>Sounds</b></button>
+    <button class="switch" id="set-buzz" type="button" role="switch"><b>Buzz when hurt</b></button>
+    <button class="switch" id="set-calm" type="button" role="switch"><b>Calm picture</b><span>No shaking, and far less flashing.</span></button>
+    <button class="switch" id="set-soft" type="button" role="switch"><b>Softer nights</b><span>You lose four tenths less from every hurt. From your next night on.</span></button>
+  </dialog>
+
+  <p id="say" class="unseen" role="status"></p>
+  <p id="broken" hidden>This game draws with WebGL 2, which this browser does not have. Try it in a newer one.</p>
+</body>
+</html>

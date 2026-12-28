@@ -32,6 +32,7 @@ interface Env {
   TWA_PREFER_PLAY: string;
   IOS_APP_IDS: string;
   POLICIES: string;
+  TERMS_START: string;
   ABUSE_EMAIL: string;
   REVIEW_OWNER: string;
   STORE_CHECK: string;
@@ -74,6 +75,7 @@ declare namespace Cloudflare {
     TWA_PREFER_PLAY: string;
     IOS_APP_IDS: string;
     POLICIES: string;
+    TERMS_START: string;
     ABUSE_EMAIL: string;
     REVIEW_OWNER: string;
     STORE_CHECK: string;

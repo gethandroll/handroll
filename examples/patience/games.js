@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 const { me: whoIsHere, records } = handroll;
 
 let games = null; // every record's data with `by`, or null before the first read has worked
+let made = []; // records of games finished here that no read has shown yet: with the signal gone since, a read is an older one
 let failed = false;
 let people = [];
 let me = null;
@@ -19,11 +20,17 @@ export async function refresh() {
     const found = [];
     let cursor;
     const who = await whoIsHere();
+    const seen = new Set();
     do {
       const page = await records.list({ kind: 'game', limit: 200, ...(cursor && { cursor }) });
-      for (const r of page.records) found.push({ ...r.data, by: r.pending ? (who.me?.id ?? null) : (r.created_by ?? null) });
+      for (const r of page.records) {
+        seen.add(r.id);
+        found.push({ ...r.data, by: r.made_here ? (who.me?.id ?? null) : (r.created_by ?? null) });
+      }
       ({ cursor } = page);
     } while (cursor);
+    made = made.filter((r) => !seen.has(r.id));
+    found.push(...made.map((r) => ({ ...r.data, by: who.me?.id ?? null })));
     people = who.people ?? [];
     me = who.me?.id ?? null;
     games = found;
@@ -43,7 +50,7 @@ export async function record(game, { won, day, score }) {
   const data = { deal: game.deal, draw: game.draw, won, seconds: Math.floor(game.ms / 1000), moves: game.moves.length };
   if (won) data.score = score;
   if (day) data.day = day;
-  await records.create('game', data);
+  made.push((await records.create('game', data)).record);
   await refresh();
 }
 

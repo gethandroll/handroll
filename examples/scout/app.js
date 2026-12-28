@@ -28,8 +28,6 @@ const els = {
   cityPills: document.querySelector('#city-pills'),
   catPills: document.querySelector('#category-pills'),
   search: document.querySelector('#search'),
-  updateBanner: document.querySelector('#update-banner'),
-  reloadBtn: document.querySelector('#reload-btn'),
   addBtn: document.querySelector('#add-btn'),
   addDialog: document.querySelector('#add-dialog'),
   addForm: document.querySelector('#add-form'),
@@ -509,8 +507,6 @@ els.notifyBtn.addEventListener('click', async () => {
 handroll.push.status().then((s) => { pushState = s; renderPush(); });
 
 handroll.on('change', load);
-handroll.on('update-ready', () => { els.updateBanner.hidden = false; });
-els.reloadBtn.addEventListener('click', () => handroll.applyUpdate());
 handroll.on('write-failed', (err) => toast(`Not saved: ${err.message}`));
 handroll.on('auth-required', () => toast('Sign in again to sync changes.', { action: { label: 'Sign in', onAction: () => location.assign('/install') } }));
 handroll.on('shared', async ({ title, text, url }) => {

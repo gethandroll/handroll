@@ -15,6 +15,7 @@ import { appHost } from '../host';
 import { crossing, owned } from './db';
 import { READ } from './library-sql';
 import { push } from './push';
+import { appNotFound, reaches } from './reach';
 import { asAdmin } from './users';
 
 const NAMED = pattern as RegExp;
@@ -105,6 +106,7 @@ export const libraries: LibrariesCore = {
   async forApp(env, actor, appId) {
     if (actor.type !== 'session' && actor.type !== 'agent')
       throw new CoreError(403, 'forbidden', 'Only the owner or a connected agent can see which libraries an app names');
+    if (!reaches(actor, appId)) throw appNotFound(actor, 'No such app');
     const { results } = await crossing(env, 'libraries.app')
       .prepare(
         `SELECT DISTINCT l.ids FROM apps a JOIN app_files f ON f.app_id = a.id AND f.version = COALESCE(a.draft_version, a.live_version)

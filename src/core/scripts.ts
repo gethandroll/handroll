@@ -24,6 +24,7 @@ import { waitUntil } from 'cloudflare:workers';
 import {
   CoreError,
   LIMITS,
+  NEW_ACCOUNT,
   type Actor,
   type EventAction,
   type HeldAnswer,
@@ -46,10 +47,12 @@ import { blobs } from './blobs';
 import { count } from './counters';
 import { cronWords, nextTime } from './cron';
 import { crossing, owned, type Batchable, type Handle } from './db';
-import { untilMidnight } from './history';
+import { historyGuard, historyRefused, jsonBytes, untilMidnight } from './history';
+import { newcomerGuard, newcomers } from './newcomers';
 import { lockedWords } from './plan-sql';
 import { plans } from './plans';
 import { push } from './push';
+import { appNotFound, reaches } from './reach';
 
 const LEASE_MS = 60_000; // well past LIMITS.script_wall_ms: a live delivery never loses its lease
 const DAY = 86_400_000;
@@ -83,6 +86,7 @@ type AppRow = {
   live_version: number | null;
   draft_version: number | null;
   agent_records: number;
+  agents_kept_out: number | null;
 };
 type RunRow = {
   id: string;
@@ -98,7 +102,7 @@ type RunRow = {
 };
 type Who = Pick<Actor, 'type' | 'id' | 'name'>;
 
-const APP = 'SELECT id, owner, slug, name, live_version, draft_version, agent_records FROM apps';
+const APP = 'SELECT id, owner, slug, name, live_version, draft_version, agent_records, agents_kept_out FROM apps';
 /** The tick skips the scripts of a suspended owner. */
 const UNSUSPENDED = 'app_id NOT IN (SELECT a.id FROM apps a JOIN users u ON u.id = a.owner WHERE u.suspended IS NOT NULL)';
 const scriptOf = (app: AppRow): Who => ({ type: 'script', id: app.id, name: `${app.name} script` });
@@ -206,25 +210,25 @@ async function authored(env: Env, actor: Actor, ref: string, what: string) {
     .prepare(`${APP} WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL`)
     .bind(actor.owner, ref, ref)
     .first<AppRow>();
-  if (!app) throw new CoreError(404, 'not_found', `No app "${ref}"`);
+  if (!app || !reaches(actor, app.id)) throw appNotFound(actor, `No app "${ref}"`);
   return app;
 }
 
 /** The app as `authored` finds it, for a run the owner or their agent starts: an agent's is refused while the agent switch is off. */
 async function runnable(env: Env, actor: Actor, ref: string) {
   const app = await authored(env, actor, ref, 'run a script');
-  if (keptFromAgents(actor, app.agent_records === 1)) throw agentsOff();
+  if (keptFromAgents(actor, app.agent_records === 1)) throw agentsOff(app.agents_kept_out);
   return app;
 }
 
-/** Whether the agent switch was turned off while a run `actor` started went on: what it met is then not the agent's to read. */
+/** The refusal when the agent switch was turned off while a run `actor` started went on: what it met is then not the agent's to read. */
 async function turnedOff(env: Env, actor: Actor, app: AppRow) {
-  if (actor.type !== 'agent') return false;
-  const on = await owned(env, app.owner)
-    .prepare('SELECT agent_records FROM apps WHERE id = ? AND owner = ?')
+  if (actor.type !== 'agent') return null;
+  const now = await owned(env, app.owner)
+    .prepare('SELECT agent_records, agents_kept_out FROM apps WHERE id = ? AND owner = ?')
     .bind(app.id, app.owner)
-    .first<number>('agent_records');
-  return keptFromAgents(actor, on === 1);
+    .first<Pick<AppRow, 'agent_records' | 'agents_kept_out'>>();
+  return keptFromAgents(actor, now?.agent_records === 1) ? agentsOff(now?.agents_kept_out ?? null) : null;
 }
 
 async function source(env: Env, owner: Owner, appId: string, draft: boolean) {
@@ -337,6 +341,29 @@ const runRow = (
       outcome.ms,
     );
 
+/** The rows of one run, its Activity line among them, without what it logged. A new account's count (src/core/newcomers.ts) takes them before the run, so a run is always kept. */
+const RUN_ROWS = 1_200;
+
+/**
+ * Runs the batch that keeps a run. What it logged counts towards the owner's history for the day, dry runs too, as does
+ * its error; past that, or past what a new account may add, the run is kept without its logs.
+ */
+async function keep(env: Env, owner: Owner, rows: (kept: ScriptOutcome) => Batchable<'owned'>[], outcome: ScriptOutcome) {
+  const db = owned(env, owner);
+  const now = Date.now();
+  const said = jsonBytes(JSON.stringify(outcome.logs)) + 2 * jsonBytes(outcome.error); // the error is in the run's row and in its Activity line
+  await db.batch([...rows(outcome), historyGuard(env, owner, said, now), newcomerGuard(env, owner, said, now)]).catch(async (failure: unknown) => {
+    if (!historyRefused(failure)) throw failure;
+    await db.batch(rows({ ...outcome, error: outcome.error?.slice(0, 200) ?? null, logs: [] }));
+  });
+}
+
+/** For a run no one waits for: false when a new account has used up what it may add. */
+const usedUp = (error: unknown) => {
+  if (error instanceof CoreError && error.code === 'rate_limited') return false;
+  throw error;
+};
+
 /**
  * Run the script once and keep the run: its row, its Activity line if it wrote, notified or failed, and for a
  * trigger the count of failures in a row. Null when a trigger found no handler to call.
@@ -359,11 +386,12 @@ async function execute(env: Env, app: AppRow, go: Go): Promise<(ScriptOutcome & 
         .bind(actor.run)
         .first<{ changes: number; notifications: number }>())!;
   const outcome = dryRun ? ran : { ...ran, usage: { calls: ran.usage.calls, writes: did.changes, notifications: did.notifications } };
-  const statements: Batchable<'owned'>[] = [runRow(db, app, version, trigger.type, dryRun, actor.run, started, outcome)];
-  if (!dryRun && (did.changes || did.notifications || !outcome.ok)) {
-    statements.push(event(db, app, actor, 'script.run', { trigger: trigger.type, ok: outcome.ok, error: outcome.error, ...did }, actor.run));
-  }
-  await db.batch(statements);
+  const line = !dryRun && (did.changes > 0 || did.notifications > 0 || !outcome.ok);
+  const rows = (kept: ScriptOutcome) => [
+    runRow(db, app, version, trigger.type, dryRun, actor.run, started, kept),
+    ...(line ? [event(db, app, actor, 'script.run', { trigger: trigger.type, ok: kept.ok, error: kept.error, ...did }, actor.run)] : []),
+  ];
+  await keep(env, app.owner, rows, outcome);
   if (!dryRun) count(env, 'script_run', app.owner, app.id);
 
   // A manual run is the agent trying something, often a draft: it neither pauses the triggers nor clears their failures.
@@ -380,8 +408,9 @@ const today = () => new Date().toISOString().slice(0, 10);
  * `n` runs of today's allowance of `counter` for the app, all in one statement, or false and nothing taken when they do not
  * fit. `n` is at most `limit`: the first insert of a day is not checked.
  */
-async function spend(db: Handle<'owned'>, appId: string, counter: 'record_runs' | 'manual_runs' | 'series_runs', limit: number, n = 1) {
-  const taken = await db
+async function spend(env: Env, owner: Owner, appId: string, counter: 'record_runs' | 'manual_runs' | 'series_runs', limit: number, n = 1) {
+  await newcomers.charge(env, owner, RUN_ROWS);
+  const taken = await owned(env, owner)
     .prepare(
       'INSERT INTO usage (app_id, day, counter, n) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + ?4 WHERE n + ?4 <= ?5',
     )
@@ -433,10 +462,10 @@ async function round(env: Env, appId: string): Promise<boolean> {
     const runs =
       script &&
       !(await attention.blocked(env, [appId])).has(appId) &&
-      (await spend(owned(env, script.app.owner), appId, 'record_runs', LIMITS.record_runs_per_day));
+      (await spend(env, script.app.owner, appId, 'record_runs', LIMITS.record_runs_per_day).catch(usedUp));
     if (runs)
       await execute(env, script.app, { version: script.version, text: script.source, grants, trigger: { type: 'records', events: batch }, dryRun: false });
-    else cursor = present; // nothing to run it, held for a key, or today's runs are used up: skip what is pending
+    else cursor = present; // nothing to run it, held for a key, or today's runs or a new account's room are used up: skip what is pending
   }
   // Only the holder of this lease moves the cursor: a delivery that outlived its lease leaves it to whoever took over.
   await db.prepare('UPDATE scripts SET cursor = ?, delivering_until = NULL WHERE app_id = ? AND delivering_until = ?').bind(cursor, appId, lease).run();
@@ -529,11 +558,12 @@ export const scripts: ScriptsCore = {
       );
     const target = await aim(env, actor, app, draft, grants);
     // Counted before it runs, so an agent cannot spend a metered key or the owner's AI at the rate it can call.
-    if (!(await spend(owned(env, actor.owner), app.id, 'manual_runs', LIMITS.manual_runs_per_day))) {
+    if (!(await spend(env, actor.owner, app.id, 'manual_runs', LIMITS.manual_runs_per_day))) {
       throw untilMidnight(`This app has used its ${LIMITS.manual_runs_per_day} runs started by hand today, dry runs included. Nothing was run.`, Date.now());
     }
     const outcome = (await execute(env, app, { ...target, trigger: { type: 'manual', handler, ...(events && { events }) }, dryRun, at, answers: held }))!;
-    if (await turnedOff(env, actor, app)) throw agentsOff();
+    const off = await turnedOff(env, actor, app);
+    if (off) throw off;
     return outcome;
   },
 
@@ -578,7 +608,7 @@ export const scripts: ScriptsCore = {
       );
     // All of it, before the first run: a series that does not fit runs nothing.
     const db = owned(env, actor.owner);
-    if (!(await spend(db, app.id, 'series_runs', LIMITS.series_runs_per_day, runs))) {
+    if (!(await spend(env, actor.owner, app.id, 'series_runs', LIMITS.series_runs_per_day, runs))) {
       const used =
         (await db.prepare('SELECT n FROM usage WHERE app_id = ? AND day = ? AND counter = ?').bind(app.id, today(), 'series_runs').first<number>('n')) ?? 0;
       throw untilMidnight(
@@ -618,8 +648,8 @@ export const scripts: ScriptsCore = {
         continue;
       }
       // A series keeps one row: that of the run it ended on.
-      await db.batch([runRow(db, app, target.version, 'manual', true, run.run, started, outcome)]);
-      if (off) throw agentsOff();
+      await keep(env, app.owner, (kept) => [runRow(db, app, target.version, 'manual', true, run.run, started, kept)], outcome);
+      if (off) throw off;
       return { last: { ...outcome, run_id: run.run }, ran, next: late ? due : null, series };
     }
   },
@@ -651,6 +681,10 @@ export const scripts: ScriptsCore = {
       const script = await live(env, row.app_id);
       return (
         !!script &&
+        !!(await newcomers
+          .charge(env, script.app.owner, RUN_ROWS)
+          .then(() => true)
+          .catch(usedUp)) &&
         !!(await execute(env, script.app, {
           version: script.version,
           text: script.source,
@@ -689,6 +723,7 @@ export const scripts: ScriptsCore = {
     const db = owned(env, app.owner);
     const grants = await db.prepare('SELECT grants FROM scripts WHERE app_id = ?').bind(app.id).first<string>('grants');
     if (grants === null) throw new CoreError(409, 'conflict', 'This app has no script to pause');
+    await newcomers.charge(env, app.owner, 300, NEW_ACCOUNT.owner_bytes);
     const now = Date.now();
     // The event is written only when the state changed, in the same transaction.
     const then = (action: EventAction, after: unknown) =>

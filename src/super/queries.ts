@@ -2,9 +2,11 @@
 // feedback, egress log, keys in use and trashed records' delete events. Every query is scoped by owner.
 import { CoreError, type EgressLogView } from '../contract';
 import { crossing, directory, owned } from '../core/db';
+import { reachOf, reachSql } from '../core/reach';
 import type { Limit } from '../core/reads';
 
-export type AgentRow = { id: string; name: string; created: number; opens: 'claude' | 'chatgpt' | null; paused: Limit | null };
+/** `reaches` is how many of the owner's apps a limited agent may reach, null for every app. */
+export type AgentRow = { id: string; name: string; created: number; opens: 'claude' | 'chatgpt' | null; paused: Limit | null; reaches: number | null };
 export type PasskeyRow = { id: string; name: string; created: number; last_used: number | null };
 export type FeedbackRow = {
   id: string;
@@ -19,16 +21,57 @@ export type FeedbackRow = {
 
 export const hasUser = async (env: Env) => !!(await directory(env).prepare('SELECT 1 FROM users LIMIT 1').first());
 
-export const isAdmin = async (env: Env, owner: string) =>
-  !!(await directory(env).prepare('SELECT 1 FROM users WHERE id = ? AND admin = 1').bind(owner).first());
-
 export async function agents(env: Env, owner: string) {
   return (
     await owned(env, owner)
-      .prepare('SELECT id, name, created, opens, paused FROM agents WHERE owner = ? AND revoked IS NULL ORDER BY created DESC')
+      .prepare(
+        `SELECT id, name, created, opens, paused, CASE limited WHEN 1 THEN
+           (SELECT COUNT(*) FROM agent_apps x JOIN apps a ON a.id = x.app_id AND a.deleted IS NULL WHERE x.agent_id = agents.id) END AS reaches
+         FROM agents WHERE owner = ? AND revoked IS NULL ORDER BY created DESC`,
+      )
       .bind(owner)
       .all<AgentRow>()
   ).results;
+}
+
+/** What the owner's page for one agent shows (src/super/reach.ts): what it may reach, and the apps to tick, or null when it is not a connected agent of theirs. */
+export async function reachPage(env: Env, owner: string, id: string) {
+  const db = owned(env, owner);
+  const [found, apps] = await db.batch([
+    db.prepare(`SELECT g.name, ${reachSql('g')} AS reach FROM agents g WHERE g.id = ? AND g.owner = ? AND g.revoked IS NULL`).bind(id, owner),
+    db
+      .prepare(
+        `SELECT a.id, a.name, (SELECT json_group_array(r.name) FROM routines r WHERE r.app_id = a.id AND r.agent_id = ?1) AS routines,
+           (SELECT COUNT(*) FROM approvals p WHERE p.owner = ?2 AND p.status = 'pending' AND p.agent_id = ?1
+              AND (p.app_id = a.id OR p.payload ->> '$.from.app_id' = a.id)) AS waiting
+         FROM apps a WHERE a.owner = ?2 AND a.deleted IS NULL ORDER BY a.name`,
+      )
+      .bind(id, owner),
+  ]);
+  const agent = found!.results[0] as { name: string; reach: string | null } | undefined;
+  if (!agent) return null;
+  const reach = reachOf(agent.reach);
+  return {
+    name: agent.name,
+    reach,
+    apps: (
+      apps!.results as {
+        id: string;
+        name: string;
+        routines: string;
+        waiting: number;
+      }[]
+    ).map((a) => ({ id: a.id, name: a.name, stops: stops(a) })),
+  };
+}
+
+/** What taking an app from an agent stops, or nothing: the routines it does for the app and its requests that wait for the owner. */
+function stops({ routines, waiting }: { routines: string; waiting: number }) {
+  const held = [
+    ...(JSON.parse(routines) as string[]).map((name) => `its routine “${name}”`),
+    ...(waiting ? [waiting === 1 ? 'its request that waits for you' : `its ${waiting} requests that wait for you`] : []),
+  ];
+  return held.length ? `Unticking this stops ${new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(held)}.` : undefined;
 }
 
 /** The names of the owner's apps by id, without those removed. */
@@ -78,6 +121,19 @@ export async function deleteEvents(env: Env, owner: string, appId: string, recor
     .bind(owner, appId, JSON.stringify(recordIds))
     .all<{ record_id: string; id: number }>();
   return new Map(results.map((r) => [r.record_id, r.id]));
+}
+
+/** For each of the owner's agents' calls named by its `run_id`: how many changes it made, and how many are not undone. */
+export async function calls(env: Env, owner: string, runIds: string[]) {
+  if (!runIds.length) return new Map<string, { changes: number; left: number }>();
+  const { results } = await owned(env, owner)
+    .prepare(
+      `SELECT e.run_id, COUNT(*) AS changes, SUM(e.undone_by IS NULL) AS left FROM json_each(?) j CROSS JOIN events e ON e.run_id = j.value
+       WHERE e.owner = ? AND e.actor_type = 'agent' GROUP BY e.run_id`,
+    )
+    .bind(JSON.stringify(runIds), owner)
+    .all<{ run_id: string; changes: number; left: number }>();
+  return new Map(results.map(({ run_id, ...n }) => [run_id, n]));
 }
 
 export async function icon(env: Env, owner: string, appId: string) {

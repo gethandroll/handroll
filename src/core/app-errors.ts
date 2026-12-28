@@ -1,5 +1,8 @@
 // The errors an app's pages meet, kept for the owner's agents to read in get_app and fix. The data client reports
 // them from the page (client/client.js); each app keeps its LIMITS.app_errors errors seen last. All SQL for them is here.
+//
+// A draft is published under the number it had, so each error says whether only previews met it. The first report from
+// the installed app makes the error its own, counted from there; what a preview reports of it later is left out.
 import { CoreError, LIMITS, type AppErrorView, type AppErrorsCore } from '../contract';
 import { owned } from './db';
 
@@ -34,8 +37,12 @@ export const appErrors: AppErrorsCore = {
       upserts.push(
         db
           .prepare(
-            `INSERT INTO app_errors (owner, app_id, version, message, at, count, first, last) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-             ON CONFLICT (app_id, version, message, at) DO UPDATE SET count = count + 1, last = excluded.last`,
+            `INSERT INTO app_errors (owner, app_id, version, message, at, count, first, last, preview) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+             ON CONFLICT (app_id, version, message, at) DO UPDATE SET
+               count = CASE WHEN preview > excluded.preview THEN 1 ELSE count + 1 END,
+               first = CASE WHEN preview > excluded.preview THEN excluded.first ELSE first END,
+               last = excluded.last, preview = excluded.preview
+             WHERE preview >= excluded.preview`,
           )
           .bind(
             actor.owner,
@@ -45,6 +52,7 @@ export const appErrors: AppErrorsCore = {
             typeof at === 'string' && AT.test(at) ? at : '',
             now,
             now,
+            actor.type === 'preview' ? 1 : 0,
           ),
       );
     }
@@ -61,9 +69,9 @@ export const appErrors: AppErrorsCore = {
 
   async list(env, owner, appId) {
     const { results } = await owned(env, owner)
-      .prepare('SELECT message, at, version, count, first, last FROM app_errors WHERE app_id = ? AND owner = ? ORDER BY last DESC, id DESC LIMIT ?')
+      .prepare('SELECT message, at, version, preview, count, first, last FROM app_errors WHERE app_id = ? AND owner = ? ORDER BY last DESC, id DESC LIMIT ?')
       .bind(appId, owner, LIMITS.app_errors)
-      .all<AppErrorView>();
-    return results;
+      .all<Omit<AppErrorView, 'preview'> & { preview: number }>();
+    return results.map((e) => ({ ...e, preview: e.preview === 1 }));
   },
 };

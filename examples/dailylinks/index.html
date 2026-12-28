@@ -40,10 +40,20 @@
       <h1 class="brand">Daily Links</h1>
       <p class="date" id="today"></p>
       <p class="lede" id="empty">Nine holes of miniature golf, a new round every day.</p>
-      <p id="loading" class="note" role="status">Setting up the course</p>
       <p id="failed" class="note problem" role="alert" hidden></p>
       <div class="actions">
-        <button id="play" class="primary" type="button" disabled>Play today's round</button>
+        <button id="play" class="primary" type="button" disabled>Setting up the course</button>
+        <section id="board" class="board" aria-label="Leaderboard" hidden>
+          <div class="tabs">
+            <button id="board-day" type="button" aria-pressed="true">Today</button>
+            <button id="board-long" type="button" aria-pressed="false">30 days</button>
+          </div>
+          <table>
+            <thead><tr><th scope="col"><span class="sr">Place</span></th><th scope="col">Player</th><th scope="col" id="board-first"></th><th scope="col" id="board-second"></th></tr></thead>
+            <tbody id="board-rows"></tbody>
+          </table>
+          <p id="board-rule"></p>
+        </section>
         <button id="open-holes" class="plain" type="button">Holes by others</button>
       </div>
       <p id="kept" class="note" hidden></p>
@@ -87,6 +97,7 @@
         <p id="card-vs" class="vs"></p>
       </div>
       <ol id="card-holes" class="scores" aria-label="Strokes by hole"></ol>
+      <p id="card-place" class="place" role="status" hidden></p>
       <p id="card-saved" class="note" role="status"></p>
       <div class="stack">
         <button id="share-picture" class="primary" type="button">Share picture</button>
@@ -110,8 +121,6 @@
       <h1 class="brand">Daily Links</h1>
       <p id="nogl-text" class="lede"></p>
     </section>
-
-    <p id="update" class="banner" hidden><button id="reload" type="button">Update ready, tap to reload</button></p>
   </main>
 </body>
 </html>

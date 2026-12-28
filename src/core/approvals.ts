@@ -1,8 +1,10 @@
 import { CoreError, type Actor, type ApprovalsCore } from '../contract';
-import { scriptGrantsOf } from '../headline';
-import { approvalView, apps, commit, gatesOf, guard, plan, type ApprovalRow, type Author } from './apps';
+import { isWithdrawn, scriptGrantsOf } from '../headline';
+import { approvalView, apps, commit, endRefused, gatesOf, guard, plan, type ApprovalRow, type Author } from './apps';
 import { DEFAULT_GATES, freshTouch } from './auth';
 import { historyGuard, jsonBytes } from './history';
+import { NEVER_REFUSED, newcomerGuard } from './newcomers';
+import { agentReach, reaches } from './reach';
 import { users } from './users';
 import { owned } from './db';
 
@@ -12,13 +14,23 @@ function mine(actor: Actor) {
   return { owner: actor.owner, agent: actor.type === 'agent' ? actor.id : null };
 }
 
+/**
+ * Whether the actor reaches what the request is about: its app, and the app it asked to copy. A request to copy one names
+ * no app of its own until it is approved, and carries the source's kinds, grants and routines.
+ */
+function shown(actor: Actor, row: ApprovalRow) {
+  if (actor.type !== 'agent' || actor.reach === null) return true;
+  const { from } = JSON.parse(row.payload) as { from?: { app_id?: string } };
+  return [row.app_id, from?.app_id].every((id) => !id || reaches(actor, id));
+}
+
 async function load(env: Env, actor: Actor, id: string) {
   const { owner, agent } = mine(actor);
   const row = await owned(env, owner)
     .prepare('SELECT * FROM approvals WHERE id = ?1 AND owner = ?2 AND (?3 IS NULL OR agent_id = ?3)')
     .bind(id, owner, agent)
     .first<ApprovalRow>();
-  if (!row) throw new CoreError(404, 'not_found', `No approval "${id}"`);
+  if (!row || !shown(actor, row)) throw new CoreError(404, 'not_found', `No approval "${id}"`);
   return row;
 }
 
@@ -34,7 +46,8 @@ export const approvals: ApprovalsCore = {
       .bind(owner, agent, status ?? null)
       .all<ApprovalRow>();
     const username = await users.usernameOf(env, owner);
-    return Promise.all(rows.results.map((row) => approvalView(env, row, username)));
+    const views = await Promise.all(rows.results.filter((row) => shown(actor, row)).map((row) => approvalView(env, row, username)));
+    return views.sort((a, b) => Number(!!a.after) - Number(!!b.after)); // what must be decided first comes first
   },
 
   async decide(env, actor, id, approve, assertion) {
@@ -46,7 +59,14 @@ export const approvals: ApprovalsCore = {
       await freshTouch(env, actor.owner, assertion);
     const decided = async () => {
       const now = await load(env, actor, id);
-      return now.status === 'pending' ? null : new CoreError(409, 'conflict', `This approval was already ${now.status}`);
+      if (now.status === 'pending') return null;
+      return new CoreError(
+        409,
+        'conflict',
+        isWithdrawn({ result: now.result && JSON.parse(now.result) })
+          ? `${now.agent_name} withdrew this request, so nothing changed.`
+          : `This approval was already ${now.status}`,
+      );
     };
     if (row.status !== 'pending') throw (await decided())!;
     // Settling comes first in each batch, guarded on 'pending': of two decisions racing, exactly one commits, so the change applies at most once.
@@ -62,14 +82,20 @@ export const approvals: ApprovalsCore = {
       } catch (error) {
         throw (await decided()) ?? error;
       }
+      if (row.type === 'change_kinds') await endRefused(env, actor.owner);
     };
 
     if (!approve) {
       await deny(null);
       return approvals.get(env, actor, id);
     }
+    // Its pages may save what a waiting change of kinds adds. Not a denial: the version waits on.
+    if ((await approvals.get(env, actor, id)).after) throw new CoreError(409, 'conflict', 'Decide first what this app keeps. This version waits for that.');
+    if (row.type === 'publish' && (await endRefused(env, actor.owner)).includes(id)) throw (await decided())!;
     // The change is the agent's: its events carry the agent who asked, not the session that said yes.
-    const agent: Author = { type: 'agent', owner: row.owner, id: row.agent_id, name: row.agent_name };
+    // Its reach is the one it has now, so an app taken from it since is not there to change.
+    const reach = await agentReach(env, row.owner, row.agent_id);
+    const agent: Author = { type: 'agent', owner: row.owner, id: row.agent_id, name: row.agent_name, reach };
     const payload = JSON.parse(row.payload);
     let appId: string;
     try {
@@ -97,9 +123,22 @@ export const approvals: ApprovalsCore = {
     const result = JSON.stringify({ ...(await apps.get(env, actor, appId)), pending_approvals: [] });
     await db.batch([
       db.prepare('UPDATE approvals SET result = ? WHERE id = ? AND owner = ?').bind(result, id, actor.owner),
-      historyGuard(env, actor.owner, jsonBytes(result), Date.now(), false), // counted, never refused: the change is made
+      // Counted, never refused: the change is made.
+      historyGuard(env, actor.owner, jsonBytes(result), Date.now(), false),
+      newcomerGuard(env, actor.owner, jsonBytes(result), Date.now(), NEVER_REFUSED),
     ]);
     return approvals.get(env, actor, id);
+  },
+
+  async withdraw(env, actor, id) {
+    if (actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'Only the agent that asked can withdraw a request');
+    const row = await load(env, actor, id);
+    // Guarded on 'pending' as a decision is: of a withdrawal and a decision racing, exactly one holds.
+    await owned(env, actor.owner)
+      .prepare("UPDATE approvals SET status = 'denied', result = ?, decided = ? WHERE id = ? AND owner = ? AND agent_id = ? AND status = 'pending'")
+      .bind(JSON.stringify({ code: 'withdrawn', message: 'The agent withdrew this request before it was decided' }), Date.now(), id, actor.owner, actor.id)
+      .run();
+    if (row.type === 'change_kinds') await endRefused(env, actor.owner);
   },
 
   gates: gatesOf,

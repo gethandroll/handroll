@@ -115,7 +115,7 @@ function paint(l, c) {
 
 function walk(el, state, shot) {
   if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return; // SVG and MathML are not drawn
-  if (el.localName === 'handroll-report') return; // the tab, inside the app's open dialog (index.js)
+  if (/^handroll-(report|update)$/.test(el.localName)) return; // Handroll's own: the tab, inside the app's open dialog (index.js), and the notice
   const style = getComputedStyle(el);
   if (style.display === 'none') return;
   const alpha = state.alpha * Number(style.opacity);

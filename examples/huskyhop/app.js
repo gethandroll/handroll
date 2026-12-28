@@ -1,4 +1,5 @@
 import { handroll } from '/_handroll/client.js';
+import { settle } from '/_handroll/lib/settle@1.0.1/index.js';
 import { createGame } from './game.js';
 
 const $ = (s) => document.querySelector(s);
@@ -231,7 +232,9 @@ async function gameOver({ score, height, treats }) {
   $('#over-title').textContent = score > wasBest && score > 0 ? 'Good dog, Juno!' : 'Juno wiped out!';
   $('#final-detail').textContent = `${treats} ${treats === 1 ? 'bone' : 'bones'} · best ${Math.max(wasBest, score).toLocaleString()}`;
   $('#saved').textContent = '';
+  // A tap meant for the game presses none of the result's buttons: they wait until the tapping stops.
   over.hidden = false;
+  settle(over);
   runs.push({ score, when: Date.now() });
   try {
     const res = await handroll.records.create('run', { score, height, treats });
@@ -242,8 +245,6 @@ async function gameOver({ score, height, treats }) {
 }
 
 handroll.on('change', loadRuns);
-handroll.on('update-ready', () => { $('#update').hidden = false; });
-$('#reload').addEventListener('click', () => handroll.applyUpdate());
 handroll.on('write-failed', (e) => { $('#saved').textContent = `Score not saved: ${e.message}`; });
 handroll.on('auth-required', () => { $('#saved').textContent = 'Sign in again (open the app from Handroll) to save scores.'; });
 

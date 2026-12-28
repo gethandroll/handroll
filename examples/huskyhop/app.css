@@ -184,12 +184,13 @@ button {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 4px 0 rgba(5, 12, 28, 0.55);
-  transition: transform 100ms ease, box-shadow 100ms ease;
+  transition: transform 100ms ease, box-shadow 100ms ease, opacity 150ms ease;
 }
 button:active {
   transform: translateY(2px);
   box-shadow: 0 2px 0 rgba(5, 12, 28, 0.55);
 }
+button:disabled { opacity: 0.45; cursor: default; }
 button.big {
   font-size: 24px;
   letter-spacing: 0.01em;
@@ -245,18 +246,4 @@ button:focus-visible { outline: 3px solid #ffe273; outline-offset: 3px; }
   font-weight: 600;
   font-size: 12.5px;
   margin-left: 8px;
-}
-
-#update {
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: calc(env(safe-area-inset-bottom) + 12px);
-  margin: 0;
-  text-align: center;
-}
-#update button {
-  background: rgba(14, 31, 66, 0.88);
-  border-color: #ffe273;
-  color: #ffe273;
 }

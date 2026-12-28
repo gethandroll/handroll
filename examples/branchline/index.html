@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Branch Line</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body class="title">
+<main>
+  <canvas id="map" role="img" aria-label="The country, seen from above"></canvas>
+  <div id="stops" role="group" aria-label="Towns"></div>
+  <div id="names" aria-hidden="true"><b></b><b></b></div>
+  <div id="hand" aria-hidden="true" hidden><svg viewBox="0 0 48 60"><path d="M18 4c4 0 6 3 6 6v16l12 3c5 1 7 4 6 9l-3 12c-1 5-4 8-9 8H20c-4 0-6-2-8-5L3 38c-2-3 1-7 5-5l4 3V10c0-3 2-6 6-6Z"/></svg></div>
+
+  <div id="top">
+  <header id="hud" hidden>
+    <button id="year" class="plate" type="button">
+      <svg viewBox="-20 -20 40 40" aria-hidden="true"><path class="spring" d="M0 0V-18A18 18 0 0 1 18 0Z"/><path class="summer" d="M0 0H18A18 18 0 0 1 0 18Z"/><path class="autumn" d="M0 0V18A18 18 0 0 1 -18 0Z"/><path class="winter" d="M0 0H-18A18 18 0 0 1 0 -18Z"/><g id="needle"><path d="M-2.5 3L0 -15L2.5 3Z"/><circle r="4.5"/></g></svg>
+      <span><b id="season">Spring</b><small id="year-no">Year 1</small></span>
+    </button>
+    <p class="plate score"><b id="carried">0</b><small>carried</small></p>
+    <button id="lamps" class="plate" type="button" aria-label="No town has given up"><i></i><i></i><i></i></button>
+    <button id="menu-open" class="plate square" type="button" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  </header>
+  <button id="note" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path id="note-sign"/></svg><span id="note-text"></span></button>
+  <p id="plan" hidden></p>
+  </div>
+  <p id="say" class="sr" role="status"></p>
+
+  <footer id="tray" hidden>
+    <button id="whole" class="plate" type="button" hidden>Whole country</button>
+    <div class="rows">
+    <div class="stock">
+      <button id="engines" type="button" aria-pressed="false"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M2 5h11v5h9V5h4v5h3l1 8H2ZM5 8v4h5V8Z"/><circle cx="8" cy="20" r="3"/><circle cx="17" cy="20" r="3"/><circle cx="25" cy="20" r="3"/></svg><b>0</b><small>trains</small></button>
+      <button id="cars" type="button" aria-pressed="false"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M2 6h28v12H2ZM5 9v5h5V9Zm8.500 0v5h5V9ZM22 9v5h5V9Z"/><circle cx="9" cy="20" r="3"/><circle cx="23" cy="20" r="3"/></svg><b>0</b><small>carriages</small></button>
+      <button id="arches" type="button"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M1 4h30v18h-4a5 6 0 0 0-10 0h-2a5 6 0 0 0-10 0H1Z"/></svg><b>0</b><small>arches</small></button>
+      <span class="gap"></span>
+      <button id="undo" class="round" type="button" aria-label="Undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3"/></svg></button>
+      <button id="fast" class="round" type="button" aria-pressed="false" aria-label="Twice the speed"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M4 5l8 7-8 7ZM13 5l8 7-8 7Z"/></svg></button>
+      <button id="pause" class="round" type="button" aria-pressed="false" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid stop" d="M6 4h4v16H6ZM14 4h4v16h-4Z"/><path class="solid go" d="M6 3l15 9-15 9Z"/></svg></button>
+    </div>
+    <div id="lines" role="group" aria-label="Lines"></div>
+    </div>
+  </footer>
+
+
+  <section id="card" class="sheet" aria-labelledby="card-title" hidden>
+    <div class="head"><i id="card-mark"></i><h2 id="card-title">Red line</h2><button id="card-close" class="round" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p id="card-text"></p>
+    <div id="card-body"></div>
+  </section>
+
+  <section id="front">
+    <div class="brand"><h1>Branch Line</h1><p id="empty">Draw a railway with your thumb. Join the towns, and watch them grow because of you.</p></div>
+    <div class="menu">
+      <button id="go-on" class="big" type="button" hidden><b>Go on</b><small></small></button>
+      <button id="start" class="big" type="button"><b>Play</b><small>Today’s country</small></button>
+      <div class="pair">
+        <button id="other" type="button">Another country</button>
+        <button id="all" type="button">All countries</button>
+      </div>
+      <button id="unsaved" type="button" hidden>A country could not be saved. See which</button>
+      <button id="calm" class="switch" type="button" role="switch" aria-checked="false"><span><b>Calm</b><small>Nobody loses patience, and nothing ends.</small></span><i></i></button>
+    </div>
+  </section>
+
+  <dialog id="gift" aria-labelledby="gift-title">
+    <header><p class="when" id="gift-when"></p><h2 id="gift-title">Summer</h2></header>
+    <p id="gift-text"></p>
+    <p class="also"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M2 5h11v5h9V5h4v5h3l1 8H2ZM5 8v4h5V8Z"/><circle cx="8" cy="20" r="3"/><circle cx="17" cy="20" r="3"/><circle cx="25" cy="20" r="3"/></svg><span id="gift-also"></span></p>
+    <div id="cards"></div>
+  </dialog>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Lantern Isle</h2>
+    <p id="menu-text"></p>
+    <button id="back" class="big" type="button"><b>Back to the railway</b></button>
+    <div class="pair"><button id="look" type="button">Look around</button><button id="help" type="button">How it works</button></div>
+    <div class="pair"><button id="effects" type="button" role="switch" aria-checked="true"><span>Sounds</span><i></i></button><button id="music" type="button" role="switch" aria-checked="true"><span>Music</span><i></i></button></div>
+    <button id="leave" type="button">Save and go to the title</button>
+  </dialog>
+
+  <dialog id="how" aria-labelledby="how-title">
+    <h2 id="how-title">How it works</h2>
+    <ul>
+      <li><b>Draw</b> from town to town with your thumb. Lift it to lay the line.</li>
+      <li><b>Pull</b> the round knob at the end of a line to go on, or back to shorten it. Pull the track itself to move it, or to take in a town.</li>
+      <li><b>People</b> ask for a kind of place. Any town with that sign will do, and they change trains by themselves.</li>
+      <li><b>Arches</b> carry a line over a river, through a mountain or over another line. Taking the track up gives them back.</li>
+      <li><b>A red ring</b> fills round a town with too many waiting. When it closes, that town gives up. Three, and the railway closes.</li>
+      <li><b>Tap</b> a line, a town or a crossing to see what can be done there. Tap a train to ride along.</li>
+    </ul>
+    <ul id="kinds"></ul>
+    <button id="how-close" class="big" type="button"><b>Got it</b></button>
+  </dialog>
+
+  <dialog id="pick" aria-labelledby="pick-title">
+    <h2 id="pick-title" tabindex="-1" autofocus>Another country</h2>
+    <p>Every number is a country of its own, the same for everybody.</p>
+    <label for="number">Number</label>
+    <div class="number"><input id="number" inputmode="numeric" autocomplete="off" enterkeyhint="go" maxlength="6"><button id="dice" type="button">Surprise me</button></div>
+    <canvas id="pick-map" width="320" height="600" role="img" aria-label="A map of the country"></canvas>
+    <p id="pick-name" role="status"></p>
+    <button id="pick-go" class="big" type="button"><b>Play it</b></button>
+    <button id="pick-close" type="button">Close</button>
+  </dialog>
+
+  <dialog id="book" aria-labelledby="book-title">
+    <h2 id="book-title">All countries</h2>
+    <p id="book-text" role="status"></p>
+    <ul id="countries"></ul>
+    <button id="book-retry" type="button" hidden>Try to save again</button>
+    <button id="book-close" type="button">Close</button>
+  </dialog>
+
+  <section id="bare" hidden aria-label="Look around">
+    <p>Drag to turn, pinch to come closer.</p>
+    <button id="snap" type="button">Save a picture</button>
+    <button id="bare-close" class="hot" type="button">Done</button>
+  </section>
+
+  <section id="end" aria-labelledby="end-title" hidden>
+    <div class="last"><p id="end-line"></p></div>
+    <div class="sum">
+      <h2 id="end-title">The last train</h2>
+      <p class="total"><b id="end-carried">0</b> <span>people carried home</span></p>
+      <p id="end-best"></p>
+      <div id="end-graph" role="img"></div>
+      <h3>What closed it</h3>
+      <ol id="end-why"></ol>
+      <div class="menu">
+        <button id="again" class="big" type="button"><b>Try it again</b><small></small></button>
+        <div class="pair"><button id="next" type="button">Another country</button><button id="end-look" type="button">Look around</button></div>
+        <button id="end-close" type="button">To the title</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="nogl" hidden><p>This browser cannot draw in 3D (WebGL 2), which Branch Line needs. Try the newest Safari or Chrome.</p></section>
+</main>
+</body>
+</html>

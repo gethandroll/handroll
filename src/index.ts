@@ -11,6 +11,8 @@ import { blobs } from './core/blobs';
 import { libraries } from './core/libraries';
 import { files } from './core/files';
 import { appUsage } from './core/app-usage';
+import { glance } from './core/glance';
+import { health } from './core/health';
 import { history } from './core/history';
 import { removedApps } from './core/removed-apps';
 import { scratch } from './core/scratch';
@@ -80,7 +82,9 @@ export default {
   // puts to sleep the apps of free accounts nobody has opened for a while, and the first time it finds billing on, gives
   // the accounts there are their plan (both only with billing on). It settles the tips of the first four weeks, empties what
   // they kept from day 32 of an account on, and sends the one that is due to those who asked for notifications. On the first
-  // tick of each hour it marks the routines whose agent has not come for them in over a day.
+  // tick of each hour it marks the routines whose agent has not come for them in over a day. It says once when D1 has
+  // grown past each size its operator has to act on, and when the spots for new accounts are nearly or all taken. It counts
+  // the script runs that ended, for the admin's overview.
   scheduled: async (controller, env) => {
     const jobs = [
       scripts.tick(env, controller.scheduledTime),
@@ -99,6 +103,9 @@ export default {
       plans.start(env, controller.scheduledTime),
       reports.sweep(env, controller.scheduledTime),
       tips.sweep(env, controller.scheduledTime),
+      health.watchSize(env, controller.scheduledTime),
+      glance.keep(env, controller.scheduledTime),
+      health.watchSpots(env),
     ];
     // Logged as each fails, since a job that runs into the limit ends the run before the last line.
     const errors: unknown[] = [];

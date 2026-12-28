@@ -167,7 +167,7 @@ export const copyLinks: CopiesCore = {
     const made = db
       .prepare('INSERT INTO copies (id, code_hash, owner, app_id, version, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(link.id, await linkCodeHash(code), session.owner, app.id, app.live_version, link.created, link.expires);
-    await addDaily(db, session.owner, 'copy_links', made);
+    await addDaily(env, db, session.owner, 'copy_links', made);
     return { code, url: `${originOf(superHost(env))}/copy/${code}`, link };
   },
 

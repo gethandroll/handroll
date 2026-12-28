@@ -2,6 +2,40 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Sign-up with a number of spots, and updates while an app loads
+
+Open sign-up has a number of spots in place of a daily cap: how many accounts may be made without an admin's invite, in all, 100 at first. Open sign-up and links to a shared app both take one, removed accounts keep theirs, and an admin's invite takes none. When all are taken, new people get the waitlist until the admin raises the number, and the admin's devices are told at 80% and at the last. An account that came by a share link can no longer bring in new accounts with links of its own.
+
+An account made from now on without an admin's invite may add 20 MB to the database in its first five days, its indexes and history included and the pictures in its records not, so long texts reach it much sooner than their own size. Past that a write is refused with a 429 that says why, and an app keeps its save on the device and sends it when the five days are over, though the owner has 1 MB more for undo and small changes to an app, and can always remove one. Its scripts then do not run on a schedule or after a record changes. For every account, the logs of a script's runs and of its requests now count towards the 100 MB of history an account may write in a day. Past it, a run is kept without its logs, and a script's request gets a 429 and is not sent. The admin's devices are now told too when the database passes 1 GB, and again at 3 GB.
+
+Many usernames that pass for a well-known company, a bank or a public office cannot be taken, nor can any with "handroll" in it. Accounts that have one keep it. The check that someone joining is a person can be tried again when it did not load, and says what may be in its way.
+
+"New version ready. Tap to reload." works while the app is still loading: in Chromium a request made at that moment could leave the old version in place. The notice of a refused save, which a page that keeps reloading is given three times at most, is no longer used up by pages with no `write-failed` handler. `settle@1.0.1` also holds the buttons against a tap that a busy page hears of late.
+
+On the Apps screen, the tile of an app of your own says what the app does when a mouse rests on it, when keyboard focus stays on it or when a finger holds it. Admin opens on an overview: totals, the change since the week before, the newest feedback and what waits for the admin. People, invites, the waitlist and feedback each have a searchable list of their own, all but the waitlist with filters.
+
+There are five more examples, not on Explore yet: a 3D pool table, a mountain road to race, a trip planner, a falling-sand laboratory and a reading log. Daily Links has more layouts from January 18, and several examples have small repairs.
+
+If you deployed before this: the migration `0022_signup_spots.sql` only adds a column, and there is no new var or secret. The accounts already made by open sign-up or a share link count as taken spots, and the daily cap is not carried over: with 100 of them or more, raise the number in Admin to let anyone in without an invite. Before you go back to the version before, close sign-up: that version knows only the daily cap, so an open door would let in more people than the number of spots. Links to a shared app still make accounts there, up to five for each owner.
+
+## A notice of new versions, limits on agents, and 31 more examples
+
+An app that is open when a new version goes live now says so itself: "New version ready. Tap to reload." It shows when the app is opened or comes back to the front, whatever the app's own code draws, and asks first when something typed is not saved. `update-ready` no longer fires, and an app needs no notice of its own.
+
+The owner chooses which apps each connected agent can reach, and can undo everything one agent call wrote in one step. New code for an app that keeps agents out waits for the owner. Sharing an app shuts the owner's own agents out unless the owner turns them back on, and Handroll now says so. A new version that waits for the owner's approval can no longer be approved before a change to the app's kinds that waits too.
+
+Deleting for good, removing an app and exporting ask for the passkey again. A recovery link waits 24 hours, and Home lets the account refuse it. "Sign out everywhere" can also end installed apps and agents.
+
+`import_pictures` saves pictures from public addresses for an app's records, up to 200 addresses a day, and never fetches from a private address. The guide has a part on bringing an app or a finished game that already exists, and says how an app keeps a save that crossed another one, was refused or waited offline. What Handroll says of uploaded files tells what cannot work from what to check, reads pages of up to 10 MB, and names `/api` paths that nothing answers. `run_preview` and a script's dry run say how old the draft's copy of the records is. Errors met in a draft no longer count against the live app. An app may keep no records (`kinds: []`).
+
+Explore has tags, and a first message to finish for each kind of app. Join, Sign in, Explore and its ideas have their own titles, descriptions and addresses, and an unknown idea answers 404. `/help` links to a list of every help page. There are 31 more examples, most of them not on Explore yet, and Daily Links has a table for the people it is shared with. `settle@1.0.0` keeps a game's result on the screen until the player stops tapping.
+
+The cron logs an error when the database passes 1 GB, and again at 3 GB. The dependencies with open security alerts are updated.
+
+A change to the terms can be announced ahead of the day it starts, which `TERMS_START` holds. Leave it out, and nobody is told anything. With `BILLING` on, checkout takes codes, and the admin can give months of a plan. Leave it empty, the default, and none of this is there.
+
+If you deployed before this: the migrations `0018_error_previews.sql`, `0019_agent_reach.sql`, `0020_picture_imports.sql` and `0021_agents_kept_out.sql` only add, and there is no new secret. The version before works on the new database, but it does not know the limit on an agent's apps: after a rollback, a limited agent reaches every app until you go forward again, and one that connects anew in between keeps every app after that too. Check what each agent can reach once you are forward again.
+
 ## Approvals that say what they cannot show, and games with sound
 
 While an app's script may contact a site, every new version of `script.js` waits for the owner before it goes live: a first version, a copy and a return to an earlier version too, and with approval for publishing turned off. The page of the request lists the sites the new code can reach, with the name of the key it may use. The approval of the grant showed no code, so the yes is now given to the code itself. Under the changes, any approval of a new version also names the changed files whose lines it does not show, those that can run first. A text file among them opens on the page as plain text.

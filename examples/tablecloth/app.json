@@ -1,0 +1,62 @@
+{
+  "about": "Times tables for one child: each fact learned by heart sews a square onto a picnic cloth.",
+  "slug": "tablecloth",
+  "name": "Tablecloth",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><g fill=\"#fffaf0\"><circle cx=\"22.4\" cy=\"11\" r=\"10.0\"/><circle cx=\"22.4\" cy=\"109\" r=\"10.0\"/><circle cx=\"11\" cy=\"22.4\" r=\"10.0\"/><circle cx=\"109\" cy=\"22.4\" r=\"10.0\"/><circle cx=\"41.2\" cy=\"11\" r=\"10.0\"/><circle cx=\"41.2\" cy=\"109\" r=\"10.0\"/><circle cx=\"11\" cy=\"41.2\" r=\"10.0\"/><circle cx=\"109\" cy=\"41.2\" r=\"10.0\"/><circle cx=\"60.0\" cy=\"11\" r=\"10.0\"/><circle cx=\"60.0\" cy=\"109\" r=\"10.0\"/><circle cx=\"11\" cy=\"60.0\" r=\"10.0\"/><circle cx=\"109\" cy=\"60.0\" r=\"10.0\"/><circle cx=\"78.8\" cy=\"11\" r=\"10.0\"/><circle cx=\"78.8\" cy=\"109\" r=\"10.0\"/><circle cx=\"11\" cy=\"78.8\" r=\"10.0\"/><circle cx=\"109\" cy=\"78.8\" r=\"10.0\"/><circle cx=\"97.6\" cy=\"11\" r=\"10.0\"/><circle cx=\"97.6\" cy=\"109\" r=\"10.0\"/><circle cx=\"11\" cy=\"97.6\" r=\"10.0\"/><circle cx=\"109\" cy=\"97.6\" r=\"10.0\"/><path d=\"M12 12H108V108H12Z\"/></g><path d=\"M15 15H60V60H15Z\" fill=\"#ff3b2a\"/><path d=\"M60 15H105V60H60Z\" fill=\"#ffc60a\"/><path d=\"M60 60H105V105H60Z\" fill=\"#ff4a9b\"/><path d=\"M15 60H60V105H15Z\" fill=\"#1b42e6\"/><g fill=\"#fffaf0\"><circle cx=\"24\" cy=\"24\" r=\"5.5\"/><circle cx=\"42\" cy=\"24\" r=\"5.5\"/><circle cx=\"24\" cy=\"42\" r=\"5.5\"/></g><path d=\"M71 15h9v45h-9zM89 15h9v45h-9z\" fill=\"#15161f\"/><path d=\"M15 69H60V78H15ZM15 87H60V96H15Z\" fill=\"#fffaf0\"/><g fill=\"#ffc60a\"><circle cx=\"96\" cy=\"96\" r=\"5.5\"/><circle cx=\"78\" cy=\"96\" r=\"5.5\"/><circle cx=\"96\" cy=\"78\" r=\"5.5\"/></g><g fill=\"none\" stroke-linecap=\"round\"><path d=\"M80 40 40 80\" stroke=\"#15161f\" stroke-width=\"26\"/><path d=\"M40 40 80 80\" stroke=\"#15161f\" stroke-width=\"26\"/><path d=\"M80 40 40 80\" stroke=\"#fffaf0\" stroke-width=\"15\"/><path d=\"M40 40 80 80\" stroke=\"#fffaf0\" stroke-width=\"15\"/></g></svg>",
+  "accent": "#0078ff",
+  "kinds": [
+    {
+      "name": "round",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When the round began, on the clock of the phone, with its distance from UTC: 2026-05-04T16:05:00+01:00. The day in it is the day the practice counts for"
+          },
+          "by_heart_seconds": {
+            "type": "number",
+            "description": "The seconds a right answer could take in this round and still count as known by heart. 6 when absent"
+          },
+          "answers": {
+            "type": "array",
+            "description": "Each question in the order it was asked. A fact that was missed is asked again later in the same round, so its first answer in the round says what the child knew",
+            "items": {
+              "type": "object",
+              "properties": {
+                "a": { "type": "integer", "description": "The first number of the question, 2 to 12" },
+                "b": { "type": "integer", "description": "The second number, 2 to 12. 6 × 7 and 7 × 6 are one fact" },
+                "said": { "type": "integer", "description": "What the child answered: right when it is a times b. Absent when the child asked to be shown" },
+                "seconds": { "type": "number", "description": "How long the answer took. A right answer without it is right, but does not count as known by heart" }
+              },
+              "required": ["a", "b"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["at", "answers"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "settings",
+      "schema": {
+        "type": "object",
+        "description": "There is one of these at most. Change the one there is; make one only when there is none",
+        "properties": {
+          "name": { "type": "string", "description": "The child's first name, up to 30 letters" },
+          "tables": {
+            "type": "array",
+            "items": { "type": "integer" },
+            "description": "The tables to practise, from 2 to 12, as [2, 5, 10]. A fact is asked when either of its numbers is one of these. All of them when absent or empty"
+          },
+          "upto": { "type": "integer", "description": "How far the cloth goes: 10, or 12, which it is when absent" },
+          "by_heart_seconds": { "type": "number", "description": "The seconds a right answer may take and count as known by heart, 2 to 60. 6 when absent" },
+          "note": { "type": "string", "description": "A few words to the child, shown on the first screen until they are changed or emptied. Up to 140 letters, in words a child of seven can read" }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "grants": { "records": { "round": "write", "settings": "write" } }
+}

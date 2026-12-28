@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#160a2c">
+  <title>Knock Twice</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <p id="opening" hidden>Opening the hall…</p>
+  <main id="hall" hidden>
+    <header>
+      <h1>Knock Twice</h1>
+      <p id="empty">Nothing played yet: pick a door.</p>
+      <p id="begun" hidden>Gin rummy. Pick a door.</p>
+    </header>
+    <div id="doors"></div>
+    <div id="under">
+      <button id="learn" type="button"></button>
+      <div class="pair">
+        <button id="hall-book" type="button">Your record</button>
+        <button id="hall-menu" type="button">Rules</button>
+      </div>
+    </div>
+  </main>
+
+  <div id="game" hidden>
+    <header class="rail">
+      <button id="leave" type="button" aria-label="Back to the doors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg></button>
+      <p class="score" id="score-me"><span>You</span> <b></b><i></i></p>
+      <p class="score" id="score-them"><span></span> <b></b><i></i></p>
+      <button id="open-menu" type="button" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </header>
+    <main id="table" aria-label="Card table">
+      <h1 class="unseen">Knock Twice</h1>
+      <div id="door"><div class="panel"></div><div class="slot"></div><p id="did"><span></span><span></span></p></div>
+      <p id="limit"></p>
+      <div id="stock-spot" class="spot"></div>
+      <div id="pile-spot" class="spot"></div>
+      <p id="stock-left" class="under-pile" aria-hidden="true"></p>
+      <p id="pile-says" class="under-pile" aria-hidden="true">Pile</p>
+      <button id="stock" type="button"></button>
+      <button id="pile" type="button"></button>
+      <div id="their-cards" role="group"></div>
+      <div id="my-cards" role="group" aria-label="Your cards"></div>
+      <div id="rest"></div>
+      <div id="tools">
+        <p id="count"><b></b> <span>loose</span></p>
+        <button id="back" type="button" aria-label="Move the card left" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 5l-7 7 7 7"/></svg></button>
+        <button id="on" type="button" aria-label="Move the card right" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 5l7 7-7 7"/></svg></button>
+        <button id="seen" type="button">Seen</button>
+        <button id="hint" type="button">Hint</button>
+        <button id="sort" type="button">Sort</button>
+      </div>
+      <section id="end" aria-labelledby="end-title" hidden>
+        <div id="end-eyes" class="slot"></div>
+        <p id="end-trouble" role="alert"></p>
+        <p id="end-says"></p>
+        <div class="line"><h2 id="end-title"></h2><b id="end-points"></b></div>
+        <p id="end-why"></p>
+        <p id="end-more" hidden></p>
+        <p id="end-game" hidden></p>
+      </section>
+      <section id="coach" aria-label="Hint" hidden><p id="coach-text"></p></section>
+    </main>
+    <nav id="bar" class="rail" aria-label="Your move">
+      <button id="left" type="button"></button>
+      <button id="right" type="button"></button>
+    </nav>
+  </div>
+  <p id="say" class="unseen" role="status"></p>
+  <div id="note" role="alert" hidden><p id="note-text"></p><button id="note-do" type="button" hidden></button></div>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <div class="head"><h2 id="menu-title">Rules</h2><button type="button" class="close" aria-label="Close">✕</button></div>
+    <section id="this-game" hidden>
+      <h3 id="this-title"></h3>
+      <p id="this-says"></p>
+      <div class="pair">
+        <button id="again" type="button">Start this game again</button>
+        <button id="menu-book" type="button">Your record</button>
+      </div>
+    </section>
+    <section>
+      <h3>New games</h3>
+      <p class="label" id="when">You may knock with</p>
+      <div class="choice" role="group" aria-labelledby="when">
+        <button type="button" data-set="rule" data-to="classic">10 or less</button>
+        <button type="button" data-set="rule" data-to="upcard">First card says</button>
+        <button type="button" data-set="rule" data-to="gin">Gin only</button>
+      </div>
+      <p id="rule-says" class="muted"></p>
+      <p class="label" id="long">Play to</p>
+      <div class="choice" role="group" aria-labelledby="long">
+        <button type="button" data-set="target" data-to="50">50</button>
+        <button type="button" data-set="target" data-to="100">100</button>
+        <button type="button" data-set="target" data-to="250">250</button>
+      </div>
+    </section>
+    <section>
+      <h3>The table</h3>
+      <label class="switch"><span>Four colours <small>Diamonds blue, clubs green</small></span><input type="checkbox" role="switch" data-set="four"></label>
+      <label class="switch"><span>Quick opponents <small>Less waiting between turns</small></span><input type="checkbox" role="switch" data-set="quick"></label>
+      <label class="switch"><span>Sound</span><input type="checkbox" role="switch" id="sound"></label>
+    </section>
+    <section class="rules">
+      <h3>How to play</h3>
+      <p>Take one card, from the pack or the pile, then throw one. Collect sets, three or four of a kind, and runs, three or more in a row of one suit. An ace is low. What is in neither is loose: a face counts 10, an ace 1, any other its number.</p>
+      <p>Knock when little enough is loose. That ends the hand, and the one with less loose wins the difference.</p>
+      <h3>How it scores</h3>
+      <dl>
+        <dt>Knock</dt><dd>The other side adds what it can to your sets and runs. You score the difference between the loose cards.</dd>
+        <dt>Undercut</dt><dd>If the other side has as little loose as the knocker, or less, it scores the difference and 25.</dd>
+        <dt>Gin</dt><dd>Nothing loose: all the other side has loose, and 25. Nothing can be added to your cards.</dd>
+        <dt>Big gin</dt><dd>All eleven cards in sets and runs, with none thrown: the same, with 31 in place of 25.</dd>
+        <dt>Nobody</dt><dd>With two cards left in the pack the hand is over and nobody scores.</dd>
+      </dl>
+      <p>Whoever loses a hand deals the next, and the other goes first. The card you take from the pile cannot be thrown back in the same turn.</p>
+    </section>
+    <section class="rules">
+      <h3>Is it fair?</h3>
+      <p>Yes. The cards are shuffled before you see them and stay in that order. The three behind the doors are told only what you could know in their place: their own cards, the pile, and what you took and threw. Hints know only what you know.</p>
+      <p>How strong they are: over 4,000 games each, against someone who knows the rules and no more, Pip wins 59 games in 100, Otto 73 and Vera 76. Vera beats Otto 64 times in 100.</p>
+    </section>
+  </dialog>
+
+  <dialog id="book" aria-labelledby="book-title">
+    <div class="head"><h2 id="book-title">Your record</h2><button type="button" class="close" aria-label="Close">✕</button></div>
+    <p id="book-none" hidden></p>
+    <p id="book-in" hidden><a href="/install">Sign in again</a></p>
+    <p id="book-here" hidden></p>
+    <div id="book-all" hidden>
+      <div id="totals"></div>
+      <h3 id="trend-title">Points a hand</h3>
+      <div id="trend"></div>
+      <p id="trend-says"></p>
+      <h3>By door</h3>
+      <table id="by-door"><thead><tr><td></td><th scope="col">Hands won</th><th scope="col">Games won</th><th scope="col">Points a hand</th></tr></thead><tbody></tbody></table>
+      <h3>How your hands ended</h3>
+      <table id="by-end"><tbody></tbody></table>
+    </div>
+  </dialog>
+
+  <dialog id="known" aria-labelledby="known-title">
+    <div class="head"><h2 id="known-title">Cards you have seen</h2><button type="button" class="close" aria-label="Close">✕</button></div>
+    <p class="muted">Vera remembers all of this. Now you do too.</p>
+    <div id="known-cards"></div>
+    <p class="key"><span><span class="cell mine">7</span> yours</span> <span><span class="cell theirs">7</span> <span id="known-who"></span></span> <span><span class="cell gone">7</span> thrown</span> <span><span class="cell">7</span> not seen</span></p>
+  </dialog>
+</body>
+</html>

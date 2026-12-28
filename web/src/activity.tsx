@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FeedEvent } from '../../src/contract';
 import { api, send, get } from './api';
 import { Back, Confirm, Failed, Heading, Link, Loading, Problem, Text, go, openedFrom, useAction, useLoad } from './ui';
-import { clock, day, lines, rewordings, routineLines, sentence, type Line } from './words';
+import { clock, count, day, headline, lines, rewordings, routineLines, sentence, type Line } from './words';
 
 export const UNDOABLE = new Set(['record.create', 'record.update', 'record.delete', 'record.restore']);
 
@@ -16,14 +16,19 @@ const FILTERS: { id: TypeFilter; label: string }[] = [
 
 function matchesType(line: Line, filter: TypeFilter) {
   if (filter === 'all') return true;
-  const action = line.event.action;
-  if (filter === 'scripts') return action.startsWith('script.') || line.parts !== null;
-  if (filter === 'items') return line.parts === null && action.startsWith('record.');
-  return line.parts === null && !action.startsWith('record.') && !action.startsWith('script.');
+  const { action, call } = line.event;
+  const run = line.parts !== null && !call;
+  if (filter === 'scripts') return action.startsWith('script.') || run;
+  if (filter === 'items') return !run && action.startsWith('record.');
+  return !run && !action.startsWith('record.') && !action.startsWith('script.');
 }
 
-/** Whether a run's changes can still be undone, and whether they already were. Its script.run line counts the changes even when they are further down the feed. */
+/**
+ * Whether the changes of a run or a call can still be undone, and whether they already were. A script.run line, and each
+ * change of a call, counts the changes even when they are further down the feed.
+ */
 function undoState({ event, parts }: Line) {
+  if (event.call) return { undone: !event.call.left, can: event.call.left > 0 };
   const writes = (parts ?? []).filter((p) => UNDOABLE.has(p.action));
   const undone = writes.length > 0 && writes.every((p) => p.undone_by);
   const changed = writes.length > 0 || ((event.after as { changes?: number } | null)?.changes ?? 0) > 0;
@@ -68,6 +73,36 @@ function Run({ line, busy, onUndo }: { line: Line; busy: boolean; onUndo: () => 
       {undoState(line).can && (
         <button class="plain" disabled={busy} onClick={onUndo}>
           Undo this run
+        </button>
+      )}
+    </details>
+  );
+}
+
+/** Under the line of an agent's call: each item it changed, with its own way back, and the way to take them all back. */
+function Call({ line, busy, onUndo, onUndoAll }: { line: Line; busy: boolean; onUndo: (e: FeedEvent) => void; onUndoAll: () => void }) {
+  const further = line.event.call!.changes - line.parts!.length;
+  return (
+    <details>
+      <summary>What changed</summary>
+      <ul class="lines">
+        {line.parts!.map((p) => (
+          <li key={p.id}>
+            <span>{sentence(p)}</span>
+            {p.undone_by ? (
+              <span class="muted">undone</span>
+            ) : (
+              <button class="link" disabled={busy} aria-label={`Undo: ${sentence(p)}`} onClick={() => onUndo(p)}>
+                Undo
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {further > 0 && <p class="muted">{further} more, further back. “Show more” brings them here.</p>}
+      {undoState(line).can && (
+        <button class="plain" disabled={busy} onClick={onUndoAll}>
+          Undo these changes
         </button>
       )}
     </details>
@@ -137,12 +172,12 @@ export function Activity({ app }: { app: string | null }) {
     setStatusNote('');
     return act.run(async () => {
       await send(api.apps[':id'].runs[':run'].undo.$post({ param: { id: e.app_id!, run: e.run_id! } }));
-      setStatusNote('Run undone.');
+      setStatusNote(e.call ? 'Undone.' : 'Run undone.');
       setN((x) => x + 1);
     });
   };
 
-  // Newest first, in a section for each day. A script's run is one line, with what it did under it.
+  // Newest first, in a section for each day. A script's run is one line, with what it did under it, and so is an agent's call.
   const days: { label: string; items: Line[] }[] = [];
   for (const line of lines(events).filter((l) => matchesType(l, typeFilter))) {
     const label = day(line.event.created);
@@ -212,13 +247,18 @@ export function Activity({ app }: { app: string | null }) {
               const app = e.app_id ? names.get(e.app_id) : undefined;
               // A run's line already says when it ran.
               if (line.parts && e.app_id) {
+                const all = { line, busy: act.busy };
                 return (
-                  <li key={e.id}>
+                  <li key={e.run_id}>
                     <div>
-                      <span>{sentence(e)}</span>
-                      <div class="muted">{[app, undoState(line).undone && 'undone'].filter(Boolean).join(' · ')}</div>
+                      <span>{headline(line)}</span>
+                      <div class="muted">{[app, e.call && clock(e.created), undoState(line).undone && 'undone'].filter(Boolean).join(' · ')}</div>
                     </div>
-                    <Run line={line} busy={act.busy} onUndo={() => setUndoing(e)} />
+                    {e.call ? (
+                      <Call {...all} onUndo={(p) => undo(p, p.app_id!)} onUndoAll={() => setUndoing(e)} />
+                    ) : (
+                      <Run {...all} onUndo={() => setUndoing(e)} />
+                    )}
                   </li>
                 );
               }
@@ -258,7 +298,12 @@ export function Activity({ app }: { app: string | null }) {
           Show more
         </button>
       )}
-      {undoing && (
+      {undoing?.call && (
+        <Confirm title="Undo these changes?" yes="Undo these changes" onYes={() => void undoAll(undoing)} onNo={() => setUndoing(null)}>
+          This takes back {count(undoing.call.left, 'change')} {undoing.who} made at once. Items it added go to Deleted items.
+        </Confirm>
+      )}
+      {undoing && !undoing.call && (
         <Confirm title="Undo this run?" yes="Undo this run" onYes={() => void undoAll(undoing)} onNo={() => setUndoing(null)}>
           Everything {undoing.who} changed in this run goes back to how it was. Notifications it sent stay sent.
         </Confirm>

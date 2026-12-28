@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#7a22ff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b0546" media="(prefers-color-scheme: dark)">
+  <title>Five Bones</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="notices"></div>
+  <div id="toast" hidden><span role="status"></span><button type="button"></button></div>
+
+  <main id="home" class="screen">
+    <header>
+      <h1>Five Bones</h1>
+      <button id="sound" class="icon" type="button" aria-pressed="true" aria-label="Sound">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l6 5V4L7 9z"/><path class="on" d="M16 8.5q3 3.5 0 7M18.7 5.5q5.300 6.500 0 13"/><path class="off" d="M16.500 9.500l5 5m0-5l-5 5"/></svg>
+      </button>
+    </header>
+    <div class="scene" data-scene></div>
+    <nav aria-label="Five Bones">
+      <button id="go-on" class="go" type="button" hidden><b>Go on</b> <span></span></button>
+      <button id="play" class="go" type="button"><b>Play</b></button>
+      <div class="pair">
+        <button id="book-open" type="button">Score book</button>
+        <button id="help-open" type="button">How to play</button>
+      </div>
+      <button id="left-open" type="button" hidden></button>
+    </nav>
+    <p id="empty" hidden>Five dice, thirteen boxes to fill, up to three throws for each.</p>
+  </main>
+
+  <main id="new" class="screen page" hidden>
+    <header><button class="back icon" type="button" aria-label="Back"></button><h1 tabindex="-1">Who plays?</h1></header>
+    <ol id="lineup" aria-label="Players, in order"></ol>
+    <div id="known" role="group" aria-label="Add a player"></div>
+    <form id="add" novalidate>
+      <label for="name">Add a name</label>
+      <div class="field"><input id="name" maxlength="20" autocomplete="off" autocapitalize="words" enterkeyhint="done" placeholder="Nina" aria-describedby="name-wrong"><button type="submit">Add</button></div>
+      <p id="name-wrong" class="wrong" role="alert"></p>
+    </form>
+    <fieldset id="phone">
+      <legend>The phone plays too</legend>
+      <div class="choices"></div>
+      <p id="phone-note"></p>
+    </fieldset>
+    <footer><button id="start" class="go" type="button"><b>Start</b> <span></span></button></footer>
+  </main>
+
+  <main id="table" class="screen" hidden>
+    <header>
+      <button class="back icon" type="button" aria-label="Leave the game"></button>
+      <div id="turn"><h1 id="who" tabindex="-1"></h1><p id="round"></p></div>
+      <button id="scores-open" type="button"><b id="total"></b> <span id="total-word">points</span></button>
+    </header>
+    <ul id="rivals" aria-label="Points so far" hidden></ul>
+    <div id="hint">
+      <p id="line"></p>
+      <button id="seal-open" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7.500a4 4 0 0 1 8 0V11"/></svg><span></span></button>
+    </div>
+    <div class="scene" data-scene>
+      <div id="felt"></div>
+      <div id="dice" role="group" aria-label="Dice">
+        <button type="button"></button><button type="button"></button><button type="button"></button><button type="button"></button><button type="button"></button>
+      </div>
+    </div>
+    <div id="sheet">
+      <div id="numbers" role="group" aria-label="Number boxes"></div>
+      <div id="bonus"><i></i><span></span></div>
+      <div id="shapes" role="group" aria-label="Shape boxes"></div>
+    </div>
+    <footer>
+      <p id="must" hidden>Tap a box to score</p>
+      <button id="throw" class="go" type="button"><b>Throw</b> <span class="pips" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button id="score" class="go" type="button" hidden><b></b> <span></span></button>
+    </footer>
+  </main>
+
+  <section id="pass" aria-labelledby="pass-name" hidden>
+    <p id="pass-last"></p>
+    <p id="pass-to">Pass the phone to</p>
+    <h1 id="pass-name" tabindex="-1"></h1>
+    <p id="pass-total"></p>
+    <button id="pass-go" class="go" type="button"><b>I have it</b></button>
+  </section>
+
+  <main id="over" class="screen" hidden>
+    <div class="scene" data-scene></div>
+    <div id="result">
+      <h1 id="over-title" tabindex="-1"></h1>
+      <p id="over-total"></p>
+      <p id="over-note"></p>
+      <ol id="over-list" class="totals"></ol>
+      <p id="over-saved"></p>
+    </div>
+    <nav aria-label="What next">
+      <button id="again" class="go" type="button"><b>Play again</b> <span></span></button>
+      <div class="pair">
+        <button id="over-sheet" type="button">Full sheet</button>
+        <button id="over-check" type="button">Check the dice</button>
+        <button id="over-home" type="button">Home</button>
+      </div>
+    </nav>
+  </main>
+
+  <main id="book" class="screen page" hidden>
+    <header><button class="back icon" type="button" aria-label="Back"></button><h1 tabindex="-1">Score book</h1></header>
+    <p id="book-state" role="status"></p>
+    <button id="book-retry" type="button" hidden>Try again</button>
+    <section id="family" aria-labelledby="family-title" hidden>
+      <div id="best"><h2 id="family-title">Best game</h2><b></b><p></p></div>
+      <h2>Players</h2>
+      <ul id="people"></ul>
+      <p id="ties">A tie counts as won for everyone tied.</p>
+      <h2>Best in each box</h2>
+      <div id="bests"></div>
+    </section>
+    <section id="games" aria-labelledby="games-title" hidden>
+      <h2 id="games-title">Games</h2>
+      <ul></ul>
+      <button id="more" type="button" hidden></button>
+    </section>
+  </main>
+
+  <main id="game" class="screen page" hidden>
+    <header><button class="back icon" type="button" aria-label="Back"></button><h1 tabindex="-1"></h1></header>
+    <p id="game-note"></p>
+    <ol id="game-totals" class="totals"></ol>
+    <div class="wide" tabindex="0" role="region" aria-label="The sheet"><table id="game-sheet"></table></div>
+    <ul id="game-notes"></ul>
+    <footer><button id="game-check" class="go" type="button"><b>Check the dice</b></button><button id="game-remove" type="button">Remove game</button></footer>
+  </main>
+
+  <main id="check" class="screen page" hidden>
+    <header><button class="back icon" type="button" aria-label="Back"></button><h1 tabindex="-1">Fair dice</h1></header>
+    <div id="verdict"><b></b><p></p></div>
+    <ol id="steps">
+      <li><b>Before the first throw</b> the phone drew a secret and showed its seal. Nobody can find another secret that fits it.</li>
+      <li><b>Every die</b> comes from the secret and the number of the throw. How you throw, who throws and the score change nothing.</li>
+      <li><b>After the last throw</b> the secret opens, and anyone can work out every throw again.</li>
+    </ol>
+    <h2>Seal</h2>
+    <p id="seal" class="code"></p>
+    <h2>Secret</h2>
+    <p id="secret" class="code"></p>
+    <div class="pair"><button id="copy" type="button">Copy the seal</button></div>
+    <section id="throws" hidden>
+      <h2></h2>
+      <ol></ol>
+      <button id="throws-more" type="button" hidden>Show every throw</button>
+    </section>
+    <h2>What it shows, and what it does not</h2>
+    <p>It shows that the dice were settled before the first throw, and that nothing in the game changed them. That holds for you once you have seen the seal before the first throw: write down its first letters, or send it to someone.</p>
+    <p>It does not show how the secret was drawn. For that you trust this phone’s own source of chance. A game left before its end is not in the score book either.</p>
+    <p>The phone as a player sees the dice on the table, its throws and its sheet, and never the secret.</p>
+    <h2>Check it elsewhere</h2>
+    <p id="how"></p>
+    <p class="code" id="how-seal"></p>
+    <p class="code" id="how-throw"></p>
+    <p>Elsewhere, any tool for SHA-256 and HMAC-SHA-256 gives the same: the secret is the key, and the throw’s number is the text.</p>
+    <p>Read the second answer two letters at a time. Each pair is a number from 0 to 255 written in base 16. Pass over 252 and higher. Divide by six: what is left over, plus one, is the die. The first five are dice 1 to 5. A die that was kept does not change.</p>
+  </main>
+
+  <main id="help" class="screen page" hidden>
+    <header><button class="back icon" type="button" aria-label="Back"></button><h1 tabindex="-1">How to play</h1></header>
+    <ol id="rules">
+      <li><b>Throw</b> all five dice: flick them, or tap Throw.</li>
+      <li><b>Keep</b> the dice you like with a tap. Throw the rest again, up to twice.</li>
+      <li><b>Score</b> in one open box. Tap the box, then Score. Tap it again to change your mind. Each box is used once, even for 0.</li>
+    </ol>
+    <p>After thirteen turns each, the most points win.</p>
+    <h2>The boxes</h2>
+    <dl id="boxes"></dl>
+    <h2>Bonuses</h2>
+    <p><b>+35</b> when your six number boxes reach 63. Three of each number is just enough.</p>
+    <p><b>+50</b> for five alike again, once your Five Bones box holds its 50. Score the turn in any open box, for what that box gives.</p>
+    <p>Five alike also counts as a Trio, a Quartet, and a Trio &amp; Duo.</p>
+    <h2>Keys</h2>
+    <p><kbd>T</kbd> throws. <kbd>1</kbd> to <kbd>5</kbd> keep a die or free it. Tab and Enter reach everything.</p>
+    <div class="pair"><button id="fair-open" type="button">Are the dice fair?</button></div>
+  </main>
+
+  <main id="left" class="screen page" hidden>
+    <header><button class="back icon" type="button" aria-label="Back"></button><h1 tabindex="-1">Unfinished games</h1></header>
+    <ul id="left-list"></ul>
+  </main>
+
+  <main id="all" class="screen page" hidden>
+    <header><button class="back icon" type="button" aria-label="Back"></button><h1 tabindex="-1">Scores</h1></header>
+    <div class="wide" tabindex="0" role="region" aria-label="The sheets"><table id="all-sheet"></table></div>
+    <footer><button id="restart" type="button">Start a new game</button></footer>
+  </main>
+
+  <div id="shout" aria-hidden="true" hidden><b>Five</b><b>Bones</b></div>
+  <p id="say" class="unseen" role="status"></p>
+</body>
+</html>

@@ -7,6 +7,7 @@ import { auth, requestOrigin } from '../core/auth';
 import { asCoreError } from '../core/errors';
 import { overLimit, tooMany } from '../core/ratelimit';
 import { linkCodeHash, sharing } from '../core/sharing';
+import { inviteOnly } from '../core/signup';
 import { iconHeaders } from '../icon';
 import { signIn } from './auth';
 import { answerCoreError } from './errors';
@@ -65,9 +66,14 @@ ${
 ${
   signedIn || offer.full
     ? ''
-    : offer.can_make_account
+    : offer.new_accounts === 'yes'
       ? html`<p><a class="alt" href="/join/${code}">New here? Create your account</a></p>`
-      : html`<p class="note">This link works only with a Handroll account you already have.</p>`
+      : offer.new_accounts === 'full'
+        ? html`<p>All the spots are taken for now. <a href="/join">Join the waitlist</a> for the next ones.</p>`
+        : (await inviteOnly(c.env))
+          ? html`<p class="note">This link works only with a Handroll account you already have.</p>`
+          : html`<p><a class="alt" href="/join">New here? Create your account</a></p>
+<p class="note">Then open this link again.</p>`
 }
 </div>`;
     return respond(nonce, `Join ${app}`, main, 200);

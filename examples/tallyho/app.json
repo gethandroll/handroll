@@ -1,0 +1,116 @@
+{
+  "about": "Counts anything with one big tap: many counters, goals, starting over with the history kept, and a chart of it all.",
+  "slug": "tallyho",
+  "name": "Tallyho",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"b\" x1=\"0.1\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ff3b4e\"/><stop offset=\"1\" stop-color=\"#b3001c\"/></linearGradient><linearGradient id=\"k\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\"1\" stop-color=\"#ffc9e3\"/></linearGradient></defs><ellipse cx=\"64\" cy=\"115\" rx=\"40\" ry=\"5\" fill=\"#8f0018\" opacity=\".35\"/><path d=\"M42 2h30v26H42z\" fill=\"#ffd0e6\"/><path d=\"M42 2h30v9H42z\" fill=\"#fff\"/><path d=\"M64 11h8v17h-8z\" fill=\"#f08cbc\"/><path d=\"M94 40h12a12 12 0 0 1 12 12v22a12 12 0 0 1-12 12H94V74h8a4 4 0 0 0 4-4V56a4 4 0 0 0-4-4h-8z\" fill=\"#ffe000\"/><path d=\"M106 86H94V74h8a4 4 0 0 0 4-4h12v4a12 12 0 0 1-12 12z\" fill=\"#e39a00\"/><path d=\"M30 20h54l18 18v56l-18 18H30L12 94V38z\" fill=\"#8f0018\"/><path d=\"M28 18h54l18 18v54l-18 18H28L10 90V36z\" fill=\"url(#b)\"/><path d=\"M28 18h54l5 5H31L15 39v50l-5 1V36z\" fill=\"#ff8f9c\"/><path d=\"M18 40h74v46H18z\" fill=\"#2a0010\"/><path d=\"M22 44h31v38H22zM57 44h31v38H57z\" fill=\"url(#k)\"/><path d=\"M22 74h31v8H22zM57 74h31v8H57z\" fill=\"#f29ac5\"/><path d=\"M31 53l8-4v28\" fill=\"none\" stroke=\"#2a0010\" stroke-width=\"7\"/><path d=\"M64 51h16v6L70 77\" fill=\"none\" stroke=\"#2a0010\" stroke-width=\"7\"/></svg>",
+  "accent": "#ff9ecf",
+  "kinds": [
+    {
+      "name": "counter",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "What is counted"
+          },
+          "step": {
+            "type": "number",
+            "description": "What one tap adds. Left out: 1",
+            "exclusiveMinimum": 0
+          },
+          "goal": {
+            "type": "number",
+            "description": "A number to reach, or with `under` to stay at or below. Left out: no goal",
+            "minimum": 0
+          },
+          "under": {
+            "type": "boolean",
+            "description": "The goal is a limit to stay under"
+          },
+          "every": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "It starts again from nothing each day, week (from Monday) or month. Left out: only by hand. Its history stays"
+          },
+          "ink": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7,
+            "description": "Its pair of colours"
+          },
+          "order": {
+            "type": "number",
+            "description": "Its place in the list, smallest first. Left out: by when it was made"
+          },
+          "away": {
+            "type": "boolean",
+            "description": "Put away: not in the list, with its history kept"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "tally",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "counter": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "The id of the counter's record"
+          },
+          "at": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "When, by the clock where it was, with its distance from UTC, such as 2026-12-27T08:31:04+01:00. A date alone is that day"
+          },
+          "n": {
+            "type": "number",
+            "description": "How many it adds, less than 0 to take off. Left out: 1. The counter shows the sum of its tallies since it last started over"
+          },
+          "taps": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many quick taps this one holds. Left out: 1"
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "The counter starts over here. It has no n, and nothing before it is lost"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "A word about it"
+          }
+        },
+        "required": [
+          "counter",
+          "at"
+        ]
+      },
+      "search_fields": [
+        "note"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "counter": "write",
+      "tally": "write"
+    }
+  }
+}

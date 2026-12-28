@@ -416,8 +416,6 @@ function empty(title, body, action, onAction) {
 
 // ---------- platform events ----------
 handroll.on('change', load);
-handroll.on('update-ready', () => { $('#update').hidden = false; });
-$('#reload').addEventListener('click', () => handroll.applyUpdate());
 handroll.on('write-failed', (e) => toast(`Not saved: ${e.message}`, { duration: Infinity }));
 handroll.on('auth-required', () => toast('Sign in again to save your tests.', { action: { label: 'Sign in', onAction: () => location.assign('/install') } }));
 handroll.on('queue', ({ count }) => { $('#queue').textContent = count ? `${count} not sent yet` : ''; });

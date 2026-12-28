@@ -3,6 +3,7 @@
 // reads nothing of an app whose agent switch is off: an event holds the whole record.
 import { CoreError, type EventView, type EventsCore } from '../contract';
 import { owned } from './db';
+import { reachParam } from './reach';
 import { loadApp, reachRecords, readableKinds } from './records';
 
 type Row = Omit<EventView, 'before' | 'after'> & { before: string | null; after: string | null };
@@ -28,6 +29,11 @@ export const events: EventsCore = {
     if (!appId && actor.type === 'agent') {
       sql += ' AND (app_id IS NULL OR app_id IN (SELECT id FROM apps WHERE owner = ? AND agent_records = 1))';
       args.push(actor.owner);
+    }
+    const reach = reachParam(actor);
+    if (!appId && reach !== null) {
+      sql += ' AND (app_id IS NULL OR app_id IN (SELECT value FROM json_each(?)))';
+      args.push(reach);
     }
     if (kinds) {
       sql += ` AND kind IN (${kinds.map(() => '?').join(',') || 'NULL'})`;

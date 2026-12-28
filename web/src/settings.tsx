@@ -1,25 +1,34 @@
 import type { FunctionComponent } from 'preact';
-import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { LIMITS, type ClientAuth, type Gates } from '../../src/contract';
-import { GATE_LABELS, scriptGrantsOf } from '../../src/headline';
+import { LIMITS, type ConnectionInput, type Gates } from '../../src/contract';
+import { scriptGrantsOf } from '../../src/headline';
 import { api, call, get, send, type Agent, type Me, type Passkey, type SavedKey } from './api';
 import { useInstall } from './install';
 import { BLOCKED, BLOCKED_IOS, TIPS_PUSH, chooseTips, timeZone, usePush } from './push';
-import { inApp, pushAvailable } from './native';
+import { inApp, nativePush, pushAvailable } from './native';
 import { PlanSection } from './settings-plan';
-import { addPasskey } from './signin';
+import { addPasskey, cancelled, passkeyDates, removePasskey, touch, type Proof } from './signin';
 import { Back, Confirm, ConnectCard, CopyBox, Failed, Heading, Link, Loading, Problem, Row, go, stepsShow, useAction, useBeside, useLoad } from './ui';
 import { EMPTY, hint, nextStep, settle, type Facts, type Form, type Moment, type Need, type Note } from './keys-step';
 import { FEEDBACK_TYPE, bareAddress, list, when } from './words';
 
 function AskBefore() {
-  const { data, error } = useLoad(get.gates);
+  const { data, error, reload } = useLoad(get.gates);
   const [shown, setShown] = useState<Gates>();
   const act = useAction();
   const gates = shown ?? data;
   if (error) return <Failed error={error} />;
-  if (!gates) return <Loading />;
+  if (!data || !gates) return <Loading />;
+  // A server from before the labels, after a rollback, sends none.
+  if (!data.labels)
+    return (
+      <Problem>
+        Could not load the rules.{' '}
+        <button type="button" class="plain" onClick={reload}>
+          Try again
+        </button>
+      </Problem>
+    );
   // The switch moves at once; it moves back if the change could not be saved. The answer is every rule as it is now, so
   // a screen open since before another device's change puts itself right.
   const toggle = async (gate: keyof Gates, on: boolean) => {
@@ -31,7 +40,7 @@ function AskBefore() {
   return (
     <fieldset>
       <legend>Ask me before an agent does any of these</legend>
-      {GATE_LABELS.map(([key, label]) => (
+      {data.labels.map(([key, label]) => (
         <label class="check" key={key}>
           {/* Each answer sets every switch, so the next change waits for it. `disabled` would drop the keyboard's place. */}
           <input type="checkbox" checked={gates[key]} aria-disabled={act.busy} onClick={(e) => (act.busy ? e.preventDefault() : toggle(key, !gates[key]))} />
@@ -212,6 +221,12 @@ function Agents() {
               <div>
                 <strong>{a.name}</strong>
                 <div class="muted">Connected {when(a.created)}</div>
+                <div class="muted">
+                  {a.reach}{' '}
+                  <a href={`/reach/${a.id}`} aria-label={`Change what ${a.name} can reach`}>
+                    Change
+                  </a>
+                </div>
                 {a.paused && <p>{a.paused.card}</p>}
               </div>
               {a.paused && (
@@ -246,13 +261,6 @@ function Agents() {
     </>
   );
 }
-
-// A cancelled passkey prompt is told in our words, not the browser's. `what` finishes "…, so …".
-const cancelled =
-  (what: string) =>
-  (e: unknown): never => {
-    throw e instanceof Error && e.name === 'NotAllowedError' ? new Error(`That was cancelled, so ${what}. Try again when you are ready.`) : e;
-  };
 
 function PasskeyList() {
   const { data, error, reload } = useLoad(get.passkeys);
@@ -290,13 +298,7 @@ function PasskeyList() {
     setNote('');
     void act
       .run(async () => {
-        // Any of the owner's passkeys will do for the touch, the one going included.
-        const { challengeId, options } = await send(api.passkeys.options.$post());
-        const response = await startAuthentication({ optionsJSON: requestOptions(options) }).catch(cancelled('nothing was removed'));
-        await send(api.passkeys[':id'].$delete({ param: { id: p.id }, json: { challengeId, response } }));
-        // The password manager still holds the removed passkey and would go on offering it at sign-in, where it can
-        // only fail. Where the browser can pass the word on, tell it that this one is gone.
-        void (PublicKeyCredential as any).signalUnknownCredential?.({ rpId: options.rpId, credentialId: p.id }).catch(() => {});
+        await removePasskey(p.id);
         setNote(`Removed ${p.name}.`);
         // After removing the passkey this browser signed in with, this reload is refused and the sign-in screen shows.
         reload();
@@ -339,10 +341,7 @@ function PasskeyList() {
               <>
                 <div>
                   <strong>{p.name}</strong>
-                  <div class="muted">
-                    Added {when(p.created)}
-                    {p.last_used ? ` · last used ${when(p.last_used)}` : ''}
-                  </div>
+                  <div class="muted">{passkeyDates(p)}</div>
                   {p.current && <div class="muted">You signed in here with it.</div>}
                 </div>
                 <div class="row">
@@ -374,24 +373,6 @@ function PasskeyList() {
       {!renaming && <p class="muted">To add one, you are first asked for a passkey you already have.</p>}
     </>
   );
-}
-
-export type Proof = { challengeId: string; response: unknown };
-
-/**
- * The server's assertion options as they arrive. Its type allows binary extension inputs that JSON cannot carry, so
- * the answer's type cannot say they arrived; the server sets no extensions.
- */
-const requestOptions = (options: unknown) => options as PublicKeyCredentialRequestOptionsJSON;
-
-/** The passkey touch that saving a key, connecting a service, and loosening what needs approval each take. `what` finishes "…, so …". */
-export async function touch(what: string): Promise<Proof> {
-  const { challengeId, options } = await send(api.secrets.options.$post());
-  try {
-    return { challengeId, response: await startAuthentication({ optionsJSON: requestOptions(options) }) };
-  } catch {
-    throw new Error(`That was cancelled, so ${what}. Try again when you are ready.`);
-  }
 }
 
 const noun = (k: SavedKey) => (k.connection ? 'connection' : 'key');
@@ -505,7 +486,8 @@ function Keys({ onChange }: { onChange: () => void }) {
   // Each time the list comes in, first and after each save or removal (the only reloads), settle() says what that does:
   // the note (set after the first paint, so the live region below announces it), what the forms take, and where focus
   // goes. A note kept in view (a refusal is the alert right after the live region) stays there as focus moves: the step
-  // comes into view too when it can, clear of the tab bar, and when it cannot, the page stays at the top, heading and all.
+  // comes into view too when it can, clear of the tab bar. When it cannot, a button to press is what is in view, and for
+  // a field to type in the page stays at the top, heading and all.
   useEffect(() => {
     if (!loaded) return;
     const s = settle(facts, loaded.moment);
@@ -522,9 +504,13 @@ function Keys({ onChange }: { onChange: () => void }) {
       const kept = s.keep && (s.note?.error ? status.nextElementSibling : status);
       to?.focus({ preventScroll: !!kept });
       if (kept) {
-        to?.scrollIntoView({ block: 'nearest' });
-        kept.scrollIntoView({ block: 'nearest' });
-        if (to && to.getBoundingClientRect().bottom > (document.querySelector('nav')?.getBoundingClientRect().top ?? innerHeight)) scrollTo(0, 0);
+        const show = (el: Element | null) => el?.scrollIntoView({ block: 'nearest' });
+        show(to);
+        show(kept);
+        if (to && to.getBoundingClientRect().bottom > document.querySelector('nav')!.getBoundingClientRect().top) {
+          if (s.focus === 'step') show(to);
+          else scrollTo(0, 0);
+        }
       }
     });
     return () => cancelAnimationFrame(raf);
@@ -568,9 +554,7 @@ function Keys({ onChange }: { onChange: () => void }) {
       const saved = await send(
         api.secrets.$post({
           json: {
-            name: body.name,
-            host: body.host,
-            value: body.value,
+            ...(body as { name: string; host: string; value: string }),
             header: body.header.toLowerCase() || undefined,
             scheme: body.scheme || null,
             ...(await touch('the key was not saved')),
@@ -594,10 +578,12 @@ function Keys({ onChange }: { onChange: () => void }) {
     });
   const connect = (e: Event) => {
     const { body } = fields(e);
-    const { name, host, authorization_url, token_url, client_id, client_secret, scopes, client_auth } = body;
-    const connection = { name, host, authorization_url, token_url, client_id, client_secret: client_secret || undefined, scopes };
-    // The form's choices are the ClientAuth values; the server refuses anything else.
-    void leave('connect', (proof) => send(api.connections.$post({ json: { ...connection, client_auth: client_auth as ClientAuth, ...proof } })), name);
+    // The server checks every field, `client_auth` too, and refuses what it does not know.
+    void leave(
+      'connect',
+      (proof) => send(api.connections.$post({ json: { ...(body as unknown as ConnectionInput), client_secret: body.client_secret || undefined, ...proof } })),
+      body.name,
+    );
   };
   const remove = (key: SavedKey) =>
     run('list', async () => {
@@ -855,30 +841,54 @@ function FeedbackList() {
   );
 }
 
-/** Ends every session but this one, for a browser that is lost or was left signed in. */
+/**
+ * Ends every session but this one, for a device that is lost or was left signed in, and what else its owner ticks. The
+ * boxes start empty each time it is asked.
+ */
 function SignOutEverywhere() {
   const act = useAction();
   const [note, setNote] = useState('');
-  const [asking, setAsking] = useState(false);
-  const end = () => {
+  // What is ticked while it asks, and null while it does not.
+  const [also, setAlso] = useState<{ apps: boolean; agents: boolean } | null>(null);
+  const end = ({ apps, agents }: { apps: boolean; agents: boolean }) => {
     setNote('');
     void act.run(async () => {
-      await send(api.sessions['end-all'].$post());
-      setNote('Signed out everywhere else.');
+      await send(api.sessions['end-all'].$post({ json: { apps, agents } }));
+      setNote(`Signed out everywhere else.${apps ? ' Your apps are signed out on every device.' : ''}${agents ? ' Your agents are disconnected.' : ''}`);
     });
   };
+  const box = (key: 'apps' | 'agents', label: string) => (
+    <label class="check">
+      <input type="checkbox" checked={also![key]} onChange={(e) => setAlso({ ...also!, [key]: e.currentTarget.checked })} />
+      {label}
+    </label>
+  );
   return (
     <>
-      <button type="button" class="plain wide" disabled={act.busy} onClick={() => setAsking(true)}>
+      <button type="button" class="plain wide" disabled={act.busy} onClick={() => setAlso({ apps: false, agents: false })}>
         Sign out everywhere
       </button>
       <p class="muted" role="status">
         {note}
       </p>
       <Problem>{act.error}</Problem>
-      {asking && (
-        <Confirm title="Sign out everywhere?" yes="Sign out everywhere" onYes={end} onNo={() => setAsking(false)}>
-          Every other browser signed in to your Handroll is signed out. This one stays signed in.
+      {also && (
+        <Confirm
+          title="Sign out everywhere?"
+          yes="Sign out everywhere"
+          onYes={() => end(also)}
+          onNo={() => setAlso(null)}
+          choices={
+            <>
+              {box('apps', 'Also sign out my installed apps')}
+              {box('agents', 'Also disconnect my agents')}
+              <p class="muted">
+                What you do not tick stays signed in. Your passkeys and recovery code go on working, so if you lost a device, remove its passkey too.
+              </p>
+            </>
+          }
+        >
+          Every other browser signed in to your Handroll is signed out. This one stays signed in, but the apps on it are signed out if you tick them.
         </Confirm>
       )}
     </>
@@ -931,7 +941,7 @@ export function Settings({ me, onSignOut, onPlan }: { me: Me; onSignOut: () => v
             act.run(async () => {
               // The device's notifications stop with the session anyway, so a failure here does not hold up signing out.
               try {
-                if (pushAvailable()) await (await import('./native-push')).beforeSignOut();
+                if (pushAvailable()) await (await nativePush()).beforeSignOut();
               } catch {}
               await call('/auth/logout', 'POST');
               await self.caches?.delete('apps');
@@ -962,7 +972,7 @@ export const Passkeys = () => (
       <PasskeyList />
     </section>
     <section aria-labelledby="s-everywhere">
-      <h2 id="s-everywhere">Other browsers</h2>
+      <h2 id="s-everywhere">Other devices</h2>
       <SignOutEverywhere />
     </section>
   </>

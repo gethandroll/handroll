@@ -3,6 +3,7 @@ import { LIMITS, type AppDetail, type ShareLink } from '../../src/contract';
 import { call, get, type Me } from './api';
 import { seedAsk } from './apps';
 import { inApp } from './native';
+import { touch } from './signin';
 import { AppScreen, Confirm, CopyBox, Failed, Loading, Problem, useAction, useLoad } from './ui';
 import { dated, peopleBeside } from './words';
 
@@ -15,7 +16,7 @@ function Panel({ app, me }: { app: AppDetail; me: Me }) {
   const agents = useLoad(get.agents);
   const act = useAction();
   // The new link is shown once: the list holds no addresses. `start` is the owner's choice for their agents before the first link.
-  const [made, setMade] = useState<{ url: string; id: string } | null>(null);
+  const [made, setMade] = useState<{ url: string; link: { id: string } } | null>(null);
   const [start, setStart] = useState(false);
   const [removing, setRemoving] = useState<Person | null>(null);
   const [note, setNote] = useState('');
@@ -48,20 +49,26 @@ function Panel({ app, me }: { app: AppDetail; me: Me }) {
   const change = (words: string, run: () => Promise<unknown>) =>
     void save(words, run).then((ok) => ok && requestAnimationFrame(() => noteRef.current?.focus()));
   const make = () =>
-    change('Made a link. Copy it now: it is not shown again.', async () => {
-      const r = await call<{ url: string; link: ShareLink }>(path, 'POST', { agents: on });
-      setMade({ url: r.url, id: r.link.id });
-    });
+    change(
+      `Made a link. Copy it now: it is not shown again.${fresh && !on ? ` Sharing this app keeps your agents out of what is in ${app.name}. To let them back in, use the switch below.` : ''}`,
+      async () => {
+        const r = await call<{ url: string; link: ShareLink }>(path, 'POST', { agents: on });
+        setMade(r);
+      },
+    );
   const cancel = (link: ShareLink) =>
     change('Cancelled the link.', async () => {
       await call(`${path}/links/${link.id}`, 'DELETE');
-      if (made?.id === link.id) setMade(null);
+      if (made?.link.id === link.id) setMade(null);
     });
   const remove = (p: Person) => change(`Removed ${p.name}.`, () => call(`${path}/${p.id}`, 'DELETE'));
   const toggle = () =>
     fresh
       ? setStart(!on)
-      : void save(on ? `Your agents can no longer use ${app.name}.` : `Your agents can use ${app.name}.`, () => call(`${path}/agents`, 'PUT', { on: !on }));
+      : void save(on ? `Your agents can no longer use ${app.name}.` : `Your agents can use ${app.name}.`, async () =>
+          // Letting them in takes the passkey again, as loosening what needs approval does.
+          call(`${path}/agents`, 'PUT', { on: !on, ...(!on && (await touch('your agents are still kept out'))) }),
+        );
 
   const switchBox = (
     <>

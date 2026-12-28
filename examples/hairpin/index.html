@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a0b3d">
+  <title>Tornanti</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+  <canvas id="view" aria-label="The road, seen from behind your car. Slide a thumb, or use the arrow keys, to steer."></canvas>
+  <div id="fade" aria-hidden="true"></div>
+
+  <section id="home" class="screen" hidden>
+    <header class="top">
+      <h1 class="brand">Tornanti</h1>
+      <button id="open-settings" class="square" type="button" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
+      </button>
+    </header>
+    <section class="poster" aria-live="polite">
+      <p id="number" class="number"></p>
+      <h2 id="road-name"></h2>
+      <p id="lesson"></p>
+      <svg id="map" viewBox="0 0 200 120" aria-hidden="true"><path class="under"/><path class="over"/><circle r="5"/></svg>
+    </section>
+    <section class="deck">
+      <ul id="medals" class="medals" aria-label="Medals"></ul>
+      <p id="empty" class="note">No time here yet. Reach the finish and one is yours.</p>
+      <p id="best" class="best" hidden></p>
+      <button id="open-rivals" class="wide" type="button"><span>You race</span> <b id="rival-name"></b></button>
+      <div class="go">
+        <button id="prev" class="square" type="button" aria-label="Road before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button>
+        <button id="drive" class="primary" type="button">Drive</button>
+        <button id="next" class="square" type="button" aria-label="Road after"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button>
+      </div>
+      <div class="pair">
+        <button id="open-roads" class="wide" type="button">All roads</button>
+        <button id="open-today" class="wide" type="button">Today’s road</button>
+      </div>
+    </section>
+  </section>
+
+  <div id="hud" hidden>
+    <div id="track"><i id="mark-rival"></i><i id="mark-best"></i><i id="mark-you"></i></div>
+    <button id="pause" class="square" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+    <div id="dials"><p id="clock">0.000</p><p id="speed"><b>0</b> km/h</p></div>
+    <p id="gap" hidden><b></b> <small></small></p>
+    <div id="notes" aria-hidden="true">
+      <div class="note-now"><svg viewBox="0 0 60 60"><path/></svg><b></b></div>
+      <div class="note-after"><svg viewBox="0 0 60 60"><path/></svg></div>
+    </div>
+    <p id="tip" hidden></p>
+    <p id="flash" hidden></p>
+    <span id="name-0" class="tag" hidden></span><span id="name-1" class="tag" hidden></span>
+    <div id="pad" hidden aria-hidden="true"><i id="knob"></i><span>Brake</span></div>
+    <button id="again-now" class="square" type="button" aria-label="Start again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7.5 7.5 0 1 0 2.6-5.7M5 3.5v4.5h4.5"/></svg></button>
+  </div>
+
+  <section id="result" class="sheet" role="dialog" aria-labelledby="result-time" hidden>
+    <p id="result-road" class="number"></p>
+    <div class="won"><svg id="result-medal" viewBox="0 0 60 60" aria-hidden="true"><path d="M30 3l8 9 12-1 1 12 9 8-9 8-1 12-12-1-8 9-8-9-12 1-1-12-9-8 9-8 1-12 12 1z"/><path class="star" d="M30 17l4 9 10 1-7.5 6.5 2 10-8.5-5-8.5 5 2-10-7.5-6.5 10-1z"/></svg><p id="result-word"></p></div>
+    <h2 id="result-time"></h2>
+    <p id="result-against"></p>
+    <ol id="parts" aria-label="The four parts of the road, against your rival"></ol>
+    <p id="parts-of" class="note"></p>
+    <p id="result-next"></p>
+    <p id="kept" class="note" role="status"></p>
+    <button id="again" class="primary" type="button">Try again</button>
+    <div class="pair">
+      <button id="result-home" class="wide" type="button">Roads</button>
+      <button id="result-next-road" class="wide" type="button">Next road</button>
+    </div>
+  </section>
+
+  <dialog id="paused" class="sheet" aria-labelledby="paused-title">
+    <h2 id="paused-title">Paused</h2>
+    <button id="resume" class="primary" type="button">Drive on</button>
+    <div class="pair">
+      <button id="paused-again" class="wide" type="button">Start again</button>
+      <button id="paused-home" class="wide" type="button">Leave the road</button>
+    </div>
+  </dialog>
+
+  <dialog id="roads" class="sheet tall" aria-labelledby="roads-title">
+    <h2 id="roads-title">All roads</h2>
+    <ul id="road-list" class="list"></ul>
+    <button id="roads-close" class="wide foot" type="button">Close</button>
+  </dialog>
+
+  <dialog id="rivals" class="sheet tall" aria-labelledby="rivals-title">
+    <h2 id="rivals-title">Who you race</h2>
+    <ul id="rival-list" class="list"></ul>
+    <p class="note">Every ghost is a run that was driven. The medals’ are the house drivers’. A person’s is driven again on this phone, to check its time, before it can race you. Share this app from Handroll and the ghosts of the people you share it with drive here too.</p>
+    <button id="rivals-close" class="wide foot" type="button">Close</button>
+  </dialog>
+
+  <dialog id="settings" class="sheet" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <label class="switch"><span>Sound</span><input id="set-sound" type="checkbox"></label>
+    <label class="switch"><span>Less motion<small>A calmer eye behind the car, no streaks of air, little dust</small></span><input id="set-still" type="checkbox"></label>
+    <h3>How to drive</h3>
+    <p class="note" id="how"></p>
+    <button id="settings-close" class="primary" type="button">Done</button>
+  </dialog>
+
+  <section id="cannot" class="screen" hidden><p id="cannot-text"></p></section>
+  <div id="notice" role="alert" hidden><p id="notice-text"></p><a id="notice-link" href="/install" hidden>Sign in again</a><button id="notice-close" type="button">Close</button></div>
+  <p id="live" class="sr" role="status"></p>
+  </main>
+</body>
+</html>

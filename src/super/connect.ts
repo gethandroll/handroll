@@ -85,7 +85,7 @@ function guides(mcpUrl: string, listing: string, museClientId: string, starter: 
       next: ask('Grok'),
     },
     'grok-bot': {
-      needs: 'Needs the Grok Bot app, which is apart from Grok.',
+      needs: 'Needs the Grok Bot app, which is apart from Grok and comes with some paid plans.',
       steps: [
         {
           says: 'Send Grok Bot this message.',

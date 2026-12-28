@@ -1,6 +1,6 @@
 import { CssSyntaxError, parse, type Declaration } from 'postcss';
-import type { Finding } from '../../contract';
-import { missing, otherHost, resolve, type Libraries, type Rule } from './index';
+import { refusedLoad } from './js';
+import { held, missing, otherHost, resolve, type Found, type Libraries, type Rule } from './index';
 
 // The app host serves a stylesheet under `style-src 'self'`, so an `@import` can only name a file of the app.
 // Other loads (`url()` for an image or a font) are checked only for a path the app does not hold.
@@ -25,7 +25,7 @@ export const css: Rule = (file, paths, libraries) =>
   file.text === undefined || !file.path.toLowerCase().endsWith('.css') ? [] : styles(file.text, file.path, 1, paths, libraries);
 
 /** The rules for the styles in `path`, a stylesheet or a page with a `<style>`, whose text begins on `line`. */
-export function styles(text: string, path: string, line: number, paths: ReadonlySet<string>, libraries: Libraries): Finding[] {
+export function styles(text: string, path: string, line: number, paths: ReadonlySet<string>, libraries: Libraries): Found[] {
   const above = line - 1;
   let root;
   try {
@@ -36,6 +36,12 @@ export function styles(text: string, path: string, line: number, paths: Readonly
     );
   } catch (error) {
     if (!(error instanceof CssSyntaxError)) throw error;
+    // A `}` too many takes no rule with it when only more of them follow.
+    if (error.reason === 'Unexpected }') {
+      const above = text.split('\n').slice(0, (error.line ?? 1) - 1);
+      const at = above.reduce((n, l) => n + l.length + 1, (error.column ?? 1) - 1);
+      if (/^[\s}]*$/.test(text.slice(at))) return styles(text.slice(0, at), path, line, paths, libraries);
+    }
     if (error.reason === 'Unclosed block' && !tookRules(text, error.line ?? 1)) return [];
     return [
       {
@@ -47,11 +53,13 @@ export function styles(text: string, path: string, line: number, paths: Readonly
     ];
   }
 
-  const found: Finding[] = [];
-  const loads = (ref: string, line: number, how: string) => {
+  const found: Found[] = [];
+  // What an `@import` misses is a stylesheet; any other address may have a rule or a fallback that makes up for it.
+  const loads = (ref: string, line: number, how: string, note?: true) => {
+    if (ref.includes('\\')) return; // an escape of CSS, not read here
     const target = resolve(ref, path);
     const why = target === null ? null : missing(target, paths, libraries);
-    if (why !== null) found.push({ file: path, line: above + line, rule: 'missing-path', message: `${how} loads nothing. ${why}` });
+    if (why !== null) found.push({ file: path, line: above + line, rule: 'missing-path', message: `${how} loads nothing. ${why}`, note });
   };
 
   root.walkAtRules('import', (rule) => {
@@ -69,13 +77,35 @@ export function styles(text: string, path: string, line: number, paths: Readonly
     } else loads(ref, line, `@import ${ref}`);
   });
 
+  const spared = new Set<Declaration>(); // sources of a font that has another to take
+  root.walkAtRules(/^font-face$/i, (rule) => {
+    let src: Declaration | undefined; // a face goes by its last
+    rule.walkDecls(/^src$/i, (decl) => {
+      if (src) spared.add(src);
+      src = decl;
+    });
+    if (!src) return;
+    const refs = [...src.value.matchAll(URL_CALL)].map((m) => m[1] ?? m[2] ?? m[3] ?? '');
+    const loadable = (ref: string) => {
+      const target = resolve(ref, path);
+      return target !== null && held(target, paths, libraries);
+    };
+    if (/local\(/i.test(src.value) || refs.some(loadable)) {
+      spared.add(src);
+      return;
+    }
+    if (refs.length && refs.every((ref) => /^\s*data:/i.test(ref) || otherHost(ref.trim())))
+      found.push({ file: path, line: above + (src.source?.start?.line ?? 1), rule: 'refused-load', message: refusedLoad('this font') });
+  });
+
   root.walkDecls((decl: Declaration) => {
+    if (spared.has(decl)) return;
     const first = decl.source?.start?.line ?? 1;
     // A value can span lines: place each url() on its own line.
     const before = newlines(decl.prop + (decl.raws.between ?? ''));
     for (const m of decl.value.matchAll(URL_CALL)) {
       const ref = m[1] ?? m[2] ?? m[3] ?? '';
-      loads(ref, first + before + newlines(decl.value.slice(0, m.index)), `url(${ref})`);
+      loads(ref, first + before + newlines(decl.value.slice(0, m.index)), `url(${ref})`, true);
     }
   });
 

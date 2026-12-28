@@ -1,6 +1,6 @@
 # Games
 
-For an app drawn on a `<canvas>` or played in real time. **Start from the draft's starter**, the files `create_app` with `layers: ["games"]` puts in version 1, shown at the end: write over them without reading them back. Read `design` for menus, `browser` for libraries and what a page refuses. `get_example` has Marble (3D, uses the modules below), Husky Hop (canvas) and Pawnroll (turns, HTML).
+For an app drawn on a `<canvas>` or played in real time; a finished game goes by `existing`. **Start from the draft's starter**, the files `create_app` with `layers: ["games"]` puts in version 1, shown at the end: write over them without reading them back. Read `design` for menus, `browser` for libraries and what a page refuses. `get_example` has Marble (3D), Husky Hop (canvas) and Pawnroll (turns, HTML).
 
 ## Decide the game with the user
 
@@ -35,7 +35,7 @@ Import these from `/_handroll/lib/<id>/index.js`, and write no frame loop, timer
 
 ## Pictures and sound
 
-Make them from text with these (8 KB, offline too) before you ask for a file.
+Make them from text with these before you ask for a file.
 
 ```js
 const art = await sprites({
@@ -57,7 +57,7 @@ sound.start({ bpm: 110, lead: 'C4 E4 G4 -', bass: 'C2 . G2 .', drums: 'k h s h' 
 
 ## What a game here cannot be
 
-**Not possible:** live multiplayer, a leaderboard across people. **Possible:** passing one phone round, a daily puzzle from the date, your own history and bests.
+**Not possible:** live play between phones, a table with strangers. **Possible:** a leaderboard in a shared app (read `shared`), passing one phone round, a daily puzzle.
 
 **On an iPhone** there is no vibration, orientation lock or full screen.
 
@@ -103,7 +103,6 @@ loop.start();
 - Save at the end of a run, level or turn, never in the loop (120 writes a minute).
 - One `run` record a finished run gives history and bests. A long game keeps one `save` record. Device choices: `localStorage`, inside `try`.
 - Show the result before the save ends.
-- Show "update ready" on the menu, not mid-run: `applyUpdate()` reloads the page.
 
 ## Test it
 

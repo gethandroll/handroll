@@ -11,7 +11,7 @@ Include what you can of:
 - steps or a script to reproduce it, against a local copy if you can;
 - the commit of this repository you tested.
 
-A clear description of the flaw is enough; you do not need a working exploit.
+A clear description is enough, without a working exploit.
 
 ## What to expect
 
@@ -63,23 +63,24 @@ This covers the code in this repository and the copy the maintainers run, not so
 
 ## The security model in brief
 
-- **Four kinds of caller.** The owner, by a passkey session on the super app's host. An app's pages, by a token that reaches only that app's kinds of record. An agent, by an OAuth 2.1 grant over MCP. An app's script, limited to its own app and the grants the owner approved. The caller is checked again on every call.
+- **Four kinds of caller.** The owner, by a passkey session on the super app's host. An app's pages, by a token that reaches only that app's kinds of record. An agent, by an OAuth 2.1 grant over MCP, held to the apps its owner chose. An app's script, limited to its own app and the grants the owner approved. The caller is checked again on every call.
 - **Sign-in.** Passkeys only, with user verification required. Every assertion's origin is checked against the host it arrived on, and a token is issued only for that origin's app. The first passkey needs the setup secret and works only while no passkey exists; later passkeys need a signed-in session and a fresh passkey confirmation.
-- **Tokens.** Sessions, installed-app tokens and preview tokens are opaque, stored only as hashes and revoked at once. They live in `__Host-` cookies that are HttpOnly and Secure. A preview token lasts an hour and covers one app. An agent's access ends the moment the owner revokes it.
+- **Tokens.** Sessions, installed-app tokens and preview tokens are opaque, stored only as hashes and revoked at once. They live in `__Host-` cookies that are HttpOnly and Secure. A preview token lasts an hour, for one app. An agent's access ends the moment the owner revokes it.
 - **Origin isolation.** Each app has its own subdomain and its draft another, so an app cannot touch another app or the super app, and a draft cannot disturb the installed app's cache or queued writes. On app origins the content security policy limits scripts, styles and network requests to the app's own origin.
-- **Approvals.** Creating an app, changing its name, icon or accent, changing what it stores or what the phone may do, any change that adds to a script's grants and publishing a new version wait for the owner's yes on the passkey-protected super app, unless the owner turns that kind of approval off. No agent, app or script can approve anything. Turning one of those off, letting a script use a saved key, opening sign-up, and making an invite or recovery link need a fresh passkey confirmation.
-- **Undo.** Every write and delete is logged and can be reversed for 90 days; a record in the trash can always be restored. Deletes are soft; only the owner can purge. What one account may add to the log is capped per day, so one account cannot fill the database others share.
+- **Approvals.** Creating an app, changing its name, icon or accent, changing what it stores or what the phone may do, any change that adds to a script's grants and publishing a new version wait for the owner's yes on the passkey-protected super app, unless they turn that approval off. No agent, app or script can approve anything. Turning one of those off, letting a script use a saved key, opening sign-up, and making an invite or recovery link need a fresh passkey confirmation.
+- **Undo.** Every write and delete is logged and can be reversed for 90 days; a record in the trash can always be restored. Deletes are soft; only the owner can purge. Each account's additions to the log are capped daily.
 - **Scripts.** Each run is a separate Dynamic Worker with no database, secrets or network of its own. It acts only while its run is in flight, for its own app, within its approved grants.
-- **Connector keys and connections.** Encrypted with AES-GCM under the `SECRETS_KEY` secret, bound to owner, name and host. Saving one needs a fresh passkey confirmation. No route or tool returns a key; only `Egress` decrypts it, for an https request to the exact host it was saved for, with no redirects followed.
-- **Outbound requests.** The Worker reaches outside only for: Web Push to the browsers' push services, and Apple's for the iOS app where its keys are set; Cloudflare Turnstile, to check a sign-up without an invite; Cloudflare Browser Run, when an agent runs a draft in the platform's browser; Workers AI for a script granted a model; a script's own `fetch` through `Egress` to its approved hosts; the token address of a service the owner connected, to trade a sign-in code, a refresh token or a saved key for a token; the metadata document of an agent's client, and the signing keys it names, when its client id is an https URL and it connects; and, where versions are kept in git, a push to the app's repository in Cloudflare Artifacts.
+- **Connector keys and connections.** Encrypted with AES-GCM under the `SECRETS_KEY` secret, bound to owner, name and host. Saving one needs a fresh passkey confirmation. No route or tool returns a key. One is decrypted for two requests only, both https and with no redirects followed: `Egress`'s, to the exact host it was saved for, and `src/core/secrets.ts`'s, to the service's token address, to trade or renew it.
+- **Outbound requests.** The Worker reaches outside only for: the browsers' and Apple's push services; Cloudflare Turnstile, to check a sign-up without an invite; Stripe, to sell, change and cancel plans; Cloudflare Browser Run, when an agent runs a draft in the platform's browser; Workers AI for a script granted a model; a script's own `fetch` through `Egress` to its approved hosts; a public https address an agent names for a picture, checked again at each redirect; the token address of a service the owner connected; the metadata document of an agent's client, and the signing keys it names; and, where versions are kept in git, a push to the app's repository in Cloudflare Artifacts.
 
 ## Known and accepted
 
 A report that shows a way past these limits is in scope.
 
-- An agent you connect can read everything you store, and saved web content can try to steer it. Approvals only the owner can give, soft deletes and undo limit the damage to changes that can be reversed.
+- An agent you connect can read everything you store, or only the apps you choose, and saved web content can steer it. Owner-only approvals, soft deletes and undo limit the damage to what can be reversed.
 - A manipulated agent could publish app code that leaks that one app's records through image URLs or a page redirect.
-- A copy someone gives you by link runs their code, live as soon as you add it, so its pages could send what you keep in it elsewhere the same way. The screen that adds it says so. Its script still does nothing until you approve what it may do.
-- Images on app pages may load from any https host, so hotlinked images show the viewer's IP address to the hosts that serve them.
+- An agent can have a picture fetched from any public address, so a manipulated one can send data out inside addresses: 200 a day of 300 characters. Each stays in the app's history for 90 days, also after its record is purged.
+- A copy someone gives you by link runs their code, live as soon as you add it, so its pages could send what you keep in it elsewhere the same way.
+- Images on app pages may load from any https host, which then sees the viewer's IP address.
 - Once you approve a script's permissions, any script code an agent publishes uses them: it can send any request those permissions allow to the services they name, with your key, and send the app's records there.
 - A service that writes a connector key back changed in a way Handroll does not look for, or a piece at a time, shows it to the script that called it. Handroll takes the key out of a host's answer as it was sent, JSON-escaped, URL-encoded and in base64.

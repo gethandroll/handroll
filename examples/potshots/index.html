@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c0b33">
+  <title>Potshots</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="stage">
+    <canvas id="game" role="img" aria-label="Two gardens with a wall between them, three flowerpots on each side. The game is played by looking at it."></canvas>
+
+    <header id="hud" hidden>
+      <div class="side" data-side="0"><b>7</b><span class="meter"><i></i></span></div>
+      <p id="wind"><span class="unseen" id="wind-words"></span><svg viewBox="0 0 40 24" aria-hidden="true"><path d="M3 12H34M25 4l9 8-9 8"/></svg><b id="wind-force">0</b><small aria-hidden="true">wind</small></p>
+      <div class="side" data-side="1"><span class="meter"><i></i></span><b>9</b></div>
+    </header>
+    <p id="who" hidden></p>
+    <p id="readout" aria-hidden="true" hidden><b id="read-angle"></b><b id="read-power"></b><span id="read-last"></span></p>
+    <p id="hint" hidden></p>
+
+    <div id="bar" hidden>
+      <div id="nudges" hidden>
+        <button type="button" data-nudge="angle:-1" aria-label="Aim lower">−°</button>
+        <button type="button" data-nudge="angle:1" aria-label="Aim higher">+°</button>
+        <button type="button" data-nudge="power:-1" aria-label="Throw softer">−%</button>
+        <button type="button" data-nudge="power:1" aria-label="Throw harder">+%</button>
+        <button type="button" id="throw">Throw</button>
+      </div>
+      <div class="tools">
+        <button type="button" id="left" aria-label="Hop left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H4M10 6l-6 6 6 6"/></svg><small>Hop</small></button>
+        <span id="hops" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <button type="button" id="right" aria-label="Hop right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17M14 6l6 6-6 6"/></svg><small>Hop</small></button>
+        <button type="button" id="veg"><span id="veg-art" aria-hidden="true"></span><span><b id="veg-name">Potato</b><small id="veg-left">endless</small></span></button>
+        <button type="button" id="menu-open" aria-label="Open the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      </div>
+    </div>
+
+    <section id="title" hidden>
+      <div id="heads">
+        <h1 class="unseen">Potshots</h1>
+        <div id="nameplate"></div>
+        <p id="empty" class="slip">Two gardens, one wall. Nobody remembers who threw first.</p>
+        <p id="rivals" class="slip" hidden></p>
+        <div id="notice" class="slip" hidden><p id="notice-text" role="status"></p><button type="button" id="try-again" hidden>Try again</button></div>
+        <p id="signed-out" class="slip" role="status" hidden>This device is signed out. Matches wait on it until you <a href="/install">sign in again</a>.</p>
+      </div>
+      <div id="ways">
+        <button type="button" id="go-on" class="big" hidden>Go on with your match</button>
+        <button type="button" id="two" class="big">Two players, one phone</button>
+        <div id="foes" role="group" aria-label="Against the phone"></div>
+        <div class="quiet">
+          <button type="button" id="sound" aria-pressed="true">Sound on</button>
+          <button type="button" id="how-open">How to play</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="end" aria-labelledby="end-title" hidden>
+      <article id="paper">
+        <p class="paper-name"><span>The Allotment Times</span><span id="paper-date"></span></p>
+        <h2 id="end-title"></h2>
+        <h3 id="end-headline"></h3>
+        <p id="end-story"></p>
+        <table><tbody id="end-facts"></tbody></table>
+        <p id="end-rivals"></p>
+      </article>
+      <div id="end-buttons">
+        <button type="button" id="again" class="big">Play again</button>
+        <button type="button" id="replay">Watch that throw</button>
+        <button type="button" id="leave">Main menu</button>
+      </div>
+    </section>
+    <p id="live" class="unseen" role="status"></p>
+  </main>
+
+  <dialog id="basket" aria-labelledby="basket-title">
+    <h2 id="basket-title">What will you throw?</h2>
+    <div id="basket-list"></div>
+    <button type="button" class="shut">Close the basket</button>
+  </dialog>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Menu</h2>
+    <label class="switch"><span>Sound effects</span><input id="set-sound" type="checkbox" role="switch"></label>
+    <label class="switch"><span>Music</span><input id="set-music" type="checkbox" role="switch"></label>
+    <label class="switch"><span>Aim with buttons</span><input id="set-buttons" type="checkbox" role="switch"></label>
+    <label class="switch"><span>40 seconds a turn, for two players</span><input id="set-clock" type="checkbox" role="switch"></label>
+    <button type="button" id="menu-how">How to play</button>
+    <button type="button" id="quit">Save and leave</button>
+    <button type="button" class="shut">Play on</button>
+  </dialog>
+
+  <dialog id="how" aria-labelledby="how-title">
+    <h2 id="how-title" tabindex="-1" autofocus>How to play</h2>
+    <ol>
+      <li><b>Pull back</b> anywhere on the garden and let go. Further is harder. Slide back to where you began to think again.</li>
+      <li><b>Remember your numbers.</b> The same pull gives the same throw. The dots are that pot’s last one. The wind holds for two rounds, and a 9 carries a high throw almost the width of a garden.</li>
+      <li><b>Hop</b> up to four times before you throw, or tap another of your pots to throw with that one.</li>
+      <li><b>Break the ground.</b> What nothing holds up comes down, with whoever is on it. Long falls hurt.</li>
+      <li><b>Mind the cat.</b> Awake, it bats back what flies into its ring. Asleep, it lets things by.</li>
+      <li><b>The first throw</b> of a match does half its harm, so going second is fair. From round eleven, under the harvest moon, every hit does half as much again.</li>
+    </ol>
+    <p>With keys: left and right turn the aim, up and down set the strength, space throws, A and D hop, C changes the pot, B opens the basket.</p>
+    <button type="button" class="shut">Got it</button>
+  </dialog>
+
+  <dialog id="fresh" aria-labelledby="fresh-title">
+    <h2 id="fresh-title">Start a new match?</h2>
+    <p>The one you left half way will be gone.</p>
+    <button type="button" id="fresh-yes" class="big">Start a new match</button>
+    <button type="button" class="shut">Keep the old one</button>
+  </dialog>
+</body>
+</html>

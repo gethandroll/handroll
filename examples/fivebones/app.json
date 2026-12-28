@@ -1,0 +1,69 @@
+{
+  "about": "A dice game for the family: throw five dice, keep the good ones, fill thirteen boxes. Alone, against the phone or passing it round, with throws you can check.",
+  "slug": "fivebones",
+  "name": "Five Bones",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><path d=\"M7 33 60 60V116L12 88z\" fill=\"#ffd9a8\" stroke=\"#ffd9a8\" stroke-width=\"6\" stroke-linejoin=\"round\"/><path d=\"M113 33 60 60V116L108 88z\" fill=\"#ff5a30\" stroke=\"#ff5a30\" stroke-width=\"6\" stroke-linejoin=\"round\"/><path d=\"M60 5 113 31 60 58 7 31z\" fill=\"#fffaf0\" stroke=\"#fffaf0\" stroke-width=\"6\" stroke-linejoin=\"round\"/><path d=\"M60 5 7 31l53 27z\" fill=\"#fff\" opacity=\"0.9\"/><g fill=\"#1a0636\"><ellipse cx=\"60\" cy=\"31.5\" rx=\"14\" ry=\"7.5\"/><g transform=\"matrix(0.88 0.48 0 1 34 74)\"><circle cx=\"-14\" cy=\"-15\" r=\"7.5\"/><circle cx=\"14\" cy=\"15\" r=\"7.5\"/></g><g transform=\"matrix(0.88 -0.48 0 1 86 74)\"><circle cx=\"-14\" cy=\"15\" r=\"7.5\"/><circle r=\"7.5\"/><circle cx=\"14\" cy=\"-15\" r=\"7.5\"/></g></g></svg>",
+  "accent": "#7a22ff",
+  "layers": [{ "name": "games", "version": "1.2.0" }],
+  "kinds": [
+    {
+      "name": "game",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One finished game. The app writes its own. A game from an old paper score book can be written with only its date and each player's name and total: leave out what is not known, and never write a seed, a seal or turns for it.",
+        "properties": {
+          "date": { "type": "string", "maxLength": 10, "description": "The day it was played, as YYYY-MM-DD. Leave it out when nobody knows" },
+          "players": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "description": "Who played, in the order of their turns. Who won is worked out from the totals",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Spelled the same in every game: the family's bests go by it" },
+                "total": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "All points, bonuses included" },
+                "phone": { "type": "string", "enum": ["easy", "steady", "sharp"], "description": "Only for the phone as a player: how well it played" },
+                "boxes": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "The score in each box, as far as it is known. With all thirteen, their sum with the bonuses is what counts, and not total",
+                  "properties": {
+                    "ones": { "type": "integer", "minimum": 0, "maximum": 5 },
+                    "twos": { "type": "integer", "minimum": 0, "maximum": 10 },
+                    "threes": { "type": "integer", "minimum": 0, "maximum": 15 },
+                    "fours": { "type": "integer", "minimum": 0, "maximum": 20 },
+                    "fives": { "type": "integer", "minimum": 0, "maximum": 25 },
+                    "sixes": { "type": "integer", "minimum": 0, "maximum": 30 },
+                    "trio": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Three alike: all five dice added up" },
+                    "quartet": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Four alike: all five dice added up" },
+                    "trio_duo": { "type": "integer", "minimum": 0, "maximum": 25, "description": "Three alike and two alike: 25" },
+                    "short_run": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Four in a row: 30" },
+                    "long_run": { "type": "integer", "minimum": 0, "maximum": 40, "description": "Five in a row: 40" },
+                    "five_bones": { "type": "integer", "minimum": 0, "maximum": 50, "description": "Five alike: 50" },
+                    "anything": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Any five dice added up" }
+                  }
+                },
+                "extras": { "type": "integer", "minimum": 0, "maximum": 12, "description": "How many times five alike came again after the 50, each worth 50 more" }
+              },
+              "required": ["name", "total"]
+            }
+          },
+          "turns": {
+            "type": "array",
+            "maxItems": 160,
+            "items": { "type": "string", "maxLength": 60 },
+            "description": "Every turn in order, going round the players, as 36251 [--6--] 12643 > anything: the dice as they lay, the ones kept from them, the next throw, the box filled. Written by the app only"
+          },
+          "seal": { "type": "string", "maxLength": 64, "description": "SHA-256 of seed, shown before the first throw. Written by the app only" },
+          "seed": { "type": "string", "maxLength": 64, "description": "The secret the dice came from, shown once the game was over. Written by the app only" }
+        },
+        "required": ["players"]
+      },
+      "search_fields": ["date"]
+    }
+  ],
+  "grants": { "records": { "game": "write" } }
+}

@@ -31,8 +31,6 @@ const SEPARATOR = '--';
 
 /** A username: 2 to 16 lowercase letters and digits, starting with a letter. So it never holds a hyphen, like a slug. */
 export const USERNAME = /^[a-z][a-z0-9]{1,15}$/;
-/** Names nobody can pick. */
-export const RESERVED_USERNAMES: ReadonlySet<string> = new Set(['preview', 'public', 'stg', 'www', 'api', 'mcp', 'admin', 'handroll']);
 
 /** Whether `slug` can name an app: 2 to 31 lowercase letters and digits, starting with a letter, and not reserved. */
 export const isSlug = (slug: unknown): slug is string => typeof slug === 'string' && SLUG.test(slug) && !RESERVED_SLUGS.has(slug);

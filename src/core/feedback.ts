@@ -1,13 +1,24 @@
 import { CoreError, FEEDBACK_DEVICES, type AdminFeedback, type FeedbackCore } from '../contract';
 import { crossing, directory } from './db';
+import { PAGE, asked } from './find';
 import { addDaily } from './quota';
+import { asAdmin } from './users';
 
 // What people type in the super app's feedback box, and the admin's list of everyone's feedback: people's notes
 // (`tester_feedback`) and the notes agents sent (`feedback`).
 
 export const FEEDBACK_MAX = 2000;
-/** The admin's list is the newest this many. */
-const LIST_MAX = 500;
+
+/** Everyone's notes, people's and agents', as one table. */
+export const NOTES = `SELECT 'person' AS source, f.id, COALESCE(u.username, '') AS username, f.app_id, f.text, f.device AS "from", f.created, f.status = 'triaged' AS done
+    FROM tester_feedback f JOIN users u ON u.id = f.owner
+  UNION ALL
+  SELECT 'agent', f.id, COALESCE(u.username, ''), f.app_id, f.message, f.agent_name || ', ' || CASE f.type
+      WHEN 'blocker' THEN 'Blocked' WHEN 'pitfall' THEN 'Pitfall' WHEN 'dead_end' THEN 'Dead end' WHEN 'idea' THEN 'Idea' ELSE f.type END, f.created, f.status = 'triaged'
+    FROM feedback f JOIN users u ON u.id = f.owner`;
+
+/** The admin's filters. A note is done once it is `triaged`, by the admin or, for an agent's, by its owner. */
+const SHOWN = { open: 'NOT done', done: 'done' };
 
 export const feedback: FeedbackCore = {
   async send(env, session, { text, app_id, device }) {
@@ -25,25 +36,34 @@ export const feedback: FeedbackCore = {
        SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM apps WHERE id = ?3 AND owner = ?2 AND deleted IS NULL)`,
       )
       .bind(crypto.randomUUID(), session.owner, app_id ?? null, text.trim(), device, Date.now());
-    if (!(await addDaily(db, session.owner, 'feedback', note))) throw new CoreError(404, 'not_found', 'No such app');
+    if (!(await addDaily(env, db, session.owner, 'feedback', note, text))) throw new CoreError(404, 'not_found', 'No such app');
   },
 
-  async all(env, admin) {
-    const db = directory(env);
-    if (!(await db.prepare('SELECT 1 FROM users WHERE id = ? AND admin = 1 AND removed IS NULL').bind(admin.owner).first()))
-      throw new CoreError(404, 'not_found', 'No such page');
-    const { results } = await db
+  async find(env, admin, { q, show, cursor }) {
+    await asAdmin(env, admin);
+    const { q: words, where } = asked({ q, show }, SHOWN);
+    // Two tables share no rowid, so the cursor is the time and the id of the page's last note.
+    const [, at, id] = /^(\d{1,15})-([\w-]{1,80})$/.exec(String(cursor)) ?? [];
+    if (cursor && !at) throw new CoreError(400, 'bad_request', 'bad cursor');
+    const { results } = await directory(env)
       .prepare(
-        `SELECT * FROM (
-         SELECT 'person' AS source, f.id, COALESCE(u.username, '') AS username, f.app_id, f.text, f.device, NULL AS agent_name, NULL AS type, f.created, f.status
-           FROM tester_feedback f JOIN users u ON u.id = f.owner
-         UNION ALL
-         SELECT 'agent', f.id, COALESCE(u.username, ''), f.app_id, f.message, NULL, f.agent_name, f.type, f.created, f.status
-           FROM feedback f JOIN users u ON u.id = f.owner
-       ) ORDER BY created DESC, id DESC LIMIT ?`,
+        `SELECT * FROM (${NOTES}) WHERE ${where} AND (instr(lower(text), ?1) > 0 OR instr(username, ?1) > 0) AND (?2 IS NULL OR (created, id) < (?2, ?3))
+         ORDER BY created DESC, id DESC LIMIT ?4`,
       )
-      .bind(LIST_MAX)
+      .bind(words, at ? Number(at) : null, id ?? null, PAGE + 1)
       .all<AdminFeedback>();
-    return results;
+    const items = results.slice(0, PAGE).map((f) => ({ ...f, done: !!f.done }));
+    const last = items.at(-1);
+    return { items, cursor: results.length > PAGE ? `${last!.created}-${last!.id}` : null };
+  },
+
+  async mark(env, admin, id, done) {
+    await asAdmin(env, admin);
+    if (typeof done !== 'boolean') throw new CoreError(422, 'invalid', 'done must be true or false', { field: 'done' });
+    const db = directory(env);
+    const marked = await db.batch(
+      ['tester_feedback', 'feedback'].map((table) => db.prepare(`UPDATE ${table} SET status = ? WHERE id = ?`).bind(done ? 'triaged' : 'new', id)),
+    );
+    if (!marked.some((m) => m.meta.changes)) throw new CoreError(404, 'not_found', 'No such feedback');
   },
 };

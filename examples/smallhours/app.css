@@ -1,0 +1,381 @@
+/* Small Hours. The night is warm and very dark: no blue, no white, and nothing moves but what was just logged. The day is
+   the colour of a peach.
+   Three things have a colour, the same everywhere: feeds apricot, nappies olive, sleep rose. */
+:root {
+  --bg: #ffeadb;
+  --surface: #ffd6bd;
+  --fg: #3a1a12;
+  --muted: #7a4733;
+  --line: #f0b797;
+  --field-line: #a8674a;
+  --feed: #943400;
+  --nappy: #4d5506;
+  --sleep: #9a1c43;
+  --feed-tint: #ffc48f;
+  --nappy-tint: #e2e38c;
+  --sleep-tint: #ffbcc6;
+  --danger: #b3160a;
+  --accent: #943400;
+  --on-accent: #fff6ee;
+  --radius: 10px;
+  color-scheme: light;
+  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  scrollbar-color: var(--line) transparent;
+}
+:root[data-theme='dark'] {
+  --bg: #0a0605;
+  --surface: #1b100c;
+  --fg: #c99a78;
+  --muted: #9a7058;
+  --line: #2e1d15;
+  --field-line: #7a5743;
+  --feed: #cf8a4f;
+  --nappy: #a0954a;
+  --sleep: #c07a78;
+  --feed-tint: color-mix(in srgb, var(--feed) 17%, var(--bg));
+  --nappy-tint: color-mix(in srgb, var(--nappy) 17%, var(--bg));
+  --sleep-tint: color-mix(in srgb, var(--sleep) 17%, var(--bg));
+  --danger: #dc6a50;
+  --accent: #a86c3f;
+  --on-accent: #0a0605;
+  color-scheme: dark;
+}
+.feed { --tone: var(--feed); --tint: var(--feed-tint); }
+.nappy { --tone: var(--nappy); --tint: var(--nappy-tint); }
+.sleep { --tone: var(--sleep); --tint: var(--sleep-tint); }
+.pump, .note { --tone: var(--muted); }
+
+html { height: 100%; }
+body {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto auto minmax(var(--least, 0px), 1fr) auto;
+  grid-template-columns: minmax(0, 34rem);
+  justify-content: center;
+  padding: max(0.5rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0 max(0.75rem, env(safe-area-inset-left));
+}
+button { border-color: transparent; font-weight: 600; }
+h1, h2, h3, p { margin: 0; }
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The three answers are never squeezed out by the pad: where both do not fit, the page scrolls. */
+body[data-tab='now'] { --least: 17rem; }
+.plain { background: none; border-color: transparent; }
+
+header { grid-row: 1; display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+h1 { font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#sync { flex: 1; text-align: right; color: var(--muted); font-size: 0.8rem; line-height: 1.2; }
+#settings { padding: 0; width: 44px; flex-shrink: 0; display: grid; place-items: center; margin-right: -0.5rem; }
+#settings svg { width: 24px; }
+
+#alerts { grid-row: 2; display: grid; gap: 0.5rem; }
+#alerts > * { padding: 0.6rem 0.8rem; border-radius: var(--radius); background: var(--surface); text-align: left; font-size: 0.9rem; font-weight: 600; }
+/* A log that may lack something says so where it is read. */
+.old { background: var(--surface); color: var(--fg); padding: 0.6rem 0.8rem; border-radius: var(--radius); font-size: 0.9rem; font-weight: 600; }
+#sheet .old { margin-bottom: 0.9rem; }
+#refused div { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+#refused button { border-color: var(--field-line); background: none; }
+#failed { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+#failed button { border-color: var(--field-line); }
+
+main { grid-row: 3; overflow: hidden auto; overscroll-behavior: contain; padding: 0.25rem 0 0.75rem; }
+
+/* ---- now: the three answers ---- */
+.last { display: grid; gap: 0.25rem; }
+.last button {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr); /* in pixels: large text needs the width more than a larger drawing */
+  column-gap: 10px;
+  align-items: center;
+  text-align: left;
+  background: none;
+  padding: 5px 6px;
+  min-height: 58px;
+}
+.last button.on { background: var(--tint); }
+.last button:disabled { opacity: 1; }
+.last svg { grid-row: span 2; width: 35px; color: var(--tone); }
+.last .big { font-size: 1.6rem; line-height: 1.15; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.last .big small { font-size: 1rem; font-weight: 500; color: var(--muted); }
+.last .sub { font-size: 0.875rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.last .on .big { color: var(--tone); }
+.last .on :is(small, .sub) { color: var(--fg); }
+
+#day { margin: 0.6rem 0.4rem 0; }
+#day h2 { font-size: 0.8rem; font-weight: 600; color: var(--muted); margin-bottom: 0.3rem; }
+#day-totals { font-size: 0.875rem; margin-top: 0.3rem; font-variant-numeric: tabular-nums; }
+#empty { margin: 1rem 0.4rem 0; color: var(--muted); max-width: 30ch; }
+#twice { margin: 0.9rem 0.4rem 0; padding: 0.7rem 0.8rem; border-radius: var(--radius); background: var(--surface); font-size: 0.9rem; }
+#twice div { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+#twice button { border-color: var(--field-line); background: none; }
+
+/* ---- the garden (scene.js): what the log looks like from a hammock ---- */
+.garden {
+  --fur: #d9863c; --pale: #ffe6c4; --pink: #f2a58a; --ink: #35150c; --gleam: #fff; --milk: #fffaf0;
+  --bark: #8a4326; --far: #ef9f4a; --near: #5f6d10; --wash: #8a4326; --orb: #ff6a2b;
+  --cloth: #c2415c; --stripe: #f28d8d; --blossom: #fff3e4; --heart: #d9541e; --peg: #c2415c; --nap: #fffbea; --hem: #7d7f22; --cap: #5a5b14; --trim: #fff3dc;
+}
+[data-theme='dark'] .garden {
+  --fur: #a3632f; --pale: #c8935f; --pink: #8a4636; --ink: #150805; --gleam: #e8b98c; --milk: #d8b08a;
+  --bark: #43261a; --far: #1f110c; --near: #2a1b10; --wash: #7a5743; --orb: #d49a62;
+  --cloth: #7d3f44; --stripe: #a86360; --blossom: #cf8a4f; --heart: #5e2f14; --peg: #6d4433; --nap: #a0954a; --hem: #5d5626; --cap: #6d6630; --trim: #b9ab62;
+}
+/* It takes the room the answers leave, and where they leave none it is there to scroll to. */
+#now { display: flex; flex-direction: column; padding-bottom: 0; }
+#now > * { flex-shrink: 0; }
+#scene {
+  position: relative;
+  flex: 1 0 auto;
+  display: grid;
+  align-items: end;
+  width: 100%;
+  margin-top: 0.4rem;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: linear-gradient(#ffb487, #ffdca6 85%);
+}
+[data-theme='dark'] #scene { background: linear-gradient(var(--bg), #1c0f0b); }
+.sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sky svg { overflow: visible; }
+.star { fill: var(--orb); opacity: 0.55; }
+.ground { position: relative; display: block; width: 100%; }
+#scene .ground { overflow: visible; }
+/* Filled shapes, by what they are. */
+.garden svg { stroke: none; }
+.sun, .lit { fill: var(--orb); }
+.dim { fill: var(--orb); opacity: 0.12; }
+.bark, .cup { fill: var(--bark); }
+.far { fill: var(--far); }
+.near { fill: var(--near); }
+.fur { fill: var(--fur); }
+.pale { fill: var(--pale); }
+.pink { fill: var(--pink); }
+.ink { fill: var(--ink); }
+.gleam { fill: var(--gleam); }
+.milk { fill: var(--milk); }
+.cloth { fill: var(--cloth); }
+.cap { fill: var(--cap); }
+.bobble { fill: var(--trim); }
+.blossom { fill: var(--blossom); }
+.heart { fill: var(--heart); }
+.pegged { fill: var(--nap); }
+/* Drawn lines, by what they are. */
+.garden :is(.ray, .wash, .stripe, .trim, .line, .shut, .tail, .hem, .peg, .swirl, .stem) { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.garden .ray { stroke: var(--orb); stroke-width: 2.5; }
+.garden :is(.wash, .rope) { stroke: var(--wash); }
+.garden .stripe { stroke: var(--stripe); stroke-width: 2.5; }
+.garden .trim { stroke: var(--trim); stroke-width: 4; }
+.garden .thin { stroke-width: 0.9; }
+.garden .shut { stroke-width: 1.8; }
+.garden .tail { stroke: color-mix(in srgb, var(--fur) 82%, var(--ink)); stroke-width: 9; }
+.garden .hem { stroke: var(--hem); stroke-width: 1.3; }
+.garden .peg { stroke: var(--peg); stroke-width: 2; }
+/* The animals, in three tones each: coat, front, and paws or ears. */
+.animal { --coat: #6b3a22; --front: #f6d3a2; --paw: #3f1d10; --beak: #ff8a1f; }
+.fox { --coat: #d6501c; --front: #fff0dc; }
+.owl { --coat: #7a4526; --front: #ffe2b0; --paw: #54290f; }
+.blackbird { --coat: #33170f; --front: #54291c; --paw: #ff8a1f; }
+.snail { --coat: #d2452f; --front: #7a3b1c; }
+.cat { --coat: #35150c; --front: #fff0dc; --paw: #d98a5a; }
+[data-theme='dark'] .animal { --coat: #6e4129; --front: #b98458; --paw: #3a1e13; --beak: #c9803c; }
+[data-theme='dark'] .fox { --coat: #96441f; --front: #c79468; }
+[data-theme='dark'] .blackbird { --coat: #54301f; --front: #6f432c; --paw: #c9803c; }
+[data-theme='dark'] .snail { --coat: #8a4234; }
+[data-theme='dark'] .cat { --coat: #5b3524; --paw: #8a5236; }
+.coat { fill: var(--coat); }
+.front { fill: var(--front); }
+.paw { fill: var(--paw); }
+.beak { fill: var(--beak); }
+.garden .stem { stroke: var(--paw); }
+.garden .swirl { stroke: var(--front); stroke-width: 2; }
+.garden .cat .tail { stroke: var(--coat); stroke-width: 5; }
+/* What was just logged comes in, once. Nothing waits for it. */
+.new { animation: appear 300ms ease-out; }
+@keyframes appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .blossom.new { animation: bloom 450ms ease-out; }
+  .pegged.new { animation: peg 900ms ease-out; }
+  .hammock.new { transform-origin: 97px 24px; animation: sway 1.4s ease-in-out; }
+  @keyframes bloom { from { transform: scale(0) rotate(-90deg); } 70% { transform: scale(1.35); } }
+  @keyframes peg { from { transform: translateY(-14px); opacity: 0; } 30% { transform: rotate(14deg); } 55% { transform: rotate(-9deg); } 78% { transform: rotate(5deg); } }
+  @keyframes sway { 20% { transform: rotate(3.5deg); } 50% { transform: rotate(-2.5deg); } 78% { transform: rotate(1.2deg); } }
+}
+/* Who was about on a night in the log, and a screen with nothing in it yet. */
+.met { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.875rem; color: var(--muted); }
+.met span { display: flex; gap: 0.15rem; flex-shrink: 0; }
+.met svg { width: 34px; height: 28px; }
+.blank { margin: 1.5rem 0.4rem; color: var(--muted); }
+.blank .ground { width: min(100%, 17rem); margin: 0 auto 1rem; border-radius: var(--radius); }
+.blank p { max-width: 34ch; margin-inline: auto; }
+
+/* ---- a day drawn: feeds above, sleep between, nappies below ---- */
+.strip { display: block; width: 100%; height: 36px; border-radius: 6px; background: var(--surface); stroke: none; }
+.strip .hour { fill: var(--line); }
+.strip .feed { fill: var(--feed); }
+.strip .sleep { fill: var(--sleep); }
+.strip .nappy { fill: var(--nappy); }
+.hours { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---- the pad: everything a thumb needs ---- */
+footer { grid-row: 4; container-type: inline-size; padding-bottom: env(safe-area-inset-bottom); }
+#said { min-height: 48px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; padding: 0 0.4rem; font-size: 0.875rem; }
+#said > :first-child { flex: 1 1 8rem; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+#says { font-size: 0.8125rem; color: var(--muted); }
+/* Text made very large leaves that room to what was logged. */
+@container (max-width: 17rem) { #says { display: none; } }
+#said-do { display: flex; flex-wrap: wrap; }
+#said button { background: none; color: var(--feed); padding: 0 0.6rem; text-decoration: underline; text-underline-offset: 3px; }
+body:not([data-tab='now']) :is(#pad, #says, #said:not(.has)) { display: none; }
+#pad { display: grid; gap: 8px; }
+#pad > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#pad button {
+  min-height: 56px;
+  padding: 3px 4px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--tone);
+  display: grid;
+  align-content: center;
+  line-height: 1.2;
+}
+/* No larger than its button holds, however large the text is set. */
+#pad b { font-size: min(1.05rem, 8cqi); font-weight: 650; }
+#pad small { font-size: min(0.75rem, 6cqi); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* What is going on now: filled by day; by night lit no brighter than its words. */
+#pad button.on { background: var(--tone); color: var(--bg); }
+[data-theme='dark'] #pad button.on { background: color-mix(in srgb, var(--tone) 36%, var(--bg)); color: #eec5a0; border: 1.5px solid var(--tone); }
+#pad button.quiet { background: var(--surface); color: var(--fg); }
+#nap { grid-column: span 2; }
+
+nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 0.4rem; }
+nav button { background: none; color: var(--muted); border-radius: 0; min-height: 48px; padding-inline: 4px; }
+nav button[aria-current] { color: var(--fg); }
+nav button[aria-current]::before { content: ''; display: block; width: 1.5rem; height: 3px; border-radius: 3px; background: currentColor; margin: -0.35rem auto 0.3rem; }
+
+/* ---- log and week ---- */
+.head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding-left: 0.4rem; }
+.head h2 { font-size: 1.3rem; }
+.head > button { background: var(--surface); }
+.head div { display: flex; gap: 0.5rem; }
+.head div button { width: 48px; font-size: 1.4rem; line-height: 1; padding: 0 0 0.2rem; }
+.day { margin: 0.8rem 0 1.6rem; }
+.day header { display: block; padding: 0 0.4rem; min-height: 0; }
+.day h3 { font-size: 1rem; }
+.day .sum { font-size: 0.875rem; color: var(--muted); margin: 0.1rem 0 0.4rem; font-variant-numeric: tabular-nums; }
+.day ul { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+.day li button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  gap: 0 0.6rem;
+  align-items: center;
+  text-align: left;
+  background: none;
+  padding: 0.4rem;
+  min-height: 52px;
+  font-weight: 500;
+}
+.day li svg { width: 1.5rem; color: var(--tone); }
+.day li .what { overflow-wrap: anywhere; }
+.day li .what small { display: block; font-size: 0.8rem; color: var(--muted); }
+.day li .when { text-align: right; font-variant-numeric: tabular-nums; font-size: 0.9rem; }
+.day li .when small { display: block; font-size: 0.8rem; color: var(--muted); }
+#earlier { width: 100%; }
+#week .row { margin: 0 0.4rem 0.9rem; }
+#week .row p { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 0.25rem; }
+#week .row p b { color: var(--fg); white-space: nowrap; }
+#week .row p span { text-align: right; }
+#key { display: flex; gap: 1rem; margin: 0.6rem 0.4rem 1.4rem; font-size: 0.8rem; color: var(--muted); }
+#key span::before { content: ''; display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 2px; background: var(--tone); margin-right: 0.35rem; }
+#usual { margin: 0 0.4rem; }
+#usual h3 { font-size: 1rem; }
+#usual > p { font-size: 0.875rem; color: var(--muted); }
+#usual dl { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 1rem; margin: 0.6rem 0 0; font-variant-numeric: tabular-nums; }
+#usual dd { margin: 0; text-align: right; font-weight: 600; }
+
+/* ---- the sheet ---- */
+#sheet {
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--bg);
+  color: var(--fg);
+  margin: auto auto 0;
+  width: min(34rem, 100%);
+  max-width: 100%;
+  max-height: calc(100dvh - 1.5rem);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom));
+}
+#sheet::backdrop { background: rgb(5 2 1 / 0.6); }
+#sheet .top { display: flex; flex-wrap: wrap; gap: 0 0.5rem; align-items: center; justify-content: space-between; margin-bottom: 0.6rem; }
+#sheet h2 { font-size: 1.2rem; }
+#sheet .by { color: var(--muted); font-size: 0.875rem; margin: -0.4rem 0 0.8rem; }
+#sheet fieldset { border: 0; margin: 0 0 1.1rem; padding: 0; min-width: 0; }
+#sheet legend, #sheet label { padding: 0; font-size: 0.9rem; font-weight: 600; margin-bottom: 0.35rem; }
+#sheet .field { margin-bottom: 1.1rem; }
+#sheet button { border-color: var(--line); }
+#sheet button.primary { border-color: transparent; }
+#sheet .row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.5rem; }
+#sheet .row button { padding: 0.3rem 0.2rem; font-variant-numeric: tabular-nums; }
+#sheet .row + .row, #sheet input + .row { margin-top: 0.5rem; }
+#sheet .wrap { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#sheet .sizes button { min-height: 64px; font-size: 1.2rem; color: var(--feed); background: var(--feed-tint); border-color: transparent; }
+#sheet [aria-pressed='true'] { background: var(--fg); color: var(--bg); }
+[data-theme='dark'] #sheet [aria-pressed='true'] { background: color-mix(in srgb, var(--fg) 30%, var(--bg)); color: #eec5a0; border-color: var(--fg); }
+[data-theme='dark'] #sheet button.primary { background: color-mix(in srgb, var(--accent) 45%, var(--bg)); color: #f3cda9; }
+[data-theme='dark'] ::-webkit-calendar-picker-indicator { filter: sepia(1) brightness(0.55); }
+#sheet .step { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 0.5rem; }
+#sheet .step input { text-align: center; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+#sheet .step button { font-size: 1.4rem; line-height: 1; padding: 0; }
+/* One under the other where large text leaves no room for two. */
+#sheet .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); gap: 0.75rem; }
+/* An iPhone draws its own box for a date, wider than the sheet. */
+#sheet input[type='datetime-local'] { appearance: none; min-width: 0; min-height: 48px; }
+/* Two side by side on the narrowest phone still show their numbers. */
+#sheet .two .step { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 0.25rem; }
+#sheet .two .step input { padding-inline: 0; }
+#sheet .hint { font-size: 0.875rem; color: var(--muted); margin-top: 0.35rem; font-variant-numeric: tabular-nums; }
+#sheet .error { color: var(--danger); font-size: 0.9rem; font-weight: 600; margin-bottom: 0.6rem; }
+#sheet .error:empty { display: none; }
+#sheet .end { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.75rem; }
+#sheet .end .primary { min-height: 52px; }
+#sheet .danger { color: var(--danger); background: none; }
+
+@media (min-width: 700px) {
+  #sheet { margin: auto; border: 1px solid var(--line); border-radius: 10px; }
+}
+/* A small phone: the answers closer together, so that the garden's top shows above the buttons. */
+@media (max-height: 700px) {
+  .last { gap: 0.1rem; }
+  .last button { min-height: 50px; padding-block: 2px; }
+  .last .big { font-size: 1.4rem; }
+  #day { margin-top: 0.3rem; }
+}
+@media (max-height: 640px) {
+  body[data-tab='now'] { --least: 11rem; }
+}
+@media (max-height: 600px) {
+  #pad, #pad > div { gap: 0.4rem; }
+  #pad button { min-height: 50px; }
+  #said { min-height: 44px; }
+  nav { margin-top: 0.2rem; }
+  nav button { min-height: 44px; }
+}
+/* A phone on its side: what is, beside what to tap. */
+@media (max-height: 480px) and (min-width: 600px) {
+  body { grid-template-columns: repeat(2, minmax(0, 28rem)); grid-template-rows: auto auto minmax(0, 1fr); column-gap: 1.5rem; }
+  body > * { grid-column: 1; }
+  footer { grid-column: 2; grid-row: 1 / -1; align-self: end; }
+}
+/* Text made very large leaves no room for a fixed pad: the page scrolls as one. */
+@media (max-height: 480px) and (max-width: 599px) {
+  body { height: auto; }
+  main { overflow: visible; }
+}
+@media (max-width: 299px) {
+  #sheet .row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr)); }
+}
+/* Read out, not shown. */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

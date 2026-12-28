@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" content="#ffd60a" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14110a" media="(prefers-color-scheme: dark)">
+  <title>Trolley</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Trolley</h1>
+    <p id="count"></p>
+    <p id="sync" role="status"></p>
+  </div>
+  <svg id="cart" viewBox="0 0 132 92" aria-hidden="true">
+    <path class="basket" d="M29 20h95l-13 44H42z"/>
+    <g id="load"></g>
+    <path class="wire" d="M5 8h15l22 56h69l13-44H25"/>
+    <circle cx="52" cy="80" r="7"/><circle cx="101" cy="80" r="7"/>
+  </svg>
+</header>
+<div id="alerts">
+  <a id="auth" href="/install" hidden>This phone is signed out of Trolley. Tap to sign in and send your changes. If that is refused, ask whoever shares the list.</a>
+  <div id="failed" hidden><p>The list did not load.</p><button id="again" type="button">Try again</button></div>
+</div>
+<main id="list" tabindex="-1" aria-label="The list">
+  <section id="empty" hidden></section>
+  <div id="aisles"></div>
+  <div id="room" aria-hidden="true"></div>
+</main>
+<footer>
+  <div id="shops" role="group" aria-label="Show one shop" hidden></div>
+  <div id="said"><p id="said-text" role="status"></p><div id="said-do"></div></div>
+  <div id="hints" role="group" aria-label="Suggestions" hidden></div>
+  <form id="add" autocomplete="off">
+    <button id="again-open" type="button" aria-label="Open the usuals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 1 2.500 5.800M4 12l-2-2.500M4 12l2.700-2M12 7.500V12l3 2"/></svg></button>
+    <input id="what" type="text" aria-label="Add to the list" placeholder="Add milk, 6 eggs…" enterkeyhint="enter" autocapitalize="sentences" autocomplete="off" spellcheck="false">
+    <button id="put" type="submit" aria-label="Add it" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
+    <button id="menu" type="button" aria-label="Open the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </form>
+</footer>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+</body>
+</html>

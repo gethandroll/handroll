@@ -15,13 +15,9 @@ export function toBase64(bytes: Uint8Array) {
 
 // ---- inputs --------------------------------------------------------------------------------------------------
 
-export const slug = z.string().describe('The app\'s slug: the short lowercase name in its URL, as list_apps returns it (for example "recipes").');
+export const slug = z.string().describe('The app\'s slug in list_apps, like "recipes".');
 
-export const reason = z
-  .string()
-  .min(1)
-  .max(1000)
-  .describe('One or two plain sentences saying why you want this. The user reads them on the approval page as your words.');
+export const reason = z.string().min(1).max(1000).describe('Why you want this, in one or two plain sentences: the user reads them as your words.');
 
 export const kindDef = z.strictObject({
   name: z.string().describe('The kind\'s name: lowercase letters, digits and underscores, singular (for example "recipe"). Records name their kind with it.'),
@@ -162,7 +158,7 @@ export const scriptGrants = z.looseObject({
           .string()
           .optional()
           .describe(
-            'Only with a "secret" that is a key the user pasted, for a service whose key is traded for a short-lived token (its docs say the key "is exchanged for" or "buys" a token): the path on this same host where the key is sent, like "/personalapitoken-service/personal-api/personal-api-key/token". Handroll then sends the key only there and each request with "Authorization: Bearer <token>". Leave it out for a service that takes the key on every request.',
+            'Only with a "secret" that is a key the user pasted, for a service whose key is traded for a short-lived token (its docs say the key "is exchanged for" or "buys" a token): the path on this same host where the key is sent, like "/auth/token". Handroll then sends the key only there and each request with "Authorization: Bearer <token>". Leave it out for a service that takes the key on every request.',
           ),
       }),
     )
@@ -194,12 +190,7 @@ const versionWithoutGit = z.looseObject({
 
 const versions = z.array(
   versionWithoutGit.extend({
-    commit: z
-      .string()
-      .nullable()
-      .describe(
-        "The sha-1 of the git commit that holds exactly this version's files. Null when it has none: written before git was kept, or its commit failed.",
-      ),
+    commit: z.string().nullable().describe("The sha-1 of the git commit that holds exactly this version's files, or null when it has none."),
   }),
 );
 
@@ -239,7 +230,7 @@ const approval = z.looseObject({
   app_id: z.string().nullable(),
   agent_id: z.string(),
   agent_name: z.string().describe('What the user called you when they connected you.'),
-  result: z.unknown().optional().describe('The error, when an approved request could no longer be applied.'),
+  result: z.unknown().optional().describe('Why an approved request could not be applied.'),
   created: time,
   decided: time.nullable(),
 });
@@ -403,7 +394,7 @@ export const record = z.looseObject({
   version: count.describe('Needed to edit or delete the record.'),
   created: time,
   updated: time,
-  deleted: time.nullable().describe('When it went to the trash; null for a record that is not deleted.'),
+  deleted: time.nullable().describe('When it went to the trash, or null.'),
 });
 
 /**
@@ -479,6 +470,6 @@ export const appShortView = (app: AppDetail, withGit: boolean) =>
  * An approval without what was asked for (the agent sent that itself, and a publish request names every file), and,
  * once approved, without the app it made: get_approval answers with that app as it is now.
  */
-export function approvalShort({ payload: _asked, result, ...short }: ApprovalView) {
+export function approvalShort({ payload: _asked, agents_off_words: _owners, after: _first, result, ...short }: ApprovalView) {
   return short.status === 'approved' ? short : { ...short, result };
 }

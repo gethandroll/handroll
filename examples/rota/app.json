@@ -1,0 +1,448 @@
+{
+  "about": "Chores that take turns: it says whose turn it is and why, keeps the turns fair, and marks a chore done with one tap.",
+  "slug": "rota",
+  "name": "Rota",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"r\" x1=\"0\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\"0.34\"/><stop offset=\"0.55\" stop-color=\"#fff\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#0b0b12\" stop-opacity=\"0.24\"/></linearGradient><linearGradient id=\"y\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#ffe45c\"/><stop offset=\"1\" stop-color=\"#ffab00\"/></linearGradient></defs><ellipse cx=\"64\" cy=\"112\" rx=\"42\" ry=\"6\" fill=\"#003a1f\" opacity=\"0.4\"/><circle cx=\"60\" cy=\"61\" r=\"50\" fill=\"#0a1a66\"/><circle cx=\"60\" cy=\"61\" r=\"50\" fill=\"#0b0b12\" opacity=\"0.25\"/><path d=\"M60 54L47.06 5.7A50 50 0 0 1 108.3 66.94z\" fill=\"#ffffff\"/><path d=\"M60 54L108.3 66.94A50 50 0 0 1 24.64 89.36z\" fill=\"#1f45f5\"/><path d=\"M60 54L24.64 89.36A50 50 0 0 1 47.06 5.7z\" fill=\"#f0262b\"/><circle cx=\"60\" cy=\"54\" r=\"50\" fill=\"url(#r)\"/><g transform=\"rotate(45 60 54)\"><path d=\"M57 25h10v70a5 5 0 0 1-10 0z\" fill=\"#0b0b12\" opacity=\"0.22\"/><path d=\"M54 26h11v68a5.5 5.5 0 0 1-11 0z\" fill=\"#0b0b12\"/><path d=\"M55.5 30h3v62h-3z\" fill=\"#5a5a70\"/><path d=\"M42 -2q17.5 -8 35 0L74 22H45z\" fill=\"url(#y)\"/><path d=\"M50 -4 52 16M59.5 -5V16M69 -4 67 16\" stroke=\"#ff7a1a\" stroke-width=\"2.6\"/><path d=\"M43 16h33v12H43z\" fill=\"#f0262b\"/><path d=\"M43 16h33v4H43z\" fill=\"#ff6a5e\"/></g><circle cx=\"60\" cy=\"54\" r=\"9\" fill=\"#ffcf00\"/><circle cx=\"57.5\" cy=\"51\" r=\"3\" fill=\"#fff3b0\"/></svg>",
+  "accent": "#590000",
+  "kinds": [
+    {
+      "name": "home",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One record: how the home counts its days. With more than one, the oldest stands",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[A-Za-z0-9_+/-]+$",
+            "description": "The IANA time zone the home is in, such as Europe/London. Every day in the other records is a day there"
+          },
+          "week_start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6,
+            "description": "The day a week begins: 0 is Sunday, 1 Monday"
+          }
+        },
+        "required": [
+          "zone",
+          "week_start"
+        ]
+      }
+    },
+    {
+      "name": "person",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Somebody who lives here, with or without an account. Do not delete one: set `left`",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "colour": {
+            "type": "string",
+            "enum": [
+              "red",
+              "blue",
+              "yellow",
+              "green",
+              "orange",
+              "pink",
+              "violet",
+              "sky"
+            ],
+            "description": "With `shape`, the playing piece. Give everybody another colour and another shape"
+          },
+          "shape": {
+            "type": "string",
+            "enum": [
+              "round",
+              "square",
+              "triangle",
+              "star",
+              "flower",
+              "drop",
+              "hexagon",
+              "arch"
+            ]
+          },
+          "account": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The account whose phone shows this person's turns first: the id of someone in the app, or \"owner\". Left out for a child or anyone who has none"
+          },
+          "left": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The day they stopped living here. They keep what they did and get no more turns"
+          },
+          "same_as": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "When somebody was entered twice: the id of the person they are. Both then count as that one"
+          }
+        },
+        "required": [
+          "name",
+          "colour",
+          "shape"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "away",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Days somebody is not there. They get no turn and owe none for them, also when it is entered afterwards",
+        "properties": {
+          "person": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The id of a person record"
+          },
+          "from": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The first day away"
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The last day away. Left out while it is not known"
+          }
+        },
+        "required": [
+          "person",
+          "from"
+        ]
+      }
+    },
+    {
+      "name": "chore",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A chore. Whose turn it is is worked out from the done records and stored nowhere. Stop one with `stopped` rather than deleting it, so what was done keeps its name",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "picture": {
+            "type": "string",
+            "enum": [
+              "dishes",
+              "dishwasher",
+              "cooking",
+              "table",
+              "counter",
+              "fridge",
+              "shopping",
+              "laundry",
+              "clothes",
+              "vacuum",
+              "mop",
+              "bathroom",
+              "toilet",
+              "bins",
+              "recycling",
+              "plants",
+              "dog",
+              "pets",
+              "bed",
+              "tidy",
+              "windows",
+              "garden",
+              "lawn",
+              "car",
+              "homework",
+              "post",
+              "star"
+            ]
+          },
+          "points": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "How much work it is: 1 is quick, 5 a big job"
+          },
+          "turns": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "description": "The ids of the persons who take turns, in the order it begins with. One id: it is always theirs"
+          },
+          "repeat": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "how": {
+                "type": "string",
+                "enum": [
+                  "days",
+                  "weeks",
+                  "months",
+                  "after",
+                  "once",
+                  "needed"
+                ],
+                "description": "days: every n days from `start`. weeks: on `days` of the week, every n weeks. months: on `date`, every n months. after: n days after it was last done. once: on `start`. needed: no day, whenever somebody sees it is time"
+              },
+              "n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              "days": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 7,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "description": "For weeks: 0 is Sunday"
+              },
+              "date": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31,
+                "description": "For months. In a shorter month it is the last day"
+              }
+            },
+            "required": [
+              "how"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The first day it can be due. Set it to today when you change `repeat`"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "stopped": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The day it was stopped. Take the field out to bring it back"
+          },
+          "fresh": {
+            "type": "string",
+            "maxLength": 30,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "The turns are counted from this moment, with everybody level. Points are not touched"
+          }
+        },
+        "required": [
+          "name",
+          "turns",
+          "repeat",
+          "start"
+        ]
+      },
+      "search_fields": [
+        "name",
+        "note"
+      ]
+    },
+    {
+      "name": "done",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One time a chore was done",
+        "properties": {
+          "chore": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The id of a chore record"
+          },
+          "by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The id of the person who did it"
+          },
+          "day": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The day it was done, in the home's time zone"
+          },
+          "at": {
+            "type": "string",
+            "maxLength": 30,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "The moment it was done, such as 2026-12-27T18:05:00Z, if known"
+          },
+          "due": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The day it was due on that this was for. The app sets it. Left out, it is taken to be for the last day due before `day`. Two records for one chore and one due day count once"
+          },
+          "nth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999,
+            "description": "How many were marked for the day in `due` before this one, where it was due once more all the same. The app sets it. Leave it out"
+          },
+          "points": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "The chore's points when it was done, so a later change does not rewrite the score. Left out, the chore's points now"
+          },
+          "turns": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "description": "The chore's `turns` when it was done: who shared this time. The app sets it; copy the chore's"
+          },
+          "again": {
+            "type": "boolean",
+            "description": "True: it really was done once more, so it counts though the same was done just before or for the same day"
+          }
+        },
+        "required": [
+          "chore",
+          "by",
+          "day"
+        ]
+      }
+    },
+    {
+      "name": "skip",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Somebody passed on one turn. It earns nothing, so they are the next one again",
+        "properties": {
+          "chore": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The id of a chore record"
+          },
+          "person": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The id of the person who passes"
+          },
+          "due": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The day due that they pass on. Left out for a chore with no day"
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The id of the person they passed it to, if they named one"
+          },
+          "at": {
+            "type": "string",
+            "maxLength": 30,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "When they passed"
+          }
+        },
+        "required": [
+          "chore",
+          "person"
+        ]
+      }
+    },
+    {
+      "name": "goal",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Something to earn with points. The points are added up from the done records",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "What for, such as Pizza night"
+          },
+          "points": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "person": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Whose points count. Left out, everybody's together"
+          },
+          "from": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The first day whose points count"
+          },
+          "given": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The day it was reached and given"
+          }
+        },
+        "required": [
+          "name",
+          "points",
+          "from"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "home": "write",
+      "person": "write",
+      "away": "write",
+      "chore": "write",
+      "done": "write",
+      "skip": "write",
+      "goal": "write"
+    }
+  }
+}

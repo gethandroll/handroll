@@ -3,10 +3,11 @@
 //
 // A scratch is one `scratches` row and the app's rows in the four `scratch_*` tables. Whoever starts or first uses it
 // does so in one batch, so a scratch is never half made.
-import { CoreError, LIMITS, type Actor, type Owner, type ScratchCore, type ScratchState } from '../contract';
+import { CoreError, LIMITS, NEW_ACCOUNT, type Actor, type Owner, type ScratchCore, type ScratchState } from '../contract';
 import { crossing, owned, type Batchable } from './db';
 import { asCoreError } from './errors';
 import { agentPaused, reads } from './reads';
+import { appNotFound, reaches } from './reach';
 import { searchTextSql } from './search-text';
 
 const DAY_MS = 24 * 3_600_000;
@@ -19,6 +20,12 @@ interface Row {
 }
 const READ = 'SELECT source, records, of, created FROM scratches WHERE app_id = ? AND owner = ?';
 const stateOf = (row: Row): ScratchState => ({ from: row.source, records: row.records, of: row.of, started: row.created });
+
+/** The scratch's age as `dry_run_script` and `run_preview` tell it, for an agent to hold against the app's records: they may have changed since. */
+export const scratchAge = ({ from, started }: ScratchState) =>
+  from === 'copy'
+    ? `The scratch is a copy of the app's records made at ${new Date(started).toISOString()}: records: 'copy' makes a new one.`
+    : `The scratch was started empty at ${new Date(started).toISOString()}.`;
 
 const noApp = (appId: string) => new CoreError(404, 'not_found', `no app ${appId}`);
 
@@ -39,7 +46,8 @@ async function slugOf(env: Env, owner: Owner, appId: string) {
  * `LIMITS.scratch_bytes` of their data, all inside the database: no record passes through the Worker. Their search text
  * is made again from the copies, since `records_fts` holds everyone's and could only be read whole, in the order they were last written: equal matches come in that order. The running sum of each record's data bytes makes the cut a prefix of the newest. While the app's agent switch
  * is off a scratch starts empty whatever was asked, since a scratch is what the owner's agents and previews read: the
- * switch is read inside the batch, and the copy follows the source the batch stored.
+ * switch is read inside the batch, and the copy follows the source the batch stored. A new account's scratches (src/core/newcomers.ts) share the
+ * room of a small one: a copy is made again at each start, so what they hold is bounded and what is copied is not counted.
  */
 function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty', now: number, replace: boolean): Batchable<'owned'>[] {
   const db = owned(env, owner);
@@ -62,9 +70,12 @@ function makeStmts(env: Env, owner: Owner, appId: string, from: 'copy' | 'empty'
            SELECT id, owner, app_id, kind, data, version, created, updated, created_by, updated_by FROM (
              SELECT *, ROW_NUMBER() OVER (ORDER BY updated DESC, id DESC) AS n, SUM(length(CAST(data AS BLOB))) OVER (ORDER BY updated DESC, id DESC) AS bytes
              FROM records WHERE app_id = ?1 AND owner = ?2 AND deleted IS NULL
-           ) WHERE n <= ?3 AND bytes <= ?4 AND EXISTS (SELECT 1 FROM scratches WHERE app_id = ?1 AND source = 'copy')`,
+           ) WHERE n <= ?3 AND bytes <= ?4 AND EXISTS (SELECT 1 FROM scratches WHERE app_id = ?1 AND source = 'copy')
+             AND (NOT EXISTS (SELECT 1 FROM usage WHERE app_id = ?5 AND day = 'new' AND counter > ?6) OR (
+               n <= ${NEW_ACCOUNT.scratch_records} - (SELECT count(*) FROM scratch_records WHERE owner = ?2)
+               AND bytes <= ${NEW_ACCOUNT.scratch_bytes} - (SELECT COALESCE(SUM(length(CAST(data AS BLOB))), 0) FROM scratch_records WHERE owner = ?2)))`,
         )
-        .bind(appId, owner, LIMITS.scratch_records, LIMITS.scratch_bytes),
+        .bind(appId, owner, LIMITS.scratch_records, LIMITS.scratch_bytes, `owner:${owner}`, String(now)),
       db
         .prepare(
           `INSERT INTO scratch_records_fts (record_id, app_id, kind, text)
@@ -132,6 +143,7 @@ export function scratchRefused(error: unknown): CoreError | null {
 export const scratch: ScratchCore = {
   async start(env, actor, appId, from) {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'only the owner or a connected agent can start a scratch');
+    if (!reaches(actor, appId)) throw appNotFound(actor, 'No such app');
     try {
       return await make(env, actor, appId, from, true);
     } catch (error) {
@@ -141,6 +153,7 @@ export const scratch: ScratchCore = {
 
   async state(env, actor: Actor, appId) {
     if ('appId' in actor && actor.appId !== appId) throw noApp(appId);
+    if (!reaches(actor, appId)) throw appNotFound(actor, 'No such app');
     const read = () => owned(env, actor.owner).prepare(READ).bind(appId, actor.owner).first<Row>();
     const found = await read();
     if (found) return stateOf(found);

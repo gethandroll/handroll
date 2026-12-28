@@ -28,6 +28,7 @@ import {
   type KindDef,
   type LayerPin,
   LIMITS,
+  NEW_ACCOUNT,
   type Owner,
   type AppGrants,
   type RecordGrants,
@@ -36,6 +37,8 @@ import {
   type WrittenFile,
   type CopyOf,
 } from '../contract';
+import { offBy } from './access';
+import { scriptGrantsOf } from '../headline';
 import { appHost, isOutsideHost, isSlug, isTokenPath, superHost } from '../host';
 import { ICON_POLICY } from '../icon';
 import { DEFAULT_GATES, auth, originOf, sha256Hex } from './auth';
@@ -50,9 +53,11 @@ import { asCoreError } from './errors';
 import { PARSED } from './findings';
 import { count } from './counters';
 import { FILE_ROW, historyGuard, historyRefused, jsonBytes, versionGuard } from './history';
+import { NEVER_REFUSED, TOKEN_ROW, newcomerGuard, newcomers } from './newcomers';
 import { crossing, directory, owned, type Batchable, type Handle, type Store } from './db';
 import { attention } from './attention';
 import { quota } from './quota';
+import { appNotFound, idsOfSql, joinReach, reaches, reachParam } from './reach';
 import { checkRoutines, diff, insertRoutine, planRoutineChange, removeRoutines, routineViews, routineWords, storedRoutines } from './routines';
 import { users } from './users';
 import { searchTextSql } from './search-text';
@@ -168,17 +173,23 @@ const EVENT_ROW = 200;
 const SMALL_EVENT = 1_000;
 const OWNER_SPARE = 10_000_000;
 
-/** The statements that log an event about an app and count its bytes towards the owner's history for the day (src/core/history.ts), with `row`: the bytes the change stores and the event does not hold. */
+/** What storing a file adds beside its row in the version's list: its rows for the sweep, for the libraries it names and in the day's count. */
+const STORED_FILE = 600;
+
+/**
+ * The statements that log an event about an app and count its bytes towards the owner's history for the day (src/core/history.ts), with `row`: the bytes the change stores and the event does not hold.
+ * What a new account may add (src/core/newcomers.ts) counts them twice, since the app's own rows hold the same, and `files`: how many the change stores.
+ */
 export function event(
   env: Env,
   actor: Actor,
   appId: string,
   action: EventAction,
-  x: { kind?: string; before?: unknown; after?: unknown; row?: number },
+  x: { kind?: string; before?: unknown; after?: unknown; row?: number; files?: number },
 ): Batchable<'owned'>[] {
   const [before, after, now] = [json(x.before), json(x.after), Date.now()];
   const size = EVENT_ROW + jsonBytes(before) + jsonBytes(after) + (x.row ?? 0);
-  const spare = actor.type === 'session' && size <= SMALL_EVENT ? OWNER_SPARE : 0;
+  const small = actor.type === 'session' && size <= SMALL_EVENT;
   return [
     owned(env, actor.owner)
       .prepare(
@@ -186,7 +197,14 @@ export function event(
       )
       .bind(actor.owner, appId, actor.type, actor.id, actor.name, action, x.kind ?? null, before, after, now),
     // An app is removed once, so its owner always can.
-    historyGuard(env, actor.owner, size, now, action !== 'app.remove', spare),
+    historyGuard(env, actor.owner, size, now, action !== 'app.remove', small ? OWNER_SPARE : 0),
+    newcomerGuard(
+      env,
+      actor.owner,
+      2 * size + (x.files ?? 0) * STORED_FILE,
+      now,
+      action === 'app.remove' ? NEVER_REFUSED : small ? NEW_ACCOUNT.owner_bytes : 0,
+    ),
   ];
 }
 
@@ -283,7 +301,7 @@ export async function loadApp(env: Env, actor: Actor, ref: string) {
     .prepare('SELECT * FROM apps WHERE owner = ? AND (id = ? OR slug = ?) AND deleted IS NULL')
     .bind(actor.owner, ref, ref)
     .first<AppRow>();
-  if (!row) throw new CoreError(404, 'not_found', `No app "${ref}"`);
+  if (!row || !reaches(actor, row.id)) throw appNotFound(actor, `No app "${ref}"`);
   if ('appId' in actor && actor.appId !== row.id) throw new CoreError(404, 'not_found', `No app "${ref}"`);
   return row;
 }
@@ -293,14 +311,20 @@ export const loadKinds = async (env: Env, owner: Owner, appId: string) =>
     await owned(env, owner).prepare('SELECT name, schema, search_fields, file_fields FROM kinds WHERE app_id = ? ORDER BY name').bind(appId).all<KindRow>()
   ).results.map(kindOfRow);
 
-/** The active app with this slug in the owner's namespace. */
+/** The active app with this slug in the owner's namespace, whoever asks: it says whether the slug is taken. For an agent that names an app, `reachedAppBySlug`. */
 export const ownedAppBySlug = (env: Env, owner: Owner, slug: string) =>
   owned(env, owner)
     .prepare('SELECT id, slug, name, live_version, draft_version FROM apps WHERE owner = ? AND slug = ? AND deleted IS NULL')
     .bind(owner, slug)
     .first<Pick<AppRow, 'id' | 'slug' | 'name' | 'live_version' | 'draft_version'>>();
 
-type HostedApp = AppSummary & { owner: Owner; icon: string; grants: AppGrants; shortcuts: AppShortcut[] };
+/** The app with this slug that the agent or owner may reach, or null: an app out of an agent's reach is as one that is not there. */
+export async function reachedAppBySlug(env: Env, actor: Actor, slug: string) {
+  const app = await ownedAppBySlug(env, actor.owner, slug);
+  return app && reaches(actor, app.id) ? app : null;
+}
+
+export type HostedApp = AppSummary & { owner: Owner; icon: string; grants: AppGrants; shortcuts: AppShortcut[] };
 
 /** The statement that finds an app by its address, for a caller that runs it in a batch with others. `appOfRow` reads its first row. */
 export const appBySlugStatement = (env: Env, slug: string, username: string) =>
@@ -308,16 +332,11 @@ export const appBySlugStatement = (env: Env, slug: string, username: string) =>
     .prepare('SELECT a.* FROM apps a JOIN users u ON u.id = a.owner WHERE a.slug = ? AND u.username = ? AND a.deleted IS NULL AND u.suspended IS NULL')
     .bind(slug, username);
 
-/** What `appBySlug` answers for the first row of `appBySlugStatement`, or null for none. */
+/** What the hosting layer needs to know about an app before anyone has signed in to it, from the first row of `appBySlugStatement`; null for none. */
 export const appOfRow = async (env: Env, row: AppRow | null | undefined, username: string): Promise<HostedApp | null> =>
   row
     ? { ...(await summary(env, row, username)), owner: row.owner, icon: row.icon, grants: appGrantsOf(row.grants), shortcuts: JSON.parse(row.shortcuts) }
     : null;
-
-/** What the hosting layer needs to know about an app before anyone has signed in to it. */
-export async function appBySlug(env: Env, slug: string, username: string): Promise<HostedApp | null> {
-  return appOfRow(env, await appBySlugStatement(env, slug, username).first<AppRow>(), username);
-}
 
 const filesAt = async (env: Env, owner: Owner, appId: string, version: string) =>
   (
@@ -344,6 +363,60 @@ export const gatesOf = async (env: Env, owner: Owner): Promise<Gates> => ({
  * `username` is the approval's owner's: a new app's address carries it. A change of routines that still waits is
  * compared with the app's routines as they are now, so the owner reads what approving it would do.
  */
+const KEEPS = { owner: 'You keep your agents', sharing: 'Sharing this app keeps your agents', unknown: 'Your agents are kept' };
+const agentsOffWords = (by: keyof typeof KEEPS, name: string) =>
+  `${KEEPS[by]} out of what is in ${name}, so Handroll asks before their code goes live. New code can read everything in it.`;
+
+/**
+ * SQL: whether `v` is a waiting publish of a version that was never live. One that was needs no change that still waits.
+ */
+const NEW_VERSION = `v.type = 'publish' AND v.status = 'pending' AND NOT EXISTS (
+  SELECT 1 FROM app_versions l WHERE l.app_id = v.app_id AND l.version = v.payload ->> '$.version' AND l.published IS NOT NULL)`;
+
+/** SQL: the change of kinds that the waiting publish `v` waits for: any of its app, as agents share the app's draft. */
+const KINDS_FIRST = `SELECT k.id FROM approvals k WHERE k.owner = v.owner AND k.status = 'pending' AND k.type = 'change_kinds' AND k.app_id = v.app_id
+  AND ${NEW_VERSION} ORDER BY k.created LIMIT 1`;
+
+/**
+ * Denies the versions whose saves would be refused, once a change of kinds has been, and answers their ids. The rule: a
+ * version waits while any change of its app's kinds does, and ends when none waits, none was approved after it was asked
+ * for, and one refused since then, by an agent that asked for the version or wrote in it, is not in the app's kinds.
+ * An agent that connected again is the same one. It judges what is stored, so it may run after any refusal, and again
+ * before a version is approved.
+ */
+export async function endRefused(env: Env, owner: Owner): Promise<string[]> {
+  const db = owned(env, owner);
+  const refused = (
+    await db
+      .prepare(
+        `SELECT v.id, c.payload, (SELECT json_group_array(json_object('name', n.name, 'schema', n.schema, 'search_fields', n.search_fields, 'file_fields', n.file_fields))
+           FROM kinds n WHERE n.app_id = v.app_id) AS kinds
+         FROM approvals v JOIN approvals c ON c.owner = v.owner AND c.app_id = v.app_id AND c.type = 'change_kinds' AND c.status = 'denied' AND c.decided >= v.created
+         WHERE v.owner = ? AND ${NEW_VERSION}
+           AND NOT EXISTS (SELECT 1 FROM approvals o WHERE o.owner = v.owner AND o.app_id = v.app_id AND o.type = 'change_kinds'
+             AND (o.status = 'pending' OR (o.status = 'approved' AND o.decided >= v.created)))
+           AND (c.agent_id IN (${idsOfSql('v.agent_id')}) OR EXISTS (SELECT 1 FROM events e WHERE e.app_id = v.app_id AND e.action = 'app.update'
+             AND e.actor_id IN (${idsOfSql('c.agent_id')}) AND e.after ->> '$.version' = v.payload ->> '$.version'))`,
+      )
+      .bind(owner)
+      .all<{ id: string; payload: string; kinds: string }>()
+  ).results;
+  const ended = refused.flatMap(({ id, payload, kinds }) => {
+    const now = new Map((JSON.parse(kinds) as KindRow[]).map((k) => [k.name, kindOfRow(k)]));
+    const inPlace = ({ name, ...kind }: KindDef) => now.has(name) && breakingChange(kind, now.get(name)!) === null;
+    return (JSON.parse(payload) as { kinds: KindDef[] }).kinds.every(inPlace) ? [] : [id];
+  });
+  if (!ended.length) return [];
+  const result = { code: 'conflict', message: 'A change of kinds this version may need was not made. Ask for a new publish of pages that do without it.' };
+  await db
+    .prepare(
+      `UPDATE approvals SET status = 'denied', result = ?, decided = ? WHERE owner = ? AND status = 'pending' AND id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(JSON.stringify(result), Date.now(), owner, JSON.stringify(ended))
+    .run();
+  return ended;
+}
+
 export const approvalView = async (env: Env, row: ApprovalRow, username: string): Promise<ApprovalView> => {
   const payload = JSON.parse(row.payload) as ApprovalPayload;
   const scripted = payload.type === 'change_script_grants' ? payload.grants : payload.type === 'create_app' ? payload.app.script_grants : undefined;
@@ -354,8 +427,10 @@ export const approvalView = async (env: Env, row: ApprovalRow, username: string)
       ? diff(await storedRoutines(env, row.owner, row.app_id), payload.routines)
       : undefined;
   // As the grants are now, not as they were when it was asked: another request may have been approved in between.
-  const script_sites =
-    payload.type === 'publish' && row.status === 'pending' && row.app_id !== null ? (await scriptReach(env, row.owner, row.app_id, payload.version)).sites : [];
+  const reach =
+    payload.type === 'publish' && row.status === 'pending' && row.app_id !== null && (await scriptReach(env, row.owner, row.app_id, payload.version));
+  const after =
+    reach && (await owned(env, row.owner).prepare(`SELECT (${KINDS_FIRST}) AS id FROM approvals v WHERE v.id = ?`).bind(row.id).first<string>('id'));
   return {
     id: row.id,
     type: row.type,
@@ -366,7 +441,9 @@ export const approvalView = async (env: Env, row: ApprovalRow, username: string)
     ...(schedule_words !== undefined && { schedule_words }),
     ...(carried?.length ? { routine_words: routineWords(carried) } : {}),
     ...(routine_changes && { routine_changes }),
-    ...(script_sites.length ? { script_sites } : {}),
+    ...(reach && reach.sites.length && { script_sites: reach.sites }),
+    ...(reach && reach.agentsOff && { agents_off: reach.agentsOff, agents_off_words: agentsOffWords(reach.agentsOff, reach.name) }),
+    ...(after && { after }),
     reason: row.reason,
     status: row.status,
     result: row.result === null ? null : JSON.parse(row.result),
@@ -787,6 +864,8 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
           .prepare('INSERT INTO kinds (app_id, name, owner, schema, search_fields, file_fields, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .bind(id, k.name, actor.owner, JSON.stringify(k.schema), JSON.stringify(k.search_fields), JSON.stringify(k.file_fields), now, now),
       ),
+      // Before its routines, which only an agent that reaches the app may hold.
+      ...(actor.type === 'agent' ? [joinReach(env, actor.owner, actor.id, id)] : []),
       ...routines.map((r) => insertRoutine(env, id, actor.owner, r, declared ? actor.id : null)),
       ...event(env, actor, id, 'app.create', {
         after: { slug, name: name.trim(), accent, kinds, grants, ...(from && { from }) },
@@ -811,7 +890,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
                 'INSERT INTO app_files (app_id, version, path, blob, size, content_type) SELECT ?, 1, path, blob, size, content_type FROM app_files WHERE app_id = ? AND version = ?',
               )
               .bind(id, source.id, copied!.version),
-            versionGuard(env, actor.owner, id, 1, now),
+            ...versionGuard(env, actor.owner, id, 1, now),
             db.prepare('UPDATE apps SET draft_version = 1 WHERE id = ? AND owner = ?').bind(id, actor.owner),
           ]
         : []),
@@ -1190,38 +1269,43 @@ const commitOf = (env: Env, owner: Owner, appId: string, version: number) =>
 const fileBlobs = async (env: Env, owner: Owner, appId: string, version: number) =>
   Object.fromEntries((await filesOf(env, owner, appId, version)).map((f) => [f.path, f.blob]));
 
-type ScriptReach = { first: boolean; sites: HostGrant[]; unmoved: Batchable<'owned'> };
+type ScriptReach = { name: string; first: boolean; sites: HostGrant[]; agentsOff: ApprovalView['agents_off']; unmoved: Batchable<'owned'> };
 
 /**
  * What new code would reach if `version` went live. `sites`: the sites the owner let the app's script contact, each with
  * the name of the key it may use, when this version's script.js is not the live one; none when it is the same, when the
- * version has no script.js, or when no site is allowed. `first`: nothing is live yet. `unmoved` rolls its batch back once
+ * version has no script.js, or when no site is allowed. `first`: nothing is live yet. `agentsOff`: what keeps the
+ * owner's agents out of the app's records, which any new code can read. `unmoved` rolls its batch back once
  * what this was read from has changed, for a publish that applies without asking because of it.
  */
 async function scriptReach(env: Env, owner: Owner, appId: string, version: number): Promise<ScriptReach> {
   const db = owned(env, owner);
   const read = await db
     .prepare(
-      `SELECT a.live_version AS live, (SELECT grants FROM scripts WHERE app_id = a.id) AS grants,
+      `SELECT a.name, a.live_version AS live, a.agent_records AS agents, a.agents_kept_out AS kept_out, (SELECT grants FROM scripts WHERE app_id = a.id) AS grants,
          (SELECT blob FROM app_files WHERE app_id = a.id AND version = ?3 AND path = 'script.js') AS next,
          (SELECT blob FROM app_files WHERE app_id = a.id AND version = a.live_version AND path = 'script.js') AS now
        FROM apps a WHERE a.id = ?1 AND a.owner = ?2`,
     )
     .bind(appId, owner, version)
-    .first<{ live: number | null; grants: string | null; next: string | null; now: string | null }>();
-  const { live, grants, next, now } = read!;
+    .first<{ name: string; live: number | null; agents: number; kept_out: number | null; grants: string | null; next: string | null; now: string | null }>();
+  const { name, live, agents, kept_out, grants, next, now } = read!;
   return {
+    name,
     first: live === null,
     sites: next !== null && next !== now && grants !== null ? ((JSON.parse(grants) as ScriptGrants).hosts ?? []) : [],
+    agentsOff: agents === 1 ? undefined : offBy(kept_out),
     unmoved: guard(
       db,
       `(SELECT live_version FROM apps WHERE id = ?1) IS ?3 AND (SELECT grants FROM scripts WHERE app_id = ?1) IS ?4
-       AND (SELECT blob FROM app_files WHERE app_id = ?1 AND version = ?2 AND path = 'script.js') IS ?5`,
+       AND (SELECT blob FROM app_files WHERE app_id = ?1 AND version = ?2 AND path = 'script.js') IS ?5
+       AND (SELECT agent_records FROM apps WHERE id = ?1) = ?6`,
       appId,
       version,
       live,
       grants,
       next,
+      agents,
     ),
   };
 }
@@ -1339,10 +1423,23 @@ const GATE_OF: Record<ApprovalType, Exclude<keyof Gates, 'sensitive_grants'>> = 
   change_brief: 'publish',
 };
 
+/** Whether the agent's next publish of an app would wait whatever is in it. False also for one that waits for what it holds. */
+export async function publishWaits(env: Env, owner: Owner, appId: string): Promise<boolean> {
+  const app = await owned(env, owner)
+    .prepare('SELECT live_version, agent_records FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL')
+    .bind(appId, owner)
+    .first<{ live_version: number | null; agent_records: number }>();
+  return !!app && (!app.agent_records || (app.live_version !== null && (await gatesOf(env, owner)).publish));
+}
+
 /** Apply now, or leave an approval for the owner when an agent asks and the gate is on. */
 async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: string | null, reason: string): Promise<Gated<AppDetail>> {
   assertAuthor(actor);
   const change = await plan(env, actor, payload, appId); // so the owner is never asked to approve something that would fail
+  // Letting a script use a saved key takes a fresh touch of a passkey (`approvals.decide`), which nothing here has: an agent
+  // asks for it and the owner approves. A session alone, which may be a stolen cookie, is refused.
+  if (actor.type === 'session' && change.grants?.adds && scriptGrantsOf(change.grants.payload)?.hosts?.some((h) => h.secret !== undefined))
+    throw new CoreError(403, 'forbidden', 'Letting a script use a saved key takes your passkey: have your agent ask for it, then approve that request.');
   // A change of grants that only removes never waits.
   // A change of identity or of routines follows `create_app`, which approved the app's name, look and routines in the first
   // place, and a change of what a script may do follows `change_grants`.
@@ -1350,10 +1447,17 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
   // The first version of an app that has never been live does not wait either: approving `create_app` or
   // `duplicate_app` was the owner's yes to the app, and asking again once it is built is a second trip for the same
   // decision. Nobody but the owner has the app yet, and later versions keep their own approval.
-  // Two versions wait whatever the switch says, a first one too: one that did not start, and one whose script.js is new
+  // Three versions wait whatever the switch says, a first one too: any version of an app whose owner keeps their agents out of
+  // its records, since its code would read them all; one that did not start; and one whose script.js is new
   // while the script may contact a site. The permission covers any code published under it, with the owner's key and
   // records, and the page that approved it showed no code. So the yes is given to each new script.js, on the page that shows it.
-  const held = (payload.type === 'publish' && !!payload.failed) || !!change.publish?.sites.length;
+  // A limited agent's script permissions wait too: a script can send an app's records elsewhere, which is more than its
+  // owner let the agent do by letting it into the app.
+  const held =
+    (payload.type === 'publish' && !!payload.failed) ||
+    !!change.publish?.sites.length ||
+    !!change.publish?.agentsOff ||
+    (actor.type === 'agent' && actor.reach !== null && adds && !!change.grants && Object.keys(scriptGrantsOf(change.grants.payload) ?? {}).length > 0);
   const gate = change.publish?.first ? null : GATE_OF[payload.type];
   const gates = actor.type === 'agent' && adds && gate ? await gatesOf(env, actor.owner) : null;
   // The switch for the sensitive grants overlaps the one for this type of request: either holds it.
@@ -1390,17 +1494,20 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
         .bind(row.id, row.owner, row.agent_id, row.agent_name, row.type, row.app_id, row.payload, row.reason, row.created),
       ...quota.approvalsGuard(env, row.owner),
       historyGuard(env, row.owner, jsonBytes(row.payload), row.created),
+      newcomerGuard(env, row.owner, EVENT_ROW + jsonBytes(row.payload) + jsonBytes(row.reason), row.created),
     ]);
     return { status: 'pending', approval: await approvalView(env, row, await users.usernameOf(env, row.owner)) };
   }
-  // Nobody is asked, so what made that right (nothing live yet, the same script.js, no site) must still hold as it applies.
+  // Nobody is asked, so what made that right (nothing live yet, the same script.js, no site, agents let in) must still hold as it applies.
   await commit(
     owned(env, actor.owner),
     change.publish ? [change.publish.unmoved, ...change.statements] : change.statements,
     payload.type === 'create_app' ? payload.app.slug : undefined,
   );
   change.after?.();
-  return { status: 'applied', value: await apps.get(env, actor, change.appId) };
+  // The app a limited agent just made is in its reach from now on, which `actor`, read before it was made, does not say.
+  const sees = actor.type === 'agent' && actor.reach && !appId ? { ...actor, reach: [...actor.reach, change.appId] } : actor;
+  return { status: 'applied', value: await apps.get(env, sees, change.appId) };
 }
 
 // The rules every file of a version meets, however it arrived: `writeFiles` and `syncPush` share them.
@@ -1437,7 +1544,7 @@ export const canRun = (contentType: string) => !/^(image|font|audio|video)\/|^te
 /** A file for the findings: its text when its content type is text (core gives those a utf-8 charset) and small enough to be read, else its bytes. */
 export function writtenFile(path: string, data: Uint8Array, contentType: string): WrittenFile {
   const size = data.byteLength;
-  return contentType.includes('charset=utf-8') && size <= LIMITS.file_note_bytes
+  return contentType.includes('charset=utf-8') && size <= (/\.html$/i.test(path) ? LIMITS.findings_page_bytes : LIMITS.file_note_bytes)
     ? { path, text: new TextDecoder().decode(data), size }
     : { path, bytes: data, size };
 }
@@ -1520,7 +1627,7 @@ async function writeDraft(
           'INSERT INTO app_files (app_id, version, path, blob, size, content_type, git) SELECT app_id, ?, path, blob, size, content_type, git FROM app_files WHERE app_id = ? AND version = ?',
         )
         .bind(version, app.id, app.live_version),
-      versionGuard(env, actor.owner, app.id, version, Date.now()),
+      ...versionGuard(env, actor.owner, app.id, version, Date.now()),
       db.prepare('UPDATE apps SET draft_version = ? WHERE id = ? AND owner = ?').bind(version, app.id, actor.owner),
     );
   } else {
@@ -1558,6 +1665,7 @@ async function writeDraft(
         files: Object.fromEntries(Object.entries(files).map(([path, content]) => [path, content === null ? 'deleted' : 'written'])),
       },
       row: added * FILE_ROW,
+      files: stored.length,
     }),
   );
   if (base === 1 && artifactsOn(env)) await firstCommit(env, actor.owner, app.id);
@@ -1808,21 +1916,34 @@ async function syncDraft(
   }
   // A new draft's list is counted whole, and a draft there already by the files it gains.
   const added = app.draft_version === null ? 0 : files.filter((f) => !before.has(f.path)).length;
-  if (app.draft_version === null) statements.push(versionGuard(env, actor.owner, app.id, version, Date.now()));
+  if (app.draft_version === null) statements.push(...versionGuard(env, actor.owner, app.id, version, Date.now()));
   // A push is the other way a file arrives, and it counts toward the owner's file quota as an upload does.
   statements.push(...(await quota.bytesGuard(env, actor.owner, app.id, version)));
-  statements.push(...event(env, actor, app.id, 'app.update', { after: { version, note: text ?? null, commit: head, files: changed }, row: added * FILE_ROW }));
+  statements.push(
+    ...event(env, actor, app.id, 'app.update', {
+      after: { version, note: text ?? null, commit: head, files: changed },
+      row: added * FILE_ROW,
+      files: Object.keys(changed).length,
+    }),
+  );
   await commit(db, statements);
   // The files this sync added or changed, for the findings. A file a sync reads is not kept in memory, so those the
-  // findings parse are read again, up to what one call parses: a push may bring far more than fits in memory.
-  let read = 0;
+  // findings parse are read again, up to what one call parses, and big pages up to the size of one: a push may bring far
+  // more than fits in memory.
+  let [read, big] = [0, 0];
+  const wants = ({ path, size }: FileEntry) => {
+    const small = size <= LIMITS.findings_file_bytes;
+    if (small ? !PARSED.test(path) || read + size > LIMITS.findings_call_bytes : !/\.html$/i.test(path) || big + size > LIMITS.findings_page_bytes)
+      return false;
+    if (small) read += size;
+    else big += size;
+    return true;
+  };
   const sent = await Promise.all(
     files
       .filter((f) => before.get(f.path) !== f.blob)
       .map(async (f): Promise<WrittenFile> => {
-        const wanted = PARSED.test(f.path) && f.size <= LIMITS.findings_file_bytes && read + f.size <= LIMITS.findings_call_bytes;
-        if (wanted) read += f.size;
-        const body = wanted ? await blobs.get(env, f.blob) : null;
+        const body = wants(f) ? await blobs.get(env, f.blob) : null;
         return body ? { path: f.path, text: await new Response(body).text(), size: f.size } : { path: f.path, size: f.size };
       }),
   );
@@ -1953,7 +2074,7 @@ async function install(
       after: { slug, name: name.trim(), accent, kinds, grants, live_version: 1 },
       row: jsonBytes(JSON.stringify([icon, routines])),
     }),
-    versionGuard(env, session.owner, id, 1, now),
+    ...versionGuard(env, session.owner, id, 1, now),
   ];
   const guards = [...(await quota.appGuard(env, session.owner)), ...(await quota.bytesGuard(env, session.owner, id, 1))];
   // One batch either way: with `also`, on the crossing that made its statements. Without it, `files.from` may have
@@ -1996,9 +2117,9 @@ export const apps: AppsCore = {
     // join is a crossing. Every app has an owner row, so the join drops none.
     const rows = await crossing(env, 'apps.list')
       .prepare(
-        'SELECT a.*, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.owner = ?1 AND a.deleted IS NULL AND (?2 IS NULL OR a.id = ?2) ORDER BY a.name',
+        'SELECT a.*, u.username FROM apps a JOIN users u ON u.id = a.owner WHERE a.owner = ?1 AND a.deleted IS NULL AND (?2 IS NULL OR a.id = ?2) AND (?3 IS NULL OR a.id IN (SELECT value FROM json_each(?3))) ORDER BY a.name',
       )
-      .bind(actor.owner, 'appId' in actor ? actor.appId : null)
+      .bind(actor.owner, 'appId' in actor ? actor.appId : null, reachParam(actor))
       .all<AppRow & { username: string | null }>();
     const needs = await reasons(
       env,
@@ -2178,6 +2299,7 @@ export const apps: AppsCore = {
     assertAuthor(actor);
     const app = await loadApp(env, actor, appId);
     if (scope !== 'read' && scope !== 'write') throw invalid('scope', 'scope is "read" or "write"');
+    await newcomers.charge(env, app.owner, TOKEN_ROW);
     // A clone made with this token checks out the newest version's files.
     const head = await caughtUp(env, app.owner, app.id);
     const { id, ...access } = await upstream(repos.token(env, app.owner, app.id, scope));

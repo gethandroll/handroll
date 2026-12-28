@@ -54,7 +54,7 @@ const PREVIEW_TTL_MS = 3_600_000;
 const NEEDS_APPROVAL = 'Needs the user\'s approval unless they turned that off: until they approve, the result is "pending" and nothing has changed.';
 
 const READ_GUIDE =
-  'The authoring guide for Handroll apps: how to decide an app with the user, the work you keep doing with its records, the files an app is made of, the data client, the component library, the preview cycle and good practice. Without "section" it returns the core guide, which says when to read each other section. Read it before proposing an app or writing app files. The same text is the skill "build-a-handroll-app", for clients that load skills.';
+  'The authoring guide for Handroll apps: how to decide an app with the user, the work you keep doing with its records, the files an app is made of, the data client, the component library, the preview cycle and good practice. Without "section" it returns the core guide, which says when to read each other section. Read it before proposing an app or writing app files. The same text is the skill "build-a-handroll-app".';
 
 /** What each part of the guide is, for read_guide's "section". */
 const SECTION_ABOUT: Record<GuideSection, string> = {
@@ -64,6 +64,7 @@ const SECTION_ABOUT: Record<GuideSection, string> = {
   connectors: 'a script reaching another service',
   git: 'working on an app with git',
   browser: 'libraries, WebAssembly, WebGPU, camera and sensors',
+  existing: 'an app made elsewhere',
   shared: 'an app other people use too',
 };
 
@@ -72,9 +73,7 @@ const guideInput = (sections: [GuideSection, ...GuideSection[]]) =>
     section: z
       .enum(sections)
       .optional()
-      .describe(
-        `One part of the guide in full: ${sections.map((section) => `"${section}" (${SECTION_ABOUT[section]})`).join(', ')}. Leave it out for the core guide.`,
-      ),
+      .describe(`One part of the guide in full: ${sections.map((section) => `"${section}" (${SECTION_ABOUT[section]})`).join(', ')}.`),
     layer: z.string().optional().describe('A layer\'s guide, as "games".'),
   });
 
@@ -124,7 +123,10 @@ tool({
   // every user and may be kept by a shared cache.
   run: async (_, { env, actor }) => {
     const [list, note] = await Promise.all([apps.list(env, actor), preferences.get(env, actor)]);
-    return ok({ apps: list, preferences: note });
+    // Said only to an agent held to some apps, so it does not tell its user that an app they have is gone.
+    const limited =
+      actor.reach && 'The user lets you reach only these apps and those you make. They may have others: they can add one for you in Handroll, under Settings.';
+    return ok({ apps: list, preferences: note, ...(limited && { limited }) });
   },
 });
 
@@ -314,7 +316,7 @@ const finding = z.object({ file: z.string(), line: z.number(), rule: z.string(),
 export const findingsOutput = z
   .object({
     breaks: z.array(finding).describe('What stops a page working.'),
-    notes: z.array(finding).describe('Too big for a phone, or to check.'),
+    notes: z.array(finding).describe('What the page loses, and files too big for a phone or to check.'),
     cut: z.number().describe('Findings left out: at most 10 a file and 50 in all.'),
   })
   .describe('What is wrong with the files just written, which are stored all the same. Empty: nothing found.');
@@ -326,7 +328,7 @@ tool({
   name: 'write_app_files',
   title: 'Write app files',
   description:
-    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. Answers "findings": "breaks" will stop the page working (syntax errors, missing paths, bare imports, what the host\'s policy refuses): fix them before preview_app; "notes" are files over 5 MB, or over 1 MB and not checked. The files are stored all the same. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
+    'Write files to an app\'s draft: upload whole files, delete files, or change part of a text file with "edits". A draft is started from the live version if there is none. Needs no approval: nobody sees a draft until publish_app. Nothing is written if any file or edit is refused. Answers "findings": "breaks" will stop the page working (syntax errors, missing paths, bare imports, what the host\'s policy refuses): fix them before preview_app; "notes" are files over 5 MB, what the page loses, or what was too big to check. The files are stored all the same. The file "script.js" at the root is the app\'s server script and is never served to the browser.',
   input: z.strictObject({
     app: slug,
     files: z
@@ -447,7 +449,7 @@ tool({
     shortcuts: appShortcuts.optional(),
     icon: appIcon,
     accent: appAccent,
-    kinds: z.array(kindDef).describe('The kinds of record this app stores. At least one.'),
+    kinds: z.array(kindDef).describe('The kinds of record this app stores; [] if none.'),
     grants: appGrants,
     brief: appBrief.optional().describe(`${appBrief.description} Send what you settled with the user, so the next agent reads it.`),
     routines: routinesInput.optional(),

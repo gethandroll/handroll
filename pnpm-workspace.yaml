@@ -25,3 +25,6 @@ overrides:
   'ws@>=8.0.0 <8.23.0': 8.23.0
   # GHSA-ghv9-86vm-4v8m. @modelcontextprotocol/client asks for ^7.0.5.
   'cross-spawn@>=7.0.0 <7.1.0': 7.1.2
+  # css-what before 8.1.0 and domutils before 4.1.0: deep nesting exhausts the stack or the CPU. They come through
+  # vite-prerender-plugin, which asks for node-html-parser ^6.1.12; version 9 brings the fixed ones.
+  'node-html-parser@<9.0.0': 9.0.22

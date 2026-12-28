@@ -91,13 +91,13 @@ function GiveCopy({ app }: { app: AppDetail }) {
   const { data, error, reload } = useLoad(() => call<{ links: CopyLink[] }>(path));
   const act = useAction();
   // A link's address is known only as it is made: the list holds no addresses, so the new one is shown once.
-  const [made, setMade] = useState<{ url: string; id: string } | null>(null);
+  const [made, setMade] = useState<{ url: string; link: { id: string } } | null>(null);
   const [note, setNote] = useState('');
   const noteRef = useRef<HTMLParagraphElement>(null);
   const give = () =>
     void act.run(async () => {
       const r = await call<{ url: string; link: CopyLink }>(path, 'POST');
-      setMade({ url: r.url, id: r.link.id });
+      setMade(r);
       setNote('');
       reload();
     });
@@ -105,7 +105,7 @@ function GiveCopy({ app }: { app: AppDetail }) {
     void act
       .run(async () => {
         await call(`${path}/${link.id}`, 'DELETE');
-        if (made?.id === link.id) setMade(null);
+        if (made?.link.id === link.id) setMade(null);
         setNote('Cancelled the link.');
         reload();
       })

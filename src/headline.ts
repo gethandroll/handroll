@@ -1,6 +1,6 @@
 // What an approval says in one line. Pure TypeScript, shared by the super app's consent screen and approvals list
 // and by the push notification that tells the owner one is waiting, so the two never word it differently.
-import { LIMITS, kindsGranted, type ApprovalPayload, type Gates, type HostGrant, type ScriptGrants } from './contract';
+import { LIMITS, kindsGranted, type ApprovalPayload, type ApprovalView, type Gates, type HostGrant, type ScriptGrants } from './contract';
 
 /**
  * What each approval rule holds back, as Settings lists the switches and the agent consent page lists what an
@@ -17,6 +17,9 @@ export const GATE_LABELS: [keyof Gates, string][] = [
 /** What a request would let a script do: a change of script grants, or a new app that comes with them. */
 export const scriptGrantsOf = (p: ApprovalPayload) =>
   p.type === 'change_script_grants' ? p.grants : p.type === 'create_app' ? p.app.script_grants : undefined;
+
+/** Whether a request was taken back by the agent that made it (`approvals.withdraw`), not decided by the owner. */
+export const isWithdrawn = (a: Pick<ApprovalView, 'result'>) => (a.result as { code?: string } | null)?.code === 'withdrawn';
 
 /** `appName` is the app the change is for; a request to create an app names it itself. */
 export function approvalHeadline(agentName: string, payload: ApprovalPayload, appName = 'an app') {

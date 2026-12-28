@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Thump</title>
+    <link rel="stylesheet" href="/_handroll/base.css" />
+    <link rel="stylesheet" href="/app.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body data-mode="pads">
+    <header>
+      <h1>Thump</h1>
+      <div class="name"><button id="openBeats" type="button"><span id="title"></span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7l6 7 6-7z" /></svg></button></div>
+      <button id="openNew" type="button" aria-label="New beat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 3h5v6.5h6.5v5h-6.5V21h-5v-6.5H3v-5h6.5z" /></svg></button>
+      <button id="click" type="button" role="switch" hidden>Click</button>
+      <button id="openTempo" type="button"></button>
+      <button id="openSend" type="button" aria-label="Send this beat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l6 7h-4v7h-4V9H6zM4 14h3v5h10v-5h3v8H4z" /></svg></button>
+    </header>
+    <!-- Messages lie over these two, so that none covers a pad or moves one. -->
+    <div id="deck">
+      <p id="state" role="status"><span id="now"></span><span id="empty"></span></p>
+      <button id="loop" type="button"><canvas id="picture"></canvas><i id="head" hidden></i></button>
+      <div id="say"></div>
+    </div>
+
+    <main>
+      <section id="pads" aria-label="Pads"></section>
+      <section id="picker" aria-label="Pick a sound"></section>
+      <section id="steps" aria-label="Steps" hidden>
+        <div class="row"><h2 id="stepsName"></h2><div id="bars" role="group" aria-label="Bar"></div><button id="soft" type="button" aria-pressed="false">Soft</button><button id="clear" type="button"></button></div>
+        <div id="grid"></div>
+      </section>
+      <section id="sound" aria-label="Sound" hidden></section>
+      <section id="effects" aria-label="Effects: hold one down" hidden></section>
+    </main>
+
+    <nav aria-label="View">
+      <button type="button" data-go="pads">Pads</button>
+      <button type="button" data-go="steps">Steps</button>
+      <button type="button" data-go="sound">Sound</button>
+      <button type="button" data-go="effects">Effects</button>
+    </nav>
+    <footer>
+      <button id="undo" type="button" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3L2 10l8 7v-4c5 0 8 2 10 7 1-8-4-13-10-13z" /></svg></button>
+      <button id="play" type="button"></button>
+      <button id="tapIn" type="button" aria-pressed="false">Tap in</button>
+    </footer>
+
+    <dialog id="beats" aria-labelledby="beatsTitle">
+      <div class="top"><h2 id="beatsTitle">Your beats</h2><button type="button" data-close aria-label="Close">✕</button></div>
+      <h3>Start a new one</h3>
+      <div id="starts"></div>
+      <h3>Saved</h3>
+      <ul id="beatList"></ul>
+      <p id="noBeats" hidden></p>
+    </dialog>
+    <dialog id="tempo" aria-labelledby="tempoTitle">
+      <div class="top"><h2 id="tempoTitle">Time</h2><button type="button" data-close aria-label="Close">✕</button></div>
+      <div class="big"><button id="slower" type="button" aria-label="One slower">−</button><output id="bpmNow"></output><button id="faster" type="button" aria-label="One faster">+</button></div>
+      <label for="bpm">Tempo</label><input id="bpm" type="range" min="50" max="200" />
+      <button id="tapTempo" type="button">Tap the tempo here</button>
+      <label for="swing">Swing <output id="swingNow"></output></label><input id="swing" type="range" min="0" max="50" />
+      <h3 id="barsLabel">Length of the loop</h3>
+      <div id="length" role="group" aria-labelledby="barsLabel"></div>
+    </dialog>
+    <dialog id="send" aria-labelledby="sendTitle">
+      <div class="top"><h2 id="sendTitle">Send this beat</h2><button type="button" data-close aria-label="Close">✕</button></div>
+      <p id="sendText" role="status"></p>
+      <button id="sendNow" type="button" disabled></button>
+    </dialog>
+    <dialog id="swap" aria-labelledby="swapTitle">
+      <div class="top"><h2 id="swapTitle">Another sound</h2><button type="button" data-close aria-label="Close">✕</button></div>
+      <p>A tap plays it and puts it on the pad.</p>
+      <div id="shelf"></div>
+    </dialog>
+  </body>
+</html>

@@ -1,8 +1,8 @@
 import { html as htmlSpec, parse, type DefaultTreeAdapterMap } from 'parse5';
 import { LIMITS, type Finding, type WrittenFile } from '../../contract';
 import { styles } from './css';
-import { missing, notServed, otherHost, resolve, type Libraries, type Rule } from './index';
-import { script } from './js';
+import { missing, notServed, otherHost, resolve, type Found, type Libraries, type Rule } from './index';
+import { refusedLoad, refusedMedia, script } from './js';
 
 type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
@@ -27,7 +27,7 @@ const EVENT_NAMES = new Set(
     'transitionstart fullscreenchange fullscreenerror'
   ).split(' '),
 );
-const isEventHandler = (name: string) => name.startsWith('on') && EVENT_NAMES.has(name.slice(2));
+export const isEventHandler = (name: string) => name.startsWith('on') && EVENT_NAMES.has(name.slice(2));
 
 /** What a `<link>` loads that the page needs: only these two `rel`s are checked, never `icon`, `manifest` or `preconnect`. */
 const LOADING_RELS = ['stylesheet', 'modulepreload'];
@@ -85,6 +85,7 @@ export function importNames(files: WrittenFile[]): ImportNames {
 }
 
 const PAGE = /\.html$/i;
+const WRITES_SCRIPT = /document\s*\.\s*write|createElement\(\s*["'`]script/i;
 const JAVASCRIPT = /^(?:text|application)\/(?:x-)?(?:java|ecma)script$/;
 
 /** What a browser takes a `<script>` for: null for a type it does not run, whose text is the page's own data. */
@@ -118,8 +119,8 @@ function* nodesOf(root: Node): Generator<Node> {
 export const html: Rule = (file, paths, libraries, names) => {
   if (file.text === undefined || !PAGE.test(file.path)) return [];
   const text = file.text;
-  const found: Finding[] = [];
-  const add = (line: number, rule: string, message: string) => found.push({ file: file.path, line, rule, message });
+  const found: Found[] = [];
+  const add = (line: number, rule: string, message: string, note?: true) => found.push({ file: file.path, line, rule, message, note });
 
   let unclosedComment = false;
   const document = parse(text, {
@@ -128,6 +129,10 @@ export const html: Rule = (file, paths, libraries, names) => {
       if (error.code === 'eof-in-comment') unclosedComment = true;
     },
   });
+
+  // A page that can write a script may do so for one that did not load, as with a copy of its own beside a CDN's.
+  let writes = false;
+  for (const node of nodesOf(document)) if ('tagName' in node && node.tagName === 'script') writes ||= WRITES_SCRIPT.test(textOf(node)?.value ?? '');
 
   let lastComment: Node | undefined;
   for (const node of nodesOf(document)) {
@@ -138,16 +143,18 @@ export const html: Rule = (file, paths, libraries, names) => {
       }
     }
     if ('tagName' in node) {
-      element(node, add, file.path, paths, libraries);
+      element(node, add, file.path, paths, libraries, writes);
       found.push(...written(node, file.path, paths, libraries, names));
     }
   }
 
-  if (unclosedComment && lastComment) {
+  // One with no element in it hides nothing; of one with some, only the author knows whether they were meant to show.
+  if (unclosedComment && lastComment && 'data' in lastComment && /<[a-z]/i.test(lastComment.data)) {
     add(
       lastComment.sourceCodeLocation?.startLine ?? 1,
       'html-syntax',
       'This comment is never closed with `-->`, so it hides the rest of the page. Add `-->` where the comment ends.',
+      true,
     );
   }
   return found;
@@ -172,18 +179,27 @@ function written(el: Element, page: string, paths: ReadonlySet<string>, librarie
   }
 }
 
-function element(el: Element, add: (line: number, rule: string, message: string) => void, from: string, paths: ReadonlySet<string>, libraries: Libraries) {
+function element(
+  el: Element,
+  add: (line: number, rule: string, message: string, note?: true) => void,
+  from: string,
+  paths: ReadonlySet<string>,
+  libraries: Libraries,
+  writes: boolean,
+) {
   const tag = el.tagName;
   const where = el.sourceCodeLocation;
   const line = where?.startLine ?? 1;
 
   // An HTML script or style that never got its end tag was closed by the end of the file and takes everything after it.
   // In foreign content (inline SVG, MathML) a self-closing element is complete.
-  if ((tag === 'script' || tag === 'style') && el.namespaceURI === htmlSpec.NS.HTML && where && !where.endTag) {
+  // A style with no markup in it took nothing, and works.
+  if ((tag === 'script' || (tag === 'style' && /<[a-z]/i.test(textOf(el)?.value ?? ''))) && el.namespaceURI === htmlSpec.NS.HTML && where && !where.endTag) {
     add(line, 'html-syntax', `This <${tag}> is never closed with </${tag}>, so it swallows the rest of the page. Add </${tag}> where it ends.`);
   }
 
-  for (const { name } of el.attrs) {
+  for (const { name, value } of el.attrs) {
+    if (value.trim() === '') continue; // an empty handler or style is refused as well, and nothing is lost
     const attrLine = where?.attrs?.[name]?.startLine ?? line;
     if (isEventHandler(name)) {
       add(
@@ -201,11 +217,47 @@ function element(el: Element, add: (line: number, rule: string, message: string)
   }
 
   const attr = (name: string) => el.attrs.find((a) => a.name === name)?.value;
+  const code = /^\s*javascript:(.*)/is.exec((tag === 'a' || tag === 'area' ? attr('href') : undefined) ?? '')?.[1]?.trim();
+  if (code && !/^(?:void\b[^;]*;?|;|\/\/.*)$/i.test(code))
+    add(
+      where?.attrs?.href?.startLine ?? line,
+      'inline-handler',
+      "The page's policy refuses a `javascript:` address, so a press on this link runs nothing. Use a <button> and `addEventListener`.",
+      true,
+    );
+
   let ref: string | undefined;
-  if (tag === 'script') ref = attr('src');
+  let what = 'script';
+  // A browser that knows modules loads no `nomodule` script, and none loads a script of a type it does not run.
+  if (tag === 'script') ref = kindOf(el) === null || attr('nomodule') !== undefined ? undefined : attr('src');
   else if (tag === 'link') {
     const rels = (attr('rel') ?? '').toLowerCase().split(/\s+/);
     if (LOADING_RELS.some((rel) => rels.includes(rel))) ref = attr('href');
+    what = rels.includes('stylesheet') ? 'stylesheet' : 'module preload';
+  }
+  // Not sure to be missed: a preload only fetches early what an import loads, and that import is told of on its own; an
+  // alternate stylesheet waits to be chosen; and a page goes on without an `async` script, or with one it writes.
+  const spare =
+    what === 'module preload' ||
+    (tag === 'link' && /\balternate\b/i.test(attr('rel') ?? '')) ||
+    (tag === 'script' && (writes || (attr('async') !== undefined && kindOf(el) === 'script')));
+  const note = spare || undefined;
+  // A sound or a video names its file itself or in the `<source>`s in it, of which a browser takes the first it can load.
+  if (tag === 'audio' || tag === 'video') {
+    const sources = attr('src') === undefined ? el.childNodes.filter((n): n is Element => 'tagName' in n && n.tagName === 'source') : [el];
+    const refs = sources.map((s) => s.attrs.find((a) => a.name === 'src')?.value ?? '');
+    if (refs.length > 0 && refs.every(refusedMedia))
+      add(sources[0]!.sourceCodeLocation?.attrs?.src?.startLine ?? line, 'refused-load', refusedLoad(`this <${tag}>`));
+    return;
+  }
+  if (ref !== undefined && /^\s*data:/i.test(ref)) {
+    add(
+      where?.attrs?.[tag === 'script' ? 'src' : 'href']?.startLine ?? line,
+      'data-url',
+      `The page's policy refuses a ${what} from a \`data:\` URL, so this never loads. Save it as a file of the app and load that by its path.`,
+      note,
+    );
+    return;
   }
   if (ref === undefined) return;
   const attrName = tag === 'script' ? 'src' : 'href';
@@ -216,14 +268,15 @@ function element(el: Element, add: (line: number, rule: string, message: string)
     add(
       refLine,
       'other-host',
-      `The page's policy refuses ${tag === 'script' ? 'scripts' : 'stylesheets'} from another host, so \`${target}\` never loads. Save the file in the app and load it from its own path.`,
+      `The page's policy refuses ${what}s from another host, so \`${target}\` never loads. Save the file in the app and load it from its own path.`,
+      note,
     );
     return;
   }
   const path = resolve(target, from);
   if (path === null) return;
   const why = missing(path, paths, libraries);
-  const language = tag === 'script' && kindOf(el) !== null ? notServed(path) : null;
-  if (why !== null) add(refLine, 'missing-path', `\`${target}\` loads nothing. ${why}`);
-  else if (language !== null) add(refLine, 'ts-not-served', language);
+  const language = tag === 'script' ? notServed(path) : null;
+  if (why !== null) add(refLine, 'missing-path', `\`${target}\` loads nothing. ${why}`, note);
+  else if (language !== null) add(refLine, 'ts-not-served', language, note);
 }

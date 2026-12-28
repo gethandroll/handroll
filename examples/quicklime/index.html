@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#180a35">
+  <title>Quicklime</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="play">
+    <header>
+      <button id="hub-open" type="button" aria-label="Puzzles, worlds and the book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></button>
+      <div class="title">
+        <h1>Quicklime</h1>
+        <p id="name"></p>
+        <p id="say"></p>
+      </div>
+      <button id="help" class="ink" type="button" aria-label="About this puzzle" hidden>?</button>
+      <button id="save" class="ink" type="button">Save</button>
+    </header>
+    <p id="found" aria-hidden="true" hidden></p>
+    <ul id="goals" aria-label="What must be true" hidden></ul>
+
+    <div id="stage">
+      <div id="frame">
+        <canvas id="world" tabindex="0" aria-label="The world. Pour with a finger or the mouse. With keys, move with the arrows and hold Space to pour."></canvas>
+        <canvas id="marks" aria-hidden="true"></canvas>
+        <div id="ring" aria-hidden="true" hidden></div>
+        <p id="reading" hidden></p>
+      </div>
+      <p id="empty" hidden>Pick something to pour. <br>Hold a finger here, and it <br>pours just above your fingertip.</p>
+      <p id="watching" hidden>Watching an answer <button id="watch-stop" type="button">Stop</button></p>
+      <p id="stuck" hidden>All has come to rest <button id="stuck-again" type="button">Start again</button></p>
+    </div>
+
+    <div id="desk">
+      <div id="tools" role="toolbar" aria-label="Tools">
+        <button id="undo" type="button" aria-label="Undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button id="again" type="button" aria-label="Start this world again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3v5h-5"/></svg></button>
+        <button id="pause" type="button" aria-pressed="false" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="on" d="M8 5v14M16 5v14"/><path class="off" d="M8 5l11 7-11 7z"/></svg></button>
+        <button id="fast" type="button" aria-pressed="false" aria-label="Three times as fast"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l8 7-8 7zM12 5l8 7-8 7z"/></svg></button>
+        <button id="look" type="button" aria-pressed="false" aria-label="Look: show the heat, and what is under your finger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14V5a2.5 2.5 0 0 1 5 0v9a4.5 4.5 0 1 1-5 0zM12.5 9v8"/></svg></button>
+        <button id="brush" type="button"><span aria-hidden="true"></span></button>
+        <button id="rub" type="button" aria-pressed="false" aria-label="Rubber: take things away"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15 14 5l6 6-9 9H8zM9 10l6 6"/></svg></button>
+      </div>
+      <div id="families" role="group" aria-label="Go to a family"></div>
+      <div id="tray" role="group" aria-label="What to pour"></div>
+      <section id="end" aria-labelledby="end-title" hidden>
+        <h2 id="end-title">Solved</h2>
+        <ul id="end-marks"></ul>
+        <div class="row">
+          <button id="end-stay" type="button">Stay here</button>
+          <button id="end-next" class="main" type="button">Next puzzle</button>
+        </div>
+      </section>
+    </div>
+    <p id="cannot" role="alert" hidden>Quicklime draws and computes with WebGL 2 and WebAssembly, and this browser lacks one of them or has it switched off. Open it in an up-to-date Chrome, Safari, Edge or Firefox.</p>
+  </main>
+
+  <section id="hub" aria-label="Menu" hidden>
+    <header>
+      <h1>Quicklime</h1>
+      <button id="hub-close" class="ink" type="button">Play</button>
+    </header>
+    <div id="page"></div>
+    <nav aria-label="Menu">
+      <button type="button" data-page="puzzles">Puzzles</button>
+      <button type="button" data-page="worlds">Worlds</button>
+      <button type="button" data-page="book">Book</button>
+    </nav>
+  </section>
+
+  <dialog id="card" aria-labelledby="card-title"></dialog>
+  <p id="told" role="status"></p>
+</body>
+</html>

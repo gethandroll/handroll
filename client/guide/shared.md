@@ -1,23 +1,43 @@
 # Shared apps
 
-Only the owner shares an app, from its page in Handroll, with at most 5 people, fewer on some plans: no tool does it, so ask them. The people who join use the owner's records within the app's grants, and reach nothing else. If the owner switched the app's agent switch off, your calls on its records and script are refused as 403, naming the switch: tell the owner what you need and do not work around it.
+Only the owner shares an app, from its page in Handroll, with at most 5 people, fewer on some plans: no tool does it, so ask them. Those who join use the owner's records within its grants, and nothing else. The first link turns its agent switch off, unless they turn it on. Then your calls on its records and script are refused as 403: tell the owner, who may not know, why you need it and that "Use it together" on its page turns it on. Do not work around it.
 
 ## Who did it
 
-`handroll.me()` also answers `me: {id, name}` and `people: [{id, name, left}]`. The owner has `id: null`; someone who left has `left: true`; a person who closed their account is absent. A record has `created_by` and `updated_by`, a person's id, absent when the owner's side did it (the owner, their agent or the script). An app cannot set them. Look names up, never store one in a record.
+`handroll.me()` also answers `me: {id, name}` and `people: [{id, name, left}]`. The owner has `id: null`; a closed account is absent. A record has `created_by` and `updated_by`, a person's id, absent for the owner's side (the owner, their agent or the script). Apps cannot set them. Never store a name in a record.
 
 ```js
-const { people } = await handroll.me();
-const nameOf = (id) => people.find((p) => p.id === (id ?? null))?.name ?? 'Someone who left';
-// nameOf(record.created_by), then add " (left)" where `left` is true
+let me, people;
+const who = async () => ({ me, people } = await handroll.me()); // at each `change` too
+const by = (r) => (r.made_here ? me.id : (r.created_by ?? null)); // made on this device, no maker named yet
+const nameOf = (id) => people.find((p) => p.id === id)?.name ?? 'Someone who left';
+// nameOf(by(record)), then add " (left)" where `left` is true
 ```
 
 ## What others change
 
-`handroll.on('change', ({ why }) => …)` fires with `why: 'shared'` when another person may have changed something, within about 15 seconds. Read again, and keep what is being typed. This is the `change` event, not the `'shared'` event of the share sheet.
+`handroll.on('change', ({ why }) => …)` fires with `why: 'shared'` when another person may have changed something, within about 15 seconds. Read again, keeping what is typed. The `'shared'` event is the share sheet's, not this.
+
+## A leaderboard
+
+Daily Links (`get_example`) has one. With a kind `round`, `{date, score}`:
+
+```js
+const table = (rounds, day) => {
+  const first = new Map(); // a person's first of the day counts
+  const oldest = rounds.filter((r) => r.data.date === day).sort((a, b) => !!a.made_here - !!b.made_here || a.created - b.created);
+  for (const r of oldest) if (!first.has(by(r))) first.set(by(r), r.data.score);
+  const place = (score) => 1 + [...first.values()].filter((s) => s > score).length; // a tie shares it; for fewest points, s < score
+  return [...first].map(([id, score]) => ({ name: nameOf(id), score, place: place(score) })).sort((a, b) => a.place - b.place);
+};
+```
+
+- Find your own rounds with `by`.
+- Say in the app what counts and whose date the day is. With one in `people`, show no table.
+- Friends can send any score, and edit or delete yours.
 
 ## Two people, one record
 
-Keep one record for each item, never a list in one record: two people then rarely edit the same one. When they do, the later write is refused as `stale` with `error.current`: show that record and say it changed.
+Keep one record for each item, never a list in one record: two people then rarely edit the same one. When they do, the later write is refused as `stale`: join it field by field, as the core guide says, and when both changed one field, show theirs and let the person choose. A write that waited offline comes to `write-failed`, with `error.current` but not which fields were changed: show both.
 
-A person may undo only their own changes. Purging is the owner's. On a device two people use, changes are named for whoever signed in there last.
+People may undo only their own changes. Purging is the owner's. On a device two people use, changes are named for whoever signed in there last. The queue keeps each person's waiting writes for them. Do the same in `localStorage`: name the key with `me.id`, `null` for the owner.

@@ -1,0 +1,145 @@
+{
+  "about": "The log two parents share: feeds, nappies and sleep, in a tap or two and in the dark.",
+  "slug": "smallhours",
+  "name": "Small Hours",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"m\" x1=\"0.1\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffdca8\"/><stop offset=\"1\" stop-color=\"#d98a4c\"/></linearGradient><linearGradient id=\"d\" x1=\"0\" y1=\"0\" x2=\"0.6\" y2=\"1\"><stop offset=\"0\" stop-color=\"#fffaf2\"/><stop offset=\"1\" stop-color=\"#f0d9c4\"/></linearGradient></defs><path d=\"M52 6A55 55 0 1 0 114 76 45 45 0 1 1 52 6Z\" fill=\"url(#m)\"/><path d=\"M12 47A50 50 0 0 1 40 15 58 58 0 0 0 22 62 48 48 0 0 0 40 98 50 50 0 0 1 12 47Z\" fill=\"#fff0d0\" opacity=\".45\"/><path d=\"M84 14C97 32 104 41 104 52A20 20 0 0 1 64 52C64 41 71 32 84 14Z\" fill=\"url(#d)\"/><path d=\"M98 50A14 14 0 0 1 82 65 16 16 0 0 0 98 50Z\" fill=\"#c9906a\" opacity=\".6\"/></svg>",
+  "accent": "#2b1a99",
+  "kinds": [
+    {
+      "name": "entry",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "feed",
+              "nappy",
+              "sleep",
+              "pump",
+              "note"
+            ]
+          },
+          "how": {
+            "type": "string",
+            "enum": [
+              "breast",
+              "bottle",
+              "solids"
+            ],
+            "description": "A feed: how it was given"
+          },
+          "start": {
+            "type": "number",
+            "description": "When it began or happened, in unix milliseconds"
+          },
+          "end": {
+            "type": "number",
+            "description": "When a sleep or a feed at the breast ended, in unix milliseconds. Absent while it is still going"
+          },
+          "left": {
+            "type": "number",
+            "description": "Milliseconds nursed on the left side, without the side still running"
+          },
+          "right": {
+            "type": "number",
+            "description": "Milliseconds nursed on the right side, without the side still running"
+          },
+          "first": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "description": "The side the feed began on"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "description": "The side nursed on now, or last"
+          },
+          "since": {
+            "type": "number",
+            "description": "When the running side began. Absent while paused or finished"
+          },
+          "paused": {
+            "type": "number",
+            "description": "When the nursing timer was last paused"
+          },
+          "ml": {
+            "type": "number",
+            "description": "A bottle or pumped milk, in millilitres"
+          },
+          "milk": {
+            "type": "string",
+            "enum": [
+              "breast",
+              "formula"
+            ]
+          },
+          "wet": {
+            "type": "boolean"
+          },
+          "dirty": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string",
+            "description": "What a note says, or the food given"
+          },
+          "note": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "Given by the phone that logged it, so one tap is one entry. Leave it out"
+          }
+        },
+        "required": [
+          "type",
+          "start"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "type",
+        "text",
+        "note"
+      ]
+    },
+    {
+      "name": "baby",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "start": {
+            "type": "number",
+            "description": "When the name was first written, in unix milliseconds"
+          },
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "name"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "entry": "write",
+      "baby": "write"
+    }
+  }
+}

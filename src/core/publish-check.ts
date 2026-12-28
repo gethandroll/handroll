@@ -5,15 +5,12 @@ import { CoreError, LIMITS, type Actor, type Broken, type AppSummary, type FileE
 import { assertSynced, filesOf, writtenFile } from './apps';
 import { blobs } from './blobs';
 import { browser } from './browser';
-import { clean, type Libraries } from './findings';
+import { clean, STOPS, type Libraries } from './findings';
 import { checkDraft } from './findings/draft';
 
 const LINES = 5; // failures and causes named, each
 const LINE_CHARS = 200;
 const AT_ONCE = 10; // files read together while looking for the causes
-
-/** The rules whose break can stop a script of the page. */
-const CAUSES = new Set(['js-syntax', 'html-syntax', 'missing-path', 'bare-import', 'other-host']);
 
 /** One line of the answer, which a person reads too. */
 const oneLine = (text: string) => clean(text, LINE_CHARS);
@@ -51,19 +48,19 @@ export async function publishCheck(
   await assertSynced(env, actor.owner, app.id, app.draft_version);
   const entries = await filesOf(env, actor.owner, app.id, app.draft_version);
   const paths = new Set(entries.map((f) => f.path));
-  const breaksOf = async (some: FileEntry[]) => {
+  const findingsOf = async (some: FileEntry[]) => {
     const read = await Promise.all(
       some.map(async (f) => {
         const body = await blobs.get(env, f.blob);
         return body ? writtenFile(f.path, new Uint8Array(await new Response(body).arrayBuffer()), f.content_type) : [];
       }),
     );
-    return (await checkDraft(env, read.flat(), entries, libraries, {})).breaks;
+    return checkDraft(env, read.flat(), entries, libraries, {});
   };
   const found: PublishCheck = { files: Object.fromEntries(entries.map((f) => [f.path, f.blob])), failed: [], causes: [], unknown: null };
 
   if (!paths.has('index.html')) found.failed.push('There is no index.html, the page the app opens at');
-  found.failed.push(...(await breaksOf(entries.filter((f) => f.path === 'script.js'))).map(said));
+  found.failed.push(...(await findingsOf(entries.filter((f) => f.path === 'script.js'))).breaks.map(said));
   if (found.failed.length) return found;
 
   try {
@@ -78,8 +75,15 @@ export async function publishCheck(
   }
   if (found.failed.length) {
     const pages = entries.filter((f) => /\.(?:html|m?js)$/.test(f.path) && f.size <= LIMITS.findings_file_bytes);
-    for (let i = 0; i < pages.length && found.causes.length < LINES; i += AT_ONCE)
-      found.causes.push(...(await breaksOf(pages.slice(i, i + AT_ONCE))).filter((f) => CAUSES.has(f.rule)));
+    const big = entries.filter((f) => f.path.endsWith('.html') && f.size > LIMITS.findings_file_bytes && f.size <= LIMITS.findings_page_bytes);
+    const groups = big.map((f) => [f]); // one at a time, for the memory
+    for (let i = 0; i < pages.length; i += AT_ONCE) groups.push(pages.slice(i, i + AT_ONCE));
+    for (const group of groups) {
+      if (found.causes.length >= LINES) break;
+      // The page did not start, so what was only a thing to check may be why.
+      const { breaks, notes } = await findingsOf(group);
+      found.causes.push(...[...breaks, ...notes].filter((f) => STOPS.has(f.rule)));
+    }
     found.causes.splice(LINES);
   }
   return found;

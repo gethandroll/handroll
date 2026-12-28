@@ -1,20 +1,20 @@
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie } from 'hono/cookie';
-import { createMiddleware } from 'hono/factory';
 import {
   CoreError,
   SECRET_PURPOSE,
   retryAfter,
-  type Actor,
   type ConnectionInput,
   type ConnectorKeyInput,
   type DuplicateInput,
   type EventView,
+  type FeedEvent,
   type Gates,
   type PushSubscriptionInput,
   type Tip,
   type TipAnswer,
   type WeekOneBody,
+  type Find,
 } from '../contract';
 import { apps, iconVersion } from '../core/apps';
 import { approvals } from '../core/approvals';
@@ -23,13 +23,16 @@ import { blobs } from '../core/blobs';
 import { PASSKEY_PURPOSE, SESSION_COOKIE, auth, originOf, removePasskey, renamePasskey, requestOrigin, sessionHash, sessionPasskey } from '../core/auth';
 import { isText, pinnedDiff, versionDiff } from '../core/diff';
 import { asCoreError } from '../core/errors';
+import { feedback } from '../core/feedback';
+import { GLANCES, doorSays, glance } from '../core/glance';
 import { events } from '../core/events';
-import { libraries } from '../core/libraries';
+import { forever } from '../core/forever';
 import { redirectUrl } from '../core/oauth';
 import { review } from '../core/review';
 import { preferences } from '../core/preferences';
 import { plans } from '../core/plans';
 import { push } from '../core/push';
+import { reachWords } from '../core/reach';
 import { pausedWords, reads } from '../core/reads';
 import { records } from '../core/records';
 import { reports } from '../core/reports';
@@ -41,9 +44,12 @@ import { sharing } from '../core/sharing';
 import { doorOf, signup } from '../core/signup';
 import { fromIosApp } from '../core/counters';
 import { tips } from '../core/tips';
-import { asAdmin, users } from '../core/users';
+import { asAdmin, isAdmin, users } from '../core/users';
+import { waitlist } from '../core/waitlist';
+import { GATE_LABELS } from '../headline';
+import { terms } from '../core/terms';
 import { weekOne } from '../core/week-one';
-import { revokeAgent } from '../mcp/grants';
+import { revokeAgent, revokeAllAgents } from '../mcp/grants';
 import { starterPrompt } from '../mcp/instructions';
 import * as q from './queries';
 import { account } from './account';
@@ -55,46 +61,29 @@ import { native } from './native';
 import { people } from './people';
 import { examples } from './examples';
 import { said } from './said';
+import { proof, sends, type Asked, type Proof, type SessionEnv } from './sends';
 import { undoRun } from './undo-run';
-import { jsonBody } from '../body';
 import { superHost } from '../host';
 import { iconHeaders } from '../icon';
 import { LIBRARY_INDEX } from '../libraries';
 
-type Session = Extract<Actor, { type: 'session' }>;
 type InviteInput = Parameters<typeof users.invites.create>[2];
-type SessionEnv = { Bindings: Env; Variables: { me: Session } };
 
-/**
- * What the super app sends in a route's JSON body or query. Types only what the super app's client lets it send: the route
- * still reads every field as `unknown` and checks it itself, so its refusals stay its own. The JSON body is `{}` when
- * there is none or it is no object (src/body.ts), which the route's own checks then refuse.
- */
-const sends = {
-  json: <T extends object>() =>
-    createMiddleware<SessionEnv, string, { in: { json: T }; out: { json: { [K in keyof T]?: unknown } } }>(async (c, next) => {
-      c.req.addValidatedData('json', await jsonBody(c));
-      await next();
-    }),
-  query: <T extends Record<string, string | undefined>>() =>
-    createMiddleware<SessionEnv, string, { in: { query: T }; out: { query: { [K in keyof T]?: string } } }>(async (c, next) => {
-      c.req.addValidatedData('query', c.req.query());
-      await next();
-    }),
+/** The admin's lists, by the names of their addresses. */
+const ADMIN_LISTS = {
+  people: users.users.find,
+  feedback: feedback.find,
+  invites: users.invites.find,
+  waitlist: waitlist.find,
+  // Counts of the served ids alone: a file can name anything, so an id Handroll does not serve is left out.
+  libraries: (env: Env, admin: SessionEnv['Variables']['me'], find: Find) => glance.libraries(env, admin, Object.keys(LIBRARY_INDEX), find),
 };
+const noPage = () => new CoreError(404, 'not_found', 'No such page');
 
 const number = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v));
 
 /** What ties a connection being set up to this browser session: the hash of its cookie, as `sessions` holds it. */
 const sessionOf = async (c: Context<SessionEnv>) => (await sessionHash(c.env, c.req.raw)) ?? '';
-
-/** The fresh passkey touch that saving a key, connecting a service, removing a passkey, turning a gate off, approving script grants that name a key, opening sign-up, or making an invite takes. */
-type Proof = { challengeId: string; response: unknown };
-const proof = (c: Context, b: { challengeId?: unknown; response?: unknown }) => ({
-  challengeId: String(b.challengeId ?? ''),
-  response: b.response,
-  origin: requestOrigin(c.req.raw),
-});
 
 const mcpUrl = (env: Env) => `${originOf(superHost(env))}/mcp`;
 
@@ -142,9 +131,10 @@ export const api = new Hono<SessionEnv>()
       });
     }
     const now = Date.now();
-    const [admin, week_one, choice, plan] = await Promise.all([
-      q.isAdmin(c.env, me.owner),
+    const [admin, week_one, terms_notice, choice, plan] = await Promise.all([
+      isAdmin(c.env, me.owner),
       weekOne.due(c.env, me.owner, now),
+      terms.notice(c.env, me.owner, now),
       tips.choice(c.env, me.owner, now),
       plans.view(c.env, me.owner),
     ]);
@@ -160,6 +150,8 @@ export const api = new Hono<SessionEnv>()
       mcp_url: mcpUrl(c.env),
       // Whether the super app shows the one-time week-one card now.
       week_one,
+      // A change to the terms this account has not been told of, in the words to show, or null.
+      terms_notice,
       // Whether the owner is in their first four weeks, and then whether they show tips and ask for them as notifications; null after day 28.
       tips: choice,
       // The account's plan, what it allows and what is used; null where billing is off, and Settings then shows none.
@@ -192,7 +184,7 @@ export const api = new Hono<SessionEnv>()
 
   // The admin's routes are not there for anyone else. This stands before the routers below, so it covers theirs too.
   .use('/admin/*', async (c, next) => {
-    if (!(await q.isAdmin(c.env, c.var.me.owner))) throw new CoreError(404, 'not_found', 'No such page');
+    if (!(await isAdmin(c.env, c.var.me.owner))) throw new CoreError(404, 'not_found', 'No such page');
     await next();
   })
 
@@ -216,6 +208,12 @@ export const api = new Hono<SessionEnv>()
   })
   .post('/billing/portal', async (c) => c.json(await billing.portal(c.env, c.var.me)))
 
+  // The notice of a change to the terms, put away. Core answers 409 for a version that is not the change's.
+  .post('/terms', sends.json<{ version: string }>(), async (c) => {
+    await terms.seen(c.env, c.var.me.owner, c.req.valid('json').version);
+    return c.body(null, 204);
+  })
+
   // The week-one card's answer, or its dismissal. Core checks the body and answers 409 once it has been answered.
   .post('/week-one', sends.json<WeekOneBody>(), async (c) => {
     await weekOne.answer(c.env, c.var.me.owner, c.req.valid('json'), Date.now());
@@ -237,8 +235,9 @@ export const api = new Hono<SessionEnv>()
 
   .get('/apps', async (c) => c.json({ apps: await apps.list(c.env, c.var.me) }))
   .get('/apps/:ref', async (c) => c.json(await apps.get(c.env, c.var.me, c.req.param('ref'))))
-  .delete('/apps/:id', async (c) => {
-    await apps.remove(c.env, c.var.me, c.req.param('id'));
+  // Removing an app and erasing an item for good each take the passkey again, as saving a key does.
+  .delete('/apps/:id', sends.json<Proof>(), async (c) => {
+    await forever.removeApp(c.env, c.var.me, c.req.param('id'), proof(c, c.req.valid('json')));
     return c.json({ ok: true });
   })
 
@@ -340,8 +339,8 @@ export const api = new Hono<SessionEnv>()
     return c.json({ records: list.map((r) => ({ ...r, delete_event: undo.get(r.id) ?? null })), cursor });
   })
 
-  .delete('/apps/:id/records/:rid', async (c) => {
-    await records.purge(c.env, c.var.me, c.req.param('id'), c.req.param('rid'));
+  .delete('/apps/:id/records/:rid', sends.json<Proof>(), async (c) => {
+    await forever.eraseRecord(c.env, c.var.me, c.req.param('id'), c.req.param('rid'), proof(c, c.req.valid('json')));
     return c.json({ ok: true });
   })
 
@@ -352,7 +351,8 @@ export const api = new Hono<SessionEnv>()
     ]);
     // An app removed since has only the name its own event kept.
     const nameOf = (e: EventView) => names.get(e.app_id ?? '') || (e.before as { name?: string } | null)?.name || 'an app';
-    return c.json({ ...feed, events: feed.events.map((e) => said(e, nameOf(e))) });
+    const calls = await q.calls(c.env, c.var.me.owner, [...new Set(feed.events.flatMap((e) => (e.run_id && e.actor_type === 'agent' ? [e.run_id] : [])))]);
+    return c.json({ ...feed, events: feed.events.map((e): FeedEvent => ({ ...said(e, nameOf(e)), call: calls.get(e.run_id ?? '') })) });
   })
 
   .get('/approvals', sends.query<{ status?: (typeof STATUSES)[number] }>(), async (c) => {
@@ -398,7 +398,8 @@ export const api = new Hono<SessionEnv>()
     return c.json(await approvals.decide(c.env, c.var.me, c.req.param('id'), approve, proof(c, c.req.valid('json'))));
   })
 
-  .get('/settings/gates', async (c) => c.json(await approvals.gates(c.env, c.var.me.owner)))
+  // With what Settings calls each rule: here, not in the super app's JavaScript.
+  .get('/settings/gates', async (c) => c.json({ ...(await approvals.gates(c.env, c.var.me.owner)), labels: GATE_LABELS }))
   // One gate at a time, so a screen that is out of date changes only the one its owner pressed. Turning a gate off
   // takes the passkey again, as saving a key does: the body carries the touch beside it.
   .put('/settings/gates', sends.json<{ gate: keyof Gates; on: boolean } & Partial<Proof>>(), async (c) => {
@@ -416,7 +417,12 @@ export const api = new Hono<SessionEnv>()
   .get('/agents', async (c) => {
     const [list, held] = await Promise.all([q.agents(c.env, c.var.me.owner), routines.heldBy(c.env, c.var.me.owner)]);
     return c.json({
-      agents: list.map((a) => ({ ...a, routines: held.get(a.id) ?? [], paused: a.paused === null ? null : pausedWords(a.name, a.paused) })),
+      agents: list.map(({ reaches, ...a }) => ({
+        ...a,
+        reach: reachWords(reaches),
+        routines: held.get(a.id) ?? [],
+        paused: a.paused === null ? null : pausedWords(a.name, a.paused),
+      })),
     });
   })
   // What the "Connect an agent" card shows: the agents to pick from with their steps, and a first message.
@@ -520,21 +526,26 @@ export const api = new Hono<SessionEnv>()
     await removePasskey(c.env, c.var.me.owner, c.req.param('id'), proof(c, c.req.valid('json')));
     return c.json({ ok: true });
   })
-  .post('/sessions/end-all', async (c) => {
-    await users.sessions.endAll(c.env, c.var.me, c.req.raw);
+  // Every other browser, and with them the apps and the agents the owner ticked. No passkey: it only takes access away.
+  .post('/sessions/end-all', sends.json<{ apps: boolean; agents: boolean }>(), async (c) => {
+    const { apps: installed = false, agents = false } = c.req.valid('json');
+    if (typeof installed !== 'boolean') throw new CoreError(422, 'invalid', 'apps must be true or false', { field: 'apps' });
+    if (typeof agents !== 'boolean') throw new CoreError(422, 'invalid', 'agents must be true or false', { field: 'agents' });
+    await users.sessions.endAll(c.env, c.var.me, c.req.raw, { apps: installed });
+    if (agents) await revokeAllAgents(c.env, c.var.me.owner);
     return c.json({ ok: true });
   })
 
   // The admin: the open door, invites and the people who have accounts.
   .get('/admin/signup', async (c) => {
     await asAdmin(c.env, c.var.me);
-    return c.json(await signup.state(c.env));
+    const state = await signup.state(c.env);
+    return c.json({ ...state, says: doorSays(state) });
   })
-  .put('/admin/signup', sends.json<Partial<{ open: boolean; daily_cap: number } & Proof>>(), async (c) => {
+  .put('/admin/signup', sends.json<Partial<{ open: boolean; spots: number } & Proof>>(), async (c) => {
     const b = c.req.valid('json');
-    return c.json(await signup.set(c.env, c.var.me, { open: b.open, daily_cap: b.daily_cap }, proof(c, b)));
+    return c.json(await signup.set(c.env, c.var.me, { open: b.open, spots: b.spots }, proof(c, b)));
   })
-  .get('/admin/invites', async (c) => c.json({ invites: await users.invites.list(c.env, c.var.me) }))
   .post('/admin/invites', sends.json<InviteInput & Partial<Proof>>(), async (c) => {
     const b = c.req.valid('json');
     const { kind, note, owner, expires } = b;
@@ -544,17 +555,25 @@ export const api = new Hono<SessionEnv>()
     await users.invites.revoke(c.env, c.var.me, c.req.param('id'));
     return c.json({ ok: true });
   })
-  .get('/admin/users', async (c) => c.json({ users: await users.users.list(c.env, c.var.me) }))
-  // Counts of the served ids alone: a file can name anything, so an id Handroll does not serve is left out.
-  // Only an id with a known problem also has `affected`: the live apps on it, by address.
-  .get('/admin/libraries', async (c) => {
-    const [{ apps, waiting }, affected] = await Promise.all([libraries.counts(c.env, c.var.me), libraries.affected(c.env, c.var.me)]);
-    return c.json({ libraries: Object.keys(LIBRARY_INDEX).map((id) => ({ id, apps: apps[id] ?? 0, affected: affected[id] })), waiting });
+  .delete('/admin/waitlist', sends.json<{ email: string }>(), async (c) => {
+    await waitlist.remove(c.env, c.var.me, c.req.valid('json').email);
+    return c.json({ ok: true });
+  })
+  // The overview, a card at a time.
+  .get('/admin/glance/:card', async (c) => {
+    const card = GLANCES.find((name) => name === c.req.param('card'));
+    if (!card) throw noPage();
+    return c.json(await glance[card](c.env, c.var.me));
+  })
+  // A list is read by a POST, with what is searched for in the body: request logs keep addresses, and it can be a person's.
+  .post('/admin/find/:list', sends.json<Asked>(), async (c) => {
+    const list = c.req.param('list');
+    if (!Object.hasOwn(ADMIN_LISTS, list)) throw noPage();
+    return c.json(await ADMIN_LISTS[list as keyof typeof ADMIN_LISTS](c.env, c.var.me, c.req.valid('json')));
   })
   // A plan given with no payment, until a date.
   .post('/admin/users/:id/plan', sends.json<{ plan: string; until: number; note: string }>(), async (c) => {
-    await plans.grant(c.env, c.var.me, c.req.param('id'), c.req.valid('json'));
-    return c.body(null, 204);
+    return c.json({ plan: await plans.grant(c.env, c.var.me, c.req.param('id'), c.req.valid('json')) });
   })
   .post('/admin/users/:id/suspend', sends.json<{ on: boolean }>(), async (c) => {
     const { on } = c.req.valid('json');

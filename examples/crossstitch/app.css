@@ -1,0 +1,173 @@
+/* Ink on flat, loud cloth: each part of the quilt has a colour of its own, and everything on it is sewn on in ink. */
+:root {
+  --ink: #1b1464;
+  --page: #12f5b4;
+  --on-ink: #fff;
+  --field: #fff;
+  --thread: #d1006c;
+  --wrong: #e5232e;
+  --cloth: #fff;
+  --grid: #c9c4ee;
+  --band: rgb(255 255 255 / 0.62);
+  --band-2: rgb(255 255 255 / 0.28);
+  --lane: rgb(255 200 0 / 0.42);
+  --bg: var(--page);
+  --fg: var(--ink);
+  --muted: var(--ink);
+  --surface: var(--field);
+  --line: var(--ink);
+  --radius: 8px;
+  font-family: ui-rounded, 'SF Pro Rounded', 'Arial Rounded MT Bold', 'Nunito', system-ui, sans-serif;
+  background: var(--page);
+}
+body { --page: #12f5b4; }
+body[data-level='1'] { --page: #ffd21f; }
+body[data-level='2'] { --page: #b8f000; }
+body[data-level='3'] { --page: #ff8fc7; }
+body[data-level='4'] { --page: #ff9640; }
+body[data-level='5'] { --page: #c7a0ff; }
+@media (prefers-color-scheme: dark) {
+  /* By night the ink is the cloth and the loud colour is what is written on it. */
+  body { --ink: var(--loud); --on-ink: #120c40; --field: #2a2180; --thread: #ff5fae; --wrong: #ff7a6b; --cloth: #251c74; --grid: #4a40a6; --band: rgb(255 255 255 / 0.13); --band-2: rgb(255 255 255 / 0.05); --lane: rgb(255 255 255 / 0.16); --loud: #12f5b4; --page: #120c40; }
+  body[data-level] { --page: #120c40; }
+  body[data-level='1'] { --loud: #ffd21f; }
+  body[data-level='2'] { --loud: #b8f000; }
+  body[data-level='3'] { --loud: #ff8fc7; }
+  body[data-level='4'] { --loud: #ff9640; }
+  body[data-level='5'] { --loud: #c7a0ff; }
+}
+
+body {
+  --bg: var(--page);
+  --fg: var(--ink);
+  --muted: var(--ink);
+  --surface: var(--field);
+  --line: var(--ink);
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--page);
+  color: var(--ink);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.unseen { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+h2, h3, p { margin: 0; }
+button { border: 2px solid var(--ink); background: var(--field); color: var(--ink); font-weight: 800; touch-action: manipulation; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The main button: ink, with a running stitch inside its edge. */
+.big { position: relative; width: 100%; min-height: 58px; border: 0; background: var(--ink); color: var(--on-ink); font-size: min(1.2rem, 9vmin); font-weight: 900; }
+.big::after { content: ''; position: absolute; inset: 5px; border: 2px dashed var(--page); border-radius: 5px; pointer-events: none; }
+
+/* ---------- The quilt ---------- */
+
+#quilt { height: 100%; display: flex; flex-direction: column; }
+#scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: max(14px, env(safe-area-inset-top)) 14px 20px; }
+#scroll > * { max-width: 760px; margin-inline: auto; }
+#sign { display: block; width: 100%; max-width: 560px; margin-bottom: 18px; }
+.notice { display: block; width: 100%; margin-bottom: 14px; }
+p.notice { padding: 10px 14px; border: 2px solid var(--ink); border-radius: 8px; background: var(--field); font-weight: 700; overflow-wrap: anywhere; }
+#empty { margin-bottom: 14px; font-weight: 800; }
+.shelf { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; }
+.shelf h2 { font-size: 2rem; font-weight: 900; line-height: 1; letter-spacing: -0.02em; }
+.shelf p { font-weight: 800; font-variant-numeric: tabular-nums; }
+#shelf-line { margin-block: 6px 14px; font-weight: 600; line-height: 1.35; }
+
+/* Patches lie edge to edge, as in a quilt, each sewn to the next with a running stitch. */
+#patches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 3px solid var(--ink); border-radius: 8px; overflow: hidden; background: var(--ink); gap: 3px; }
+#patches:empty { display: none; }
+.patch { position: relative; aspect-ratio: 1; min-height: 0; padding: 0; border: 0; border-radius: 0; background: var(--page); color: var(--ink); display: grid; place-content: center; justify-items: center; }
+.patch:nth-child(even) { background: color-mix(in srgb, var(--page) 62%, #fff); }
+.patch canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.patch::after { content: ''; position: absolute; inset: 4px; border: 2px dashed var(--ink); opacity: 0.55; pointer-events: none; }
+.patch.sewn::after { display: none; }
+.patch.plain canvas { opacity: 0.3; }
+.patch b { position: relative; font-size: 1.5rem; font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.patch span { position: relative; font-size: 0.8rem; font-weight: 700; }
+.patch.begun b, .patch.begun span { background: var(--ink); color: var(--on-ink); padding: 2px 6px; border-radius: 4px; font-size: 0.8rem; line-height: 1.3; }
+.patch.begun b { display: none; }
+.patch.begun { align-content: end; padding-bottom: 9px; }
+.patch:focus-visible { outline-offset: -5px; z-index: 1; }
+@media (prefers-color-scheme: dark) { .patch:nth-child(even) { background: #1f1766; } }
+@media (min-width: 700px) { #patches { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+#yours, #refused { margin-top: 16px; display: grid; gap: 12px; font-weight: 600; line-height: 1.45; }
+#yours blockquote { margin: 0; padding: 14px; border: 2px dashed var(--ink); border-radius: 8px; background: var(--field); -webkit-user-select: text; user-select: text; }
+#refused article { padding: 14px; border-radius: 8px; background: var(--field); border: 2px solid var(--ink); display: grid; gap: 8px; overflow-wrap: anywhere; }
+#refused h3 { font-size: 1.1rem; font-weight: 900; }
+
+#dock { padding: 10px 14px max(10px, env(safe-area-inset-bottom)); border-top: 3px solid var(--ink); background: var(--page); display: grid; gap: 10px; justify-items: center; }
+#dock > * { max-width: 760px; }
+#shelves { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; width: 100%; }
+#shelves button { min-height: 50px; padding: 4px 0; border-radius: 6px; color: #1b1464; border-color: #1b1464; font-size: min(0.75rem, 3.75vmin); letter-spacing: -0.02em; line-height: 1.25; background: var(--own); display: grid; place-content: center; justify-items: center; }
+#shelves button small { font-size: inherit; font-weight: 700; font-variant-numeric: tabular-nums; }
+#shelves button[aria-current='true'] { background: #1b1464; color: var(--own); }
+@media (prefers-color-scheme: dark) { #shelves button[aria-current='true'] { box-shadow: 0 0 0 2px var(--own); } }
+
+/* ---------- The frame ---------- */
+
+#frame { height: 100%; display: flex; flex-direction: column; padding: max(6px, env(safe-area-inset-top)) 0 max(10px, env(safe-area-inset-bottom)); }
+#frame[hidden] { display: none; }
+#frame header { display: flex; align-items: center; gap: 8px; padding: 0 10px 6px; }
+#frame header button { min-height: 44px; font-size: min(1rem, 5.2vmin); padding: 0 10px; display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+#frame header svg { width: 20px; height: 20px; }
+#which { flex: 1; min-width: 0; font-weight: 800; line-height: 1.15; font-size: min(0.95rem, 5vmin); overflow-wrap: normal; }
+#cloth { flex: 1; min-height: 0; width: calc(100% - 12px); margin: 0 6px; display: block; touch-action: none; -webkit-touch-callout: none; border-radius: 6px; }
+#cloth:focus-visible { outline-offset: 0; }
+#cloth[data-touched] { outline: none; }
+#below { min-height: 166px; flex-shrink: 0; padding: 8px 10px 0; width: 100%; max-width: 560px; margin: 0 auto; }
+#work { min-height: 158px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+#note { flex: 1 0 auto; max-height: 30dvh; overflow-y: auto; display: flex; align-items: flex-start; gap: 10px; }
+#note p { flex: 1; min-width: 0; margin-block: auto; font-size: min(0.93rem, 7vmin); font-weight: 700; line-height: 1.28; }
+/* Beside words that scroll, the button stays in sight. */
+#note button { position: sticky; top: 0; margin-block: auto; font-size: min(1rem, 5.6vmin); flex-shrink: 0; background: var(--ink); color: var(--on-ink); border: 0; padding: 0 14px; }
+#tools { display: flex; gap: 6px; }
+#tools button { flex: 1 1 0; min-width: 0; min-height: 62px; padding: 4px 0; display: grid; place-content: center; justify-items: center; gap: 2px; font-size: min(0.8rem, 4vmin); }
+#tools .tool { flex-grow: 1.35; }
+#tools .tool[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); }
+#stitch rect { fill: currentColor; stroke: none; }
+#stitch path { stroke: var(--field); }
+#stitch[aria-pressed='true'] path { stroke: var(--ink); }
+#bare circle { fill: currentColor; stroke: none; }
+#done { min-height: 188px; display: grid; align-content: end; gap: 6px; text-align: center; }
+#done h2 { font-size: min(1.5rem, 9vmin); font-weight: 900; line-height: 1.05; outline: none; text-wrap: balance; }
+#done p { font-weight: 700; font-size: min(0.9rem, 6vmin); }
+#done .big { min-height: 50px; font-size: min(1.2rem, 7vmin); }
+#done .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#done .row button { font-size: min(1rem, 5vmin); padding: 0 6px; min-height: 44px; }
+#frame.over #below { min-height: 196px; }
+#work[inert] { visibility: hidden; }
+
+/* ---------- The menu ---------- */
+
+dialog { width: min(100%, 480px); max-width: none; max-height: calc(100dvh - 40px); margin: auto auto 0; padding: 16px 16px max(20px, env(safe-area-inset-bottom)); border: 0; border-top: 3px solid var(--ink); border-radius: 10px 10px 0 0; background: var(--page); color: var(--ink); overflow-y: auto; overscroll-behavior: contain; }
+dialog::backdrop { background: rgb(18 12 64 / 0.6); }
+dialog .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+dialog h2 { font-size: 1.6rem; font-weight: 900; }
+dialog h3 { margin: 22px 0 6px; font-size: 1.1rem; font-weight: 900; }
+dialog p { margin-bottom: 10px; line-height: 1.45; font-weight: 500; }
+#clear { width: 100%; }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 6px 0; margin: 0; font-weight: 800; }
+.switch small { display: block; font-size: 0.85rem; font-weight: 500; line-height: 1.35; }
+.switch input { appearance: none; flex-shrink: 0; width: 56px; height: 32px; margin: 0; border: 2px solid var(--ink); border-radius: 8px; background: var(--field); cursor: pointer; position: relative; }
+.switch input::before { content: ''; position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 4px; background: var(--ink); }
+.switch input:checked { background: var(--ink); }
+.switch input:checked::before { left: 28px; background: var(--page); }
+@media (min-width: 900px) { dialog { margin: auto; border: 3px solid var(--ink); border-radius: 10px; } }
+
+/* A phone on its side: the tools stand beside the cloth. */
+@media (max-height: 480px) and (orientation: landscape) {
+  #frame { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 270px; }
+  #frame header { grid-column: 1 / -1; }
+  #cloth { height: 100%; }
+  #below, #frame.over #below { min-height: 0; max-height: 100%; align-self: end; overflow-y: auto; }
+  #work, #done { min-height: 0; }
+  #note { max-height: none; }
+  #scroll { padding-top: 10px; }
+  #dock { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; padding-block: 6px; }
+  .big { min-height: 50px; }
+  #tools button { min-height: 52px; font-size: min(0.8rem, 13px); }
+}

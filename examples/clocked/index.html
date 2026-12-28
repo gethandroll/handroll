@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#dfe8e4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c1a1b" media="(prefers-color-scheme: dark)">
+  <title>Clocked</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <h1>Clocked</h1>
+  <p id="sync" class="sync" role="status"></p>
+</header>
+<nav class="tabs" aria-label="Parts of the app">
+  <button type="button" data-tab="clock" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>Clock</button>
+  <button type="button" data-tab="sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h9a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19V8zM8.5 11h7M8.5 15h7"/></svg>Timesheet</button>
+  <button type="button" data-tab="jobs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16v10.5H4zM9 8.5V5.5h6v3M4 13h16"/></svg>Jobs</button>
+</nav>
+<main>
+  <div id="notices"></div>
+  <section id="clock" aria-label="Clock">
+    <div id="cards"></div>
+    <p id="empty" class="empty" hidden>Tap Clock in when you start work. You can name the job and set its pay later.</p>
+    <div id="actions"></div>
+    <dl id="sums" class="sums" hidden></dl>
+  </section>
+  <section id="sheet" aria-label="Timesheet" hidden>
+    <div class="ranges">
+      <label class="pick">Show <select id="mode"><option value="period">Pay period</option><option value="week">Week</option><option value="month">Month</option><option value="dates">Any dates</option></select></label>
+      <label class="pick">Job <select id="only"></select></label>
+    </div>
+    <div id="stepper" class="stepper">
+      <button type="button" id="before" aria-label="Go back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+      <h2 id="range" aria-live="polite"></h2>
+      <button type="button" id="after" aria-label="Go forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></button>
+    </div>
+    <div id="dates" class="pair" hidden>
+      <label>From <input type="date" id="from"></label>
+      <label>To <input type="date" id="to"></label>
+    </div>
+    <div id="total" class="total"></div>
+    <p id="twice" class="notice bad" hidden></p>
+    <div class="bar">
+      <button type="button" id="share">Share hours</button>
+      <button type="button" id="add" class="primary">Add shift</button>
+      <button type="button" id="select" aria-pressed="false">Select</button>
+    </div>
+    <label id="findBox" class="find"><span class="hide">Find a note</span><input type="search" id="find" placeholder="Find a note" enterkeyhint="search"></label>
+    <div id="days"></div>
+    <div id="invoices"></div>
+  </section>
+  <section id="jobs" aria-label="Jobs" hidden>
+    <div id="jobList"></div>
+    <form id="settings" class="block" autocomplete="off">
+      <h2>Pay periods</h2>
+      <label>You are paid <select name="period"><option value="week">Every week</option><option value="2weeks">Every two weeks</option><option value="4weeks">Every four weeks</option><option value="halfmonth">Twice a month (1st and 16th)</option><option value="monthly">Every month</option></select></label>
+      <label id="startBox">A pay period begins on <input type="date" name="period_start" required></label>
+      <div class="pair">
+        <label>Weeks begin on <select name="week_start"></select></label>
+        <label>Currency <select name="currency"></select></label>
+      </div>
+      <p id="periodNow" class="muted"></p>
+    </form>
+  </section>
+</main>
+<div id="picked" class="picked" role="region" aria-label="Selected shifts" hidden></div>
+<div id="toast" class="toast" role="status"></div>
+
+<dialog id="shiftBox" data-left="The shift was not saved." aria-labelledby="shiftTitle">
+  <form id="shiftForm" method="dialog" novalidate autocomplete="off">
+    <header><h2 id="shiftTitle"></h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <label>Job <select name="job"></select></label>
+    <fieldset class="when"><legend>Start</legend><input type="date" name="startDate" aria-label="Start date" required><input type="time" name="startTime" aria-label="Start time" required></fieldset>
+    <fieldset class="when"><legend>End</legend><input type="date" name="endDate" aria-label="End date"><input type="time" name="endTime" aria-label="End time"></fieldset>
+    <p id="endHint" class="muted hint"></p>
+    <fieldset><legend>Breaks</legend><div id="breaks"></div><div class="chips" id="breakChips"></div></fieldset>
+    <div class="pair">
+      <label>Pay per hour <input name="rate" inputmode="decimal" placeholder="15.50"></label>
+      <label>Tips or extras <input name="extra" inputmode="decimal" placeholder="20"></label>
+    </div>
+    <label>Note <textarea name="note" rows="2" maxlength="2000" placeholder="Covered for Kim"></textarea></label>
+    <p id="shiftSum" class="worked" aria-live="polite"></p>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="primary">Save shift</button><button type="button" id="copyShift">Copy to another day</button><button type="button" id="deleteShift" class="danger">Delete shift</button></footer>
+  </form>
+</dialog>
+
+<dialog id="whenBox" data-left="No time was saved." aria-labelledby="whenTitle">
+  <form id="whenForm" method="dialog" novalidate>
+    <header><h2 id="whenTitle"></h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <div id="agos" class="agos"></div>
+    <fieldset class="when"><legend>Or at</legend><input type="date" name="date" aria-label="Date" required><input type="time" name="time" aria-label="Time" required></fieldset>
+    <p id="whenWarn" class="warn" role="status"></p>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="primary"></button></footer>
+  </form>
+</dialog>
+
+<dialog id="jobBox" data-left="The job was not saved." aria-labelledby="jobTitle">
+  <form id="jobForm" method="dialog" novalidate autocomplete="off">
+    <header><h2 id="jobTitle"></h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <label>Name <input name="name" maxlength="80" placeholder="Harbour Café"></label>
+    <label>Pay per hour <input name="rate" inputmode="decimal" placeholder="15.50"></label>
+    <fieldset><legend>Colour</legend><div id="inks" class="inks"></div></fieldset>
+    <details>
+      <summary>Breaks</summary>
+      <div class="pair">
+        <label>Take off by itself (min) <input name="auto_break" inputmode="numeric" placeholder="30"></label>
+        <label>When a shift is over (hours) <input name="auto_after" inputmode="decimal" placeholder="6"></label>
+      </div>
+      <p class="muted hint">Only from a shift with no break of its own.</p>
+      <label class="check"><input type="checkbox" name="paid_breaks"> Breaks are paid</label>
+    </details>
+    <details>
+      <summary>Overtime</summary>
+      <div class="pair">
+        <label>After hours a day <input name="day_limit" inputmode="decimal" placeholder="8"></label>
+        <label>After hours a week <input name="week_limit" inputmode="decimal" placeholder="40"></label>
+      </div>
+      <label>Pays, times the rate <input name="over" inputmode="decimal" placeholder="1.5"></label>
+      <p class="muted hint">Use the rules your employer gave you.</p>
+    </details>
+    <details>
+      <summary>Rounding</summary>
+      <label>Round <select name="round"><option value="">Nothing</option><option value="times">Start and end</option><option value="total">Time worked</option></select></label>
+      <div class="pair">
+        <label>To <select name="step"><option value="5">5 minutes</option><option value="6">6 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option></select></label>
+        <label>Which way <select name="way"><option value="nearest">Nearest</option><option value="up">Up, more time</option><option value="down">Down, less time</option></select></label>
+      </div>
+    </details>
+    <label class="check" id="alsoBox"><input type="checkbox" name="also"> <span></span></label>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="primary">Save job</button><button type="button" id="hideJob"></button></footer>
+  </form>
+</dialog>
+
+<dialog id="shareBox" aria-labelledby="shareTitle">
+  <header><h2 id="shareTitle">Share hours</h2><button type="button" data-close aria-label="Close">✕</button></header>
+  <label class="check"><input type="checkbox" id="withPay" checked> Show pay</label>
+  <p id="shareTwice" class="warn" hidden>Some of these shifts share their time, so some hours are counted twice.</p>
+  <pre id="preview" tabindex="0" aria-label="What is shared"></pre>
+  <p class="error" role="alert"></p>
+  <footer>
+    <button type="button" id="copyText" class="primary">Copy text</button>
+    <button type="button" id="sendFile">Send file</button>
+    <button type="button" id="saveFile">Save spreadsheet (CSV)</button>
+    <button type="button" id="printSheet">Print or save PDF</button>
+    <button type="button" id="makeInvoice">Draft an invoice</button>
+    <p class="muted hint">Your agent can draft one too: “Make an invoice for May from Clocked.”</p>
+  </footer>
+</dialog>
+
+<dialog id="invoiceBox" data-left="The draft was not saved." aria-labelledby="invoiceTitle">
+  <form id="invoiceForm" method="dialog" autocomplete="off">
+    <header><h2 id="invoiceTitle">Invoice draft</h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <p id="invoiceState" class="state"></p>
+    <ul id="invoiceLines" class="lines"></ul>
+    <label>Number <input name="number" maxlength="60" placeholder="2026-014"></label>
+    <label>From <textarea name="sender" rows="2" maxlength="1000" placeholder="Your name and address"></textarea></label>
+    <label>To <textarea name="client" rows="2" maxlength="1000" placeholder="The client's name and address"></textarea></label>
+    <label>Note <textarea name="note" rows="2" maxlength="2000" placeholder="Please pay within 14 days"></textarea></label>
+    <p class="muted hint">No tax is worked out here. Add what your invoice needs before you send it.</p>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="primary">Save draft</button><button type="button" id="copyInvoice">Copy text</button><button type="button" id="printInvoice">Print or save PDF</button><button type="button" id="deleteInvoice" class="danger">Delete draft</button></footer>
+  </form>
+</dialog>
+<div id="paper" hidden></div>
+</body>
+</html>

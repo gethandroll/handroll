@@ -1,0 +1,55 @@
+{
+  "about": "The party game on your forehead: friends give clues, you guess the word, and a nod or a tip of the head goes to the next. Eighteen decks, and any you write.",
+  "slug": "browbeat",
+  "name": "Browbeat",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><g transform=\"translate(0 3) rotate(-6 60 26)\"><path d=\"M10 10l98 2 3 40-100-2z\" fill=\"#a00045\"/><path d=\"M8 4h100v42H8z\" fill=\"#ff1f75\"/><path d=\"M8 4h100v14L8 30z\" fill=\"#ff5c9b\"/><path d=\"M26 20h64v11H26z\" fill=\"#fff\"/></g><path d=\"M2 66Q22 42 56 62l-2 17Q28 66 8 82z\" fill=\"#120d18\"/><path d=\"M118 66Q98 42 64 62l2 17Q92 66 112 82z\" fill=\"#120d18\"/><circle cx=\"32\" cy=\"95\" r=\"22\" fill=\"#120d18\"/><circle cx=\"88\" cy=\"95\" r=\"22\" fill=\"#120d18\"/><circle cx=\"32\" cy=\"95\" r=\"17\" fill=\"#fff\"/><circle cx=\"88\" cy=\"95\" r=\"17\" fill=\"#fff\"/><circle cx=\"34\" cy=\"87\" r=\"9\" fill=\"#120d18\"/><circle cx=\"86\" cy=\"87\" r=\"9\" fill=\"#120d18\"/><circle cx=\"37\" cy=\"84\" r=\"3\" fill=\"#fff\"/><circle cx=\"89\" cy=\"84\" r=\"3\" fill=\"#fff\"/></svg>",
+  "accent": "#ffdb00",
+  "layers": [
+    {
+      "name": "games",
+      "version": "1.2.0"
+    }
+  ],
+  "kinds": [
+    {
+      "name": "deck",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A deck of cards for the game. Twenty or more cards play well, each one to three words that friends can explain, act or hum without saying them.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "What the deck is called, as Our family"
+          },
+          "cards": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 400,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "description": "The words to guess. Shorter reads better across a room: aim for 24 letters or fewer, and no commas"
+          }
+        },
+        "required": [
+          "name",
+          "cards"
+        ]
+      },
+      "search_fields": [
+        "name",
+        "cards"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "deck": "write"
+    }
+  }
+}

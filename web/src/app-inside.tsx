@@ -7,7 +7,7 @@ import { seedAsk, type Agents } from './apps';
 import { targetOf, useHandOff } from './ask';
 import { devicesSaid } from './device-line';
 import { inApp } from './native';
-import { Back, Failed, Heading, Link, Loading, Problem, Text, Unavailable, useAction, useLoad } from './ui';
+import { Back, Failed, Heading, Link, Loading, Problem, Text, NotFound, useAction, useLoad } from './ui';
 import { cap, connectionNames, fields, firstLine, plural, requestLine, requestOutcome, scriptOf, tally, when, youCan } from './words';
 
 /** What the app's script lately asked of other services, and whether Handroll let it. */
@@ -234,7 +234,7 @@ function Keeps({ app }: { app: AppDetail }) {
 export function Inside({ slug, onChange }: { slug: string; onChange: () => void }) {
   const { data: app, error, reload } = useLoad(() => get.app(slug), [slug]);
   const agents = useLoad(get.agents);
-  if (error) return <Unavailable error={error} />;
+  if (error) return <NotFound error={error} />;
   if (!app) return <Loading />;
   const changed = () => {
     reload();

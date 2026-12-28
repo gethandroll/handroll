@@ -1,0 +1,162 @@
+{
+  "about": "Keeps your habits: one tap cuts today's notch, a run forgives one miss, and the whole year shows at a glance.",
+  "slug": "notch",
+  "name": "Notch",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"s\" x1=\"0\" y1=\"0\" x2=\"0.9\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ff6d48\"/><stop offset=\"1\" stop-color=\"#ec2a0c\"/></linearGradient></defs><path d=\"M0 104l7 11h113l-7-11zM113 40l7 11v64l-7-11zM18 40l7 9 6 15-4 0zM54 40l7 9 6 15-4 0zM90 40l7 9 6 15-4 0z\" fill=\"#7d1000\"/><path d=\"M0 40H18L27 64 36 40H54L63 64 72 40H90L99 64 108 40H113V104H0Z\" fill=\"url(#s)\"/><path d=\"M0 40h18l3 8H0zM36 40h18l3 8H33zM72 40h18l3 8H69zM108 40h5v8h-8z\" fill=\"#ffc0ab\"/><path d=\"M0 82h113v6H0z\" fill=\"#7d1000\" opacity=\".35\"/><g transform=\"rotate(14 98 16)\"><path d=\"M82 0h34L99 36z\" fill=\"#ffe01a\"/><path d=\"M116 0L99 36 106 0z\" fill=\"#e09a00\"/><path d=\"M82 0h34l-3 7H85z\" fill=\"#fff8b8\"/></g></svg>",
+  "accent": "#b9a6ff",
+  "kinds": [
+    {
+      "name": "habit",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "What to do"
+          },
+          "ink": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7,
+            "description": "Its colour"
+          },
+          "plans": {
+            "type": "array",
+            "maxItems": 200,
+            "description": "How often it is due, oldest first. A change adds one, so that days before it are still judged by the old one. Left out: every day",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 10,
+                  "description": "The first day it holds, as 2026-12-27. Left out in the first"
+                },
+                "days": {
+                  "type": "array",
+                  "maxItems": 7,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 7
+                  },
+                  "description": "The weekdays it is due, 1 for Monday to 7 for Sunday"
+                },
+                "times": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7,
+                  "description": "In place of days: on how many days of a week, Monday to Sunday, whichever they are"
+                },
+                "target": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999,
+                  "description": "How many a day make it done, such as 8 glasses. Left out: 1"
+                }
+              }
+            }
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "What is counted when the target is over 1, such as glasses"
+          },
+          "strict": {
+            "type": "boolean",
+            "description": "No miss is forgiven"
+          },
+          "since": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "The day it began, as 2026-12-27. Days before it are not misses"
+          },
+          "order": {
+            "type": "number",
+            "description": "Its place in the list, smallest first. Left out: by when it was made"
+          },
+          "away": {
+            "type": "boolean",
+            "description": "Put away: not in the list, with its history kept"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "mark",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "habit": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "The id of the habit's record"
+          },
+          "day": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "The day it was done, as 2026-12-27"
+          },
+          "n": {
+            "type": "number",
+            "description": "How many, for a habit with a target. Left out: 1. A day's marks are added up",
+            "exclusiveMinimum": 0
+          },
+          "off": {
+            "type": "boolean",
+            "description": "A day off, ill or away: neither done nor missed"
+          }
+        },
+        "required": [
+          "habit",
+          "day"
+        ]
+      }
+    },
+    {
+      "name": "pause",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "habit": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "The id of the habit's record"
+          },
+          "from": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "The first day of the pause, as 2026-12-27"
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Its last day. Left out while it goes on"
+          }
+        },
+        "required": [
+          "habit",
+          "from"
+        ]
+      }
+    }
+  ],
+  "grants": {
+    "records": {
+      "habit": "write",
+      "mark": "write",
+      "pause": "write"
+    }
+  }
+}

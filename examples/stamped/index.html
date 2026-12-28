@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c0258">
+<title>Stamped</title>
+<link rel="stylesheet" href="/_handroll/base.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="modulepreload" href="/world.js">
+<link rel="modulepreload" href="/lines-1.js">
+<link rel="modulepreload" href="/lines-2.js">
+<link rel="modulepreload" href="/lines-3.js">
+<script type="module" src="/app.js"></script>
+</head>
+<body data-tab="map">
+<header>
+  <h1>Stamped</h1>
+  <button type="button" id="tally" aria-label="Your numbers"></button>
+</header>
+<div id="notices"><p id="sync" role="status"></p><div id="lost"></div></div>
+
+<main>
+  <section id="map" aria-label="Map">
+    <div id="empty" hidden>
+      <h2>Where have you been?</h2>
+      <p>Tap a place to stamp it. A ring marks one too small to see. Where they crowd, a first tap brings the map closer.</p>
+      <p>Your agent can do it too: “Stamp the places in my old itineraries.”</p>
+      <button type="button" id="begin">Type a name instead</button>
+    </div>
+    <div id="chart">
+      <canvas id="world" tabindex="0" role="application" aria-roledescription="map" aria-label="Map of the world. The same places are in the list under Places." aria-describedby="keys"></canvas>
+      <button type="button" id="swap"></button>
+      <p id="keys" class="unseen">Arrow keys move the map, plus and minus zoom, 0 shows the whole world, and Enter stamps the place under the cross.</p>
+      <p id="under" class="unseen" role="status"></p>
+    </div>
+    <div id="tray">
+      <fieldset id="inks"><legend class="unseen">What a tap stamps</legend></fieldset>
+      <div id="zoom">
+        <button type="button" id="out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button type="button" id="in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+        <button type="button" id="all" aria-label="Show the whole world"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
+      </div>
+    </div>
+    <div id="pin" hidden>
+      <p id="pinWords"></p>
+      <button type="button" id="pinHere" class="go">Put it here</button>
+      <button type="button" id="pinNot">Cancel</button>
+    </div>
+  </section>
+
+  <section id="places" aria-label="Places">
+    <div class="find">
+      <label for="find">Find a place</label>
+      <input id="find" type="search" placeholder="Portugal" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done">
+      <fieldset id="inks2"><legend class="unseen">What a tick means</legend></fieldset>
+    </div>
+    <div id="found" hidden></div>
+    <div id="listed">
+      <button type="button" id="why">What are the 195?</button>
+      <nav id="jump" aria-label="Regions"></nav>
+      <div id="regions"></div>
+      <p class="about">Places are ISO 3166’s 249. Borders follow the United Nations’ world map, drawn by Natural Earth. That is a source, not an opinion of ours. Striped land is claimed by more than one country, and that map leaves it open. A white ring is where a place is too small to see: it is as good to tap as a large one.</p>
+    </div>
+  </section>
+
+  <section id="passport" aria-label="Passport">
+    <div class="by" id="by" role="group" aria-label="Order of the pages">
+      <button type="button" data-by="region" aria-pressed="true">By region</button>
+      <button type="button" data-by="year" aria-pressed="false">By year</button>
+    </div>
+    <div id="pages" tabindex="0" role="group" aria-label="Pages of your passport"></div>
+    <div class="leaf">
+      <button type="button" id="before" aria-label="Page before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <p id="where" role="status"></p>
+      <button type="button" id="after" aria-label="Next page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </section>
+
+  <section id="share" aria-label="Share">
+    <div class="by" role="group" aria-label="Shape of the picture">
+      <button type="button" data-form="tall" aria-pressed="true">Tall</button>
+      <button type="button" data-form="square" aria-pressed="false">Square</button>
+    </div>
+    <label class="also"><input type="checkbox" id="withYears" checked> <span>With the years you were there</span></label>
+    <label class="also" id="ownToo" hidden><input type="checkbox" id="withOwn"> <span></span></label>
+    <div id="frame"><img id="poster" alt="" hidden></div>
+    <p id="told" role="status"></p>
+    <div class="acts">
+      <button type="button" id="send" class="go">Share picture</button>
+      <button type="button" id="keep">Save picture</button>
+    </div>
+    <p class="hint">Made on this device. Your notes and the places you want to go are not in it.</p>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+
+<nav id="tabs" aria-label="Screens">
+  <button type="button" data-tab="map"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.4 3 3.4 15 0 18M12 3c-3.4 3-3.4 15 0 18"/></svg>Map</button>
+  <button type="button" data-tab="places"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l2 2 3-4M3 13l2 2 3-4M3 20l2 2 3-4M12 6h9M12 13h9M12 20h9"/></svg>Places</button>
+  <button type="button" data-tab="passport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5z"/><circle cx="12" cy="10" r="3.5"/><path d="M8.5 17h7"/></svg>Passport</button>
+  <button type="button" data-tab="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5M5 12v9h14v-9"/></svg>Share</button>
+</nav>
+
+<dialog id="sheet" aria-labelledby="sheetName">
+  <button type="button" class="close" data-close aria-label="Close">✕</button>
+  <div id="sheetStamp"></div>
+  <h2 id="sheetName"></h2>
+  <p id="sheetKind"></p>
+  <button type="button" id="sheetWhy" hidden>Why is it not one of the 195?</button>
+  <fieldset id="marks"><legend class="unseen">Your mark</legend></fieldset>
+  <form id="visitForm" novalidate>
+    <h3>When</h3>
+    <ul id="visits"></ul>
+    <label for="visit">Add a visit</label>
+    <div class="row"><input id="visit" autocomplete="off" placeholder="2019, or 14 May 2019" enterkeyhint="done" maxlength="40"><button type="submit">Add</button></div>
+    <p id="visitError" class="error" role="alert"></p>
+  </form>
+  <label for="note">Note</label>
+  <textarea id="note" rows="3" maxlength="5000" placeholder="The night train from Lisbon"></textarea>
+  <div class="acts">
+    <button type="button" id="pinIt" hidden></button>
+    <button type="button" id="remove" class="danger">Remove stamp</button>
+    <button type="button" class="go" data-close>Done</button>
+  </div>
+</dialog>
+
+<dialog id="which" aria-labelledby="whichName">
+  <h2 id="whichName"></h2>
+  <p id="whichWords"></p>
+  <div class="acts" id="whichActs"></div>
+</dialog>
+</body>
+</html>

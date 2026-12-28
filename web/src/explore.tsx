@@ -4,25 +4,29 @@ import { api, call, send, type Me } from './api';
 import { DeviceLine } from './device-line';
 import { Ask } from './ask';
 import { AskThere } from './ask-there';
-import { PITCH, SHELVES, type Idea, type Shelf } from './ideas';
+import { PITCH, SHELVES, type Idea, type Tag } from './ideas';
 import { androidApp, installLink } from './install';
 import { inApp } from './native';
 import { AgentsUnknown, Back, ConnectCard, Failed, Heading, Joined, Link, Loading, NotFound, Problem, useAction, useAgents, useLoad } from './ui';
 
-let loaded: Promise<Idea[]> | undefined;
-
-/** The ideas, fetched once for both screens. A fetch that failed is tried again the next time a screen asks. */
-function ideas(): Promise<Idea[]> {
-  return (loaded ??= call<Idea[]>('/ideas.json').catch((error) => {
-    loaded = undefined;
-    throw error;
-  }));
+/** A static list, fetched once for every screen. A fetch that failed is tried again the next time a screen asks. */
+function once<T>(path: string): () => Promise<T[]> {
+  let loaded: Promise<T[]> | undefined;
+  return () =>
+    (loaded ??= call<T[]>(path).catch((error) => {
+      loaded = undefined;
+      throw error;
+    }));
 }
+const ideas = once<Idea>('/ideas.json');
+const tags = once<Tag>('/tags.json');
 
 // Each idea has its own logo, drawn as an app's icon is: a square SVG, which the page rounds like an app's.
 const Logo = ({ slug, size }: { slug: string; size: number }) => <img class="logo" src={`/ideas/${slug}.svg`} alt="" width={size} height={size} />;
 
-/** Ideas as links to their pages, each with its logo, its name and what it is. */
+const Tags = ({ of }: { of: Idea }) => <span class="tags">{of.tags.join(' · ')}</span>;
+
+/** Ideas as links to their pages, each with its logo, its name, what it is and its tags. */
 const IdeaList = ({ list }: { list: Idea[] }) => (
   <ul class="ideas">
     {list.map((i) => (
@@ -32,6 +36,7 @@ const IdeaList = ({ list }: { list: Idea[] }) => (
           <span>
             <strong>{i.name}</strong>
             <span class="muted">{i.about}</span>
+            <Tags of={i} />
           </span>
         </Link>
       </li>
@@ -41,14 +46,13 @@ const IdeaList = ({ list }: { list: Idea[] }) => (
 
 /** The ideas that are examples, in Explore's order: each links to its page, where it is added as it is. */
 export function Examples({ title }: { title: string }) {
-  const all = useLoad(ideas);
-  if (all.error) return <Failed error={all.error} />;
-  if (!all.data) return <Loading />;
-  const list = all.data;
+  const { data, error } = useLoad(ideas);
+  if (error) return <Failed error={error} />;
+  if (!data) return <Loading />;
   return (
     <section aria-labelledby="examples">
       <h2 id="examples">{title}</h2>
-      <IdeaList list={SHELVES.flatMap((s) => list.filter((i) => i.example && i.shelf === s.id))} />
+      <IdeaList list={SHELVES.flatMap((s) => data.filter((i) => i.example && i.shelf === s.id))} />
     </section>
   );
 }
@@ -96,12 +100,17 @@ function AsItIs({ example, name, devices }: { example: string; name: string; dev
 // the Connect card in place, and the ask box once one is connected (useAgents).
 export function Explore({ me }: { me: Me | null }) {
   const { agents, check, joined } = useAgents(!!me);
-  const all = useLoad(ideas);
+  const { data, error } = useLoad(ideas);
   const [query, setQuery] = useState('');
-  const [shelf, setShelf] = useState<Shelf | null>(null);
-  const q = query.trim().toLowerCase();
-  const found = (all.data ?? []).filter((i) => !q || `${i.name} ${i.about} ${i.gets.join(' ')} ${i.ask}`.toLowerCase().includes(q));
-  const shown = found.filter((i) => !shelf || i.shelf === shelf);
+  const { data: kinds } = useLoad(tags);
+  const [tag, setTag] = useState<Tag | null>(null);
+  // The heading waits for the list: with it the server's words for this screen go (Heading in ui.tsx).
+  if (!data && !error) return <Loading at="home" />;
+  const words = query.trim();
+  const none = `No ideas match “${words}”. `;
+  const q = words.toLowerCase();
+  const found = (data ?? []).filter((i) => !q || `${i.name} ${i.about} ${i.gets.join(' ')} ${i.tags.join(' ')} ${i.ask}`.toLowerCase().includes(q));
+  const shown = found.filter((i) => !tag || i.tags.includes(tag.name));
   return (
     <>
       <Heading title="Explore" />
@@ -111,54 +120,74 @@ export function Explore({ me }: { me: Me | null }) {
         Search ideas
       </label>
       <input id="search" type="search" placeholder="Search ideas" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
-      <div class="chips" role="group" aria-label="Shelves">
-        {SHELVES.map((s) => (
-          <button key={s.id} type="button" aria-pressed={shelf === s.id} onClick={() => setShelf(shelf === s.id ? null : s.id)}>
-            {s.label}
+      <div class="chips" role="group" aria-label="Tags">
+        {kinds?.map((t) => (
+          <button key={t.name} type="button" aria-pressed={tag === t} onClick={() => setTag(tag === t ? null : t)}>
+            {t.name}
           </button>
         ))}
       </div>
+      {tag && found.length > 0 && (
+        <>
+          <p class="muted">{tag.line}</p>
+          {!me ? (
+            <p>
+              <Link to="/signin">Sign in</Link> to ask for your own.
+            </p>
+          ) : agents?.length === 0 ? (
+            <p>
+              <Link to="/settings#connect">Connect an agent</Link> to ask for your own.
+            </p>
+          ) : !agents ? null : inApp() ? (
+            <AskThere>For one of your own,</AskThere>
+          ) : (
+            // One box for every tag: it follows the tag, and keeps what you typed.
+            <Ask id="start" title="Start your own" agents={agents} initial={tag.start} wide />
+          )}
+        </>
+      )}
       <Joined agent={joined} />
-      {all.error ? (
-        <Failed error={all.error} />
-      ) : !all.data ? (
-        <Loading />
+      {error ? (
+        <Failed error={error} />
       ) : shown.length === 0 ? (
         found.length > 0 ? (
-          // The search finds ideas, only on other shelves: offer those before asking for something new.
+          // The search finds ideas, only under other tags: offer those before asking for something new.
           <p class="muted">
-            Nothing {SHELVES.find((s) => s.id === shelf)!.label.toLowerCase()} matches “{query.trim()}”.{' '}
+            Nothing tagged {tag!.name} matches “{words}”.{' '}
             <button
               type="button"
               class="link"
               onClick={() => {
-                setShelf(null);
-                document.getElementById('search')?.focus();
+                setTag(null);
+                document.querySelector<HTMLInputElement>('#search')?.focus();
               }}
             >
-              Search every shelf
+              Search every idea
             </button>
           </p>
         ) : agents === null ? (
           <AgentsUnknown check={check} />
         ) : agents === undefined ? (
           <Loading />
-        ) : agents.length > 0 && inApp() ? (
-          <AskThere>No ideas match “{query.trim()}”. For an app like that,</AskThere>
-        ) : agents.length > 0 ? (
-          <>
-            <p class="muted">No ideas match “{query.trim()}”. Ask your agent for it instead.</p>
-            {/* One box for the whole search: it follows the search words as they change. */}
-            <Ask id="explore-ask" title="Ask for it anyway" agents={agents} initial={query.trim()} wide />
-          </>
+        ) : agents.length ? (
+          inApp() ? (
+            <AskThere>{none}For an app like that,</AskThere>
+          ) : (
+            <>
+              <p class="muted">{none}Ask your agent for it instead.</p>
+              {/* One box for the whole search: it follows the search words as they change. */}
+              <Ask id="explore-ask" title="Ask for it anyway" agents={agents} initial={words} wide />
+            </>
+          )
         ) : me ? (
           <>
-            <p class="muted">No ideas match “{query.trim()}”. Connect an agent to ask for exactly what you want.</p>
+            <p class="muted">{none}Connect an agent to ask for exactly what you want.</p>
             <ConnectCard />
           </>
         ) : (
           <p class="muted">
-            No ideas match “{query.trim()}”. <Link to="/signin">Sign in</Link> to ask for exactly what you want.
+            {none}
+            <Link to="/signin">Sign in</Link> to ask for exactly what you want.
           </p>
         )
       ) : (
@@ -178,17 +207,10 @@ export function Explore({ me }: { me: Me | null }) {
 
 export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
   const { agents, check, joined } = useAgents(!!me);
-  const all = useLoad(ideas);
-  if (all.error)
-    return (
-      <>
-        <Back to="/explore" name="Explore" />
-        <Failed error={all.error} />
-      </>
-    );
-  if (!all.data) return <Loading />;
-  const idea = all.data.find((i) => i.slug === slug);
-  if (!idea) return <NotFound to="/explore" name="Explore" />;
+  const { data, error } = useLoad(ideas);
+  if (!data && !error) return <Loading />;
+  const idea = data?.find((i) => i.slug === slug);
+  if (!idea) return <NotFound to="/explore" name="Explore" error={error} />;
   const shelf = SHELVES.find((s) => s.id === idea.shelf)!;
   return (
     <>
@@ -196,12 +218,15 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
       <div class="apphead">
         <Logo slug={idea.slug} size={72} />
         <div>
-          <Heading title={idea.name} />
+          <Heading title={idea.page?.title ?? idea.name}>{idea.name}</Heading>
           <p class="muted">{idea.about}</p>
         </div>
       </div>
       <p class="muted">
         <strong>{shelf.label}.</strong> {shelf.line}
+      </p>
+      <p>
+        <Tags of={idea} />
       </p>
       <section class="card" aria-labelledby="gets">
         <h2 id="gets">What you get</h2>
@@ -217,12 +242,23 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
         <AgentsUnknown check={check} />
       ) : agents === undefined ? (
         <Loading />
-      ) : agents.length === 0 && me ? (
+      ) : agents.length ? (
+        inApp() ? (
+          <AskThere>For an app like this,</AskThere>
+        ) : (
+          <>
+            <div class="long">
+              <Ask id="idea" title="Make it yours" agents={agents} initial={idea.ask} wide />
+            </div>
+            <p class="muted center-link">Change anything before you ask, and ask for changes any time after.</p>
+          </>
+        )
+      ) : me ? (
         <>
           <p class="muted">Connect an agent once, then ask it for an app like this.</p>
           <ConnectCard />
         </>
-      ) : agents.length === 0 ? (
+      ) : (
         <section class="card" aria-labelledby="connect-first">
           <h2 id="connect-first">Sign in to make this app yours</h2>
           <p>
@@ -231,16 +267,10 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
             </Link>
           </p>
         </section>
-      ) : inApp() ? (
-        <AskThere>For an app like this,</AskThere>
-      ) : (
-        <>
-          <div class="long">
-            <Ask id="idea" title="Make it yours" agents={agents} initial={idea.ask} wide />
-          </div>
-          <p class="muted center-link">Change anything before you ask, and ask for changes any time after.</p>
-        </>
       )}
+      {idea.page?.body.map((words) => (
+        <p>{words}</p>
+      ))}
     </>
   );
 }

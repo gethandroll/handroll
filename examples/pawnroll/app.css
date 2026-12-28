@@ -51,21 +51,6 @@ body {
 button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, a:focus-visible { outline: 3px solid var(--gold-bright); outline-offset: 2px; }
 
-/* Update slip */
-#update { margin: 0 0 14px; }
-#reload {
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 14px;
-  border: 1.5px solid var(--gold);
-  border-radius: 8px;
-  background: rgba(224, 168, 74, 0.16);
-  color: var(--gold-bright);
-  font: 700 0.82rem/1.3 var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
 /* Typography & Section Headers */
 .kicker {
   display: block;

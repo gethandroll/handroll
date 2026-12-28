@@ -1,5 +1,6 @@
 import { handroll } from '/_handroll/client.js';
 import { toast } from '/_handroll/ui.js';
+import { settle } from '/_handroll/lib/settle@1.0.1/index.js';
 import {
   N, ROUNDS, VAL, NAME, PRICE, ARMY_MAX, TACTICS, BOSSES,
   newRun, startRound, moves, applyMove, clone, threatened, deploySquares, enemiesLeft,
@@ -262,6 +263,9 @@ async function endRun(won, why) {
   run.result = { won, why, cleared };
   save();
   renderOver();
+  // A tap meant for the game presses none of the result's buttons: they wait until the tapping stops.
+  // The enemy takes 420 ms to answer, so a player's taps can come most of a second apart.
+  settle($('#over'), { quiet: 1000 });
   try {
     await handroll.records.create('run', {
       rounds_cleared: cleared, won, captures: run.captures, gold_earned: run.earned,
@@ -438,8 +442,6 @@ $('#forfeit-confirm').addEventListener('click', () => {
   lose('You forfeited the run.');
 });
 
-handroll.on('update-ready', () => { $('#update').hidden = false; });
-$('#reload').addEventListener('click', () => handroll.applyUpdate());
 handroll.on('write-failed', (error) => toast(`Not saved: ${error.message}`));
 handroll.on('auth-required', () => toast('Sign in again to save your runs.', { action: { label: 'Sign in', onAction: () => location.assign('/install') } }));
 

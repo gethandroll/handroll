@@ -1,0 +1,162 @@
+{
+  "about": "Records any sound, turns it into a creature on a pad, and lets you tap sixteen of them into a beat.",
+  "slug": "thump",
+  "name": "Thump",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"t\" x1=\"0.2\" y1=\"0\" x2=\"0.75\" y2=\"1\"><stop offset=\"0\" stop-color=\"#efff8a\"/><stop offset=\"0.55\" stop-color=\"#c8ff00\"/><stop offset=\"1\" stop-color=\"#8fd100\"/></linearGradient></defs><ellipse cx=\"62\" cy=\"113\" rx=\"40\" ry=\"5\" fill=\"#4d0061\" opacity=\"0.45\"/><path d=\"M38 92h15v15a5 5 0 0 1-5 5H33a4 4 0 0 1-3-7l8-5zM82 92H67v15a5 5 0 0 0 5 5h15a4 4 0 0 0 3-7l-8-5z\" fill=\"#6d9f00\"/><path d=\"M60 18Q69 18 72 21Q75 24 81 22Q87 20 89 25Q90 29 98 29Q105 29 103 35Q101 41 106 44Q110 47 107 52Q104 56 108 61Q112 65 106 68Q99 70 100 75Q100 80 95 81Q89 82 89 87Q88 93 82 91Q76 89 72 93Q69 97 60 97Q51 97 48 93Q44 89 38 91Q32 93 31 87Q31 82 25 81Q20 80 20 75Q21 70 14 68Q8 65 12 61Q16 56 13 52Q10 47 14 44Q19 41 17 35Q15 29 22 29Q30 29 31 25Q33 20 39 22Q45 24 48 21Q51 18 60 18Z\" fill=\"url(#t)\"/><circle cx=\"43\" cy=\"45\" r=\"14\" fill=\"#fff\"/><circle cx=\"77\" cy=\"45\" r=\"14\" fill=\"#fff\"/><circle cx=\"47\" cy=\"47\" r=\"7\" fill=\"#1b0033\"/><circle cx=\"73\" cy=\"47\" r=\"7\" fill=\"#1b0033\"/><path d=\"M39 66h42c0 17-8 26-21 26s-21-9-21-26z\" fill=\"#1b0033\"/><path d=\"M47 85c3-7 23-7 26 0-3 5-7 7-13 7s-10-2-13-7z\" fill=\"#ff1f3d\"/></svg>",
+  "accent": "#000059",
+  "kinds": [
+    {
+      "name": "beat",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A loop of 1, 2 or 4 bars on sixteen pads.",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "bpm": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 200,
+            "description": "Beats a minute"
+          },
+          "swing": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50,
+            "description": "How much later every second step falls, in percent of a step: 0 is straight, 33 swings like a triplet"
+          },
+          "bars": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "description": "Length of the loop, 16 steps a bar"
+          },
+          "pads": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "One entry for each pad in use. A pad left out is empty",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "pad": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16,
+                  "description": "From the top left; 13 to 16 are the bottom row, under the thumb"
+                },
+                "sound": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "The id of a sound record, or one of the app's own: kit:kick, kit:snare, kit:hat, kit:open, kit:clap, kit:rim, kit:shaker, kit:cowbell, kit:bass, kit:stab, kit:bell, kit:voice, kit:tom, kit:zap, kit:pluck, kit:hum"
+                },
+                "steps": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[xo.]*$",
+                  "description": "A letter for each step: x is a hit, o a soft one, . a rest. x...x...x...x... is a hit on every beat of one bar"
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000,
+                  "description": "Where the sound begins, in milliseconds"
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 60000,
+                  "description": "Where it ends, in milliseconds. Left out, at its end"
+                },
+                "pitch": {
+                  "type": "integer",
+                  "minimum": -24,
+                  "maximum": 24,
+                  "description": "Semitones up or down"
+                },
+                "volume": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "description": "80 when left out"
+                },
+                "back": {
+                  "type": "boolean",
+                  "description": "Played backwards"
+                },
+                "mute": {
+                  "type": "boolean",
+                  "description": "Silent in the loop; a finger still plays it"
+                }
+              },
+              "required": [
+                "pad"
+              ]
+            }
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "search_fields": [
+        "title"
+      ]
+    },
+    {
+      "name": "sound",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A recording that pads of any beat can use.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "file": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The recording, up to 8 seconds: the app keeps it as a WAV of one channel, 16 bits and 32,000 samples a second"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000,
+            "description": "Where the sound begins in the recording, in milliseconds"
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60000,
+            "description": "Where it ends, in milliseconds"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ],
+      "file_fields": [
+        "file"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "beat": "write",
+      "sound": "write"
+    },
+    "microphone": true
+  }
+}

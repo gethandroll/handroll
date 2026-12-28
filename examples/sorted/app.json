@@ -1,0 +1,142 @@
+{
+  "about": "Sixteen words, four hidden groups of four. A puzzle a day that sets out to fool you fairly, and any your agent writes about your own life.",
+  "slug": "sorted",
+  "name": "Sorted",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><path d=\"M14 22l24-6 14 56H24z\" fill=\"#ff6a3d\"/><path d=\"M44 4h28v66H44z\" fill=\"#fff\"/><path d=\"M82 14l25 6-13 56H70z\" fill=\"#f6ff2e\"/><path d=\"M4 48h112v20H4z\" fill=\"#00591f\"/><path d=\"M0 56h120v54a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z\" fill=\"#04120a\"/><path d=\"M32 68h56v17H32z\" fill=\"#fff\"/><path d=\"M46 95h28a14 14 0 0 1-28 0z\" fill=\"#f6ff2e\"/></svg>",
+  "accent": "#ffb3a7",
+  "layers": [{ "name": "games", "version": "1.2.0" }],
+  "kinds": [
+    {
+      "name": "puzzle",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A puzzle you write for the owner: sixteen words that hide four groups of four, each with a link. Write it about their life (people, places, sayings, habits), and never about something that hurts. What makes one good: at least four words that look at home in a second group; every word of the hardest group among them, since a word that fits nowhere else gives the trick away; links with an idea in them (things Dad says when he is late) rather than a bare list; one group with a play on words. Then check it as a stranger would: try every word in every other group. There must be one way to sort all sixteen. If two ways are right, change a word, or name the word in also_fits. Do not tell the owner the answers.",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Shown before it is played, so it must give nothing away, as Sunday at Grandma’s"
+          },
+          "groups": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Four groups, from the plainest to the one that makes them groan",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "link": {
+                  "type": "string",
+                  "maxLength": 90,
+                  "description": "What the four words share, shown when the group is found: short and exact, as Dad’s excuses. A different one for every group"
+                },
+                "words": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "Four words. All sixteen in the puzzle must differ, and capitals and accents make no difference: Zoë and ZOE are the same",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 26,
+                    "description": "A word or a very short phrase, shown in capitals; under 12 letters looks best"
+                  }
+                },
+                "how": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "For a play on words, how each word does it, shown at the end: KITTEN hides TEN, STONE hides ONE. Leave it out for a plain group"
+                }
+              },
+              "required": ["link", "words"]
+            }
+          },
+          "also_fits": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "Words that truly belong in a second group as well. If that makes a second right way to sort all sixteen, both are then taken as right. Better is a puzzle that needs none",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "word": { "type": "string", "maxLength": 26, "description": "One of the sixteen words, as written in its group" },
+                "group": { "type": "integer", "minimum": 1, "maximum": 4, "description": "The other group it fits, counted from 1" }
+              },
+              "required": ["word", "group"]
+            }
+          },
+          "traps": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "Said when the puzzle is over, one for each word that misleads. Include every word of the last group",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "word": { "type": "string", "maxLength": 26 },
+                "note": { "type": "string", "maxLength": 240, "description": "One sentence, as: BASS looked like a fish, and is what Uncle Leo plays." }
+              },
+              "required": ["word", "note"]
+            }
+          },
+          "day": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "Optional, as 2027-03-14: the puzzle stays shut until that day, for a birthday. Leave it out for one that can be played at once"
+          }
+        },
+        "required": ["title", "groups"]
+      },
+      "search_fields": ["title"]
+    },
+    {
+      "name": "game",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "How the owner played one puzzle, written by the app: one record a puzzle. The first game of it to be finished and saved counts.",
+        "properties": {
+          "puzzle": { "type": "string", "description": "n12 for No. 12 of the cabinet, or the id of a puzzle record" },
+          "name": { "type": "string", "description": "The puzzle’s name when it was played" },
+          "guesses": {
+            "type": "array",
+            "description": "Every four words that were tried, in order, right and wrong",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "words": { "type": "array", "items": { "type": "string" } },
+                "at": { "type": "integer", "description": "When, in milliseconds since 1970" }
+              },
+              "required": ["words", "at"]
+            }
+          },
+          "result": { "type": "string", "enum": ["solved", "lost"], "description": "Absent while it is being played" },
+          "mistakes": { "type": "integer", "minimum": 0, "maximum": 4 },
+          "day": { "type": "string", "description": "The date it was the day’s puzzle for, if it was played as that" },
+          "ended": { "type": "string", "description": "The date on the phone when it was finished" },
+          "again": {
+            "type": "array",
+            "description": "Days on which the puzzle came round once more as the day’s own and was finished again",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "day": { "type": "string" },
+                "result": { "type": "string", "enum": ["solved", "lost"] },
+                "mistakes": { "type": "integer", "minimum": 0, "maximum": 4 }
+              },
+              "required": ["day", "result", "mistakes"]
+            }
+          }
+        },
+        "required": ["puzzle", "name", "guesses", "mistakes"]
+      },
+      "search_fields": ["name"]
+    }
+  ],
+  "grants": { "records": { "puzzle": "read", "game": "write" } }
+}

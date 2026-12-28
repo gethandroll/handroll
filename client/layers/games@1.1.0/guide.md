@@ -35,7 +35,7 @@ Import these tested modules from `/_handroll/lib/<id>/index.js`. Use them; write
 
 ## What a game here cannot be
 
-**Not possible:** live multiplayer, a leaderboard across people, play between two devices in real time. **Possible:** solo play, passing one phone round, a daily puzzle from the date, your own history and bests.
+**Not possible:** play between two devices in real time, a table with strangers. **Possible:** a leaderboard in a shared app (read `shared`), passing one phone round, a daily puzzle from the date.
 
 **On an iPhone** there is no vibration, no orientation lock and no full screen.
 
@@ -85,7 +85,6 @@ loop.start();
 - Save at the end of a run, level or turn, never in the loop: an account has 120 writes a minute.
 - One `run` record for each finished run gives history and bests. A long game keeps one `save` record. Device choices such as sound go in `localStorage`, inside `try`.
 - Show the result before the save ends; say if it failed.
-- Show "update ready" on the menu, not mid-run: `applyUpdate()` reloads the page.
 
 ## Test it
 

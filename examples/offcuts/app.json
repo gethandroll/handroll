@@ -3,7 +3,7 @@
   "slug": "offcuts",
   "name": "Offcuts",
   "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"a\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#fffaf0\"/><stop offset=\"1\" stop-color=\"#ecd9c6\"/></linearGradient><linearGradient id=\"b\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffce5c\"/><stop offset=\"1\" stop-color=\"#e09a22\"/></linearGradient></defs><path d=\"M8 9l6-4 6 4 6-4 6 4 6-4 6 4v36l6-4 6 4 6-4 6 4 6-4 6 4 6-4 6 4v44l-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4z\" fill=\"#5f1431\"/><path d=\"M5 6l6-4 6 4 6-4 6 4 6-4 6 4v36l6-4 6 4 6-4 6 4 6-4 6 4 6-4 6 4v44l-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4-6 4-6-4z\" fill=\"url(#a)\"/><path d=\"M13 14h20v36h48v28H13z\" fill=\"none\" stroke=\"#b23a63\" stroke-width=\"4.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-dasharray=\"8 7.5\"/><path d=\"M53 8l5-3 5 3 5-3 5 3 5-3 5 3 5-3 5 3v24l-5 3-5-3-5 3-5-3-5 3-5-3-5 3-5-3z\" fill=\"url(#b)\"/></svg>",
-  "accent": "#b23a63",
+  "accent": "#e0246e",
   "layers": [{ "name": "games", "version": "1.2.0" }],
   "kinds": [
     {

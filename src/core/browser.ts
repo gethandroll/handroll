@@ -6,12 +6,13 @@ import type { Page } from '@cloudflare/playwright';
 import { CoreError, LIMITS, type BrowserCore, type BrowserRun, type WidthCheck } from '../contract';
 import { appHost } from '../host';
 import { RUN_COOKIE, clockAt, runCookie } from '../preview-run';
-import { ownedAppBySlug } from './apps';
+import { reachedAppBySlug } from './apps';
 import { APP_COOKIE, auth, originOf } from './auth';
 import { count } from './counters';
 import { crossing, owned, type Handle } from './db';
 import { WIDTHS, deviceOf, orNull, player, unchecked } from './play';
 import { scratch } from './scratch';
+import { appNotFound } from './reach';
 import { users } from './users';
 
 /**
@@ -215,8 +216,8 @@ export const browser: BrowserCore = {
     // Both are checked before anything is counted or the scratch started again.
     const at = input.at === undefined ? undefined : clockAt(input.at, Date.now());
     const timezone = input.timezone === undefined ? undefined : checkZone(input.timezone);
-    const app = await ownedAppBySlug(env, actor.owner, appSlug);
-    if (!app) throw new CoreError(404, 'not_found', `No app "${appSlug}". Call list_apps to see the apps that exist.`);
+    const app = await reachedAppBySlug(env, actor, appSlug);
+    if (!app) throw appNotFound(actor, `No app "${appSlug}". Call list_apps to see the apps that exist.`);
     if (app.draft_version === null)
       throw new CoreError(409, 'conflict', 'This app has no draft to run. Upload files with write_app_files first; that starts a draft.');
 

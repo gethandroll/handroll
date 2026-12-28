@@ -6,28 +6,20 @@ import type { Context } from 'hono';
 // The package ships its browser build only as a UMD file outside its export map, hence the path.
 import webauthnBrowser from '../../node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js?raw';
 import { jsonBody } from '../body';
-import { CoreError, LIMITS, TERMS_VERSION, type Actor, type SignupDoor } from '../contract';
+import { ALL_TAKEN, CoreError, LIMITS, TERMS_VERSION, type Actor, type Reach, type SignupDoor } from '../contract';
 import { MARK } from '../mark';
 import { approvals } from '../core/approvals';
 import { SESSION_COOKIE, auth, requestOrigin, sha256Hex } from '../core/auth';
 import { agentClient, demoKept } from '../core/counters';
 import { ASKED_COOKIE, ASKED_OPTIONS, addOnce, askedFor } from '../core/demos';
 import { asCoreError } from '../core/errors';
+import { ownApps } from '../core/reach';
 import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { review, reviewMark } from '../core/review';
 import { doorOf, signup } from '../core/signup';
 import { GATE_LABELS } from '../headline';
-import {
-  CANNOT,
-  CHECK_FAILED,
-  FULL_LEAD,
-  INVITE_ONLY_LEAD,
-  MAKE_ACCOUNT_BUTTON,
-  PASSKEY_KEPT,
-  RECOVERY_LEAD,
-  USERNAME_RULE,
-  WAITLIST_BUTTON,
-} from '../../web/src/account-words';
+import { CANNOT, INVITE_ONLY_LEAD, MAKE_ACCOUNT_BUTTON, PASSKEY_KEPT, RECOVERY_LEAD, USERNAME_RULE, WAITLIST_BUTTON } from '../../web/src/account-words';
+import { REACH_STYLE, reachFields, type ReachApp } from '../reach-form';
 import { isSharedClient, type AgentProps } from './grants';
 import { oauthApi } from './routes';
 
@@ -163,8 +155,8 @@ const ALLOW = `
     event.preventDefault();
     button.focus();
   });
-  // So would Enter on the box that adds a demo's app, which is there only when one was asked for. There it does nothing.
-  form.elements.namedItem('demo')?.addEventListener('keydown', (event) => event.key === 'Enter' && event.preventDefault());
+  // So would Enter on a box to tick or a choice. There it does nothing.
+  for (const box of form.querySelectorAll('[type=checkbox], [type=radio]')) box.addEventListener('keydown', (event) => event.key === 'Enter' && event.preventDefault());
   const again = (text) => {
     button.disabled = false;
     button.focus();
@@ -294,14 +286,14 @@ const JOIN = `
         ));
       document.getElementById('on').addEventListener('click', () => location.reload());
     } catch (error) {
-      // Full for the day, or closed, since the page loaded: the page as it is now says so.
+      // Full, or closed, since the page loaded: the page as it is now says so.
       if (error.code === 'signup_full' || error.status === 404) return location.reload();
       // The token is spent, or was refused, so the next try waits for a fresh one.
       awaitToken();
       if (check) turnstile.reset(check);
       button.disabled = false;
       (error.field === 'username' ? join.elements.username : button).focus();
-      out.textContent = error.code === 'turnstile' ? '${CHECK_FAILED}' : say(error, asked);
+      out.textContent = say(error, asked);
     }
   });
 `;
@@ -355,7 +347,7 @@ const shell = (nonce: string, title: string, main: unknown) =>
         <meta name="theme-color" content="#c23a2b" />
         <title>${title}</title>
         <style nonce="${nonce}">
-          ${raw(STYLE)}
+          ${raw(STYLE + REACH_STYLE)}
         </style>
       </head>
       <body>
@@ -497,7 +489,7 @@ function entrance(nonce: string, who: unknown, { door, site_key, policies, revie
         <section class="second">
           <h2>New to Handroll?</h2>
           <form method="post" action="/waitlist">
-            <p>${door === 'full' ? FULL_LEAD : INVITE_ONLY_LEAD}</p>
+            <p>${door === 'full' ? ALL_TAKEN : INVITE_ONLY_LEAD}</p>
             <label>Email <input type="email" name="email" required autocomplete="email" /></label>
             <div class="actions"><button>${WAITLIST_BUTTON}</button></div>
           </form>
@@ -518,7 +510,7 @@ function entrance(nonce: string, who: unknown, { door, site_key, policies, revie
 function page(
   details: ConsentDescription,
   headers: Headers,
-  form: { handle: string; csrf: string; asks: string[]; reviewer: boolean } | Entrance,
+  form: { handle: string; csrf: string; asks: string[]; reviewer: boolean; apps: ReachApp[]; reach: Reach } | Entrance,
   asked: Asked,
 ) {
   const nonce = crypto.randomUUID();
@@ -538,6 +530,8 @@ function page(
         ></label
       >`
     : '';
+  // Starts from what this agent has now, when it is one connecting again, so an Allow out of habit gives it no more.
+  const choice = reachFields(form.apps, form.reach);
   const body = html`<h1>Connect ${who} to Handroll?</h1>
         <p class="note">${from} It will send you back to <strong id="redirect">${details.redirectHost}</strong>.</p>
         ${
@@ -546,7 +540,7 @@ function page(
             : ''
         }
         <div class="facts">
-          <p><strong>It can</strong> read and change everything you keep in Handroll, and build apps.</p>
+          <p><strong>It can</strong> read and change the apps you let it reach, and build new ones.</p>
           ${
             form.asks.length
               ? html`<p><strong>It asks you first before:</strong></p>
@@ -567,7 +561,7 @@ function page(
               html`<form method="post" action="/oauth/authorize" id="form">
                   <input type="hidden" name="handle" value="${form.handle}" />
                   <input type="hidden" name="csrf" value="${form.csrf}" />
-                  ${adds}
+                  ${choice} ${adds}
                   <label>Name this agent <input type="text" name="name" maxlength="60" value="${details.clientName}" /></label>
                   <label
                     >Review code
@@ -582,7 +576,7 @@ function page(
             : html`<form method="post" action="/oauth/authorize" id="form">
                   <input type="hidden" name="handle" value="${form.handle}" />
                   <input type="hidden" name="csrf" value="${form.csrf}" />
-                  ${adds}
+                  ${choice} ${adds}
                   <input type="hidden" name="challenge_id" value="" />
                   <input type="hidden" name="assertion" value="" />
                   <label>Name this agent <input type="text" name="name" maxlength="60" enterkeyhint="done" value="${details.clientName}" /></label>
@@ -620,8 +614,9 @@ consentRoutes.get('/oauth/authorize', async (c) => {
   // What waits is the owner's own approval rules.
   const gates = await approvals.gates(c.env, session.owner);
   const asks = GATE_LABELS.filter(([gate]) => gates[gate]).map(([, label]) => label);
+  const [reach, apps] = await Promise.all([auth.replacedReach(c.env, client), ownApps(c.env, session.owner)]);
   const reviewer = review.enabled(c.env) && session.owner === c.env.REVIEW_OWNER;
-  return page(details, consent.headers, { handle: consent.handle, csrf: await csrfToken(c, consent.handle), asks, reviewer }, asked);
+  return page(details, consent.headers, { handle: consent.handle, csrf: await csrfToken(c, consent.handle), asks, reviewer, apps, reach }, asked);
 });
 
 // The challenge for the passkey touch behind Allow, bound to this consent request and this session's form.
@@ -685,6 +680,15 @@ consentRoutes.post('/oauth/authorize', async (c) => {
   // The web app that opens with a first message typed, known by where the browser goes back: never by a name, which
   // the client picks and the owner can change.
   const opens = redirectHost === 'claude.ai' ? 'claude' : redirectHost === 'chatgpt.com' ? 'chatgpt' : null;
+  // A form without the choice, from a page of before there was one, changes nothing: the agent keeps what it had.
+  const client = {
+    owner: session.owner,
+    clientId: approved.request.clientId,
+    redirectUri: approved.request.redirectUri,
+    shared: isSharedClient(approved.request.clientId),
+  };
+  const asked = askedFor(form.get('demo')); // nothing when the box was unticked
+  const chosen = form.get('reach') === 'all' ? null : form.get('reach') === 'some' ? form.getAll('app').map(String) : await auth.replacedReach(c.env, client);
   // The agents row, and with it `agentId` in the props, is created when the client redeems the code (routes.ts).
   const { redirectTo } = await api.completeAuthorization({
     request: approved.request,
@@ -698,10 +702,11 @@ consentRoutes.post('/oauth/authorize', async (c) => {
       client: agentClient(clientName, redirectHost),
       redirectUri: approved.request.redirectUri,
       review: mark,
+      // With the demo's app that is about to be added. It is left out when the code is redeemed if that failed.
+      chosen: chosen && asked ? [...chosen, asked.id] : chosen,
     } satisfies AgentProps,
   });
   approved.headers.append('Set-Cookie', FORGET);
-  const asked = askedFor(form.get('demo')); // nothing when the box was unticked
   return leave(approved.headers, redirectTo, asked ? await missed(c, session, asked) : '');
 });
 

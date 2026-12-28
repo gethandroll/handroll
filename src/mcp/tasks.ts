@@ -48,10 +48,11 @@ export function attachTasks(mcp: McpServer, env: Env, paused?: Limit) {
     return {};
   });
 
-  // Acknowledged, and nothing more. Stopping a task in the client ends the following, not the request: it is the
-  // owner's to decide, they may be about to approve from their phone, and get_approval finds its outcome.
+  // Someone who stops a task takes it to be gone, so the request is withdrawn: nobody can approve it after. One already
+  // decided stays as decided. Acknowledged either way, as the extension asks: tasks/get says which it was.
   server.setRequestHandler('tasks/cancel', { params: taskParams }, async ({ taskId }, ctx) => {
-    await approvalOf(taskId, ctx, env, paused);
+    const { approval, actor } = await approvalOf(taskId, ctx, env, paused);
+    await approvals.withdraw(env, actor, approval.id);
     return {};
   });
 }

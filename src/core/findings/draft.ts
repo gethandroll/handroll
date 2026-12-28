@@ -25,6 +25,7 @@ export async function checkDraft(env: Env, written: WrittenFile[], entries: File
   const found = check(written, paths, libraries, retiring);
   const given = new Set(written.map((f) => f.path));
   const others = entries.filter((f) => /\.html$/i.test(f.path) && !given.has(f.path));
-  if (others.length === 0 || !found.breaks.some((f) => ['bare-import', 'missing-path', 'other-host', 'ts-not-served'].includes(f.rule))) return found;
+  if (others.length === 0 || ![...found.breaks, ...found.notes].some((f) => ['bare-import', 'missing-path', 'other-host', 'ts-not-served'].includes(f.rule)))
+    return found;
   return check(written, paths, libraries, retiring, await pagesOf(env, others));
 }

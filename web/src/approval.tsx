@@ -12,11 +12,11 @@ import {
   type ScriptGrants,
   type VersionDiff,
 } from '../../src/contract';
-import { approvalHeadline, called, contacts, grantChanges, grantSentences, grantsKept, scriptGrantsOf } from '../../src/headline';
+import { approvalHeadline, called, contacts, grantChanges, grantSentences, grantsKept, isWithdrawn, scriptGrantsOf } from '../../src/headline';
 import { ApiError, api, send, get, type Me } from './api';
 import { devicesSaid } from './device-line';
-import { touch } from './settings';
-import { AppIcon, Back, BriefView, Heading, Link, Loading, Problem, Unavailable, useAction, useLoad } from './ui';
+import { touch } from './signin';
+import { AppIcon, Back, BriefView, Heading, Link, Loading, NotFound, Problem, go, useAction, useLoad } from './ui';
 import { Unshown } from './unshown';
 import {
   PICTURES,
@@ -230,6 +230,19 @@ function Changes({ diff, name, open, version, commit }: { diff: VersionDiff; nam
   );
 }
 
+/** A heading over a plain list of sentences; nothing when there are none. */
+const titled = (title: string, lines: string[]) =>
+  lines[0] && (
+    <>
+      <h2>{title}</h2>
+      <ul class="plainlist">
+        {lines.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ul>
+    </>
+  );
+
 /**
  * What a script would be allowed to do. A request carries the whole set, not only what it adds. When it adds to
  * grants already given (`before`), what is new comes first and what was already allowed follows, each said once.
@@ -249,21 +262,10 @@ function Script({
 }) {
   const more = before ? grantChanges(before, grants, name, connections, a.schedule_words) : [];
   const kept = more.length ? grantsKept(before!, grants, name, connections, a.schedule_words) : [];
-  const list = (title: string, lines: string[]) =>
-    lines[0] && (
-      <>
-        <h2>{title}</h2>
-        <ul class="plainlist">
-          {lines.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ul>
-      </>
-    );
   return (
     <>
-      {more.length ? list('What is new', more) : list(`What ${name} will be allowed to do`, grantSentences(grants, name, connections, a.schedule_words))}
-      {list('Already allowed', kept)}
+      {more.length ? titled('What is new', more) : titled(`What ${name} will be allowed to do`, grantSentences(grants, name, connections, a.schedule_words))}
+      {titled('Already allowed', kept)}
       {!!grants.hosts?.length && (
         <p>
           It can contact only the {grants.hosts.length === 1 ? 'address' : 'addresses'} listed here
@@ -376,16 +378,7 @@ function Facts({
     const more = app && a.status === 'pending' ? added(p.kinds, app) : [];
     return (
       <>
-        {more.length > 0 && (
-          <>
-            <h2>What is new</h2>
-            <ul class="plainlist">
-              {more.map((m) => (
-                <li key={m}>{m}</li>
-              ))}
-            </ul>
-          </>
-        )}
+        {titled('What is new', more)}
         {keeps(p.kinds)}
         {p.grants && <p>{youCan(p.kinds, p.grants.records, true)}</p>}
         {loadsPictures(p.kinds) && <p>{PICTURES}</p>}
@@ -494,6 +487,11 @@ function Facts({
           <p>Handroll always asks before new code like this goes live.</p>
         </>
       )}
+      {a.agents_off && (
+        <p>
+          {a.agents_off_words} To let them back in, open <Link to={`/apps/${a.app_id}/people`}>Use it together</Link>.
+        </p>
+      )}
       {p.brief && <BriefChange a={a} app={app} brief={p.brief} name={name} />}
     </>
   );
@@ -544,7 +542,8 @@ function Technical({ a }: { a: ApprovalView }) {
 
 /** `onPending` hears what still waits once this approval is decided, so the count on the home screen icon follows at once. */
 export function Approval({ id, me, pending, onPending }: { id: string; me: Me; pending: ApprovalView[]; onPending: (list: ApprovalView[]) => void }) {
-  const a = useLoad(() => get.approval(id));
+  // A version that waits for a change of what the app keeps opens that one, which offers the version next.
+  const a = useLoad(() => get.approval(id).then((x) => (x.after && go(`/approvals/${x.after}`, true), x)));
   const loaded = a.data;
   const app = useLoad(() => (loaded?.app_id ? get.app(loaded.app_id) : Promise.resolve(null)), [loaded?.app_id]);
   // A key the request counts on may have been removed since it was asked: approving would only fail, so say so first.
@@ -562,7 +561,7 @@ export function Approval({ id, me, pending, onPending }: { id: string; me: Me; p
   // What still waits once this one is decided, asked for afresh: another may have been decided elsewhere meanwhile.
   const [next, setNext] = useState<ApprovalView[]>([]);
   const act = useAction();
-  if (a.error) return <Unavailable error={a.error} />;
+  if (a.error) return <NotFound error={a.error} />;
   const currentApp = loaded?.app_id ? (app.data?.id === loaded.app_id ? app.data : undefined) : null;
   if (!loaded || (loaded.app_id && currentApp === undefined && !app.error) || (worded && !keys.data && !keys.error)) return <Loading />;
   const view = decided ?? loaded;
@@ -603,47 +602,38 @@ export function Approval({ id, me, pending, onPending }: { id: string; me: Me; p
   if (decided) {
     const ok = decided.status === 'approved';
     const result = decided.result as AppDetail | null;
-    const isPublish = ok && wanted.type === 'publish' && !!result?.url;
+    const isPublish = ok && wanted.type === 'publish' && result?.url;
     const see = ok && result?.slug && (
       <Link to={`/apps/${result.slug}`} class="button plain">
         See {result.name}
       </Link>
     );
-    const review = next.length > 0 && (
+    const review = next[0] && (
       <Link to={`/approvals/${next[0].id}`} class={isPublish ? 'button plain' : 'button action'}>
         Review next request ({next.length} waiting)
       </Link>
     );
     return (
       <>
-        {(isPublish || next.length > 0) && <Back to="/" name="Apps" />}
+        <Back to="/" name="Apps" />
         <Heading title={ok ? 'Approved' : 'Not allowed'} />
         <p>{ok ? 'The change has been made.' : 'Nothing was changed.'}</p>
         <p>
           <strong>You can go back to your agent now.</strong>
         </p>
+        {isPublish && current?.live_version && (
+          <p>If {result!.name} looks the same when you open it, tap “New version ready” in it, or close it and open it again.</p>
+        )}
         <div class="row">
           {isPublish ? (
-            <>
-              <a href={result!.url} class="button action">
-                Open {result!.name}
-              </a>
-              {see}
-              {review}
-            </>
-          ) : review ? (
-            <>
-              {review}
-              {see}
-            </>
+            <a href={isPublish} class="button action">
+              Open {result!.name}
+            </a>
           ) : (
-            <>
-              {see}
-              <Link to="/" class="button plain">
-                Back to Apps
-              </Link>
-            </>
+            review
           )}
+          {see}
+          {isPublish && review}
         </div>
       </>
     );
@@ -732,7 +722,13 @@ export function Approval({ id, me, pending, onPending }: { id: string; me: Me; p
           {/* An approval that could not be applied is recorded as not allowed; why stays on the page. */}
           <Problem>{act.error}</Problem>
           <p role="status">
-            <strong>{view.status === 'approved' ? 'You approved this.' : 'This was not allowed.'}</strong>
+            <strong>
+              {isWithdrawn(view)
+                ? `${view.agent_name} withdrew this request, so nothing changed.`
+                : view.status === 'approved'
+                  ? 'You approved this.'
+                  : 'This was not allowed.'}
+            </strong>
           </p>
         </>
       )}

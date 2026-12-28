@@ -1,8 +1,10 @@
 import { handroll } from '/_handroll/client.js';
 import { checkHole, courseFor, createRound } from './core.js';
+import { DAYS, counted, dayTable, daysBefore, longTable, standing } from './board.js';
 import { createScene } from './scene.js';
 import { createLoop } from '/_handroll/lib/loop@1.0.1/index.js';
 import { drag } from '/_handroll/lib/pointer@1.1.0/index.js';
+import { settle } from '/_handroll/lib/settle@1.0.1/index.js';
 
 const $ = (s) => document.querySelector(s);
 const STEP = 1 / 60;
@@ -201,7 +203,12 @@ let aimDeg = 0;
 let aimPct = 50;
 let keyAim = false;
 
-const rounds = new Map(); // the rounds that are kept, by their day
+const rounds = new Map(); // this person's rounds that are kept, by their day
+let sending = null; // the day of a round on its way to Handroll, which a read may not know of yet
+let me = load('dailylinks.me', null); // this person's id, null for the owner; until Handroll says, whoever was here last
+let people = []; // everybody who is or was in the app
+let tally = []; // the rounds that count, of everybody
+let long = false; // which of the two tables shows
 let saving = null; // the round just finished, on its way to being kept: what the card says of it
 let loaded = false;
 
@@ -329,7 +336,7 @@ function onDrop() {
   }
   if (kind === 'daily') {
     kept = [...kept.slice(0, base), ...curr.scores];
-    save('dailylinks.round', { date, scores: kept });
+    save(halfRound(), { date, scores: kept });
     // Kept at the last drop, not with the card: the app may be closed before the card shows.
     if (curr.over && !rounds.has(date)) saving = keepRound(date, kept);
   }
@@ -508,8 +515,10 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------- rounds ----------
+/** Where a round left half way is kept: a place for each person who plays on this device. */
+const halfRound = () => `dailylinks.round.${me}`;
 function progress() {
-  const p = load('dailylinks.round', null);
+  const p = load(halfRound(), null);
   return p && p.date === date && Array.isArray(p.scores) && p.scores.length > 0 && p.scores.length < 9 ? p.scores : [];
 }
 
@@ -558,22 +567,28 @@ function leave() {
 async function keepRound(day, strokes) {
   const record = { date: day, strokes, total: strokes.reduce((a, b) => a + b, 0) };
   rounds.set(day, record);
+  sending = day;
   try {
     const res = await handroll.records.create('round', record);
-    save('dailylinks.round', null);
+    save(halfRound(), null);
+    loadRounds();
     return res.queued ? 'Saved on this phone. It syncs when you are back online.' : 'Saved.';
   } catch (e) {
     rounds.delete(day);
     return `Could not save this round: ${e.message || e}`;
+  } finally {
+    sending = null;
   }
 }
 
+// A tap or a Space meant for the game presses none of the result's buttons: they wait until the tapping stops.
 async function finish() {
   const scores = kind === 'single' ? curr.scores : [...kept.slice(0, base), ...curr.scores];
   const total = scores.reduce((a, b) => a + b, 0);
   if (kind === 'single') {
     const par = single.par;
     $('#done-text').textContent = `${scoreName(total, par)}: ${plural(total, 'stroke', 'strokes')} on a par ${par}. This hole is practice and is not kept.`;
+    settle($('#done'));
     $('#done').showModal();
     return;
   }
@@ -581,7 +596,9 @@ async function finish() {
   const par = holes.reduce((a, h) => a + h.par, 0);
   paintCard(scores, holes, total, par);
   $('#card-saved').textContent = '';
+  settle($('#card'));
   $('#card').showModal();
+  paintPlace(); // the rounds may have been read again already; if not, that paints it
   const result = saving;
   saving = null;
   if (result) $('#card-saved').textContent = await result;
@@ -860,10 +877,6 @@ $('#practice').addEventListener('click', () => {
   $('#card').close();
   startRound(true);
 });
-$('#card').addEventListener('cancel', (e) => {
-  e.preventDefault();
-  $('#card-close').click();
-});
 
 // ---------- menu, holes, intro ----------
 function closeAll() {
@@ -923,10 +936,19 @@ $('#done-close').addEventListener('click', () => {
   leave();
   openHoles();
 });
-$('#done').addEventListener('cancel', (e) => {
-  e.preventDefault();
-  $('#done-close').click();
-});
+// Escape and Back press a result's own button, which waits like the others. `cancel` alone does not hold it open: a browser
+// closes a dialog at the second Escape in a row whatever the page says, unless the key itself is taken.
+for (const [result, button] of [
+  [$('#card'), $('#card-close')],
+  [$('#done'), $('#done-close')],
+]) {
+  const press = (e) => {
+    e.preventDefault();
+    button.click();
+  };
+  result.addEventListener('cancel', press);
+  addEventListener('keydown', (e) => e.key === 'Escape' && result.open && press(e));
+}
 
 function showIntro() {
   date = localDate();
@@ -951,7 +973,9 @@ function showIntro() {
     play.textContent = 'Play today’s round';
     note.hidden = true;
   }
-  $('#agent').hidden = load('dailylinks.agent', false);
+  // Said on the button, not on a line of its own: one that goes would move the buttons from under a tap.
+  if (!ready) play.textContent = 'Setting up the course';
+  paintBoard();
   $('#intro').hidden = false;
   fitWords();
   if (scene) {
@@ -1050,22 +1074,99 @@ function playHole(data) {
   begin(createRound(RAPIER, [data]));
 }
 
+// ---------- the leaderboard ----------
+const parOf = (day) => courseFor(day).reduce((a, h) => a + h.par, 0);
+const signed = (n) => (n === 0 ? 'par' : `${n < 0 ? '−' : '+'}${Math.abs(n)}`);
+
+/** The rounds that count, with this person's as this device has them: one on its way is played, not still to play. */
+const played = () => [...tally.filter((r) => r.by !== me), ...[...rounds.values()].map(({ date, total }) => ({ by: me, date, total }))];
+
+/** The table of the people in the app, on the first screen. Alone in it there is none. */
+function paintBoard() {
+  const today = localDate();
+  const month = longTable(played(), people, me, today, parOf);
+  const rows = long ? month : dayTable(played(), people, me, today);
+  const shared = month.length > 1; // everybody in the day's table is in this one too
+  $('#board').hidden = !shared;
+  $('#empty').hidden = shared;
+  // Only the owner's agents may be let in to a shared app, so nobody else is offered words for theirs.
+  $('#agent').hidden = me !== null || load('dailylinks.agent', false);
+  $('#board-day').setAttribute('aria-pressed', String(!long));
+  $('#board-long').setAttribute('aria-pressed', String(long));
+  $('#board-first').textContent = long ? 'Days won' : 'Strokes';
+  $('#board-second').textContent = long ? 'Avg to\u00a0par' : 'To par';
+  $('#board-rule').textContent = long
+    ? 'Once two of you have played a day, its fewest strokes win it. A tie wins it for each.'
+    : 'Your first round of the day counts. The day is the date where each of you is.';
+  const par = parOf(today);
+  const cell = (text, className) => Object.assign(document.createElement('td'), { textContent: text, className: className ?? '' });
+  $('#board-rows').replaceChildren(
+    ...rows.map((r) => {
+      const tr = document.createElement('tr');
+      if (r.you) tr.className = 'you';
+      const place = cell('', r.place === 1 ? 'first' : '');
+      if (r.place) place.append(Object.assign(document.createElement('span'), { textContent: `${r.place}${r.tied ? '=' : ''}` }));
+      const name = Object.assign(document.createElement('th'), { scope: 'row', textContent: r.name });
+      if (long ? !r.played : !r.place) {
+        const none = cell(long ? 'No round yet' : 'Still to play', 'none');
+        none.colSpan = 2;
+        tr.append(place, name, none);
+      } else if (long) tr.append(place, name, cell(r.won), cell(signed(Math.round(r.average * 10) / 10)));
+      else tr.append(place, name, cell(r.total), cell(signed(r.total - par)));
+      return tr;
+    }),
+  );
+}
+for (const [id, to] of [
+  ['#board-day', false],
+  ['#board-long', true],
+])
+  $(id).addEventListener('click', () => {
+    long = to;
+    paintBoard();
+    fit();
+  });
+
+/** On the card of a round that counts: where it leaves this person today. */
+function paintPlace() {
+  const text = kind === 'daily' && date === localDate() ? standing(dayTable(played(), people, me, date)) : '';
+  $('#card-place').hidden = !text;
+  $('#card-place').textContent = text;
+}
+
 // ---------- records ----------
+let reading = 0;
 async function loadRounds() {
+  const turn = ++reading;
   try {
-    const res = await handroll.records.list({ kind: 'round', limit: 100 });
-    for (const { data } of res.records) rounds.set(data.date, data);
+    const who = await handroll.me();
+    const records = [];
+    // Newest first by their last change, which is never before the day they are of anywhere in the world begins.
+    const since = Date.parse(daysBefore(localDate(), DAYS));
+    let cursor;
+    do {
+      const page = await handroll.records.list({ kind: 'round', limit: 100, cursor });
+      records.push(...page.records);
+      cursor = page.records.at(-1)?.updated >= since ? page.cursor : null;
+    } while (cursor);
+    if (turn !== reading) return; // a later read has begun, and knows more
+    const another = who.me.id !== me;
+    me = who.me.id;
+    save('dailylinks.me', me);
+    people = who.people;
+    tally = counted(records, me);
+    const mine = new Map(tally.filter((r) => r.by === me).map((r) => [r.date, r]));
+    for (const day of rounds.keys()) if (!mine.has(day) && day !== sending) rounds.delete(day); // somebody deleted it
+    for (const [day, r] of mine) rounds.set(day, r);
+    if (another && round && kind === 'daily') leave(); // it was begun as somebody else's
   } catch {
     /* a very first load with no connection cannot read the rounds: today counts until it can */
   }
   if (!round && !$('#intro').hidden) showIntro();
+  if ($('#card').open) paintPlace();
   if ($('#holes').open) openHoles();
 }
 handroll.on('change', loadRounds);
-handroll.on('update-ready', () => {
-  $('#update').hidden = false;
-});
-$('#reload').addEventListener('click', () => handroll.applyUpdate());
 handroll.on('write-failed', (e) => {
   $('#card-saved').textContent = `Could not save this round: ${e.message}`;
 });
@@ -1094,7 +1195,7 @@ dark.addEventListener('change', () => {
 async function init() {
   $('#today').textContent = longDate(localDate());
   paintSound();
-  $('#agent').hidden = load('dailylinks.agent', false);
+  paintBoard();
   loadRounds();
   const why = unsupported();
   if (why) {
@@ -1112,13 +1213,12 @@ async function init() {
     RAPIER = rapier;
     scene = createScene(THREE, canvas, { dark: dark.matches, reduced, view });
   } catch (e) {
-    $('#loading').hidden = true;
+    $('#play').hidden = true;
     $('#failed').hidden = false;
     $('#failed').textContent = `The course could not be set up: ${e.message || e}. Reload to try again.`;
     return;
   }
   ready = true;
-  $('#loading').hidden = true;
   $('#play').disabled = false;
   showIntro();
 }

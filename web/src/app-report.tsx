@@ -102,6 +102,7 @@ export function Sent({ app }: { app: AppDetail }) {
       <h2 ref={heading} tabIndex={-1}>
         What you sent from {app.name}
       </h2>
+      <p>These came from inside {app.name}. The app’s own code can send one too, so delete any you do not recognise.</p>
       <ul class="cards">
         {sent.map((r) => {
           const held = [r.picture && 'picture', r.steps > 0 && count(r.steps, 'step'), r.errors > 0 && count(r.errors, 'error')].filter(Boolean);

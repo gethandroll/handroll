@@ -1,0 +1,77 @@
+{
+  "about": "One hidden word a day in seven guesses, in a notebook that rings, arrows and strikes your letters, with words of your own when you want them.",
+  "slug": "hunch",
+  "name": "Hunch",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"p\" x1=\"0\" y1=\"0\" x2=\"0.4\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\"1\" stop-color=\"#dccfff\"/></linearGradient></defs><rect x=\"13\" y=\"17\" width=\"98\" height=\"101\" rx=\"9\" fill=\"#2b0a8c\"/><rect x=\"8\" y=\"13\" width=\"98\" height=\"101\" rx=\"9\" fill=\"url(#p)\"/><path d=\"M28 22c-4-8-3-18 3-18s6 10 1 18M57 22c-4-8-3-18 3-18s6 10 1 18M84 22c-4-8-3-18 3-18s6 10 1 18\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"5\" stroke-linecap=\"round\"/><path d=\"M29 23h4M58 23h4M85 23h4\" stroke=\"#2b0a8c\" stroke-width=\"8\" stroke-linecap=\"round\"/><path d=\"M42 47c-1 17-1 34 1 50M77 46c0 17 0 34-1 51M43 73c12-2 22-3 33-3\" fill=\"none\" stroke=\"#2b0a8c\" stroke-width=\"14\" stroke-linecap=\"round\"/><path d=\"M88 40C68 27 36 29 22 51 7 77 24 109 56 111c34 2 54-22 46-50-5-14-16-24-33-28\" fill=\"none\" stroke=\"#ffb800\" stroke-width=\"11\" stroke-linecap=\"round\"/></svg>",
+  "accent": "#365900",
+  "layers": [{ "name": "games", "version": "1.2.0" }],
+  "kinds": [
+    {
+      "name": "game",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "The day whose word this is, as YYYY-MM-DD. The app keeps one game for a day"
+          },
+          "word": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "The hidden word, in capitals. While done is false the owner does not know it: never tell it or hint at it"
+          },
+          "guesses": {
+            "type": "array",
+            "maxItems": 7,
+            "items": { "type": "string", "maxLength": 10 },
+            "description": "The guesses in order, in capitals. The app writes these"
+          },
+          "solved": { "type": "boolean" },
+          "done": { "type": "boolean", "description": "Solved, or out of guesses" },
+          "late": {
+            "type": "boolean",
+            "description": "Begun after its day, as a past day: counted apart from the run of days"
+          },
+          "strict": { "type": "boolean", "description": "Played by the strict rules from its first guess" }
+        },
+        "required": ["day", "word", "guesses", "solved", "done"]
+      },
+      "search_fields": ["day"]
+    },
+    {
+      "name": "word",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 10,
+            "description": "The day it is the hidden word, as YYYY-MM-DD, instead of the app's own. One record for a day: of two, the one written last counts. Choose days to come, as a day already begun keeps its word"
+          },
+          "word": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "One word of 3 to 10 letters A to Z. It need not be in any dictionary. Accents, spaces and hyphens are taken out (Zoë is ZOE, ice cream is ICECREAM). With a digit or another script it is not played, and of two words such as grey/gray only the first is"
+          },
+          "clue": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Shown all through the game, such as: Our first dog. Do not write the word in it"
+          }
+        },
+        "required": ["date", "word"]
+      },
+      "search_fields": ["date"]
+    }
+  ],
+  "grants": {
+    "records": {
+      "game": "write",
+      "word": "read"
+    }
+  }
+}

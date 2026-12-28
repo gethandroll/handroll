@@ -192,20 +192,23 @@ function ran(e: FeedEvent) {
   return r.ok === false ? `${at}${what ? `, after ${what}` : ''}: ${firstLine(r.error)}` : `${at}: ${what || 'nothing changed'}`;
 }
 
-/** One entry of the feed: an event, and for a script's run everything else that run did, newest first. */
+/**
+ * One entry of the feed: an event, and for a script's run everything else that run did, newest first. For an agent's
+ * call that changed several items, `event` is the newest of its changes and `parts` is all of them.
+ */
 export interface Line {
   event: FeedEvent;
   parts: FeedEvent[] | null;
 }
 
-/** Events as the feed lists them: one line per run of a script, with its changes and notifications under it. */
+/** Events as the feed lists them: one line per run of a script, or per call of an agent, with what it did under it. */
 export function lines(events: FeedEvent[]): Line[] {
   const out: Line[] = [];
   const runs = new Map<string, Line>();
   for (const e of events) {
     const run = e.run_id ? runs.get(e.run_id) : undefined;
     if (!run) {
-      const line = { event: e, parts: e.run_id ? [] : null };
+      const line = { event: e, parts: e.run_id ? (e.call ? [e] : []) : null };
       if (e.run_id) runs.set(e.run_id, line);
       out.push(line);
     } else if (e.action === 'script.run') {
@@ -218,6 +221,9 @@ export function lines(events: FeedEvent[]): Line[] {
 
 /** One line of the feed. `by` replaces who did it, for a line listed under its script's run. */
 export const sentence = (e: FeedEvent, by = e.who) => `${by} ${e.did ?? ran(e)}`;
+
+/** A line of the feed itself: an agent's call that changed several items is said once, for all of them. */
+export const headline = ({ event }: Line) => (event.call ? `${event.who} added or changed ${count(event.call.changes, 'item')} at once` : sentence(event));
 
 /** The lines under a change of routines: what was added, what changed and what was removed, by name. */
 export function routineLines(e: FeedEvent) {

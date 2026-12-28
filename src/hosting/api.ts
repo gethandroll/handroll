@@ -12,6 +12,7 @@ import { reports } from '../core/reports';
 import { sharing } from '../core/sharing';
 import { readRunCookie } from '../preview-run';
 import type { HostingEnv } from './routes';
+import { notModified } from './serve';
 
 // /api on an app host: a thin layer over the records core. The core enforces scope.
 
@@ -232,10 +233,6 @@ function rangeOf(header: string | undefined): ByteRange | undefined {
   return end !== undefined && end < start ? undefined : { start, end };
 }
 
-/** True when `If-None-Match` names this file's tag, or is `*`. A proxy that compresses may have weakened the tag (`W/"…"`). */
-const sameTag = (header: string | undefined, etag: string) =>
-  (header ?? '').split(',').some((tag) => tag.trim() === '*' || tag.trim().replace(/^W\//, '') === etag);
-
 // Hono answers HEAD with the GET handler's headers and no body. The bytes are never cached at the edge: they are the
 // owner's, and this route has already checked the cookie that reads them.
 apiRoutes.get('/files/:id', async (c) => {
@@ -256,7 +253,7 @@ apiRoutes.get('/files/:id', async (c) => {
     'x-content-type-options': 'nosniff',
   };
   if (!(ATTACHMENT_TYPES as readonly string[]).includes(file.content_type)) headers['content-disposition'] = 'attachment';
-  if (sameTag(c.req.header('if-none-match'), etag)) {
+  if (notModified(c, file.id)) {
     await body.cancel();
     return c.body(null, 304, headers);
   }

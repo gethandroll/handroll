@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { LINKED_AGENTS, askPointer, askPrompt, askUrl } from '../../src/agents';
 import { api, send as request, type Agent } from './api';
-import { Link, Problem, copyText } from './ui';
+import { Link, Problem, copyText, listen } from './ui';
 
 // The ask box: what you would like, handed to your own agent as a prompt. The words are saved in Handroll first, then
 // the agent opens with the prompt already typed and you send it there. Handroll never calls a model itself.
@@ -163,18 +163,13 @@ export function AskWho({
     const tabs = document.querySelector('nav')?.getBoundingClientRect().top ?? 0;
     const floor = (tabs > ceiling ? tabs : innerHeight) - 8;
     setUp(menu.bottom > floor && split.current!.getBoundingClientRect().top - 6 - menu.height >= ceiling);
-    const away = (e: Event) => split.current?.contains(e.target as Node) || setOpen(false);
-    const esc = (e: KeyboardEvent) => {
+    const pointerdown = (e: Event) => split.current?.contains(e.target as Node) || setOpen(false);
+    const keydown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (who.current?.contains(document.activeElement)) more.current?.focus();
       setOpen(false);
     };
-    addEventListener('pointerdown', away);
-    addEventListener('keydown', esc);
-    return () => {
-      removeEventListener('pointerdown', away);
-      removeEventListener('keydown', esc);
-    };
+    return listen({ pointerdown, keydown });
   }, [open]);
 
   return (
@@ -201,11 +196,7 @@ export function AskWho({
         aria-controls={id}
         disabled={disabled}
         onClick={() => setOpen(!open)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M6 9l6 6 6-6" />
-        </svg>
-      </button>
+      />
       {open && (
         <div id={id} ref={who} class={up ? 'who up' : 'who'}>
           <p class="muted">{heading}</p>

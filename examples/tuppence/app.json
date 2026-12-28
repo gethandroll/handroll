@@ -1,0 +1,545 @@
+{
+  "about": "Everything you spend, in two taps, and what is left of the month.",
+  "slug": "tuppence",
+  "name": "Tuppence",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"a\" x1=\"0.1\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ff9a5c\"/><stop offset=\"1\" stop-color=\"#c43d10\"/></linearGradient><linearGradient id=\"b\" x1=\"0.1\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#d9531f\"/><stop offset=\"1\" stop-color=\"#8f2408\"/></linearGradient></defs><circle cx=\"78\" cy=\"41\" r=\"38\" fill=\"url(#b)\"/><path d=\"M78 11a30 30 0 0 1 30 30\" fill=\"none\" stroke=\"#ffb27d\" stroke-width=\"5\" stroke-linecap=\"round\" opacity=\".8\"/><circle cx=\"46\" cy=\"74\" r=\"46\" fill=\"#7a1d05\"/><circle cx=\"45\" cy=\"72\" r=\"43\" fill=\"url(#a)\"/><circle cx=\"45\" cy=\"72\" r=\"34.5\" fill=\"none\" stroke=\"#8f2408\" stroke-width=\"3.5\" opacity=\".55\"/><path d=\"M29 63C29 50 36 44 46 44 56 44 63 50 63 60 63 67 59 71 53 77L45 86H63V98H28V87L44 70C48 66 50 64 50 60 50 57 48 55 46 55 43 55 42 57 42 63Z\" fill=\"#fff3c4\"/></svg>",
+  "accent": "#c266cc",
+  "kinds": [
+    {
+      "name": "entry",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "spent",
+              "income",
+              "transfer"
+            ],
+            "description": "A transfer moves money between two accounts and is never spending"
+          },
+          "cents": {
+            "type": "integer",
+            "description": "The amount in the smallest unit of a currency (pence, cents, yen), always a whole number, in the currency of the account. Money back is spent with a minus"
+          },
+          "category": {
+            "type": "string",
+            "description": "The key of a category. Built in: groceries, eating (coffee, lunch, takeaway), transport (fares, fuel, taxi), bills (rent, energy, phone), home, fun, health, other; for income: salary, gift, income"
+          },
+          "account": {
+            "type": "string",
+            "description": "The key of the account it left, or for income came into. Built in: card, cash"
+          },
+          "to": {
+            "type": "string",
+            "description": "A transfer: the key of the account it went to"
+          },
+          "arrived": {
+            "type": "integer",
+            "description": "A transfer between two currencies: what arrived, in the currency of the other account"
+          },
+          "worth": {
+            "type": "object",
+            "description": "Only for an account in another currency: what it comes to in the home currency. Without it, the entry is left out of the totals and listed apart",
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "cents": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "currency",
+              "cents"
+            ],
+            "additionalProperties": false
+          },
+          "foreign": {
+            "type": "object",
+            "description": "What was paid, when that was in another currency than the account's",
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "cents": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "currency",
+              "cents"
+            ],
+            "additionalProperties": false
+          },
+          "parts": {
+            "type": "array",
+            "description": "One receipt over several categories: the parts add up to cents",
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "type": "string"
+                },
+                "cents": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "category",
+                "cents"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The day it was paid, as 2027-02-28"
+          },
+          "at": {
+            "type": "integer",
+            "description": "When it was entered, in unix milliseconds, to order one day"
+          },
+          "of": {
+            "type": "string",
+            "description": "Stands in for something worked out: one day of a repeat (<the repeat's key>:<its due date>) or one row of a file (<the file's key>:<the row's number>)"
+          },
+          "skip": {
+            "type": "boolean",
+            "description": "With of: that day or row is dropped"
+          }
+        },
+        "required": [
+          "type",
+          "cents",
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "note"
+      ]
+    },
+    {
+      "name": "repeat",
+      "schema": {
+        "type": "object",
+        "description": "A cost that repeats. The app counts it on each of its days by itself: do not add entries for them",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Any unique text"
+          },
+          "until": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The last day it can fall on"
+          },
+          "terms": {
+            "type": "array",
+            "description": "What it is, from a day on. A change of price adds one, so that what was paid before stays",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "Its first day under these terms"
+                },
+                "ends": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "The last day under these terms, when others follow. Left out, they go on until the next ones begin"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "day",
+                    "week",
+                    "month",
+                    "year"
+                  ]
+                },
+                "every": {
+                  "type": "integer",
+                  "description": "Every so many units; 1 if left out"
+                },
+                "day": {
+                  "type": "integer",
+                  "description": "The day of the month, 1 to 31. A shorter month has it on its last day"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "spent",
+                    "income",
+                    "transfer"
+                  ],
+                  "description": "A transfer moves money between two accounts and is never spending"
+                },
+                "cents": {
+                  "type": "integer",
+                  "description": "The amount in the smallest unit of a currency (pence, cents, yen), always a whole number, in the currency of the account. Money back is spent with a minus"
+                },
+                "category": {
+                  "type": "string",
+                  "description": "The key of a category. Built in: groceries, eating (coffee, lunch, takeaway), transport (fares, fuel, taxi), bills (rent, energy, phone), home, fun, health, other; for income: salary, gift, income"
+                },
+                "account": {
+                  "type": "string",
+                  "description": "The key of the account it left, or for income came into. Built in: card, cash"
+                },
+                "to": {
+                  "type": "string",
+                  "description": "A transfer: the key of the account it went to"
+                },
+                "arrived": {
+                  "type": "integer",
+                  "description": "A transfer between two currencies: what arrived, in the currency of the other account"
+                },
+                "worth": {
+                  "type": "object",
+                  "description": "Only for an account in another currency: what it comes to in the home currency. Without it, the entry is left out of the totals and listed apart",
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "cents": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "currency",
+                    "cents"
+                  ],
+                  "additionalProperties": false
+                },
+                "foreign": {
+                  "type": "object",
+                  "description": "What was paid, when that was in another currency than the account's",
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "cents": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "currency",
+                    "cents"
+                  ],
+                  "additionalProperties": false
+                },
+                "parts": {
+                  "type": "array",
+                  "description": "One receipt over several categories: the parts add up to cents",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "category": {
+                        "type": "string"
+                      },
+                      "cents": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "category",
+                      "cents"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "unit",
+                "type",
+                "cents"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "key",
+          "terms"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "file",
+      "schema": {
+        "type": "object",
+        "description": "Entries that came in together from a file, at most 150,000 characters of them. For a large import, use this kind rather than one entry each",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Any unique text"
+          },
+          "name": {
+            "type": "string",
+            "description": "The file's name"
+          },
+          "at": {
+            "type": "integer",
+            "description": "When, in unix milliseconds"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "spent",
+                    "income",
+                    "transfer"
+                  ],
+                  "description": "A transfer moves money between two accounts and is never spending"
+                },
+                "cents": {
+                  "type": "integer",
+                  "description": "The amount in the smallest unit of a currency (pence, cents, yen), always a whole number, in the currency of the account. Money back is spent with a minus"
+                },
+                "category": {
+                  "type": "string",
+                  "description": "The key of a category. Built in: groceries, eating (coffee, lunch, takeaway), transport (fares, fuel, taxi), bills (rent, energy, phone), home, fun, health, other; for income: salary, gift, income"
+                },
+                "account": {
+                  "type": "string",
+                  "description": "The key of the account it left, or for income came into. Built in: card, cash"
+                },
+                "to": {
+                  "type": "string",
+                  "description": "A transfer: the key of the account it went to"
+                },
+                "arrived": {
+                  "type": "integer",
+                  "description": "A transfer between two currencies: what arrived, in the currency of the other account"
+                },
+                "worth": {
+                  "type": "object",
+                  "description": "Only for an account in another currency: what it comes to in the home currency. Without it, the entry is left out of the totals and listed apart",
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "cents": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "currency",
+                    "cents"
+                  ],
+                  "additionalProperties": false
+                },
+                "foreign": {
+                  "type": "object",
+                  "description": "What was paid, when that was in another currency than the account's",
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "cents": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "currency",
+                    "cents"
+                  ],
+                  "additionalProperties": false
+                },
+                "parts": {
+                  "type": "array",
+                  "description": "One receipt over several categories: the parts add up to cents",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "category": {
+                        "type": "string"
+                      },
+                      "cents": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "category",
+                      "cents"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "note": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                }
+              },
+              "required": [
+                "type",
+                "cents",
+                "date"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "rows"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "category",
+      "schema": {
+        "type": "object",
+        "description": "A category, or what was changed of a built-in one. Entries name its key, so a new name reaches the old ones",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string",
+            "description": "The key of the category it is under"
+          },
+          "income": {
+            "type": "boolean",
+            "description": "For money that comes in"
+          },
+          "picture": {
+            "type": "string"
+          },
+          "ink": {
+            "type": "integer",
+            "description": "Its colour, 0 to 9"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "budget": {
+            "type": "integer",
+            "description": "For a month, in the home currency, in the smallest unit of a currency (pence, cents, yen), always a whole number; 0 for none"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Put away: no longer offered, still on old entries"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "account",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Left out, it is in the home currency"
+          },
+          "opening": {
+            "type": "integer",
+            "description": "What was in it before the first entry, in the smallest unit of a currency (pence, cents, yen), always a whole number"
+          },
+          "picture": {
+            "type": "string"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "setting",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "settings"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "description": "The home currency, such as GBP: totals are in it"
+          },
+          "month_start": {
+            "type": "integer",
+            "description": "The day months start on, 1 to 31"
+          },
+          "budget": {
+            "type": "integer",
+            "description": "For all spending in a month; 0 to use the categories' budgets together"
+          },
+          "rates": {
+            "type": "object",
+            "description": "What one whole unit of another currency is worth in the home currency",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "grants": {
+    "records": {
+      "entry": "write",
+      "repeat": "write",
+      "file": "write",
+      "category": "write",
+      "account": "write",
+      "setting": "write"
+    }
+  }
+}

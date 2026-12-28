@@ -1,5 +1,6 @@
 import { handroll } from '/_handroll/client.js';
 import { drag } from '/_handroll/lib/pointer@1.1.0/index.js';
+import { settle as holdButtons } from '/_handroll/lib/settle@1.0.1/index.js';
 import { createSound } from '/_handroll/lib/sound@1.0.0/index.js';
 import { finish, isWon, movesOf, nameOf, placeOf, play, rankOf, replay, SUITS, suitOf, tapped } from './rules.js';
 import { dayOf, dealNamed, dealOfDay, layout, places, SOLVED, solvedAt } from './table.js';
@@ -231,7 +232,8 @@ function win() {
   sound.play('win');
   think();
   $('won-best').hidden = true;
-  $('won-new').focus({ preventScroll: true });
+  // The button waits until the tapping stops: it lies where Finish was, and Enter may have played the last card.
+  holdButtons($('won'));
   $('say').textContent = 'You won.';
   record(g, { won: true, day: kept.day, score: last(tables).score })
     .then(() => {
@@ -850,11 +852,6 @@ for (const el of document.querySelectorAll('[data-set]'))
   });
 $('sound').addEventListener('click', () => (sound.effectsOn = $('sound').checked));
 
-handroll.on('update-ready', () => {
-  $('dot').hidden = $('update').hidden = false;
-  $('open-menu').setAttribute('aria-label', 'Menu, a new version is ready');
-});
-on('update', () => handroll.applyUpdate());
 handroll.on('change', () => void refresh());
 handroll.on('write-failed', (error) => note(`A finished game was not saved: ${error.message}`));
 handroll.on('auth-required', () => note('Sign in again to save your finished games.', 'Sign in', () => location.assign('/install')));

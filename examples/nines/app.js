@@ -1,4 +1,5 @@
 import { handroll } from '/_handroll/client.js';
+import { settle } from '/_handroll/lib/settle@1.0.1/index.js';
 import {
   cellRow,
   cellCol,
@@ -581,6 +582,8 @@ async function checkVictory() {
   document.getElementById('win-level').textContent = capitalize(state.level);
   document.getElementById('win-time').textContent = formatTime(finalMs);
   document.getElementById('win-hints').textContent = String(state.hintsUsed);
+  // A tap or an Enter meant for the board presses none of the result's buttons: they wait until the tapping stops.
+  settle(document.getElementById('win-dialog'));
   document.getElementById('win-dialog').showModal();
 }
 
@@ -856,11 +859,6 @@ document.getElementById('auto-notes-btn').addEventListener('click', () => {
 });
 
 // Handroll lifecycle events
-handroll.on('update-ready', () => {
-  document.getElementById('update-banner').hidden = false;
-});
-document.getElementById('reload-btn').addEventListener('click', () => handroll.applyUpdate());
-
 handroll.on('auth-required', () => {
   document.getElementById('auth-banner').hidden = false;
 });

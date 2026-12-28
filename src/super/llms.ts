@@ -30,7 +30,7 @@ export function llmsText(origin: string, listing: string, museClientId: string) 
 This page is for an AI agent that was asked to build an app with Handroll and is not connected to it yet. Once you are connected, you build the app yourself.
 
 - MCP server: ${mcp} (Streamable HTTP, sign-in by OAuth)
-- Cost: see ${origin}/#faq. The person's AI plan is their own.
+- Cost: see ${origin}/help#cost. The person's AI plan is their own.
 - Account: the person needs a Handroll account. If they have none, ${origin}/ shows how to join. They must be 18 or older and accept the terms.
 
 ### 1. See what is missing

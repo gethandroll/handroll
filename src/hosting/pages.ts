@@ -18,10 +18,8 @@ export function accentVars(accent: string) {
   return `--accent:${accent};--on-accent:${(l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? '#000' : '#fff'}`;
 }
 
-const BRAND_FOOT = html`<footer class="brand-foot">${MARK}<span>Handroll</span></footer>`;
-
 // Handroll's own 4px corners, and the app's icon drawn at 60% on its accent tile with the 14% corner, as the super app shows it.
-const shell = (nonce: string, accent: string, title: string, body: unknown, head: unknown = '', foot: unknown = '') => html`<!doctype html>
+const shell = (nonce: string, accent: string, title: string, body: unknown, head: unknown = '') => html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -44,7 +42,7 @@ button.primary { min-height: 48px; padding: 0 20px; }
 </style>
 ${head}
 </head>
-<body><main>${body}</main>${foot}</body>
+<body><main>${body}</main><footer class="brand-foot">${MARK}<span>Handroll</span></footer></body>
 </html>`;
 
 /**
@@ -59,8 +57,6 @@ export const grantExpiredPage = (nonce: string, text: string) =>
     html`<h1>Open the app</h1>
 <p>${text}</p>
 <p><a href="/">Open the app</a></p>`,
-    '',
-    BRAND_FOOT,
   );
 
 // The arrow that points at the browser's own menu button, outside the page.
@@ -103,12 +99,11 @@ ${raw(stepsCss)}
 </style>
 <script type="module" src="/_handroll/client.js" nonce="${nonce}"></script>
 <script type="module" nonce="${nonce}">${raw(stepsJs)}</script>`,
-    BRAND_FOOT,
   );
 
 /** A message of the platform's. With the owner's cookie it takes the app's accent; for anyone else `app` is left out and it names none. */
 export const messagePage = (nonce: string, title: string, text: string, app?: Pick<App, 'accent'>) =>
-  shell(nonce, app?.accent ?? PLATFORM_ACCENT, title, html`<h1>${title}</h1><p>${text}</p>`, '', BRAND_FOOT);
+  shell(nonce, app?.accent ?? PLATFORM_ACCENT, title, html`<h1>${title}</h1><p>${text}</p>`);
 
 /** What a demo's frame may do: run and keep its own storage. Not move the page, open another, start a download or fill the screen, which would hide the tab. Safari refuses the word for locking its orientation, so no demo may. */
 const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock';

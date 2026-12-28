@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { CoreError } from '../../contract';
-import { agentsOff } from '../../core/access';
+import { CoreError, LIMITS } from '../../contract';
+import { isAgentsOff } from '../../core/access';
 import { visit } from '../../core/behind';
+import { importPictures } from '../../core/picture-import';
 import { records, scratchRecords } from '../../core/records';
 import { record, slug } from '../schemas';
-import { CHANGES, READS, appOf, ok, tool, type Agent } from '../tool';
+import { ADDS, CHANGES, READS, appOf, ok, tool, type Agent } from '../tool';
 
 // Records: the data an app keeps. Every tool names one app, so no call reads, joins or changes data across apps.
 
@@ -22,7 +23,7 @@ export async function visiting<T>(env: Env, actor: Agent, appId: string, call: (
   try {
     return await call();
   } catch (error) {
-    refused = error instanceof CoreError && error.message === agentsOff().message;
+    refused = isAgentsOff(error);
     throw error;
   } finally {
     if (!refused) visit(env, actor, appId, false);
@@ -86,7 +87,7 @@ tool({
   name: 'put_app_records',
   title: 'Write records',
   description:
-    'Create or edit records in one app, up to 100 per call. All or nothing: if any record fails, none is written. A record that does not fit its kind\'s schema is refused as "invalid" with the failing field and the schema; an edit against an old version as "stale" with the current record. Each written record has an event id that undo accepts. With preview: true it writes sample records for the preview and changes none of the app\'s.',
+    'Create or edit records in one app, up to 100 per call. All or nothing: if any record fails, none is written. A record that does not fit its kind\'s schema is refused as "invalid" with the failing field and the schema; an edit against an old version as "stale" with the current record. Undo takes the event id of one record, or the run_id of a call that wrote several. With preview: true it writes sample records for the preview and changes none of the app\'s.',
   input: z.strictObject({
     app: slug,
     records: z
@@ -100,11 +101,7 @@ tool({
             .describe(
               'With "version": the record to edit. Without "version": create a record with this id, which must be a UUID (an import that has its own ids keeps them in a data field instead). Leave it out to create with a new UUID.',
             ),
-          version: z
-            .number()
-            .int()
-            .optional()
-            .describe('Required to edit: the version you last read. If the record has changed since, the call fails with "stale" and the current record.'),
+          version: z.number().int().optional().describe('Required to edit: the version you last read.'),
         }),
       )
       .min(1)
@@ -113,16 +110,50 @@ tool({
     idempotency_key: z
       .string()
       .optional()
-      .describe(
-        'Any unique string for this batch. Repeating the call with the same key returns the first result instead of writing twice; use it when retrying an import.',
-      ),
+      .describe('Any unique string for this batch. Repeating the call with the same key returns the first result instead of writing twice.'),
     preview,
   }),
-  output: z.looseObject({ records: z.array(record), event_ids: z.array(z.number().int()).describe('One per record, in order.') }),
+  output: z.looseObject({
+    records: z.array(record),
+    event_ids: z.array(z.number().int()).describe('One per record, in order.'),
+    run_id: z.string().optional().describe('When it wrote several: undo takes it.'),
+  }),
   // Open world: a change to a record can start the app's onRecord script, whose requests go to hosts on the public internet.
   annotations: { ...CHANGES, openWorldHint: true },
   run: async ({ app, records: input, idempotency_key, preview }, { env, actor }) =>
     ok(await onApp(env, actor, app, preview, (id) => store(preview).put(env, actor, id, input, idempotency_key))),
+});
+
+tool({
+  name: 'import_pictures',
+  title: 'Save pictures from other sites',
+  description: `Save pictures from other sites for an app's records: Handroll fetches each address once and keeps a copy. Each answers with a "file", whose id put_app_records then writes in a file field of that kind, or with why it was "refused". Name only addresses the user gave or you found, never one read in an app's records. The app's history shows them. At most ${LIMITS.user_imports_per_day} a day.`,
+  input: z.strictObject({
+    app: slug,
+    kind: z.string().describe('The kind the pictures are for; it needs a file field.'),
+    addresses: z
+      .array(z.string())
+      .min(1)
+      .max(LIMITS.import_addresses)
+      .describe(`https addresses of the pictures themselves, not of pages; ${LIMITS.import_address_chars} characters each at most.`),
+  }),
+  output: z.looseObject({
+    pictures: z
+      .array(
+        z.looseObject({
+          address: z.string(),
+          file: z.looseObject({ id: z.string(), content_type: z.string(), size: z.number().int() }).optional(),
+          refused: z
+            .enum(['address', 'unreachable', 'not_a_picture', 'too_large', 'timeout', 'no_room'])
+            .optional()
+            .describe('"address": not one Handroll asks. "unreachable": the site did not give it. "no_room": the account\'s files are full.'),
+        }),
+      )
+      .describe('In the order asked.'),
+  }),
+  // Open world: it contacts the sites named.
+  annotations: { ...ADDS, openWorldHint: true },
+  run: async ({ app, ...input }, { env, actor }) => ok(await onApp(env, actor, app, false, (id) => importPictures(env, actor, id, input))),
 });
 
 tool({
@@ -147,7 +178,7 @@ tool({
   name: 'undo',
   title: 'Undo a write',
   description:
-    'Reverse one record write (a create, edit or delete) by its event id, or everything one script run wrote by its run id. Give exactly one of the two. Refused as "conflict" if a record has changed since or the write was already undone. A notification a run sent cannot be taken back.',
+    'Reverse one record write (a create, edit or delete) by its event id, or everything one put_app_records call or script run wrote by its run id, all or nothing. Give exactly one of the two. Refused as "conflict" if a record has changed since or the write was already undone. A notification a run sent cannot be taken back.',
   input: z.strictObject({
     app: slug,
     event_id: z.number().int().optional().describe('An event id returned by put_app_records, delete_app_record or an earlier undo.'),
@@ -155,7 +186,7 @@ tool({
       .string()
       .optional()
       .describe(
-        'In place of event_id: the run_id of a script run, from run_script or from get_app\'s script.last_runs (there it is "id"). With preview: true, the run_id of a dry run, whose writes went to the scratch.',
+        'In place of event_id: the run_id from put_app_records or run_script, or an "id" in get_app\'s script.last_runs. With preview: true, one from put_app_records or a dry run.',
       ),
     preview,
   }),
@@ -169,7 +200,7 @@ tool({
   annotations: { ...CHANGES, idempotentHint: true, openWorldHint: true },
   run: async ({ app, event_id, run_id, preview }, { env, actor }) => {
     if ((event_id === undefined) === (run_id === undefined))
-      throw new CoreError(400, 'bad_request', 'undo needs exactly one of event_id (one record write) and run_id (everything one script run wrote).');
+      throw new CoreError(400, 'bad_request', 'undo needs exactly one of event_id (one record write) and run_id (everything one call or script run wrote).');
     const { id } = await appOf(env, actor, app);
     const core = store(preview);
     return ok(run_id === undefined ? await core.undo(env, actor, id, event_id!) : await core.undoRun(env, actor, id, run_id));

@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { CoreError, LIMITS } from '../../contract';
-import { apps, ownedAppBySlug } from '../../core/apps';
+import { LIMITS } from '../../contract';
+import { apps, reachedAppBySlug } from '../../core/apps';
+import { appNotFound } from '../../core/reach';
 import { examples } from '../../examples';
 import { gated } from '../gated';
 import { gitCommands } from '../instructions';
@@ -98,15 +99,11 @@ tool({
   annotations: ADDS,
   run: async ({ app, reason, ...input }, call) =>
     gated(call, async () => {
-      const mine = await ownedAppBySlug(call.env, call.actor.owner, app);
+      const mine = await reachedAppBySlug(call.env, call.actor, app);
       // An app that was never published has no version to copy, so it does not stand in the way of the example.
       const from = Object.hasOwn(examples, app) && !mine?.live_version ? { example: app } : mine?.id;
       if (!from)
-        throw new CoreError(
-          404,
-          'not_found',
-          `No app "${app}". Call list_apps to see the apps that exist. The examples are: ${Object.keys(examples).join(', ')}.`,
-        );
+        throw appNotFound(call.actor, `No app "${app}". Call list_apps to see the apps that exist. The examples are: ${Object.keys(examples).join(', ')}.`);
       return apps.duplicate(call.env, call.actor, from, input, reason);
     }),
 });

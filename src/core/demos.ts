@@ -21,7 +21,8 @@ type Session = Extract<Actor, { type: 'session' }>;
 /**
  * Adds the example as it is, published, under its own slug, or the first free "<slug>2", "<slug>3", ... when the owner
  * already has one. An owner cannot hold more apps than the quota, so one more try than that always finds a free slug or
- * the quota. `id` is the app's, a new one when left out.
+ * the quota. An admin has no quota, and past that many copies is told the slug is taken. `id` is the app's, a new one when
+ * left out.
  */
 export async function addExample(env: Env, session: Session, example: Example, id?: string): Promise<AppDetail> {
   const files = { write: example.files };

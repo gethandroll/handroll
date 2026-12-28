@@ -154,6 +154,7 @@ The push deploys it; new migrations apply before the new code goes live. If you 
 - **The rate limits** use namespace ids `1001` to `1005` in `wrangler.jsonc`; they must not clash with other rate limits on your account.
 - **The AI Gateway's name** is the var `AI_GATEWAY` (`handroll-scripts`). Its dashboard page has the logs, rate limits and spend limits for every script AI call.
 - **`PASSKEY_SIGNAL`** (`off`): when `on`, a sign-in with a passkey this Handroll does not know tells the device to stop offering it. Only turn it on if no other deployment shares the passkey domain (`RP_ID`).
+- **`TERMS_START`** (`open`): the day a change to the hosted Handroll's terms starts. Leave it out.
 
 ## Checking a new deploy
 

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" content="#e300c6">
+  <title>Stowaway</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<div id="line" role="status"></div>
+<div id="scroll">
+  <header id="crumbs" hidden></header>
+  <section id="told" aria-label="What did not go through" hidden></section>
+  <main id="page" tabindex="-1">
+    <div class="home">
+      <div class="hero"><h1 class="fills">Stowaway</h1><div class="tape"></div></div>
+      <div id="empty" class="void" hidden>
+        <div class="eyes" aria-hidden="true"><i></i><i></i></div>
+        <p><b>Nothing aboard yet.</b> Make a box, open it, and photograph what goes in. Names can wait.</p>
+        <a href="/?add=box" class="button main">Make the first box</a>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast" role="status"></div>
+<nav id="bar" aria-label="What to do here"></nav>
+<section id="paper" aria-hidden="true"></section>
+</body>
+</html>

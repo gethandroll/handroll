@@ -16,14 +16,13 @@ export class HandrollError extends Error {
 
 const handlers = {
   change: new Set(),
-  'update-ready': new Set(),
+  'update-ready': new Set(), // never fires, since Handroll draws the notice itself: live apps listen for it, and `on` must not throw in them
   'write-failed': new Set(),
   'auth-required': new Set(),
   shared: new Set(),
   queue: new Set(),
 };
 const emit = (type, detail) => handlers[type].forEach((fn) => queueMicrotask(() => fn(detail)));
-let updateReady = false;
 const failed = []; // refused and expired writes that came before the app listened, kept for its first handler
 let shared = null; // `{share, taken}`: a share that arrived before the app listened, and what to do once it is handed over
 
@@ -78,6 +77,9 @@ const idOf = (path) => decodeURIComponent(path.split('?')[0].split('/')[3] ?? ''
  * refuse it, and an edit made from it would undo what another device saved. `trash` takes the records whose delete was
  * laid over.
  *
+ * Only the server names who made a record. So one this device made is marked `made_here`, waiting or delivered, until a
+ * read has it from the server: without a maker alone it would look like the owner's.
+ *
  * The server dates a write when it lands. Until then it has this device's time, which is only for showing and sorting:
  * it is never sent, and versions alone decide which write is stale.
  */
@@ -91,7 +93,7 @@ async function overlaid(load, { kind, cursor } = {}, trash = []) {
     const mark = pending ? { pending: true } : {};
     if (w.method === 'POST') {
       const { id, kind: k, data } = w.body;
-      if (!cursor && (!kind || kind === k) && !records.some((r) => r.id === id)) records.unshift({ id, kind: k, data, version: 1, created: w.at, updated: w.at, deleted: null, ...mark });
+      if (!cursor && (!kind || kind === k) && !records.some((r) => r.id === id)) records.unshift({ id, kind: k, data, version: 1, created: w.at, updated: w.at, deleted: null, made_here: true, ...mark });
     } else if (w.method === 'PUT') {
       const i = records.findIndex((r) => r.id === idOf(w.path));
       const r = records[i];
@@ -274,11 +276,11 @@ export const handroll = {
       return { records: res.records };
     },
     get: readOne,
-    /** `{record, event_id}`, or `{record, queued: true}` offline (the record carries `pending: true`). */
+    /** `{record, event_id}`, or `{record, queued: true}` offline (the record carries `pending: true` and `made_here: true`). */
     async create(kind, data) {
       const id = crypto.randomUUID();
       const res = await call('POST', '/api/records', { kind, data, id }, true);
-      return res.queued ? { record: { id, kind, data, version: 1, created: res.at, updated: res.at, deleted: null, pending: true }, queued: true } : res;
+      return res.queued ? { record: { id, kind, data, version: 1, created: res.at, updated: res.at, deleted: null, pending: true, made_here: true }, queued: true } : res;
     },
     /** `version` is the one you read. A stale one throws a HandrollError with status 409 and `current`. */
     async update(id, data, version) {
@@ -368,7 +370,6 @@ export const handroll = {
    *   shown or used again, or something changed while it was in view beside another window), or 'shared' (the app is shared
    *   and another person may have changed something, within about 15 seconds).
    *   Keep what is being typed. This is not the 'shared' event below.
-   * 'update-ready': a new version is installed; call applyUpdate() when the user agrees.
    * 'write-failed': a queued write was refused, or waited over 7 days (a HandrollError with `request`). It can fire
    *   more than once for one write, in another tab or when a page closed within a second of it, so the handler must not
    *   reload the page or save the write again.
@@ -380,7 +381,6 @@ export const handroll = {
   on(type, fn) {
     if (!handlers[type]) throw new Error(`handroll.on: no event "${type}"`);
     handlers[type].add(fn);
-    if (type === 'update-ready' && updateReady) queueMicrotask(() => fn());
     if (type === 'write-failed') for (const notice of failed.splice(0)) tellFailed(notice, [fn]);
     if (type === 'shared' && shared) {
       const { share, taken } = shared;
@@ -419,11 +419,20 @@ export const handroll = {
     },
   },
 
-  /** Switch to the waiting version and reload. */
+  /** Switch to the waiting version and reload. The notice of a new version calls it; an app may from a button of its own. */
   applyUpdate() {
     const waiting = registration?.waiting;
     if (!waiting) return location.reload();
-    sw.addEventListener('controllerchange', () => location.reload(), { once: true });
+    // In Chromium a request that comes as the old worker is stopped for this starts it again, and the new one then stays
+    // waiting, however often it is asked. Starting a worker of any kind has the browser look at the one that waits again. This
+    // one is a file the app keeps that is no script, so nothing runs. Not once the new one is here: started as the page
+    // reloads, it can leave the next page with no service worker.
+    const nudge = setInterval(() => new Worker('/_handroll/base.css'), 1000);
+    const reload = () => {
+      clearInterval(nudge);
+      location.reload();
+    };
+    sw.addEventListener('controllerchange', reload, { once: true });
     waiting.postMessage({ type: 'SKIP_WAITING' });
   },
 };
@@ -756,8 +765,8 @@ function keep(step, field = null) {
   typing = field;
 }
 
-// What is done in the tab and the sheet is the report's own, never a step.
-const ours = (path) => path.some((n) => n.localName === 'handroll-report');
+// What is done in the tab, the sheet and the notice of a new version is Handroll's own, never a step.
+const ours = (path) => path.some((n) => n.localName === 'handroll-report' || n.localName === 'handroll-update');
 const hidden = (path) => path.some((n) => n.nodeType === 1 && n.hasAttribute('data-private'));
 const textField = (el) => el.isContentEditable || el.localName === 'textarea' || (el.localName === 'input' && !NOT_TEXT.test(el.type));
 const point = (e) => [Math.round(e.clientX), Math.round(e.clientY)];
@@ -868,14 +877,209 @@ if (RECORDS) {
   review(stored);
 }
 
+// ---- the notice of a new version ----
+
+// A new version waits until its owner takes it, so an open page keeps the files it started with. Handroll says so in every
+// app, whatever the app's own code draws, and nothing but a tap reloads. The notice lives as Review mode's tab does: on
+// <html>, over the app, in a closed shadow root with a constructed style sheet. It takes no focus.
+//
+// It shows only as the app is opened or shown again, and goes at the first touch, key or wheel until the next time, so it
+// is never drawn over a page in use. For the first second where it stands a tap goes through to the app, as the thumb was
+// on its way before the notice was. It stands as low as it can where little to tap or read is under it.
+
+const NOTICE_CSS = `
+:host{all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483647!important;width:auto!important;height:auto!important;margin:0!important;padding:calc(env(safe-area-inset-top) + 8px) 0 calc(env(safe-area-inset-bottom) + 8px)!important;border:0!important;background:none!important;overflow:visible!important;pointer-events:none!important;color-scheme:light dark!important;-webkit-text-size-adjust:100%!important;
+--bg:#fff;--ink:#1d1d1f;--line:#c7c7cc;--focus:#0a64d6}
+@media (prefers-color-scheme:dark){:host{--bg:#1c1c1e;--ink:#f5f5f7;--line:#6c6c70;--focus:#6cb2ff}}
+:host([hidden]){display:none!important}
+@media print{:host{display:none!important}}
+div{position:absolute;left:50%;transform:translateX(-50%);box-sizing:border-box;display:flex;width:max-content;max-width:calc(100% - 16px);pointer-events:auto}
+div:not(:empty){background:var(--bg);border:1px solid var(--line);border-left:4px solid #c23a2b;border-radius:10px;box-shadow:0 2px 10px rgb(0 0 0/.3)}
+button{all:unset;box-sizing:border-box;min-height:44px;padding:8px 6px 8px 14px;color:var(--ink);font:600 16px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button+button{flex:none;width:44px;padding:0;text-align:center;font-size:22px;font-weight:400}
+button:focus-visible{outline:3px solid var(--focus);outline-offset:-3px;border-radius:8px}`;
+const POPOVER = 'showPopover' in HTMLElement.prototype; // a browser from before 2024 has none
+// What the notice waits under. An inert <html> would leave it drawn and dead to a tap.
+const OVER = `html[inert],${POPOVER ? 'dialog:modal,[role=dialog]:popover-open,[role=alertdialog]:popover-open' : 'dialog[open]'}`;
+const NEWER = 'New version ready. Tap to reload.';
+const STEP = 12; // how far apart the points are where the page is asked what is there, in px
+const EARLY_MS = 1000; // how long a tap is too early to be an answer to what the notice says
+
+let notice = null; // {host, bar}
+let away = document.hidden; // the app is in use, or the notice was put away: until the app is next shown
+let stood = null; // where the notice stands: `{y, cost}`, its top in px and what is under it there
+let deaf = 0; // the timer that runs while a tap goes through the notice
+
+function tellUpdate() {
+  if (notice || !RECORDS || self !== top) return;
+  const host = document.createElement('handroll-update');
+  if (POPOVER) host.popover = 'manual';
+  const root = host.attachShadow({ mode: 'closed' });
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(NOTICE_CSS);
+  root.adoptedStyleSheets = [sheet];
+  const bar = document.createElement('div');
+  bar.setAttribute('role', 'status');
+  root.append(bar);
+  notice = { host, bar };
+  // A tap here is not one in the app: it plays no game and closes nothing.
+  for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend'])
+    host.addEventListener(type, (e) => e.stopPropagation());
+  const button = (text, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent: text, onclick });
+  let asked = 0; // when the notice last asked whether to reload anyway
+  const take = button(NEWER, () => {
+    if (asked ? performance.now() - asked < EARLY_MS : unsaved) {
+      asked = performance.now(); // again at each early tap, so a double click or a held key is no answer
+      take.textContent = 'What you typed may be lost. Reload anyway?';
+      return place(true);
+    }
+    take.textContent = 'Reloading…';
+    take.disabled = true;
+    handroll.applyUpdate();
+  });
+  const later = button('×', () => {
+    away = true;
+    place();
+  });
+  later.setAttribute('aria-label', 'Not now');
+
+  // An app draws again as it likes, so what it changes is looked at, twice a second at most.
+  let timer = 0;
+  const soon = () => (timer ||= setTimeout(() => ((timer = 0), place()), 500));
+  new MutationObserver((list) => list.some((m) => m.target !== host) && soon()).observe(document, { subtree: true, childList: true, attributeFilter: ['class', 'hidden', 'open', 'inert'] });
+  for (const type of ['toggle', 'focusout', 'fullscreenchange', 'scroll']) addEventListener(type, soon, true);
+  visualViewport.addEventListener('resize', () => {
+    stood = null;
+    soon();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (asked) take.textContent = NEWER; // what was typed may be saved by now
+    asked = 0;
+    place();
+  });
+  place();
+  // A screen reader speaks what comes into a status line that is already there.
+  setTimeout(() => {
+    bar.append(take, later);
+    place();
+  }, 100);
+}
+
+/** Whether an element can be scrolled up, or down, by `by` px with what it is in. */
+function scrolls(el, up, by) {
+  while (!/fixed|sticky/.test(getComputedStyle(el).position) && (el = el.parentElement)) {
+    const { overflowY } = getComputedStyle(el);
+    const can = el === document.documentElement ? !/hidden|clip/.test(overflowY + getComputedStyle(document.body).overflowY) : /auto|scroll/.test(overflowY);
+    if (can && (up ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop) >= by) return true;
+  }
+  return false;
+}
+
+/**
+ * What a notice of `height` px would cover: a control weighs more than a line of text, and what can be scrolled clear of
+ * it nothing. The page is asked what is at a few points, not where all its elements are, which takes longer the more it
+ * has. Every other row of points is shifted by half a gap, so no button fits between them.
+ */
+function coverage(left, width, height) {
+  const middle = visualViewport.offsetTop + visualViewport.height / 2;
+  const weigh = (el, up) => {
+    const control = el.closest(CONTROL);
+    if (!control && ![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) return 0;
+    return scrolls(el, up, height + STEP) ? 0 : control ? 100 : 1;
+  };
+  return (top) => {
+    let sum = 0;
+    for (let i = 0; i * STEP < height + STEP; i++) {
+      const y = top + i * STEP;
+      for (let j = 0; j < 5; j++) {
+        const el = document.elementFromPoint(left + (width * (j + (i % 2) / 2)) / 4.5, y);
+        if (el) sum += weigh(el, y > middle);
+      }
+    }
+    return sum;
+  };
+}
+
+/** Stands the notice where it is least in the way, or hides it. `still`: a tap on it goes on being one on it. */
+function place(still = false) {
+  const { host, bar } = notice;
+  if (!host.isConnected) document.documentElement.append(host); // the app may have drawn the whole page again
+  if (POPOVER && !host.matches(':popover-open')) host.showPopover();
+  const hide = (yes) => host.hidden !== yes && (host.hidden = yes);
+  const shown = !host.hidden && !!stood;
+  if (away || document.fullscreenElement || document.querySelector(OVER)) return hide(true);
+  hide(false);
+  const { offsetTop, height } = visualViewport; // less than the page's while the keyboard is up
+  const { paddingTop, paddingBottom } = getComputedStyle(host);
+  const at = bar.getBoundingClientRect();
+  const first = offsetTop + parseFloat(paddingTop);
+  const last = offsetTop + height - parseFloat(paddingBottom) - at.height;
+  const { pointerEvents } = bar.style;
+  bar.style.pointerEvents = 'none'; // so the points below are the app's
+  const cost = coverage(at.left, at.width, at.height);
+  const was = stood?.y;
+  if (!stood || stood.y > last || cost(stood.y) !== stood.cost) {
+    stood = { y: last, cost: cost(last) };
+    for (let y = last - STEP; stood.cost && y >= first; y -= STEP) {
+      const n = cost(y);
+      if (n < stood.cost) stood = { y, cost: n };
+    }
+  }
+  bar.style.top = `${stood.y}px`;
+  if (still || (shown && was === stood.y)) return (bar.style.pointerEvents = pointerEvents);
+  clearTimeout(deaf);
+  deaf = setTimeout(() => (bar.style.pointerEvents = ''), EARLY_MS);
+}
+
+let unsaved = 0; // what the person typed since the last record was saved, counted in input events
+
+/**
+ * Once a record is saved, or queued by the worker, what was typed before it was sent is saved. An app may send it with a
+ * `fetch` of its own, past the worker too, so every one the page makes is looked at here. The app gets the browser's own
+ * promise, and a write that is refused or never answered changes nothing.
+ */
+function watchSaves() {
+  const send = window.fetch;
+  window.fetch = function (input, init) {
+    const before = unsaved;
+    const sent = send.apply(this, arguments);
+    const { method, url } = input instanceof Request ? { url: input.url, method: init?.method ?? input.method } : { url: input, method: init?.method };
+    if (/^(post|put)$/i.test(method))
+      sent.then((res) => {
+        const { origin, pathname } = new URL(url, document.baseURI);
+        if (res.ok && unsaved === before && origin === location.origin && pathname.startsWith('/api/records')) unsaved = 0;
+      }).catch(() => {});
+    return sent;
+  };
+}
+
+if (RECORDS) {
+  watchSaves();
+  const used = (e) => {
+    // An app sends itself `input` too, as when it draws a form. Tab is how a keyboard reaches the notice, and a key held
+    // for another does nothing alone.
+    if (!e.isTrusted || ours(e.composedPath()) || ['Tab', 'Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+    const field = e.composedPath()[0];
+    if (e.type === 'input' && (textField(field) || field.type === 'file')) unsaved++;
+    away = true;
+    if (notice) place();
+  };
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'input']) addEventListener(type, used, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => (away = document.hidden));
+}
+
 // ---- service worker: queue flushes, updates, refused writes ----
 
 const flush = (why) => registration?.active?.postMessage({ type: 'FLUSH', why });
 
 const heard = new Set(); // the ids of the notices this page has: the worker gives each until it hears that the person was told
 
-/** Gives the app one notice. The worker forgets it once this page has stayed open long enough for it to be read. */
-function tellFailed({ error, id }, fns) {
+/**
+ * Gives the app one notice. The worker counts it first, since a handler that reloads the page would otherwise be given it
+ * without end, and forgets it once this page has stayed open long enough for it to be read.
+ */
+async function tellFailed({ error, id }, fns) {
+  if (id) await ask('HANDED', null, 2000, { id });
   for (const fn of fns) queueMicrotask(() => fn(error));
   if (id) setTimeout(() => sw.controller?.postMessage({ type: 'TOLD', id }), 1000);
 }
@@ -891,7 +1095,7 @@ async function collectRejected() {
       report(`Queued write refused: ${error.status} ${error.code}${error.field ? ` on ${error.field}` : ''}`, '');
       if (r.id) sw.controller?.postMessage({ type: 'REPORTED', id: r.id });
     }
-    if (handlers['write-failed'].size) tellFailed({ error, id: r.id }, handlers['write-failed']);
+    if (handlers['write-failed'].size) tellFailed({ error, id: r.id }, [...handlers['write-failed']]);
     else failed.push({ error, id: r.id });
   }
 }
@@ -907,10 +1111,7 @@ if (sw) {
     registration = reg;
     const ready = () => {
       // Gate on an active worker, not on this page having had a controller: a first session starts uncontrolled.
-      if (reg.waiting && reg.active && !updateReady) {
-        updateReady = true;
-        emit('update-ready');
-      }
+      if (reg.waiting && reg.active) tellUpdate();
     };
     // A new worker may already be installing by the time this runs (the browser checks on every load), and then
     // `updatefound` has come and gone: watch that worker too, or its update is never announced.

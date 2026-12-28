@@ -1,4 +1,4 @@
-import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import { startAuthentication, startRegistration, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useState } from 'preact/hooks';
 import type { SignupDoor } from '../../src/contract';
 import {
@@ -15,10 +15,11 @@ import {
   usernameProblem,
   WAITLIST_BUTTON,
 } from './account-words';
-import { ApiError, call } from './api';
+import { api, ApiError, call, send, type Passkey } from './api';
 import { Heading, Link, Problem, useAction } from './ui';
 import { Mark } from './mark';
 import { ReviewSignIn } from './signin-review';
+import { when } from './words';
 
 // Handroll's own refusals, and a request that never reached it (see `call`), already say what to do. The browser's
 // wording, for a cancelled prompt or a passkey it could not use, is not for us to show. A SecurityError is the address:
@@ -38,12 +39,12 @@ const friendly = (e: unknown) =>
         ? 'Passkeys do not work at this address. Open Handroll at the address it was set up on.'
         : 'Your passkey could not be used here. Try again, or open this page in another browser.';
 
-/** Both requests carry `body`; `only` adds what goes with one of them. */
+/** Both requests carry `body`; `only` adds what goes with one of them. `options` may still be on its way. */
 async function ceremony<T>(
   kind: 'login' | 'enroll' | 'join' | 'recover',
   body: Record<string, unknown>,
   ask: (options: any) => Promise<unknown>,
-  only: { options?: object; verify?: object } = {},
+  only: { options?: object | Promise<object>; verify?: object } = {},
 ) {
   // A browser with no passkeys at all is told so before anything is asked of the server. One that has them may still have
   // no way to ask that it knows of, and a security key plugged in: it goes on.
@@ -51,7 +52,7 @@ async function ceremony<T>(
   const { challenge_id, options, signal_unknown } = await call<{ challenge_id: string; options: any; signal_unknown?: boolean }>(
     `/auth/${kind}/options`,
     'POST',
-    { ...body, ...only.options },
+    { ...body, ...(await only.options) },
   );
   const asked = Date.now();
   const response = await ask(options).catch((e) => {
@@ -77,8 +78,11 @@ const joinPath = () => {
 };
 
 /** A ceremony that makes a passkey. */
-export const register = <T,>(kind: 'enroll' | 'join' | 'recover', body: Record<string, unknown>, only?: { options?: object; verify?: object }) =>
-  ceremony<T>(kind, body, (optionsJSON) => startRegistration({ optionsJSON }), only);
+export const register = <T,>(
+  kind: 'enroll' | 'join' | 'recover',
+  body: Record<string, unknown>,
+  only?: { options?: object | Promise<object>; verify?: object },
+) => ceremony<T>(kind, body, (optionsJSON) => startRegistration({ optionsJSON }), only);
 
 /**
  * Add a passkey while signed in (Settings). A passkey the account already has is asked for first, and that answer goes
@@ -90,6 +94,46 @@ export async function addPasskey(name: string, cancelled: (e: unknown) => never,
   const assertion = await startAuthentication({ optionsJSON: options }).catch(cancelled);
   await register('enroll', { name }, { options: { assert_challenge_id: challenge_id, assertion, elsewhere } }).catch(cancelled);
 }
+
+/** A cancelled passkey prompt, told in our words, not the browser's. `what` finishes "…, so …". */
+export const cancelled =
+  (what: string) =>
+  (e: unknown): never => {
+    throw e instanceof Error && e.name === 'NotAllowedError' ? new Error(`That was cancelled, so ${what}. Try again when you are ready.`) : e;
+  };
+
+export type Proof = { challengeId: string; response: unknown };
+
+/**
+ * The server's assertion options as they arrive. Its type allows binary extension inputs that JSON cannot carry, so
+ * the answer's type cannot say they arrived; the server sets no extensions.
+ */
+const requestOptions = (options: unknown) => options as PublicKeyCredentialRequestOptionsJSON;
+
+/** The passkey touch that saving a key, connecting a service, and loosening what needs approval each take. `what` finishes "…, so …". */
+export async function touch(what: string): Promise<Proof> {
+  const { challengeId, options } = await send(api.secrets.options.$post());
+  try {
+    return { challengeId, response: await startAuthentication({ optionsJSON: requestOptions(options) }) };
+  } catch {
+    throw new Error(`That was cancelled, so ${what}. Try again when you are ready.`);
+  }
+}
+
+/**
+ * Removes a passkey of the account, after a touch of any of them, the one going included. What it signed in is signed out.
+ */
+export async function removePasskey(id: string) {
+  const { challengeId, options } = await send(api.passkeys.options.$post());
+  const response = await startAuthentication({ optionsJSON: requestOptions(options) }).catch(cancelled('nothing was removed'));
+  await send(api.passkeys[':id'].$delete({ param: { id }, json: { challengeId, response } }));
+  // The password manager still holds the removed passkey and would go on offering it at sign-in, where it can
+  // only fail. Where the browser can pass the word on, tell it that this one is gone.
+  void (PublicKeyCredential as any).signalUnknownCredential?.({ rpId: options.rpId, credentialId: id }).catch(() => {});
+}
+
+/** When a passkey was added and last used, for its card. */
+export const passkeyDates = (p: Passkey) => `Added ${when(p.created)}${p.last_used ? ` · last used ${when(p.last_used)}` : ''}`;
 
 /**
  * The state of a form that runs a passkey ceremony. A refusal of the username is told under its field; a 404 is
@@ -160,9 +204,10 @@ const REVIEW_TAPS = 5;
 /**
  * `review`: this Handroll has the reviewer's sign-in, a username and a code. Its link is not on the screen until the
  * heading has been tapped `REVIEW_TAPS` times: only an app store's reviewer has a use for it, and their notes say how.
- * `signup`: while it is `open`, a stranger may make an account without an invite, so the screen links to that.
+ * `signup`: unless it is `invite`, a stranger may make an account without one, so the screen links to `/join`, which has
+ * the waitlist while all the spots are taken.
  * `copy`: the code of the copy link the page was opened at. The screen then says what the link is, and what a friend
- * with no account can do: make one while sign-up is open or full for the day (`/join` says which), else join the waitlist.
+ * with no account can do: make one in the same way, else join the waitlist.
  * `opens`: the name in the address of the app that sent the browser here, at /grant. Whoever arrives has a device that is
  * new to Handroll, so the screen says which app comes next.
  */
@@ -195,7 +240,7 @@ export function SignIn({
       onDone();
     });
   };
-  const invite = signup === 'invite';
+  const invite = signup !== 'open';
   const title = opens ? `Sign in to open ${opens}` : 'Welcome back';
   const door = copy && (
     <Link to={signup === 'open' ? `/join?ref=copy&copy=${copy}` : '/join'} class={invite ? 'button plain' : 'button action'}>
@@ -268,9 +313,9 @@ export function SignIn({
           </p>
         </>
       )}
-      {!firstRun && !copy && signup === 'open' && (
+      {!firstRun && !copy && signup !== 'invite' && (
         <p class="center-link">
-          <Link to={joinPath()}>Create an account</Link>
+          <Link to={joinPath()}>{invite ? WAITLIST_BUTTON : 'Create an account'}</Link>
         </p>
       )}
       {review && !firstRun && taps >= REVIEW_TAPS && (

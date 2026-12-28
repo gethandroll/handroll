@@ -27,7 +27,7 @@ export function UpdateNotice() {
     // Each time the tab comes back into view, and hourly while it stays there. Once a newer build is known the server
     // is not asked again: only the day is counted.
     const check = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.hidden) return;
       if (overdue(Date.now())) return setLate(true);
       deployedBuild().then(
         (b) => b && b !== running && noteNewer(Date.now()),

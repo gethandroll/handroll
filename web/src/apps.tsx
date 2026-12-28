@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { LIMITS, type AppDetail, type ApprovalView, type AttentionReason, type JoinedApp, type TipView } from '../../src/contract';
+import { LIMITS, type AppDetail, type AppListItem, type ApprovalView, type AttentionReason, type JoinedApp, type TipView } from '../../src/contract';
 import { approvalHeadline } from '../../src/headline';
 import { routineAsk } from '../../src/mcp/instructions';
 import { ReviewMode, Sent } from './app-report';
@@ -11,6 +11,8 @@ import { AskThere } from './ask-there';
 import { installLink } from './install';
 import { appsChanged, inApp } from './native';
 import { NotifyAsk, wasAsked } from './notify-ask';
+import { RecoveryNotice } from './recovery-notice';
+import { touch } from './signin';
 import type { TipCard } from './tips';
 import { WeekOne } from './week-one';
 import {
@@ -29,13 +31,16 @@ import {
   Loading,
   Problem,
   Row,
-  Unavailable,
+  NotFound,
   appTab,
   go,
+  listen,
+  newcomerCode,
   useAction,
   useAgents,
   useBeside,
   useLoad,
+  usePages,
 } from './ui';
 import { ATTENTION_SHORT, attentionWords, cap, firstLine, insideHint, list, recordTitle, scriptOf, when, singular } from './words';
 
@@ -61,6 +66,31 @@ function Waiting({ pending, agents, name }: { pending: ApprovalView[]; agents: A
   );
 }
 
+/** What changes in the terms and when, until the person puts it away. `/s/me` says it, and `me` forgets it here too. */
+function TermsNotice({ me }: { me: Me }) {
+  const act = useAction();
+  const notice = me.terms_notice;
+  if (!notice) return null;
+  const gotIt = () =>
+    act.run(async () => {
+      await send(api.terms.$post({ json: { version: notice.version } }));
+      me.terms_notice = null;
+      // The button that had focus goes with the line.
+      document.querySelector('h1')?.focus({ preventScroll: true });
+    });
+  return (
+    <section class="banner" aria-label="Change to the terms">
+      <p>
+        {notice.says} <a href="/terms">Terms</a> · <a href="/privacy">Privacy note</a>
+      </p>
+      <button type="button" class="plain" disabled={act.busy} onClick={gotIt}>
+        Got it
+      </button>
+      <Problem>{act.error}</Problem>
+    </section>
+  );
+}
+
 const scrollFocus = (id: string) => {
   const el = document.getElementById(id);
   if (!el) return;
@@ -68,18 +98,21 @@ const scrollFocus = (id: string) => {
   el.focus({ preventScroll: true });
 };
 
-/** The first run's steps once an agent is connected; before that, the first run leads with apps to add as they are. */
+/** The first run's steps once an agent is connected; before that, the first run leads with connecting one. */
 const STEPS = [
   ['Ask.', 'Say it in your own words.'],
   ['Approve.', 'One tap when it’s ready.'],
   ['Install.', 'It goes on your home screen.'],
 ];
 
+/** The connect card's heading on Apps, for somebody who may not know what an agent is. */
+const MAKE = 'Make your own app';
+
 /**
- * No apps yet. Before an agent is connected: apps to add as they are come first, so a person has one on their phone
- * before they meet connectors, and connecting the agent follows as the way to change it. Once one is connected: the
- * three steps and the first ask, with the examples after. What waits for the owner comes under the heading, as on the
- * list of apps, so it is read next once the heading has focus (go()).
+ * No apps yet. Before an agent is connected: the way to make an app of one's own comes first, as what Handroll is for,
+ * and apps to add as they are follow. The list of those is long, and the card was missed below it. Once one is
+ * connected: the three steps and the first ask, with the examples after. What waits for the owner comes under the
+ * heading, as on the list of apps, so it is read next once the heading has focus (go()).
  */
 function FirstRun({
   agents,
@@ -104,9 +137,7 @@ function FirstRun({
       <p class="lede">
         {connected
           ? 'Say what you wish existed. Your agent builds it, and it lands right here.'
-          : app
-            ? 'Connect the AI you already use, then ask it for an app. It lands right here.'
-            : 'Start with an app as it is, and it’s on your home screen in a minute. Then connect your agent to change it, or to make one of your own.'}
+          : 'Connect the AI you already use, then ask it for an app. It lands right here.'}
       </p>
       {waiting}
       {connected ? (
@@ -115,9 +146,8 @@ function FirstRun({
             <AskThere>For your first app,</AskThere>
           ) : (
             <ol class="steps">
-              {STEPS.map(([step, says], i) => (
+              {STEPS.map(([step, says]) => (
                 <li key={step}>
-                  <span aria-hidden="true">{i + 1}</span>
                   <p>
                     <strong>{step}</strong> <span class="muted">{says}</span>
                   </p>
@@ -134,16 +164,9 @@ function FirstRun({
         </>
       ) : (
         <>
-          {!app && <Examples title="Start with an app" />}
           <Joined agent={joined} />
-          {!agents ? (
-            <AgentsUnknown check={check} />
-          ) : (
-            <>
-              <ConnectCard />
-              {!app && <p class="muted center-link">Once it’s connected, ask it to change your app or to make a new one.</p>}
-            </>
-          )}
+          {agents ? <ConnectCard title={MAKE} /> : <AgentsUnknown check={check} />}
+          {!app && <Examples title={agents ? 'Or start with a ready-made app' : 'Start with a ready-made app'} />}
           <p class="center-link">
             <Link to="/explore">Browse app ideas</Link>
           </p>
@@ -231,6 +254,60 @@ function Shared({ apps, reload }: { apps: JoinedApp[]; reload: () => void }) {
   );
 }
 
+/**
+ * An app's tile, which says what the app does once a mouse has rested on it, keyboard focus has stayed on it or a finger
+ * has held it. A press or a key puts the words away; a finger that lifts does not, so they can be read.
+ */
+function Tile({ app, children }: { app: AppListItem; children: ComponentChildren }) {
+  const [told, setTold] = useState(false);
+  const timer = useRef<any>(null);
+  const stop = () => clearTimeout(timer.current);
+  // Sooner than Android opens its menu for a held link, at 400 ms.
+  const tell = () => {
+    stop();
+    if (app.about) timer.current = setTimeout(setTold, 350, true);
+  };
+  const hush = () => {
+    stop();
+    setTold(false);
+  };
+  useEffect(() => listen({ pointerdown: hush, keydown: hush }), []);
+  // Any press puts the words away first, so words that show as a finger lifts, or as Android opens its menu, are from this
+  // hold: no click follows, and no menu opens. A click is never stopped itself, as a screen reader's comes with no press.
+  const held = (e: Event) => told && e.preventDefault();
+  return (
+    <li
+      class="app-tile"
+      onPointerEnter={tell}
+      // After the press that has just stopped the timer.
+      onTouchStart={tell}
+      onPointerLeave={(e) => (e.pointerType === 'touch' ? stop : hush)()}
+      onFocusIn={(e) => (e.target as Element).matches(':focus-visible') && tell()}
+      onFocusOut={hush}
+      onContextMenu={held}
+      onTouchEnd={held}
+    >
+      {children}
+      {app.about && (
+        <p
+          id={app.id}
+          class="tile-about"
+          role="tooltip"
+          hidden={!told}
+          // A tap on the words puts them away as the finger lifts: gone at the press, the tap would open the tile under them.
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => {
+            e.preventDefault();
+            hush();
+          }}
+        >
+          {app.about}
+        </p>
+      )}
+    </li>
+  );
+}
+
 export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | null | undefined; ask: string }) {
   const { data: apps, error, refresh } = useLoad(get.apps);
   useBeside(refresh);
@@ -252,17 +329,17 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
   useEffect(() => {
     if (turn === 'lead' && tip === undefined)
       void (async () => {
-        const { TipCard: Card } = await import('./tips');
+        const tips = await newcomerCode();
         const { tip: view } = await send(api.tip.$post());
-        return view && { Card, view };
+        return view && { Card: tips.TipCard, view };
       })()
         .catch(() => null)
         .then(setTip);
   }, [turn]);
-  // The iOS app keeps the list for its offline screen; outside it this does nothing.
+  // The iOS app keeps both lists as one, so it is told once both are in; outside it this does nothing.
   useEffect(() => {
-    if (apps) appsChanged(apps);
-  }, [apps]);
+    if (apps && joinedApps.data) appsChanged([...apps, ...sharedApps]);
+  }, [apps, joinedApps.data]);
   // The first app can come while the person is still writing in the first run's box: the words, and the caret if it was
   // there, move to the box that takes its place.
   const moved = useRef<{ words: string; caret: number | null }>(null);
@@ -297,6 +374,8 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
           joined={joined}
           waiting={
             <>
+              <RecoveryNotice />
+              <TermsNotice me={me} />
               <Waiting pending={pending ?? []} agents={agents} name={name} />
               {lead}
               {shared}
@@ -306,6 +385,8 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
       ) : (
         <>
           <Heading title={sharedApps.length ? 'Apps' : 'Your apps'} />
+          <RecoveryNotice />
+          <TermsNotice me={me} />
           <Waiting pending={pending ?? []} agents={agents} name={name} />
           {lead}
           <div class="main-col">
@@ -313,10 +394,10 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
             {!!sharedApps.length && <h2>Your apps</h2>}
             <ul class="grid">
               {apps.map((a) => (
-                <li key={a.id} class="app-tile">
+                <Tile key={a.id} app={a}>
                   {a.live_version !== null ? (
                     <>
-                      <a href={a.url} onClick={appTab} class="tile-open">
+                      <a href={a.url} onClick={appTab} class="tile-open" aria-describedby={a.id}>
                         <AppIcon src={a.icon_url} accent={a.accent} size={56} />
                         <span>
                           <span class="hidden">Open </span>
@@ -335,13 +416,13 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
                       />
                     </>
                   ) : (
-                    <Link to={`/apps/${a.slug}`} class="tile-open">
+                    <Link to={`/apps/${a.slug}`} class="tile-open" aria-describedby={a.id}>
                       <AppIcon src={a.icon_url} accent={a.accent} size={56} />
                       <span>{a.name}</span>
                       <small>Not live yet</small>
                     </Link>
                   )}
-                </li>
+                </Tile>
               ))}
               {hasAgent && !inApp() && (
                 <li class="app-tile add-tile">
@@ -353,11 +434,6 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
                       scrollFocus('new-app');
                     }}
                   >
-                    <span class="icon add-plus" aria-hidden="true">
-                      <svg viewBox="0 0 24 24">
-                        <path d="M12 5v14M5 12h14" />
-                      </svg>
-                    </span>
                     <span>Ask for one</span>
                   </a>
                 </li>
@@ -373,7 +449,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
           ) : hasAgent ? (
             <Ask id="new-app" label="Your idea for a new app" phrases={NEW_APP} agents={agents} initial={moved.current?.words ?? ask} />
           ) : (
-            <ConnectCard />
+            <ConnectCard title={MAKE} />
           )}
         </>
       )}
@@ -616,7 +692,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
     if (tip === 'review') scrollFocus('review-mode');
   }, [app?.id]);
 
-  if (error) return <Unavailable error={error} />;
+  if (error) return <NotFound error={error} />;
   if (!app) return <Loading at="app" />;
   const live = app.live_version !== null;
   // Only a list known to be empty hides the ask box: while the agents load, or if they cannot, it can still copy the prompt.
@@ -644,7 +720,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
     });
   const remove = () =>
     act.run(async () => {
-      await send(api.apps[':id'].$delete({ param: { id: app.id } }));
+      await send(api.apps[':id'].$delete({ param: { id: app.id }, json: await touch('nothing was removed') }));
       onChange();
       go('/', true);
     });
@@ -743,53 +819,40 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
       {removing && (
         <Confirm title={`Remove ${app.name}?`} yes="Remove" onYes={() => void remove()} onNo={() => setRemoving(false)}>
           It will disappear from your apps and stop opening on your phone. What you saved in it is deleted forever after {LIMITS.removed_app_days} days.
+          Handroll asks for your passkey first.
         </Confirm>
       )}
     </>
   );
 }
 
-export function Trash({ slug }: { slug: string }) {
-  const app = useLoad(() => get.app(slug), [slug]);
-  const trash = useLoad(() => (app.data ? get.trash(app.data.id) : Promise.resolve(null)), [app.data?.id]);
-  // The pages read so far, less what was restored or deleted here.
-  const [shown, setShown] = useState(trash.data);
-  useEffect(() => setShown(trash.data), [trash.data]);
-  const [forever, setForever] = useState<string | null>(null);
-  const act = useAction();
-  const paging = useAction(); // its own, so what goes wrong is said by its button, below the whole list
-  const busy = act.busy || paging.busy; // one at a time: each sets the list from the one it saw
+type TrashRecord = Awaited<ReturnType<typeof get.trash>>['records'][number];
 
-  if (app.error) return <Unavailable error={app.error} />;
+export function Trash({ slug }: { slug: string }) {
+  const { data, error } = useLoad(() => get.app(slug), [slug]);
+  return error ? <NotFound error={error} /> : data ? <Deleted app={data} /> : <Loading />;
+}
+
+function Deleted({ app: { id, slug, name } }: { app: AppDetail }) {
+  const trash = usePages((cursor) => get.trash(id, cursor).then(({ records, cursor }) => ({ items: records, cursor })));
+  const { items, busy } = trash;
+  const [forever, setForever] = useState<TrashRecord | null>(null);
+
   if (trash.error) return <Failed error={trash.error} />;
-  if (!app.data || !shown) return <Loading />;
-  const id = app.data.id;
-  const gone = (rid: string) => setShown({ ...shown, records: shown.records.filter((r) => r.id !== rid) });
-  const restore = (rid: string, event: number) =>
-    act.run(async () => {
-      await send(api.apps[':id'].undo.$post({ param: { id }, json: { event_id: event } }));
-      gone(rid);
-    });
-  const purge = (rid: string) =>
-    act.run(async () => {
-      await send(api.apps[':id'].records[':rid'].$delete({ param: { id, rid } }));
-      gone(rid);
-    });
-  const more = () =>
-    paging.run(async () => {
-      const next = await get.trash(id, shown.cursor);
-      setShown({ records: [...shown.records, ...next.records], cursor: next.cursor });
-    });
+  if (!items) return <Loading />;
+  const restore = (r: TrashRecord) => trash.take(r, () => send(api.apps[':id'].undo.$post({ param: { id }, json: { event_id: r.delete_event! } })));
+  const purge = (r: TrashRecord) =>
+    trash.take(r, async () => send(api.apps[':id'].records[':rid'].$delete({ param: { id, rid: r.id }, json: await touch('nothing was deleted') })));
   return (
     <>
-      <Back to={`/apps/${slug}/inside`} name={`Inside ${app.data.name}`} />
-      <Heading title={`Deleted items in ${app.data.name}`}>Deleted items</Heading>
-      <Problem>{act.error}</Problem>
-      {!shown.records.length && !shown.cursor ? (
-        <p>Nothing has been deleted from {app.data.name}.</p>
+      <Back to={`/apps/${slug}/inside`} name={`Inside ${name}`} />
+      <Heading title={`Deleted items in ${name}`}>Deleted items</Heading>
+      {trash.problem}
+      {trash.none ? (
+        <p>Nothing has been deleted from {name}.</p>
       ) : (
         <ul class="cards">
-          {shown.records.map((r) => (
+          {items.map((r) => (
             <li key={r.id}>
               <div>
                 <strong>{recordTitle(r.data)}</strong>
@@ -799,11 +862,11 @@ export function Trash({ slug }: { slug: string }) {
               </div>
               <div class="row">
                 {r.delete_event !== null && (
-                  <button class="plain" disabled={busy} onClick={() => restore(r.id, r.delete_event!)}>
+                  <button class="plain" disabled={busy} onClick={() => restore(r)}>
                     Restore
                   </button>
                 )}
-                <button class="danger" disabled={busy} onClick={() => setForever(r.id)}>
+                <button class="danger" disabled={busy} onClick={() => setForever(r)}>
                   Delete forever
                 </button>
               </div>
@@ -811,15 +874,10 @@ export function Trash({ slug }: { slug: string }) {
           ))}
         </ul>
       )}
-      <Problem>{paging.error}</Problem>
-      {shown.cursor && (
-        <button class="plain" disabled={busy} onClick={more}>
-          Show more
-        </button>
-      )}
+      {trash.more}
       {forever && (
         <Confirm title="Delete forever?" yes="Delete forever" onYes={() => void purge(forever)} onNo={() => setForever(null)}>
-          This cannot be undone.
+          This cannot be undone. Handroll asks for your passkey first.
         </Confirm>
       )}
     </>

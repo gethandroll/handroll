@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Herbarium</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Herbarium</h1>
+    <p id="title"></p>
+    <p id="left"></p>
+  </header>
+
+  <main id="table" aria-label="Table"></main>
+  <div id="fly" aria-hidden="true"></div>
+
+  <section id="won" aria-labelledby="won-title" hidden>
+    <h2 id="won-title"></h2>
+    <p id="won-how"></p>
+    <div id="won-flowers"></div>
+  </section>
+
+  <section id="label" aria-label="Flower label">
+    <img id="label-picture" alt="" hidden>
+    <p id="empty" hidden><b>Tap two flowers that are the same.</b> Take bright ones: nothing on top, and the left or right side open.</p>
+    <p id="label-words"><b id="label-name"></b> <span id="label-text"></span></p>
+    <button id="label-do" type="button" hidden></button>
+  </section>
+
+  <nav id="bar" aria-label="Game">
+    <button id="undo" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-4"/></svg>Undo</button>
+    <button id="hint" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17c0-3-3-4-3-7.5a6 6 0 0 1 12 0C18 13 15 14 15 17zM10 21h4"/></svg>Hint</button>
+    <button id="mix" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4c6 0 5 10 11 10h3M3 17h4c2.5 0 3.5-1.7 4.5-3.7M14 8.5C15 7.5 16 7 18 7h3M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>Shuffle</button>
+    <button id="open-menu" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu<span id="dot" hidden></span></button>
+  </nav>
+  <div id="after" hidden><button id="next" type="button"></button><button id="after-menu" type="button">Menu</button></div>
+  <p id="say" class="unseen" role="status"></p>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <div class="head"><h2 id="menu-title">Menu</h2><button type="button" class="close" aria-label="Close">✕</button></div>
+    <button id="sign-in" type="button" class="primary" hidden>Sign in to keep your sheets</button>
+    <div class="big">
+      <button id="sheets" type="button"><b id="sheets-name"></b><span id="sheets-how"></span></button>
+      <button id="today" type="button"><b>Today’s sheet</b><span id="today-how"></span></button>
+      <button id="open-album" type="button"><b>Your flowers</b><span id="album-how"></span></button>
+      <button id="again" type="button"><b>Start again</b><span>This sheet, from its first tile</span></button>
+    </div>
+    <h3>The last seven days</h3>
+    <div id="days"></div>
+    <p id="streak"></p>
+    <h3>So far</h3>
+    <dl id="sofar"></dl>
+    <h3>Pick a table</h3>
+    <div id="layouts"></div>
+    <h3>Settings</h3>
+    <label class="switch"><span>Darken tiles that are not free</span><input type="checkbox" role="switch" id="dim"></label>
+    <label class="switch"><span>Sound</span><input type="checkbox" role="switch" id="sound"></label>
+    <h3>How to play</h3>
+    <p>Tap two flowers that are the same, and both are pressed. A tile is free when nothing lies on it and its left or its right side is open. Clear the whole table.</p>
+    <p>Every sheet can be cleared, and there is no clock. Undo goes back as far as you like. If you run out of pairs, Shuffle deals the flowers that are left so that they can be cleared.</p>
+  </dialog>
+
+  <dialog id="album" aria-labelledby="album-title">
+    <div class="head"><h2 id="album-title">Your flowers</h2><button type="button" class="close" aria-label="Close">✕</button></div>
+    <p id="album-count"></p>
+    <div id="flowers"></div>
+    <div id="card" aria-live="polite" hidden><img id="card-picture" alt=""><div><h3 id="card-name"></h3><p id="card-says"></p><p id="card-times"></p></div></div>
+  </dialog>
+</body>
+</html>

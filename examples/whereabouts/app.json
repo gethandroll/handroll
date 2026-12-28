@@ -1,0 +1,162 @@
+{
+  "about": "Find places, capitals and rivers on the map, in quick rounds that bring back what you missed. Your agent can add places of your own.",
+  "slug": "whereabouts",
+  "name": "Whereabouts",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><path d=\"M60 0A45 45 0 0 0 15 45C15 74 42 92 60 120C78 92 105 74 105 45A45 45 0 0 0 60 0z\" fill=\"#0a0a0a\"/><circle cx=\"60\" cy=\"45\" r=\"35\" fill=\"#ffe600\"/><path d=\"M35 34L36 33L36 28L39 26L39 24L42 24L43 20L45 20L45 19L48 20L51 18L56 18L56 21L60 23L62 23L62 22L72 23L72 26L73 27L75 32L79 36L79 38L81 38L85 37L83 44L81 44L77 49L76 51L78 58L73 61L73 65L71 65L71 68L67 71L61 72L61 70L58 65L58 62L56 60L57 52L54 47L54 43L51 43L51 41L41 43L39 41L38 41L35 35z\" fill=\"#0a0a0a\"/></svg>",
+  "accent": "#00c2ff",
+  "layers": [
+    {
+      "name": "games",
+      "version": "1.2.0"
+    }
+  ],
+  "kinds": [
+    {
+      "name": "round",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One round of the game, saved by the app when it is over. What the player knows is worked out from these.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "places",
+              "capitals",
+              "rivers",
+              "own"
+            ],
+            "description": "What was asked; own is a set of the owner's"
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "africa, europe, asia, north, caribbean, south, oceania or world; empty for a set"
+          },
+          "set": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "For own, the id of the set record"
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "ten",
+              "all",
+              "misses"
+            ],
+            "description": "Ten things, everything, or what was missed before"
+          },
+          "wide": {
+            "type": "boolean",
+            "description": "Whether every inhabited place of ISO 3166 was asked, not only the members and observers of the United Nations"
+          },
+          "whole": {
+            "type": "boolean",
+            "description": "Whether it was played to its end"
+          },
+          "began": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "When it began, an ISO 8601 time"
+          },
+          "ended": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "When it ended, an ISO 8601 time"
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Time spent looking for answers"
+          },
+          "asked": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many different things it asked"
+          },
+          "first": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many were found at the first try"
+          },
+          "answers": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "maxLength": 90
+            },
+            "description": "What was asked and the try that found it, 0 for not found: \"KE 1\". Places and capitals by ISO 3166 code (a second capital as \"BO-2\"), rivers by the app's id, a set's places by name"
+          }
+        },
+        "required": [
+          "kind",
+          "ended",
+          "answers"
+        ]
+      },
+      "search_fields": [
+        "kind",
+        "region"
+      ]
+    },
+    {
+      "name": "set",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Places of the owner's own to find on the map, such as the towns of a holiday. Written by the owner's agent; the app only reads them. Look each position up: a wrong one teaches a wrong place.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "What the set is called, as Towns of Crete"
+          },
+          "places": {
+            "type": "array",
+            "maxItems": 400,
+            "description": "Four or more make a round. Each name is asked as it is written, so no two alike",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "The name to find"
+                },
+                "longitude": {
+                  "type": "number",
+                  "description": "Degrees east, west below 0, as 25.14. Two decimals are about a kilometre"
+                },
+                "latitude": {
+                  "type": "number",
+                  "description": "Degrees north, south below 0, as 35.34"
+                }
+              },
+              "required": [
+                "name",
+                "longitude",
+                "latitude"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "places"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "round": "write",
+      "set": "read"
+    }
+  }
+}

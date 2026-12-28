@@ -71,7 +71,7 @@ async function doorNow(env: Env): Promise<SignupDoor> {
 /**
  * The hosted landing page for `req`. The file holds both what is shown while sign-up is open (`only-open`) and the
  * waitlist, shown otherwise (`only-waitlist`); the one that does not apply is left out, so the page says one thing to
- * a reader that runs no script too. A Handroll of one's own has another page, which has neither, and gets it as it is.
+ * a reader that runs no script too. With all the spots taken it has the waitlist. A Handroll of one's own has another page, which has neither, and gets it as it is.
  */
 export async function landingPage(env: Env, req: Request) {
   if (env.POLICIES !== 'true') return env.ASSETS.fetch(req);
@@ -103,11 +103,13 @@ landingRoutes.post('/waitlist', async (c) => {
   const email = typeof form.email === 'string' ? form.email.trim().toLowerCase() : '';
   if (email.length > 254 || !EMAIL.test(email)) return c.redirect(`/?waitlist#invalid${end}`, 303);
   const day = new Date().toISOString().slice(0, 10);
-  // Only a new address counts toward the day, and none is stored once the day's count is reached.
+  // Only a new address counts toward the day, and none is stored once the day's count is reached. The rowid is the time,
+  // or one past the last where that is later: SQLite's own choice reuses that of a removed last entry, which the admin's
+  // paging (src/core/waitlist.ts) may already be past.
   const db = crossing(c.env, 'landing.waitlist');
   const added = await db
     .prepare(
-      `INSERT INTO waitlist (email, created) SELECT ?1, ?2
+      `INSERT INTO waitlist (rowid, email, created) SELECT MAX(?2, (SELECT COALESCE(MAX(rowid), 0) + 1 FROM waitlist)), ?1, ?2
      WHERE COALESCE((SELECT n FROM usage WHERE app_id = 'waitlist' AND day = ?3 AND counter = 'joins'), 0) < ?4
        AND NOT EXISTS (SELECT 1 FROM waitlist WHERE email = ?1)
      ON CONFLICT DO NOTHING`,

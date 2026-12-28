@@ -2,8 +2,7 @@ import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { CoreError, GRANT_COOKIE, GRANT_STATE_TTL_MS, retryAfter, type Actor } from '../contract';
 import { parseHost } from '../host';
-import type { appBySlug } from '../core/apps';
-import { apps } from '../core/apps';
+import { apps, type HostedApp } from '../core/apps';
 import type { OpenRow } from '../core/access';
 import { appContext } from '../core/context';
 import { randomText } from '../core/base64';
@@ -23,7 +22,7 @@ import { libraryFile } from '../libraries';
 import { clockShim, readRunCookie } from '../preview-run';
 
 // App hosts, as appHost() in src/host.ts spells them: <slug>--<user> (live) and <slug>--<user>--preview (the draft). Never the super app's assets.
-export type App = NonNullable<Awaited<ReturnType<typeof appBySlug>>>;
+export type App = HostedApp;
 type AppActor = Extract<Actor, { type: 'app' | 'preview' }>;
 /**
  * `address` is the slug and username the host spells; it says nothing about whether such an app exists. `held` is the

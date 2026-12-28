@@ -5,6 +5,8 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { LIMITS, type EgressProps, type HostMethod } from '../contract';
 import { owned } from '../core/db';
+import { historyGuard, historyRefused } from '../core/history';
+import { newcomerGuard } from '../core/newcomers';
 import { storedGrants } from '../core/scripts';
 import { secrets } from '../core/secrets';
 import { scrubResponse } from './scrub';
@@ -85,7 +87,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
    * In a trial a request is sent only when the grants stored for the app already approve its host and method.
    * A host whose grant also has a `token_path` gets `authorization: Bearer <token>` from `secrets.token` instead, and
    * a 401 to a token that was kept is answered by one more trade and one more try. Sent with `redirect: 'manual'`.
-   * Every request, refused or not, writes one `egress_log` row in `waitUntil`, and so does every trade.
+   * Every request, refused or not, writes one `egress_log` row in `waitUntil`, and so does every trade. That row
+   * counts towards the owner's history for the day and what a new account may add; past either, the request is answered
+   * 429, and neither sent nor logged.
    * The key's value as sent, and any token, is taken out of the answer's headers and body (`scrub.ts`).
    */
   async fetch(request: Request): Promise<Response> {
@@ -95,8 +99,14 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const sent: string[] = [];
     try {
       url = new URL(request.url);
+      // The log's row is counted first: a request that was sent would have to be logged.
+      const { owner } = this.ctx.props;
+      const [row, now] = [300 + Math.min(url.pathname.length, MAX_PATH_CHARS) + url.hostname.length, Date.now()];
+      await owned(this.env, owner).batch([historyGuard(this.env, owner, row, now), newcomerGuard(this.env, owner, row, now)]);
       decision = await this.decide(request, url, sent);
-    } catch {
+    } catch (error) {
+      const full = historyRefused(error);
+      if (full) return plain(429, full.message);
       decision = refuse('the request could not be checked, so it was not sent');
     }
     this.log(request.method, url?.hostname, url?.pathname, decision.allowed, decision.status);

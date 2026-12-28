@@ -1,0 +1,687 @@
+{
+  "about": "A gym log: last time's numbers beside each set, a rest timer that starts itself, and charts of what got better.",
+  "slug": "iron",
+  "name": "Iron",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"s\" x1=\"0.1\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#3d4c56\"/><stop offset=\"1\" stop-color=\"#141b20\"/></linearGradient><linearGradient id=\"o\" x1=\"0.1\" y1=\"0\" x2=\"0.8\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ff8a2b\"/><stop offset=\"1\" stop-color=\"#f04a00\"/></linearGradient></defs><g transform=\"rotate(-24 60 60)\"><rect x=\"0\" y=\"52.500\" width=\"120\" height=\"15\" rx=\"4\" fill=\"#10161a\"/><rect x=\"0\" y=\"52.500\" width=\"120\" height=\"5\" rx=\"2.500\" fill=\"#5b6c78\"/><rect x=\"11\" y=\"32\" width=\"13\" height=\"56\" rx=\"4\" fill=\"url(#o)\"/><rect x=\"96\" y=\"32\" width=\"13\" height=\"56\" rx=\"4\" fill=\"url(#o)\"/><rect x=\"26\" y=\"8\" width=\"19\" height=\"104\" rx=\"5\" fill=\"url(#s)\"/><rect x=\"75\" y=\"8\" width=\"19\" height=\"104\" rx=\"5\" fill=\"url(#s)\"/><rect x=\"29.500\" y=\"13\" width=\"4\" height=\"94\" rx=\"2\" fill=\"#6f828f\"/><rect x=\"78.500\" y=\"13\" width=\"4\" height=\"94\" rx=\"2\" fill=\"#6f828f\"/></g></svg>",
+  "accent": "#80ff80",
+  "kinds": [
+    {
+      "name": "workout",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000,
+            "description": "In unix milliseconds"
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000,
+            "description": "Left out while it is going on"
+          },
+          "routine": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The id of the routine it came from"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "exercises": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "exercise": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "The id of an exercise in the list, or of an `exercise` record"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "tracks": {
+                  "type": "string",
+                  "enum": [
+                    "weight",
+                    "body",
+                    "assisted",
+                    "time",
+                    "distance"
+                  ],
+                  "description": "What its sets hold: weight and reps; reps, with weight added or none; help and reps; seconds, with a weight or none; or metres and seconds"
+                },
+                "rest": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600,
+                  "description": "Seconds of rest after a set. Left out: as the settings say"
+                },
+                "pair": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "The same for the exercises of one superset"
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "sets": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "description": "Unique in the workout"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "warmup",
+                          "drop",
+                          "failure"
+                        ],
+                        "description": "Left out for an ordinary set. A warm-up counts for no record and no total"
+                      },
+                      "weight": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 5000,
+                        "description": "As it was typed, in `unit`. For an assisted exercise the help given"
+                      },
+                      "unit": {
+                        "type": "string",
+                        "enum": [
+                          "kg",
+                          "lb"
+                        ]
+                      },
+                      "reps": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "seconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 86400
+                      },
+                      "goal": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 86400,
+                        "description": "The reps or seconds the routine asked for when the workout was started"
+                      },
+                      "metres": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      },
+                      "done": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 8640000000000000,
+                        "description": "When it was ticked, in unix milliseconds. A set without it was not done"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "exercise",
+                "name",
+                "tracks",
+                "sets"
+              ]
+            }
+          },
+          "rest_from": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000,
+            "description": "When the rest going on began"
+          },
+          "rest_to": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000,
+            "description": "When that rest ends"
+          }
+        },
+        "required": [
+          "name",
+          "start",
+          "exercises"
+        ]
+      },
+      "search_fields": [
+        "name",
+        "note"
+      ]
+    },
+    {
+      "name": "routine",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "exercises": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "exercise": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "The id of an exercise in the list, or of an `exercise` record"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "tracks": {
+                  "type": "string",
+                  "enum": [
+                    "weight",
+                    "body",
+                    "assisted",
+                    "time",
+                    "distance"
+                  ],
+                  "description": "What its sets hold: weight and reps; reps, with weight added or none; help and reps; seconds, with a weight or none; or metres and seconds"
+                },
+                "rest": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600,
+                  "description": "Seconds of rest after a set. Left out: as the settings say"
+                },
+                "pair": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "The same for the exercises of one superset"
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "sets": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "description": "Unique in the workout"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "warmup",
+                          "drop",
+                          "failure"
+                        ],
+                        "description": "Left out for an ordinary set. A warm-up counts for no record and no total"
+                      },
+                      "weight": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 5000,
+                        "description": "As it was typed, in `unit`. For an assisted exercise the help given"
+                      },
+                      "unit": {
+                        "type": "string",
+                        "enum": [
+                          "kg",
+                          "lb"
+                        ]
+                      },
+                      "reps": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "seconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 86400
+                      },
+                      "metres": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "exercise",
+                "name",
+                "tracks",
+                "sets"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "exercises"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "exercise",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "chest",
+              "back",
+              "shoulders",
+              "arms",
+              "legs",
+              "core",
+              "cardio",
+              "other"
+            ]
+          },
+          "equipment": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "tracks": {
+            "type": "string",
+            "enum": [
+              "weight",
+              "body",
+              "assisted",
+              "time",
+              "distance"
+            ]
+          },
+          "batch": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The file it was brought in with"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Not offered any more, and kept for the workouts that have it"
+          }
+        },
+        "required": [
+          "name",
+          "group",
+          "tracks"
+        ],
+        "description": "The person's own exercises, beside the list the app comes with"
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "history",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The same for all records of one file"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The file's name"
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000,
+            "description": "When it was brought in"
+          },
+          "workouts": {
+            "type": "array",
+            "maxItems": 400,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8640000000000000,
+                  "description": "In unix milliseconds"
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8640000000000000,
+                  "description": "Left out while it is going on"
+                },
+                "routine": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "The id of the routine it came from"
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "exercises": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "maxLength": 60
+                      },
+                      "exercise": {
+                        "type": "string",
+                        "maxLength": 80,
+                        "description": "The id of an exercise in the list, or of an `exercise` record"
+                      },
+                      "name": {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      "tracks": {
+                        "type": "string",
+                        "enum": [
+                          "weight",
+                          "body",
+                          "assisted",
+                          "time",
+                          "distance"
+                        ],
+                        "description": "What its sets hold: weight and reps; reps, with weight added or none; help and reps; seconds, with a weight or none; or metres and seconds"
+                      },
+                      "rest": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 3600,
+                        "description": "Seconds of rest after a set. Left out: as the settings say"
+                      },
+                      "pair": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "description": "The same for the exercises of one superset"
+                      },
+                      "note": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "sets": {
+                        "type": "array",
+                        "maxItems": 60,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "maxLength": 60,
+                              "description": "Unique in the workout"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "warmup",
+                                "drop",
+                                "failure"
+                              ],
+                              "description": "Left out for an ordinary set. A warm-up counts for no record and no total"
+                            },
+                            "weight": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 5000,
+                              "description": "As it was typed, in `unit`. For an assisted exercise the help given"
+                            },
+                            "unit": {
+                              "type": "string",
+                              "enum": [
+                                "kg",
+                                "lb"
+                              ]
+                            },
+                            "reps": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 10000
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 86400
+                            },
+                            "goal": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 86400,
+                              "description": "The reps or seconds the routine asked for when the workout was started"
+                            },
+                            "metres": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000
+                            },
+                            "done": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 8640000000000000,
+                              "description": "When it was ticked, in unix milliseconds. A set without it was not done"
+                            }
+                          },
+                          "required": [
+                            "key"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "exercise",
+                      "name",
+                      "tracks",
+                      "sets"
+                    ]
+                  }
+                },
+                "stated": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "description": "When it began, in the words of the file"
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "start",
+                "end",
+                "exercises"
+              ]
+            }
+          }
+        },
+        "required": [
+          "batch",
+          "source",
+          "at",
+          "workouts"
+        ],
+        "description": "Workouts brought in from a file, many to a record"
+      }
+    },
+    {
+      "name": "weighin",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "weight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kg",
+              "lb"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "weight",
+          "unit"
+        ],
+        "description": "Body weight on a day"
+      }
+    },
+    {
+      "name": "setting",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kg",
+              "lb"
+            ]
+          },
+          "far": {
+            "type": "string",
+            "enum": [
+              "km",
+              "mi"
+            ]
+          },
+          "rest": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "Seconds"
+          },
+          "bar": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "The weight of the bar, in `unit`"
+          },
+          "awake": {
+            "type": "boolean",
+            "description": "Keep the screen on during a workout"
+          },
+          "rests": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600
+            },
+            "description": "Seconds of rest by exercise id, where not the usual"
+          },
+          "units": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "kg",
+                "lb"
+              ]
+            },
+            "description": "The unit by exercise id, where not the usual"
+          }
+        },
+        "required": [
+          "unit"
+        ]
+      }
+    }
+  ],
+  "grants": {
+    "records": {
+      "workout": "write",
+      "routine": "write",
+      "exercise": "write",
+      "history": "write",
+      "weighin": "write",
+      "setting": "write"
+    }
+  }
+}

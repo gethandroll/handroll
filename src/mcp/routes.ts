@@ -8,7 +8,7 @@ import { active } from '../core/counters';
 import { TOO_MANY, overLimit, ownerOverMcpLimit, tooManyHeaders } from '../core/ratelimit';
 import type { Limit } from '../core/reads';
 import { consentRoutes } from './consent';
-import { agentState, registerGrant, type AgentProps } from './grants';
+import { agentState, registerGrant, type AgentProps, type CallProps } from './grants';
 import { createServer } from './server';
 import { superHost } from '../host';
 
@@ -19,7 +19,7 @@ const origin = originOf(superHost(workerEnv as Env));
 /** The URL agents connect to. Tokens are bound to it, so two Handrolls on one domain never share a grant. */
 export const MCP_URL = `${origin}/mcp`;
 
-/** The one scope: what a connected agent may do is the owner's whole Handroll, held back by the approvals. */
+/** The one scope: what a connected agent may do is held back by its reach (src/core/reach.ts) and the approvals, not by scopes. */
 const SCOPE = 'mcp';
 
 /**
@@ -48,8 +48,8 @@ const options: OAuthProviderOptions<Env> = {
     async fetch(request, env, ctx) {
       const props = ctx.props as AgentProps | undefined;
       // KV may serve a revoked token for a while; the agents row is the immediate cut-off.
-      const state = await agentState(env, props);
-      if (!state) {
+      const live = await agentState(env, props);
+      if (!live) {
         const description = 'This agent was disconnected from Handroll. Connect again to continue.';
         return Response.json(
           { error: 'invalid_token', error_description: description },
@@ -65,7 +65,8 @@ const options: OAuthProviderOptions<Env> = {
         );
       }
       active(env, props!.owner, '');
-      return mcp[state](request, env, ctx);
+      Object.assign(ctx, { props: { ...props!, reach: live.reach } satisfies CallProps });
+      return mcp[live.state](request, env, ctx);
     },
   },
   defaultHandler: consentRoutes as ExportedHandler<Env>,

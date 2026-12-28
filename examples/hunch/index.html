@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2b0a8c">
+  <title>Hunch</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="who">
+      <h1>Hunch</h1>
+      <p id="date"></p>
+    </div>
+    <nav aria-label="Hunch">
+      <button id="open-days" type="button" aria-label="Days and own words"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.2c5-.4 11-.4 16-.1.3 5 .2 9-.1 13.7-5 .4-11 .3-15.8 0C3.8 15 3.8 11 4 6.2zM4 10.7c5 .2 10 .1 16-.1M8.2 3.5v4.3M15.9 3.4v4.4"/></svg></button>
+      <button id="open-numbers" type="button" aria-label="Your numbers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20.3c.1-3 .1-5 0-7.3M12 20.2c-.1-6 0-11 .1-16.2M19 20.3c.1-4 .1-7 0-11"/></svg></button>
+      <button id="open-help" type="button" aria-label="How to play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8.5C8 5.5 10 4 12.2 4c2.4 0 4.2 1.6 4.1 3.9-.1 3-4.2 3.3-4.2 6.7M12.1 19.6v.2"/></svg></button>
+    </nav>
+  </header>
+
+  <main>
+    <div id="notes">
+      <p id="signed-out" hidden>This phone is signed out. Play on: your guesses stay here, and are saved once you <a href="/install">sign in again</a>.</p>
+      <p id="unkept" hidden>This browser keeps nothing, so a game is lost if you close it before it is saved.</p>
+      <p id="refused" hidden></p>
+      <button id="waiting" type="button" hidden>Today’s word waits: open it</button>
+      <button id="unfinished" type="button" hidden>Yesterday’s word is not finished: go back to it</button>
+      <p id="apart" hidden><span></span> <button id="apart-fix" type="button" hidden>My clock was wrong: count from today</button></p>
+    </div>
+    <div id="clue" hidden>
+      <p id="clue-text"></p>
+      <button id="clue-more" type="button" aria-expanded="false" aria-controls="clue-text" hidden>Whole clue</button>
+    </div>
+    <section id="page" aria-label="Your guesses">
+      <ol id="rows"></ol>
+      <div id="empty" hidden>
+        <p id="ask"></p>
+        <ul class="key">
+          <li data-mark="="><b aria-hidden="true">A</b> <span>ringed: in its place</span></li>
+          <li data-mark=">"><b aria-hidden="true">B</b> <span>arrow: in the word, further that way</span></li>
+          <li data-mark="-"><b aria-hidden="true">C</b> <span>struck out: not in it</span></li>
+        </ul>
+      </div>
+    </section>
+    <p id="say" aria-hidden="true"></p>
+    <p id="spoken" class="unseen" role="status"></p>
+  </main>
+
+  <section id="typing" aria-label="Keyboard">
+    <div id="keys"></div>
+    <button id="guess" type="button">Guess</button>
+  </section>
+
+  <section id="end" aria-labelledby="end-title" hidden>
+    <h2 id="end-title"></h2>
+    <p id="end-word"></p>
+    <p id="end-run"></p>
+    <div class="row">
+      <button id="share" type="button" class="main">Share</button>
+      <button id="end-next" type="button">Numbers</button>
+    </div>
+    <p id="shared" role="status"></p>
+    <textarea id="share-text" rows="5" readonly aria-label="Your result, to copy" hidden></textarea>
+    <p id="next"></p>
+  </section>
+
+  <dialog id="help" aria-labelledby="help-title">
+    <div class="head"><h2 id="help-title">How to play</h2><button type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 6c4 3.8 8 8 13 12.3M18.3 5.5C14 10 10 14 5.8 18.4"/></svg></button></div>
+    <p>One hidden word a day, seven guesses. Each guess is a real word, and is marked in pen. Say the word is <b>GARDEN</b> and you guess <b>DANGER</b>:</p>
+    <div id="example"></div>
+    <ul class="told">
+      <li data-mark="="><b aria-hidden="true">A</b> <span>The ring: A and E are in their place.</span></li>
+      <li data-mark=">"><b aria-hidden="true">D</b> <span>The arrow: D and N are in the word but further right, G and R further left.</span></li>
+      <li data-mark="-"><b aria-hidden="true">S</b> <span>Struck out: not in the word. If another of the same letter has a ring or an arrow, the word has no more of them.</span></li>
+    </ul>
+    <p>An arrow tells the way, not how far. The keys carry the same marks.</p>
+    <p>Pale letters are filled in from your rings and count as typed: write the others, or the whole word. Tap one to write another over it, or to rub it out.</p>
+    <p>Tap a letter in your line to put it right. With a keyboard: letters, arrows, Backspace and Enter.</p>
+    <label class="switch"><input id="strict" type="checkbox" role="switch"><span><b>Strict rules</b><br>Every guess must fit all the marks so far.</span></label>
+    <p id="strict-when" class="small"></p>
+    <h3>The words</h3>
+    <p id="about-words" class="small"></p>
+    <p class="small">Slurs and plain obscenities are refused: those we found in four published lists (naughty-words, cuss, profane-words and Open English WordNet) and by eye. Words of those lists that have an ordinary meaning too are taken.</p>
+    <p class="small">Guesses are checked against ENABLE, a list its makers gave to the public domain, and SCOWL by Kevin Atkinson. So are newer words from the list of the game Letterpress. The hidden words were picked by hand from SCOWL’s commonest.</p>
+  </dialog>
+
+  <dialog id="numbers" aria-labelledby="numbers-title">
+    <div class="head"><h2 id="numbers-title">Your numbers</h2><button type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 6c4 3.8 8 8 13 12.3M18.3 5.5C14 10 10 14 5.8 18.4"/></svg></button></div>
+    <dl id="figures"></dl>
+    <h3 id="spread-title">Guesses it took</h3>
+    <ol id="spread" aria-labelledby="spread-title"></ol>
+    <p id="past"></p>
+    <p class="small">A run is days in a row solved, each begun on its own day. Past days are counted apart.</p>
+    <p id="saved" class="small"></p>
+  </dialog>
+
+  <dialog id="days" aria-labelledby="days-title">
+    <div class="head"><h2 id="days-title">Days</h2><button type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 6c4 3.8 8 8 13 12.3M18.3 5.5C14 10 10 14 5.8 18.4"/></svg></button></div>
+    <div class="month">
+      <button id="month-back" type="button" aria-label="Month before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5c-3 2.5-5 4.5-7 7 2 2.5 4 4.5 7 7"/></svg></button>
+      <h3 id="month"></h3>
+      <button id="month-on" type="button" aria-label="Month after"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5c3 2.5 5 4.5 7 7-2 2.5-4 4.5-7 7"/></svg></button>
+    </div>
+    <div id="calendar"></div>
+    <p class="small">A ringed number is how many guesses it took. A strike is a day played and not solved, dots one begun. A blank day was not played.</p>
+    <h3>Words of your own</h3>
+    <p id="own"></p>
+    <ul id="own-notes"></ul>
+    <p>Your agent can hide them for you. Ask it like this:</p>
+    <p id="agent-words"></p>
+    <button id="copy-agent" type="button">Copy the request</button>
+    <p id="copied" role="status"></p>
+  </dialog>
+</body>
+</html>

@@ -11,6 +11,7 @@ import {
 } from '../contract';
 import { owned, type Handle } from './db';
 import { apps, commit, event, guard, loadApp, type Author } from './apps';
+import { inReachSql } from './reach';
 import { checkCron, cronWords } from './cron';
 
 // Routines: work an agent keeps doing for an app, declared by the agent and listed for the owner. Every statement on
@@ -157,6 +158,9 @@ const defOf = (r: Row): RoutineDef => ({
 const PRINT =
   '(SELECT json_group_array(json_array(name, does, cadence, reads, writes, needs, instructions, agent_id)) FROM (SELECT * FROM routines WHERE app_id = ?1 ORDER BY name))';
 
+/** A routine row with the name of the agent that holds it. */
+const WITH_AGENT = 'SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner';
+
 /** The app's routines as they are stored, by name. */
 export async function storedRoutines(env: Env, owner: Owner, appId: string): Promise<RoutineDef[]> {
   return (await owned(env, owner).prepare('SELECT * FROM routines WHERE app_id = ? ORDER BY name').bind(appId).all<Row>()).results.map(defOf);
@@ -164,12 +168,7 @@ export async function storedRoutines(env: Env, owner: Owner, appId: string): Pro
 
 /** Each routine whole, with its cadence in words and the agent that holds it. */
 export async function routineViews(env: Env, owner: Owner, appId: string): Promise<RoutineView[]> {
-  const { results } = await owned(env, owner)
-    .prepare(
-      'SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? ORDER BY r.name',
-    )
-    .bind(appId)
-    .all<ViewRow>();
+  const { results } = await owned(env, owner).prepare(`${WITH_AGENT} WHERE r.app_id = ? ORDER BY r.name`).bind(appId).all<ViewRow>();
   const now = Date.now();
   return results.map((r) => {
     const def = defOf(r);
@@ -183,13 +182,13 @@ export async function routineViews(env: Env, owner: Owner, appId: string): Promi
 
 /**
  * Writes one routine. `holder` is the agent that declared it: it holds the routine only if its connection is still
- * live when this runs, which for a change the owner approved is when they approve it. Null leaves it with nobody.
+ * live and reaches the app when this runs, which for a change the owner approved is when they approve it. Null leaves it with nobody.
  */
 export const insertRoutine = (env: Env, appId: string, owner: Owner, def: RoutineDef, holder: string | null) =>
   owned(env, owner)
     .prepare(
       `INSERT INTO routines (id, app_id, owner, name, does, cadence, reads, writes, needs, instructions, agent_id, created)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, (SELECT id FROM agents WHERE id = ?11 AND owner = ?3 AND revoked IS NULL), ?12)`,
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, (SELECT g.id FROM agents g WHERE g.id = ?11 AND g.owner = ?3 AND g.revoked IS NULL AND ${inReachSql('g', '?2')}), ?12)`,
     )
     .bind(
       crypto.randomUUID(),
@@ -220,11 +219,7 @@ export async function planRoutineChange(env: Env, actor: Author, app: { id: stri
   const db = owned(env, app.owner);
   const [print, rows] = await db.batch<Record<string, unknown>>([
     db.prepare(`SELECT ${PRINT} AS print`).bind(app.id),
-    db
-      .prepare(
-        'SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? ORDER BY r.name',
-      )
-      .bind(app.id),
+    db.prepare(`${WITH_AGENT} WHERE r.app_id = ? ORDER BY r.name`).bind(app.id),
   ]);
   const stored = rows!.results as ViewRow[];
   const before = stored.map(defOf);
@@ -302,10 +297,7 @@ const notYours = (row: ViewRow, app: { name: string }) =>
   );
 
 async function one(db: Handle<'owned'>, appId: string, name: string) {
-  return db
-    .prepare('SELECT r.*, g.name AS agent_name FROM routines r LEFT JOIN agents g ON g.id = r.agent_id AND g.owner = r.owner WHERE r.app_id = ? AND r.name = ?')
-    .bind(appId, name)
-    .first<ViewRow>();
+  return db.prepare(`${WITH_AGENT} WHERE r.app_id = ? AND r.name = ?`).bind(appId, name).first<ViewRow>();
 }
 
 const noRoutine = (app: { name: string }, name: string) =>
@@ -336,7 +328,8 @@ export const routines: RoutinesCore = {
       await commit(db, [
         db
           .prepare(
-            'UPDATE routines SET agent_id = ?1, seen = ?4 WHERE id = ?2 AND agent_id IS NULL AND EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND owner = ?3 AND revoked IS NULL)',
+            `UPDATE routines SET agent_id = ?1, seen = ?4 WHERE id = ?2 AND agent_id IS NULL
+             AND EXISTS (SELECT 1 FROM agents g WHERE g.id = ?1 AND g.owner = ?3 AND g.revoked IS NULL AND ${inReachSql('g', 'routines.app_id')})`,
           )
           .bind(actor.id, row.id, actor.owner, Date.now()),
         guard(db, 'changes() = 1'),

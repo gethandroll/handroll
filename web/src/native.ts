@@ -1,4 +1,4 @@
-import type { AppListItem } from '../../src/contract';
+import type { AppListItem, JoinedApp } from '../../src/contract';
 
 // The page's side of the iOS app's bridge: the one message it posts, which has no reply.
 
@@ -18,7 +18,7 @@ export function pushHandler() {
 export const pushAvailable = () => Boolean(pushHandler());
 
 /** An app's icon as a PNG in base64, its drawing on its accent, or null when it cannot be drawn. iOS cuts the corners. */
-async function drawnIcon({ icon_url, accent }: AppListItem): Promise<string | null> {
+async function drawnIcon({ icon_url, accent }: AppListItem | JoinedApp): Promise<string | null> {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 192;
   const at = canvas.getContext('2d');
@@ -38,8 +38,8 @@ async function drawnIcon({ icon_url, accent }: AppListItem): Promise<string | nu
 
 let latest = 0;
 
-/** Tells the iOS app the Apps list, for its offline screen, widget and share extension. Outside the app it posts nothing. */
-export async function appsChanged(apps: AppListItem[]): Promise<void> {
+/** Tells the iOS app the Apps list, others' apps the person is in among them, for its offline screen, widget and share extension. Outside the app it posts nothing. */
+export async function appsChanged(apps: (AppListItem | JoinedApp)[]): Promise<void> {
   const handler = (window as Bridge).webkit?.messageHandlers?.handroll;
   if (!inApp() || !handler) return;
   const mine = ++latest;
@@ -47,7 +47,10 @@ export async function appsChanged(apps: AppListItem[]): Promise<void> {
   if (mine !== latest) return; // a newer list is on its way
   handler.postMessage({
     type: 'apps.changed',
-    // `share` is whether the iOS app's share extension offers the app.
-    apps: apps.map(({ id, slug, name, accent, url, shares }, i) => ({ id, slug, name, accent, host: new URL(url).host, icon: icons[i], share: shares })),
+    // `share` is whether the iOS app's share extension offers the app; `owner_name` is on someone else's app only.
+    apps: apps.map((app, i) => ({ ...app, host: new URL(app.url).host, icon: icons[i], share: app.shares })),
   });
 }
+
+/** The code for the iOS app's notifications, loaded where it is first needed. One `import()` for every use: the build wraps each it finds. */
+export const nativePush = () => import('./native-push');

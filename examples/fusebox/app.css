@@ -159,10 +159,6 @@ a { color: inherit; }
 .tabs button[aria-current='page'] { background: var(--accent); color: var(--on-accent); }
 .tabs button:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 
-/* Update banner */
-.update { position: sticky; top: 0; z-index: 6; margin: 0; }
-.update button { width: 100%; border-radius: 0; background: var(--accent); color: var(--on-accent); border: 0; border-bottom: var(--rule); font-weight: 700; min-height: 2.75rem; }
-
 /* Sheets (top-anchored, keyboard-aware native dialog) */
 .sheet { border: 3px solid var(--ink); border-top: 6px solid var(--accent); padding: 0; margin: max(14px, env(safe-area-inset-top)) auto auto; width: calc(100% - 20px); max-width: 36rem; max-height: calc(100dvh - max(28px, env(safe-area-inset-top) + 14px)); overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink); border-radius: 0; box-shadow: 6px 6px 0 var(--ink); }
 .sheet::backdrop { background: rgb(14 14 12 / 0.72); }

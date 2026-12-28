@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { ApprovalView, SignupDoor, Tip } from '../../src/contract';
-import { SIGNED_OUT, api, get, send, type Me } from './api';
+import type { ApprovalView, Tip } from '../../src/contract';
+import { SIGNED_OUT, api, get, send, type Me, type Visitor } from './api';
 import { Join, PickUsername, Recover } from './account';
 import { Activity } from './activity';
 import { Copies } from './app-copy';
@@ -18,19 +18,15 @@ import { Builders, Passkeys, Services, Settings } from './settings';
 import { Data, Feedback } from './settings-data';
 import { Preferences } from './settings-preferences';
 import { SignIn } from './signin';
-import { pushAvailable } from './native';
+import { nativePush, pushAvailable } from './native';
 import { tellPush } from './push';
-import { Back, go, Heading, Link, Loading, NotFound, openedFrom, Problem, turns, useBeside, useLoad, usePath } from './ui';
+import { Back, go, Heading, Link, listen, Loading, NotFound, openedFrom, Problem, turns, useBeside, useLoad, usePath } from './ui';
 
 /**
  * Signed out, the session still says what this Handroll offers: its two texts (`policies`), the reviewer's sign-in
- * (`review`), and joining without an invite (`signup`, with the browser check's `siteKey` while it is open).
+ * (`review`), and joining without an invite (`signup`, with the browser check's `turnstile_site_key` while it is open).
  */
-type Session =
-  | { state: 'loading' }
-  | { state: 'failed'; message: string; arrive: string | null }
-  | { state: 'out'; firstRun: boolean; policies: boolean; review: boolean; signup: SignupDoor; siteKey: string }
-  | { state: 'in'; me: Me };
+type Session = { state: 'loading' } | { state: 'failed'; message: string; arrive: string | null } | { state: 'out'; me: Visitor } | { state: 'in'; me: Me };
 
 // Three tabs. Activity lives in each app's page and in Settings, the technical parts behind "For builders".
 const TABS = [
@@ -61,9 +57,9 @@ const OWNER = 'handroll:owner';
 const forgetApps = () => self.caches?.delete('apps').catch(() => {});
 
 // The admin's screen is for one person, so everyone else never downloads it.
-function AdminScreen({ me }: { me: Me }) {
+function AdminScreen({ at }: { at?: string }) {
   const { data, error } = useLoad(() => import('./admin'));
-  if (data) return <data.Admin me={me} />;
+  if (data) return <data.Admin at={at} />;
   return (
     <>
       <Back to="/settings" name="Settings" />
@@ -90,18 +86,15 @@ export function App() {
         // The service worker keeps the Apps screen as last seen (web/public/sw.js). A second account can sign in with
         // no signed-out load between, so the saved screen goes whenever the owner is not the one last seen here, before
         // any list is read.
-        if (me.signed_in) {
-          let last: string | null = null;
+        if (me.signed_in)
           try {
-            last = localStorage.getItem(OWNER);
-          } catch {}
-          if (last !== me.id) {
-            await forgetApps();
-            try {
+            if (localStorage.getItem(OWNER) !== me.id) {
+              await forgetApps();
               localStorage.setItem(OWNER, me.id);
-            } catch {}
+            }
+          } catch {
+            await forgetApps(); // no storage, so who was last seen here is not known
           }
-        }
         // An app sent the browser to /grant to sign in, and what that address says goes along to /recover and /signin. The
         // server checks it and goes on to the app: this page never works out where that is.
         if (me.signed_in && /^.slug=/.test(location.search)) return location.replace(`/grant${location.search}`);
@@ -120,20 +113,14 @@ export function App() {
         // The service worker keeps the Apps screen as last seen (web/public/sw.js). However the session ended, the
         // next person to sign in on this device must not be shown it.
         if (!me.signed_in) void forgetApps();
-        setSession(
-          me.signed_in
-            ? { state: 'in', me }
-            : { state: 'out', firstRun: me.first_run, policies: me.policies, review: me.review, signup: me.signup, siteKey: me.turnstile_site_key },
-        );
+        setSession(me.signed_in ? { state: 'in', me } : { state: 'out', me });
       },
       // Whether anyone is signed in is not known, so nobody is asked to sign in.
       (e) => setSession({ state: 'failed', message: e.message, arrive }),
     );
   useEffect(() => {
     void load();
-    const signedOut = () => void load();
-    addEventListener(SIGNED_OUT, signedOut);
-    return () => removeEventListener(SIGNED_OUT, signedOut);
+    return listen({ [SIGNED_OUT]: () => load() });
   }, []);
   const [pendingInTurn] = useState(turns);
   const [appsInTurn] = useState(turns);
@@ -154,7 +141,7 @@ export function App() {
   // with notifications on tells the server again, under this session.
   useEffect(() => {
     if (session.state !== 'in') return;
-    if (pushAvailable()) void (async () => (await import('./native-push')).tidyPush())().catch(() => {});
+    if (pushAvailable()) void (async () => (await nativePush()).tidyPush())().catch(() => {});
     else void tellPush();
   }, [session.state]);
   useEffect(() => {
@@ -211,18 +198,17 @@ export function App() {
   const arrive = () => void load(copied ? `/copy/${copied}` : asked ? `/explore/${asked}` : '/');
   if (session.state === 'in' && !session.me.username) return <PickUsername onDone={arrive} />;
   // Joining and recovering stand alone, signed in or out: they stay up until the recovery code has been read.
-  if (parts[0] === 'join' && n === 2)
-    return <Join invite={parts[1]} policies={session.state === 'in' ? session.me.policies : session.policies} onDone={arrive} />;
+  if (parts[0] === 'join' && n === 2) return <Join invite={parts[1]} policies={session.me.policies} onDone={arrive} />;
   if (parts[0] === 'join' && n === 1 && session.state === 'out')
-    return <Join door={session.signup} siteKey={session.siteKey} policies={session.policies} onDone={arrive} />;
+    return <Join door={session.me.signup} siteKey={session.me.turnstile_site_key} policies={session.me.policies} onDone={arrive} />;
   if (parts[0] === 'recover' && n === 1) return <Recover invite={params.get('invite')} onDone={arrive} />;
   // Explore also works signed out, so the Android app has something to try before signing in.
   if (session.state === 'out' && !explore)
     return (
       <SignIn
-        firstRun={session.firstRun}
-        review={session.review}
-        signup={session.signup}
+        firstRun={session.me.first_run}
+        review={session.me.review}
+        signup={session.me.signup}
         copy={parts[0] === 'copy' && n === 2 ? codeOf(parts[1]) : null}
         opens={pathname === '/grant' && params.get('slug')}
         onDone={() => void load()}
@@ -248,8 +234,8 @@ export function App() {
     ) : (
       <NotFound to="/explore" name="Explore" />
     )
-  ) : !me ? null : parts[0] === 'admin' && n === 1 && me.admin ? (
-    <AdminScreen me={me} />
+  ) : !me ? null : parts[0] === 'admin' && n < 3 && me.admin ? (
+    <AdminScreen at={parts[1]} />
   ) : onApproval ? (
     <Approval key={parts[1]} id={parts[1]} me={me} pending={pending ?? []} onPending={decided} />
   ) : parts[0] === 'apps' && n === 3 && parts[2] === 'trash' ? (

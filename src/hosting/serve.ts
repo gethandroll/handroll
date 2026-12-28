@@ -55,9 +55,9 @@ export const fileHeaders = (f: { content_type: string; blob: string }, cache = '
   ...SECURITY,
 });
 
-/** True when If-None-Match names this blob. A proxy that compresses may have weakened the tag (`W/"…"`). */
+/** True when If-None-Match names this blob, or is `*`. A proxy that compresses may have weakened the tag (`W/"…"`). */
 export const notModified = <E extends WithEnv>(c: Context<E>, blob: string) =>
-  (c.req.header('if-none-match') ?? '').split(',').some((tag) => tag.trim().replace(/^W\//, '') === `"${blob}"`);
+  (c.req.header('if-none-match') ?? '').split(',').some((tag) => ['*', `"${blob}"`].includes(tag.trim().replace(/^W\//, '')));
 
 export function file<E extends WithEnv>(c: Context<E>, f: { content: string; content_type: string; blob: string }) {
   const headers = fileHeaders(f);

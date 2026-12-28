@@ -12,8 +12,10 @@ import { demoRoutes } from './demo';
 import { answerCoreError } from './errors';
 import { grantRoutes } from './grant';
 import { healthzRoutes } from './healthz';
+import { describedPage } from './about';
 import { landingPage, landingRequest, landingRoutes } from './landing';
 import { llmsRoutes } from './llms';
+import { reachRoutes } from './reach';
 import { sharedRoutes } from './shared';
 import { superHost } from '../host';
 
@@ -36,6 +38,7 @@ superRoutes.post('/hooks/stripe', async (c) => {
 });
 superRoutes.route('/', grantRoutes);
 superRoutes.route('/', sharedRoutes);
+superRoutes.route('/', reachRoutes);
 superRoutes.route('/', demoRoutes);
 superRoutes.route('/', landingRoutes);
 superRoutes.route('/', llmsRoutes);
@@ -116,9 +119,12 @@ superRoutes.all('*', async (c) => {
   const landing = landingRequest(c.req.raw, Boolean(getCookie(c, SESSION_COOKIE)));
   if (landing instanceof Response) return landing;
   const path = new URL(c.req.url).pathname;
-  const res = await (landing ? landingPage(c.env, landing) : c.env.ASSETS.fetch(c.req.raw));
+  const res = landing ? await landingPage(c.env, landing) : ((await describedPage(c.env, c.req.raw)) ?? (await c.env.ASSETS.fetch(c.req.raw)));
   const out = new Response(res.body, res);
   out.headers.set('X-Content-Type-Options', 'nosniff'); // every file, not only pages: a stylesheet or image is never sniffed into a script
+  // A second environment holds the same pages as the first, and a search engine must not offer them. Its robots.txt lets
+  // them be read, or this would never be seen.
+  if (c.env.ENV_SUFFIX) out.headers.set('X-Robots-Tag', 'noindex');
   if (out.headers.get('content-type')?.startsWith('text/html')) {
     // The page of install steps shows an address that anyone can put in its link, on the origin that holds the sign-ins.
     // So it has a policy of its own: no connection, no form, and no string made into markup or script.

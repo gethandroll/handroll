@@ -1,7 +1,9 @@
 import {
+  ALL_TAKEN,
+  CHECK_FAILED,
   CoreError,
   INVITE_TTL_MS,
-  LIMITS,
+  RECOVERY_WAIT_MS,
   TERMS_VERSION,
   type Enrolled,
   type InviteView,
@@ -10,7 +12,7 @@ import {
   type PlanKey,
   type UsersCore,
 } from '../contract';
-import { RESERVED_USERNAMES, superHost } from '../host';
+import { superHost } from '../host';
 import {
   DEFAULT_GATES,
   auth,
@@ -18,6 +20,7 @@ import {
   freshTouch,
   originOf,
   passkeyAdded,
+  recoveryLinkMade,
   registrationOptions,
   sessionHash,
   sha256Hex,
@@ -27,17 +30,25 @@ import {
 import { guard } from './apps';
 import { platformOf, refSource, signedUp } from './counters';
 import { crossing, directory, type Handle } from './db';
+import { PAGE, asked, page, sizeWords } from './find';
+import { billingOn } from './plan-sql';
+import { heldPlan } from './plans';
+import { newcomers } from './newcomers';
 import { dropUnsigned } from './push';
-import { ACCOUNTS_MADE, joinRefusal, mostIn, openShare, sharing, tellOwner, type OpenShare } from './sharing';
-import { OPEN_TODAY, signup, utcDayStart } from './signup';
+import { isReservedName } from './reserved-names';
+import { accountGuard, joinRefusal, mostIn, newAccounts, openShare, sharing, tellOwner, type OpenShare } from './sharing';
+import { WITHIN_SPOTS, signup } from './signup';
 import { verifyTurnstile } from './turnstile';
 
 // Accounts: usernames, invites, join, recovery, and the admin's reads. The admin's reads are the only SQL in Handroll
 // that reads across owners; each names its columns, and none returns a record's data, a file or a key.
 
 const NOTE_MAX = 200;
-/** How long a removed account's username stays taken before the admin can release it. */
-const USERNAME_HOLD_MS = 90 * 24 * 60 * 60 * 1000;
+/**
+ * How long a removed account's username stays taken before the admin can release it. A wait, because no way of clearing
+ * what browsers kept for the apps' old addresses proved sound.
+ */
+export const USERNAME_HOLD_MS = 90 * 24 * 60 * 60 * 1000;
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
 /** `bytes` in base32 (RFC 4648, lowercase, no padding). */
@@ -80,7 +91,7 @@ export async function checkUsername(env: Env, username: unknown): Promise<string
   if (!/^[a-z0-9]*$/.test(username)) throw badName('A username uses only lowercase letters and digits.');
   if (!/^[a-z]/.test(username)) throw badName('A username starts with a letter.');
   if (username.length < 2 || username.length > 16) throw badName('A username is 2 to 16 characters long.');
-  if (RESERVED_USERNAMES.has(username)) throw badName('That username is reserved. Choose another.');
+  if (isReservedName(username)) throw badName('That username is reserved. Choose another.');
   if (await directory(env).prepare('SELECT 1 FROM users WHERE username = ?').bind(username).first()) throw taken();
   return username;
 }
@@ -99,9 +110,9 @@ const notThisSignUp = () => new CoreError(400, 'bad_request', 'That challenge is
 /** A live invite of `kind` by its code. Unknown, used, revoked and expired codes are one 404. */
 async function liveInvite(env: Env, code: unknown, kind: 'join' | 'recover') {
   const row = await directory(env)
-    .prepare('SELECT id, owner, created_by FROM invites WHERE code_hash = ? AND kind = ? AND used IS NULL AND revoked IS NULL AND expires > ?')
+    .prepare('SELECT id, owner, created_by, created FROM invites WHERE code_hash = ? AND kind = ? AND used IS NULL AND revoked IS NULL AND expires > ?')
     .bind(await codeHash(code), kind, Date.now())
-    .first<{ id: string; owner: string | null; created_by: string }>();
+    .first<{ id: string; owner: string | null; created_by: string; created: number }>();
   if (!row) throw noInvite();
   return row;
 }
@@ -126,14 +137,17 @@ async function liveJoin(env: Env, code: unknown) {
 const accountsFull = () =>
   new CoreError(409, 'conflict', 'This link has made all the accounts it can. If you have an account, sign in and open the link again.');
 
-/** The accounts an owner's links have made, and whether they may make another. */
-const madeBy = async (env: Env, owner: Owner) => (await directory(env).prepare(`SELECT ${ACCOUNTS_MADE} AS n`).bind(owner).first<number>('n')) ?? 0;
+/** Why a link can make no account now; null when it can. */
+async function noNewAccount(env: Env, share: OpenShare) {
+  const can = await newAccounts(env, share.owner);
+  return can === 'yes' ? null : can === 'none' ? accountsFull() : new CoreError(409, 'conflict', ALL_TAKEN);
+}
 
 /** Why a join by a link of an app rolled back, read again. */
 async function shareRefusal(env: Env, share: OpenShare, code: unknown, owner: Owner) {
   const refusal = await joinRefusal(env, code, owner);
   if (refusal.status === 404) return noInvite();
-  return (await madeBy(env, share.owner)) >= LIMITS.share_accounts ? accountsFull() : refusal;
+  return (await noNewAccount(env, share)) ?? refusal;
 }
 
 /** Spends an invite inside a batch; the guard rolls the batch back if another use got there first. */
@@ -142,19 +156,19 @@ const spendInvite = (db: Handle<'directory'>, id: string, owner: Owner, now: num
   guard(db, 'changes() = 1'),
 ];
 
-const signupFull = () =>
-  new CoreError(409, 'signup_full', 'Handroll has taken all the sign-ups it takes today. Try again tomorrow, or ask someone here for an invite.');
+const signupFull = () => new CoreError(409, 'signup_full', ALL_TAKEN);
 
 /**
- * Ends an open sign-up's batch: rolls it back unless the door is open and the day's open sign-ups, this one included,
- * are within the cap. D1 runs a batch as one transaction, so joins racing at the cap leave exactly the cap.
+ * Ends an open sign-up's batch: rolls it back unless the door is open and the accounts made without an invite, this
+ * one included, are within the spots. D1 runs a batch as one transaction, so joins racing for the last spot leave exactly the number.
  */
-const withinDoor = (db: Handle<'directory'>, now: number) =>
-  guard(db, `(SELECT open FROM signup WHERE id = 1) = 1 AND ${OPEN_TODAY} <= (SELECT daily_cap FROM signup WHERE id = 1)`, utcDayStart(now));
+const withinDoor = (db: Handle<'directory'>) => guard(db, `(SELECT open FROM signup WHERE id = 1) = 1 AND ${WITHIN_SPOTS}`);
 
 const wrongPair = () => new CoreError(404, 'not_found', 'That username and recovery code do not match.');
 
-/** Whose passkey a recovery adds: by `{username, code}`, or by a recovery invite. */
+const noRecovery = () => new CoreError(409, 'conflict', 'That recovery link was already used, or has ended. Check your passkeys in Settings.');
+
+/** Whose passkey a recovery adds: by `{username, code}`, or by a recovery invite whose wait is over. */
 async function recoveryOwner(env: Env, input: { username?: unknown; code?: unknown; invite?: unknown }) {
   if (input.invite !== undefined) {
     const invite = await liveInvite(env, input.invite, 'recover');
@@ -163,6 +177,8 @@ async function recoveryOwner(env: Env, input: { username?: unknown; code?: unkno
       .bind(invite.owner)
       .first<string | null>('username');
     if (username === null || username === undefined) throw noInvite();
+    const opens = invite.created + RECOVERY_WAIT_MS;
+    if (Date.now() < opens) throw new CoreError(409, 'conflict', 'This link starts to work 24 hours after it was made. Open it again then.', { opens });
     return { owner: invite.owner!, username, invite: invite.id, hash: null };
   }
   const row = await directory(env)
@@ -173,6 +189,8 @@ async function recoveryOwner(env: Env, input: { username?: unknown; code?: unkno
   if (!row?.recovery_hash || row.recovery_hash !== hash || !input.code) throw wrongPair();
   return { owner: row.id, username: String(input.username), invite: null, hash };
 }
+
+export const isAdmin = async (env: Env, owner: Owner) => !!(await directory(env).prepare('SELECT 1 FROM users WHERE id = ? AND admin = 1').bind(owner).first());
 
 /** The session's account, if it is an admin's; anyone else is told there is nothing here. */
 export async function asAdmin(env: Env, session: { owner: Owner } | null | undefined) {
@@ -217,16 +235,17 @@ export async function joinVerify(env: Env, req: Request, body: Parameters<UsersC
         ),
       db.prepare('INSERT INTO settings (owner, gates) VALUES (?, ?)').bind(owner, JSON.stringify(DEFAULT_GATES)),
       passkey.insert,
-      // A link of an app is spent, and the account made its member, in this batch; the owner's links may have made at most
-      // `LIMITS.share_accounts` accounts, this one counted.
+      ...(invite && !invite.share ? [] : [newcomers.start(db, owner, now)]),
+      // A link of an app is spent, and the account made its member, in this batch, which counts the account towards what
+      // the owner's links may make and towards the spots.
       ...(invite?.share
         ? [
-            guard(directory(env), `${ACCOUNTS_MADE} <= ${LIMITS.share_accounts}`, invite.share.owner),
+            accountGuard(directory(env), invite.share.owner),
             ...sharing.joinStatements(directory(env), invite.share, owner, await mostIn(env, invite.share.owner), now),
           ]
         : invite
           ? spendInvite(directory(env), invite.id, owner, now)
-          : [withinDoor(directory(env), now)]),
+          : [withinDoor(directory(env))]),
     ])
     .catch(async (error) => {
       if (!String(error).includes('malformed JSON')) return nameRace(error);
@@ -263,6 +282,43 @@ export async function recoverVerify(env: Env, req: Request, body: Parameters<Use
   return { owner: who.owner, recovery_code, passkeyId: passkey.id };
 }
 
+/** The people list's filters. The `+` keeps the index on `joined_via` out of it, whose order would need a sort: see `find`. */
+const PEOPLE_SHOWN = {
+  all: 'u.removed IS NULL',
+  new: 'u.removed IS NULL AND u.created >= (unixepoch() - 7 * 86400) * 1000',
+  suspended: 'u.removed IS NULL AND u.suspended IS NOT NULL',
+  removed: 'u.removed IS NOT NULL',
+  invited: "u.removed IS NULL AND +u.joined_via = 'invite'",
+  'no-invite': "u.removed IS NULL AND +u.joined_via = 'open'",
+  'shared-app': "u.removed IS NULL AND +u.joined_via = 'share'",
+};
+
+/** What the admin's list says of someone once their row is open. */
+function aboutPerson(removed: number | null, username: string | null, apps: number, bytes: number): Pick<PersonView, 'about' | 'can_release'> {
+  if (removed === null) return { about: `${apps} ${apps === 1 ? 'app' : 'apps'}, ${sizeWords(bytes)} stored`, can_release: false };
+  const from = removed + USERNAME_HOLD_MS;
+  const held = !!username && from > Date.now();
+  const day = new Date(from).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+  return { about: held ? `The username can be released on ${day}.` : '', can_release: !!username && !held };
+}
+
+/** The part of a person's line that says how they joined: see `PersonView.how`. */
+export const joinedHow = (p: { joined_via: string | null; invited_by_username: string | null }) =>
+  p.joined_via === 'open'
+    ? 'without an invite'
+    : p.invited_by_username
+      ? `${p.joined_via === 'share' ? 'by a link from' : 'by invite from'} ${p.invited_by_username}`
+      : p.joined_via === 'invite'
+        ? 'with an invite'
+        : '';
+
+/** The invites list's filters. The overview counts the open ones by the same rule (src/core/glance.ts). */
+export const INVITES_SHOWN = {
+  open: 'i.used IS NULL AND i.revoked IS NULL AND i.expires > unixepoch() * 1000',
+  used: 'i.used IS NOT NULL',
+  ended: 'i.used IS NULL AND (i.revoked IS NOT NULL OR i.expires <= unixepoch() * 1000)',
+};
+
 export const users: UsersCore = {
   usernameOf: async (env, owner) =>
     (await directory(env).prepare('SELECT username FROM users WHERE id = ?').bind(owner).first<string | null>('username')) ?? '',
@@ -280,7 +336,8 @@ export const users: UsersCore = {
   async joinOptions(env, _req, input) {
     if (input.code !== undefined) {
       const invite = await liveJoin(env, input.code);
-      if (invite.share && (await madeBy(env, invite.share.owner)) >= LIMITS.share_accounts) throw accountsFull();
+      const refusal = invite.share && (await noNewAccount(env, invite.share));
+      if (refusal) throw refusal;
       const username = await checkUsername(env, input.username);
       const owner = crypto.randomUUID();
       // The owner and the name ride in the purpose, so the passkey's user handle, its name and the users row agree; the
@@ -291,9 +348,8 @@ export const users: UsersCore = {
     const door = await signup.state(env);
     if (!door.open || !door.turnstile) throw noInvite();
     const username = await checkUsername(env, input.username);
-    if (!(await verifyTurnstile(env, input.turnstile, input.ip)))
-      throw new CoreError(403, 'turnstile', 'Handroll could not check your browser. Reload the page and try again.');
-    if (door.joined_today >= door.daily_cap) throw signupFull();
+    if (!(await verifyTurnstile(env, input.turnstile, input.ip))) throw new CoreError(403, 'turnstile', CHECK_FAILED);
+    if (door.taken >= door.spots) throw signupFull();
     const owner = crypto.randomUUID();
     return registrationOptions(env, owner, username, `open:${owner}:${username}`, 'here');
   },
@@ -325,6 +381,8 @@ export const users: UsersCore = {
             .bind(String(input.owner ?? ''))
             .first<string>('id')) ?? null;
         if (!owner) throw new CoreError(422, 'invalid', 'Choose whose account the invite recovers.', { field: 'owner' });
+        if (expires <= now + RECOVERY_WAIT_MS)
+          throw new CoreError(422, 'invalid', 'A recovery link starts to work after 24 hours. Choose a later expiry.', { field: 'expires' });
       }
       await freshTouch(env, admin.owner, assertion);
       const code = inviteCode();
@@ -332,18 +390,31 @@ export const users: UsersCore = {
         .prepare('INSERT INTO invites (id, code_hash, kind, owner, created_by, note, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(crypto.randomUUID(), await codeHash(code), input.kind, owner, admin.owner, note, now, expires)
         .run();
+      if (owner) await recoveryLinkMade(env, owner);
       const origin = originOf(superHost(env));
-      return { code, url: input.kind === 'join' ? `${origin}/join/${code}` : `${origin}/recover?invite=${code}` };
+      return input.kind === 'join'
+        ? { code, url: `${origin}/join/${code}`, says: 'Send this link. It works once and is not shown again.' }
+        : {
+            code,
+            url: `${origin}/recover?invite=${code}`,
+            says: 'Send them this link. It adds a passkey to their account, works once and is not shown again. It starts to work in 24 hours. Until it is used they can refuse it, in any browser where they are signed in.',
+          };
     },
 
-    async list(env, admin) {
+    async find(env, admin, find) {
       await asAdmin(env, admin);
+      const { q, where, after } = asked(find, INVITES_SHOWN);
       const { results } = await directory(env)
         .prepare(
-          "SELECT i.id, i.kind, i.note, i.created, i.expires, i.used, u.username AS used_by_username, i.revoked FROM invites i LEFT JOIN users u ON u.id = i.used_by WHERE i.kind <> 'share' ORDER BY i.created DESC",
+          `SELECT i.rowid AS at, i.id, i.kind, i.note, i.created, i.expires, i.used, i.revoked,
+             CASE WHEN i.used IS NOT NULL THEN 'Used by ' || COALESCE(u.username, 'someone') WHEN i.revoked IS NOT NULL THEN 'Revoked' WHEN i.expires <= unixepoch() * 1000 THEN 'Expired' ELSE 'Open' END AS state
+           FROM invites i LEFT JOIN users u ON u.id = i.used_by
+           WHERE i.kind <> 'share' AND i.rowid < ?1 AND (${where}) AND (instr(lower(i.note), ?2) > 0 OR instr(COALESCE(u.username, ''), ?2) > 0)
+           ORDER BY i.rowid DESC LIMIT ?3`,
         )
-        .all<InviteView>();
-      return results;
+        .bind(after ?? Number.MAX_SAFE_INTEGER, q, PAGE + 1)
+        .all<InviteView & { at: number }>();
+      return page(results);
     },
 
     async revoke(env, admin, id) {
@@ -359,20 +430,51 @@ export const users: UsersCore = {
     },
   },
 
+  recovery: {
+    async pending(env, session) {
+      const made = await directory(env)
+        .prepare("SELECT MIN(created) AS made FROM invites WHERE kind = 'recover' AND owner = ? AND used IS NULL AND revoked IS NULL AND expires > ?")
+        .bind(session.owner, Date.now())
+        .first<number | null>('made');
+      return typeof made === 'number' ? { opens: made + RECOVERY_WAIT_MS } : null;
+    },
+
+    async refuse(env, session, assertion) {
+      if (!(await users.recovery.pending(env, session))) throw noRecovery();
+      await freshTouch(env, session.owner, assertion);
+      const now = Date.now();
+      // A recovery spends its link by the same conditions, so of the two only one finds it live.
+      const done = await directory(env)
+        .prepare("UPDATE invites SET revoked = ?1 WHERE kind = 'recover' AND owner = ?2 AND used IS NULL AND revoked IS NULL AND expires > ?1")
+        .bind(now, session.owner)
+        .run();
+      if (!done.meta.changes) throw noRecovery();
+    },
+  },
+
   users: {
-    async list(env, admin) {
+    async find(env, admin, find) {
       await asAdmin(env, admin);
-      // The admin's list counts each person's apps and files beside their user row: a crossing.
+      const { q, where, after } = asked(find, PEOPLE_SHOWN);
+      // The admin's list counts each person's apps and files beside their user row: a crossing. In the order of the rows,
+      // with no sort, so only the people on the page have theirs counted: a sort would count everyone's first.
       const { results } = await crossing(env, 'users.list')
         .prepare(
-          `SELECT u.id, u.username, u.admin, u.suspended, u.created, u.removed, u.joined_via, i.username AS invited_by_username,
+          `SELECT u.rowid AS at, u.id, u.username, u.admin, u.suspended, u.created, u.removed, u.joined_via, i.username AS invited_by_username,
            (SELECT COUNT(*) FROM apps a WHERE a.owner = u.id AND a.deleted IS NULL) AS apps,
            (SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT f.blob, f.size FROM app_files f JOIN apps a ON a.id = f.app_id WHERE a.owner = u.id)) AS storage_bytes,
            p.plan AS plan_key, p.until AS plan_until, p.source AS plan_source, p.note AS plan_note
-         FROM users u LEFT JOIN users i ON i.id = u.invited_by LEFT JOIN plans p ON p.owner = u.id ORDER BY u.created`,
+         FROM users u LEFT JOIN users i ON i.id = u.invited_by LEFT JOIN plans p ON p.owner = u.id
+         WHERE u.rowid < ? AND (${where}) AND instr(COALESCE(u.username, ''), ?) > 0 ORDER BY u.rowid DESC LIMIT ?`,
         )
+        .bind(after ?? Number.MAX_SAFE_INTEGER, q, PAGE + 1)
         .all<
-          Omit<PersonView, 'admin' | 'suspended' | 'username' | 'plan'> & {
+          Omit<PersonView, 'admin' | 'suspended' | 'username' | 'plan' | 'how' | 'about' | 'can_release'> & {
+            at: number;
+            joined_via: string | null;
+            invited_by_username: string | null;
+            apps: number;
+            storage_bytes: number;
             admin: number;
             suspended: number | null;
             username: string | null;
@@ -382,13 +484,19 @@ export const users: UsersCore = {
             plan_note: string | null;
           }
         >();
-      return results.map(({ plan_key, plan_until, plan_source, plan_note, ...r }) => ({
-        ...r,
-        username: r.username ?? '',
-        admin: r.admin === 1,
-        suspended: r.suspended !== null,
-        plan: plan_key && plan_until !== null && plan_source ? { plan: plan_key, until: plan_until, source: plan_source, note: plan_note ?? '' } : null,
-      }));
+      const { items, cursor } = page(results);
+      return {
+        items: items.map(({ plan_key, plan_until, plan_source, plan_note, joined_via, invited_by_username, apps, storage_bytes, ...r }) => ({
+          ...r,
+          how: joinedHow({ joined_via, invited_by_username }),
+          username: r.username ?? '',
+          admin: r.admin === 1,
+          suspended: r.suspended !== null,
+          ...aboutPerson(r.removed, r.username, apps, storage_bytes),
+          ...(billingOn(env) && { plan: heldPlan(plan_key && { plan: plan_key, until: plan_until!, source: plan_source!, note: plan_note ?? '' }) }),
+        })),
+        cursor,
+      };
     },
 
     async suspend(env, admin, owner, on) {
@@ -432,11 +540,22 @@ export const users: UsersCore = {
   },
 
   sessions: {
-    async endAll(env, session, req) {
+    async endAll(env, session, req, { apps }) {
       const db = directory(env);
+      // A one-time code is spent just before its sign-in is written (src/core/grantcodes.ts), so an app that was opening
+      // in those milliseconds may stay signed in; ending everything again ends it.
       await db.batch([
         db.prepare('DELETE FROM sessions WHERE owner = ? AND token_hash IS NOT ?').bind(session.owner, await sessionHash(env, req)),
-        dropUnsigned(db, 'owner = ? AND app_id IS NULL', session.owner),
+        ...(apps
+          ? [
+              db.prepare('DELETE FROM grant_codes WHERE (owner = ?1 AND member IS NULL) OR member = ?1').bind(session.owner),
+              // A repo token's row is left to `endGitTokens`, which ends it at the repo.
+              db
+                .prepare("UPDATE app_tokens SET revoked = ?1 WHERE ((owner = ?2 AND member IS NULL) OR member = ?2) AND type <> 'git' AND revoked IS NULL")
+                .bind(Date.now(), session.owner),
+            ]
+          : []),
+        dropUnsigned(db, apps ? '((owner = ?1 AND member IS NULL) OR member = ?1)' : 'owner = ?1 AND app_id IS NULL', session.owner),
       ]);
       await auth.endGitTokens(env, session.owner, session.owner); // those the owner made, in whichever session
     },

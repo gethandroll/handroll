@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+  <title>Hush</title>
+  <!-- Black before anything else arrives: this app is opened in the dark. -->
+  <style>html { background: #000; }</style>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Hush</h1>
+  <p id="status" role="status"><span id="says"></span><span id="empty"></span></p>
+</header>
+<main id="sky" aria-label="Sounds"></main>
+<footer>
+  <div id="notes" role="status"></div>
+  <div id="level" class="none">
+    <label for="loud"></label>
+    <input id="loud" type="range" min="1" max="100">
+    <button type="button" id="openLevels">All</button>
+  </div>
+  <div id="bar">
+    <button type="button" id="openMixes">Mixes<span id="unsent"></span></button>
+    <button type="button" id="play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="go" d="M6 3 21 12 6 21Z"/><path class="stay" d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg></button>
+    <button type="button" id="openTimer">Timer<span id="until"></span></button>
+  </div>
+</footer>
+
+<dialog id="levels" aria-labelledby="levelsTitle">
+  <h2 id="levelsTitle">Loudness</h2>
+  <div id="faders"></div>
+  <button type="button" data-close>Close</button>
+</dialog>
+
+<dialog id="mixes" aria-labelledby="mixesTitle">
+  <h2 id="mixesTitle">Mixes</h2>
+  <p id="mixesState" role="status"></p>
+  <p id="noMixes" hidden>No mixes yet. Turn on some sounds and save them here.</p>
+  <ul id="mixList"></ul>
+  <form id="saveForm" novalidate>
+    <label for="mixName">Name for the sounds you have on</label>
+    <div class="row"><input id="mixName" maxlength="60" autocomplete="off" enterkeyhint="done"><button type="submit" class="bright">Save mix</button></div>
+    <p class="error" id="mixError" role="alert"></p>
+    <div class="row" id="twin" hidden><button type="button" id="replace">Replace it</button><button type="button" id="keepBoth">Keep both</button></div>
+  </form>
+  <button type="button" data-close>Close</button>
+</dialog>
+
+<dialog id="timer" aria-labelledby="timerTitle">
+  <h2 id="timerTitle">Timer</h2>
+  <div id="times" role="group" aria-labelledby="timerTitle"></div>
+  <p id="timerSays"></p>
+  <button type="button" id="awake" aria-pressed="false">Keep the screen on, nearly dark<span></span></button>
+  <p id="awakeSays" role="status"></p>
+  <button type="button" id="openTest">Will it play with my phone locked?</button>
+  <button type="button" data-close>Close</button>
+</dialog>
+
+<dialog id="test" aria-labelledby="testTitle">
+  <h2 id="testTitle">Test your phone</h2>
+  <p>Some phones stop a web app’s sound once they are locked. Nobody can say for yours without trying. It takes ten minutes.</p>
+  <ol>
+    <li>Turn off battery saving, and close other apps that play sound.</li>
+    <li>Tap <b>Start the test</b>. The sounds you have on play with no timer, or rain if there are none.</li>
+    <li>Lock the phone with its side button and put it down. Leave it alone for ten minutes.</li>
+    <li>Listen after one minute, and again after ten.</li>
+    <li>Unlock it and come back to this page. It says how long the sound played.</li>
+  </ol>
+  <button type="button" id="startTest" class="bright">Start the test</button>
+  <div id="testSays" role="status"></div>
+  <details>
+    <summary>What the answer means</summary>
+    <p><b>All of the time.</b> Your phone kept it going locked for that long. That is a good sign, not proof of a whole night. Try one night when waking to silence would not matter.</p>
+    <p><b>Less than that.</b> Your phone stopped it. Put it on a charger with Hush in front, and turn on <b>Keep the screen on</b> under Timer. Or use Hush only for falling asleep.</p>
+    <p><b>Hush was closed.</b> Your phone closed the whole app to save memory or battery. Try again with fewer apps open. If it happens again, do not count on it.</p>
+  </details>
+  <button type="button" data-close>Close</button>
+</dialog>
+</body>
+</html>

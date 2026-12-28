@@ -622,8 +622,6 @@ async function refresh() {
   if ($('#family').open && !editing) fillFamily();
 }
 handroll.on('change', () => refresh().catch(() => {}));
-handroll.on('update-ready', () => { $('#reload').hidden = false; });
-$('#reload').onclick = () => handroll.applyUpdate();
 handroll.on('write-failed', () => toast('A change made while you were offline could not be saved.'));
 handroll.on('auth-required', () => toast('This device was signed out of Ever After. Open it from Handroll to sign in again.'));
 

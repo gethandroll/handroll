@@ -36,6 +36,7 @@ const OWNED = [
   'sessions',
   'passkeys',
   'settings',
+  'agent_apps',
   'agents',
   'idempotency',
   'events',

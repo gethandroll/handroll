@@ -1,0 +1,89 @@
+{
+  "about": "Draw railway lines across a small country with your thumb, join its towns, and watch it grow because of you.",
+  "slug": "branchline",
+  "name": "Branch Line",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0.7\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\"1\" stop-color=\"#ffd9ea\"/></linearGradient></defs><path d=\"M18 108C18 78 34 70 60 62S102 46 102 12\" fill=\"none\" stroke=\"#1b0f3d\" stroke-width=\"30\" stroke-linecap=\"round\"/><path d=\"M56 63C78 66 98 78 100 106\" fill=\"none\" stroke=\"#1b0f3d\" stroke-width=\"26\" stroke-linecap=\"round\"/><path d=\"M56 63C78 66 98 78 100 106\" fill=\"none\" stroke=\"#ffe11a\" stroke-width=\"13\" stroke-linecap=\"round\"/><path d=\"M18 108C18 78 34 70 60 62S102 46 102 12\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"16\" stroke-linecap=\"round\"/><circle cx=\"57\" cy=\"63\" r=\"25\" fill=\"#1b0f3d\"/><circle cx=\"57\" cy=\"63\" r=\"17\" fill=\"url(#g)\"/><path d=\"M57 51L67 60V73H47V60Z\" fill=\"#1b0f3d\"/></svg>",
+  "accent": "#66cc00",
+  "layers": [
+    {
+      "name": "games",
+      "version": "1.2.0"
+    }
+  ],
+  "kinds": [
+    {
+      "name": "country",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999,
+            "description": "The number the country is made from"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "calm": {
+            "type": "boolean",
+            "description": "Whether it is played with no losing"
+          },
+          "carried": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "People carried home so far"
+          },
+          "towns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How long it has run, in thirtieths of a second"
+          },
+          "over": {
+            "type": "boolean",
+            "description": "Whether the railway has closed"
+          },
+          "run": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "One go at a country, the same in every save of it"
+          },
+          "device": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The phone that saved it last. Leave it out"
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 90000,
+            "description": "The whole game as JSON, written by the app"
+          }
+        },
+        "required": [
+          "number",
+          "name",
+          "calm",
+          "carried",
+          "towns",
+          "steps",
+          "over",
+          "state"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "country": "write"
+    }
+  }
+}

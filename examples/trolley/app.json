@@ -1,0 +1,192 @@
+{
+  "about": "One shopping list for the household, on everybody’s phone: it sorts itself by aisle and works with no signal.",
+  "slug": "trolley",
+  "name": "Trolley",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"b\" x1=\"0\" y1=\"0\" x2=\".7\" y2=\"1\"><stop offset=\"0\" stop-color=\"#fff27a\"/><stop offset=\"1\" stop-color=\"#ffd60a\"/></linearGradient><linearGradient id=\"r\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#5fe07a\"/><stop offset=\"1\" stop-color=\"#0f9a3e\"/></linearGradient></defs><ellipse cx=\"70\" cy=\"115\" rx=\"42\" ry=\"4\" fill=\"#8a4300\" opacity=\".45\"/><path d=\"M44 46V15l7-10h12l7 10v31z\" fill=\"#ffffff\"/><path d=\"M63 5l7 10v31h-8V15l-6-10z\" fill=\"#c4d6fb\"/><path d=\"M44 24h26v11H44z\" fill=\"#2a43f2\"/><path d=\"M72 47c-3-15 4-27 17-27s19 12 15 27z\" fill=\"url(#r)\"/><path d=\"M87 21c0-7 5-12 12-13-1 8-5 12-12 13z\" fill=\"#0b5c28\"/><path d=\"M28 41h88L104 82H42z\" fill=\"url(#b)\"/><path d=\"M3 15h16l25 70h58\" fill=\"none\" stroke=\"#17130a\" stroke-width=\"10\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M24 41h92L104 82\" fill=\"none\" stroke=\"#17130a\" stroke-width=\"8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M53 45l5 36M75 45v36M96 45l-5 36M33 61h74\" fill=\"none\" stroke=\"#17130a\" stroke-width=\"5\"/><circle cx=\"54\" cy=\"103\" r=\"11\" fill=\"#17130a\"/><circle cx=\"94\" cy=\"103\" r=\"11\" fill=\"#17130a\"/><circle cx=\"52\" cy=\"101\" r=\"4\" fill=\"#ffffff\"/><circle cx=\"92\" cy=\"101\" r=\"4\" fill=\"#ffffff\"/></svg>",
+  "accent": "#ff9500",
+  "kinds": [
+    {
+      "name": "item",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "What it is, without how many: Milk. One record for each thing, whatever its capitals and plural: to put one on the list again, change its record"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "need",
+              "got",
+              "off"
+            ],
+            "description": "need: on the list. got: in the trolley, and off the list once `got` is no later than the shop was last `finished`. off: not on the list, kept for next time"
+          },
+          "qty": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "How many or how much: 2, 500 g"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Which one: lactose-free"
+          },
+          "aisle": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "The id of the aisle somebody moved it to. Leave it out: the app finds the aisle by the name"
+          },
+          "shop": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "The one shop it is bought at, when it matters"
+          },
+          "added": {
+            "type": "number",
+            "description": "When it was last put on the list, in unix milliseconds. Leave it out"
+          },
+          "by": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Who asked for it this time, as ids of people, or owner. Leave it out"
+          },
+          "got": {
+            "type": "number",
+            "description": "When it went into the trolley, in unix milliseconds. Leave it out"
+          },
+          "who": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Who put it there, or took it off the list. Leave it out"
+          },
+          "times": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How often it has been on the list"
+          },
+          "forgot": {
+            "type": "boolean",
+            "description": "Taken off for good: it is not offered again"
+          },
+          "log": {
+            "type": "object",
+            "description": "The last changes to each field, for the phones to join what two people did. Leave it as it is, or out: what you change in the fields beside it counts"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ]
+      },
+      "search_fields": [
+        "name",
+        "note",
+        "shop"
+      ]
+    },
+    {
+      "name": "shop",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "aisles": {
+            "type": "array",
+            "maxItems": 200,
+            "description": "The aisles in the order they are walked, by `pos` where they have one. Absent while they are the app's own. To write them anew, give id, name and tone alone, in their order",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "tone": {
+                  "type": "string",
+                  "maxLength": 20
+                },
+                "named": {
+                  "type": "number",
+                  "description": "When it was last renamed"
+                },
+                "moved": {
+                  "type": "number",
+                  "description": "When it was last moved"
+                },
+                "pos": {
+                  "type": "number",
+                  "description": "Its place among the others"
+                },
+                "gone": {
+                  "type": "number",
+                  "description": "When it was deleted: it is not shown"
+                },
+                "back": {
+                  "type": "number",
+                  "description": "When a deleted one was put back"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "tone"
+              ]
+            }
+          },
+          "finished": {
+            "type": "array",
+            "maxItems": 60,
+            "description": "When the last shops were finished, in unix milliseconds, and by whom",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "type": "number"
+                },
+                "by": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "undone": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "by"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "grants": {
+    "records": {
+      "item": "write",
+      "shop": "write"
+    },
+    "share_target": true
+  }
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#b9a6ff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1e0f52" media="(prefers-color-scheme: dark)">
+  <title>Notch</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+<div id="app">
+<header id="top"><h1>Notch</h1></header>
+<div id="notices"></div>
+<main id="main">
+  <section id="empty" data-key="empty" hidden>
+    <h2>Cut your first notch</h2>
+    <p>Add something to do each day, on set days, or some days of the week. One tap marks it done.</p>
+    <div class="starters">
+      <button type="button" data-do="starter" data-id="0"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Read</span></button>
+      <button type="button" data-do="starter" data-id="1"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Exercise</span></button>
+      <button type="button" data-do="starter" data-id="2"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Water</span></button>
+      <button type="button" data-do="starter" data-id="3"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Call home</span></button>
+    </div>
+  </section>
+</main>
+<nav id="bar" aria-label="Actions"></nav>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<p id="said" class="hide" role="status"></p>
+
+<dialog id="habit" data-left="The habit was not saved." aria-labelledby="habit-title">
+  <form id="habit-form" method="dialog" novalidate autocomplete="off">
+    <header><h2 id="habit-title"></h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <label>What will you do? <input name="name" maxlength="120" placeholder="like Read ten pages" enterkeyhint="done"></label>
+    <fieldset><legend>Colour</legend><div id="inks"></div></fieldset>
+    <fieldset id="how"><legend>How often</legend>
+      <div class="choice">
+        <label><input type="radio" name="how" value="all"><span>Every day</span></label>
+        <label><input type="radio" name="how" value="days"><span>Set days</span></label>
+        <label><input type="radio" name="how" value="times"><span>Times a week</span></label>
+      </div>
+      <div id="days" class="choice seven" role="group" aria-label="Days"></div>
+      <div id="times" class="choice seven" role="group" aria-label="Times a week"></div>
+      <p class="hint" id="how-hint"></p>
+    </fieldset>
+    <div class="pair">
+      <label>How many a day <input name="target" inputmode="numeric" placeholder="1"></label>
+      <label>Of what <input name="unit" maxlength="40" placeholder="like glasses"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="forgive"> <span>Forgive one miss in seven</span></label>
+    <p class="hint" id="forgive-hint"></p>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="strong">Save habit</button></footer>
+    <div id="habit-more"><p id="habit-place" class="hint"></p><button type="button" data-do="move" data-id="-1">Move up</button><button type="button" data-do="move" data-id="1">Move down</button><button type="button" data-do="put-away">Put away</button><button type="button" data-do="delete">Delete</button></div>
+  </form>
+</dialog>
+
+<dialog id="amount" data-left="The number was not saved." aria-labelledby="amount-title">
+  <form id="amount-form" method="dialog" novalidate autocomplete="off">
+    <header><h2 id="amount-title"></h2><button type="button" data-close aria-label="Close">✕</button></header>
+    <label><span id="amount-what"></span> <input name="n" inputmode="decimal" placeholder="like 30" enterkeyhint="done"></label>
+    <p class="error" role="alert"></p>
+    <footer><button type="submit" class="strong">Save number</button></footer>
+  </form>
+</dialog>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <p id="ask-text"></p>
+  <footer><button type="button" id="ask-yes" class="strong"></button><button type="button" data-close>Cancel</button></footer>
+</dialog>
+</body>
+</html>

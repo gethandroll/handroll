@@ -23,6 +23,8 @@ import {
   type Tokens,
 } from './oauth';
 import { crossing, directory, owned } from './db';
+import { jsonBytes } from './history';
+import { newcomers } from './newcomers';
 import { push } from './push';
 
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,38}[A-Za-z0-9._-])?$/; // 1 to 40, never ending in a space
@@ -299,6 +301,8 @@ export const secrets: SecretsCore = {
     // Only now is the passkey spent: the challenge is single use, so a second save needs a second touch.
     await freshTouch(env, actor.owner, assertion);
 
+    // A key is sealed and kept in base64.
+    await newcomers.charge(env, actor.owner, 500 + 1.4 * value.length);
     const sealed = await seal(env, { owner: actor.owner, name, host }, value);
     const row = await owned(env, actor.owner)
       .prepare(
@@ -464,6 +468,7 @@ async function store(env: Env, to: At, oauth: string, clientSecret: string | nul
   const access = await seal(env, { ...to, field: 'access_token' }, tokens.access_token);
   const refresh = tokens.refresh_token === null ? null : await sealText(env, { ...to, field: 'refresh_token' }, tokens.refresh_token);
   const now = Date.now();
+  await newcomers.charge(env, to.owner, 500 + jsonBytes(oauth) + access.ciphertext.length + (clientSecret?.length ?? 0) + (refresh?.length ?? 0));
   return owned(env, to.owner)
     .prepare(
       `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created, oauth, client_secret, refresh_token, expires, refreshed)

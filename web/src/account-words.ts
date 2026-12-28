@@ -1,17 +1,14 @@
 // What the account screens say as someone types or reads. Pure, so it can be tested without a page.
-import { RESERVED_USERNAMES, USERNAME } from '../../src/host';
 
 export const USERNAME_RULE = '2 to 16 lowercase letters and digits, starting with a letter.';
 
-/** What is wrong with a username as typed so far, or '' when nothing is, or nothing is typed. The server decides; whether a name is taken only it knows. */
+/** What is wrong with a username as typed so far, or '' when nothing is, or nothing is typed. The server decides: only it knows which names are reserved or taken. */
 export function usernameProblem(name: string) {
-  if (!name || (USERNAME.test(name) && !RESERVED_USERNAMES.has(name))) return '';
   if (/[A-Z]/.test(name)) return 'Use lowercase letters only.';
   if (/[^a-z0-9]/.test(name)) return 'Use only letters and digits.';
-  if (!/^[a-z]/.test(name)) return 'Start with a letter.';
-  if (name.length < 2) return 'Use at least 2 characters.';
-  if (name.length > 16) return 'Use at most 16 characters.';
-  return 'That name is reserved.';
+  if (/^\d/.test(name)) return 'Start with a letter.';
+  if (name.length === 1) return 'Use at least 2 characters.';
+  return name.length > 16 ? 'Use at most 16 characters.' : '';
 }
 
 /** A recovery code in groups of four, however it arrived spaced, so it can be read and copied down. */
@@ -26,6 +23,8 @@ export const SIGN_IN_LEAD = 'Sign in with your fingerprint, face or screen lock.
 export const RECOVER_LEAD =
   'Enter your username and recovery code. Your phone or computer then asks for your fingerprint, face or screen lock and saves a new passkey.';
 export const INVITE_RECOVER_LEAD = 'Your phone or computer asks for your fingerprint, face or screen lock and saves a new passkey for your account.';
+/** A recovery link opened before its wait is over. */
+export const linkOpens = (at: string) => `This link starts to work ${at}. Open it again then.`;
 /** The button of join, first-run set-up and recover. */
 export const CREATE_BUTTON = 'Continue';
 export const SIGN_IN_BUTTON = 'Sign in';
@@ -33,9 +32,16 @@ export const RECOVERY_LEAD = 'If you ever lose your passkey, this code and your 
 export const PASSKEY_KEPT = "Your passkey is saved in this device's password manager. Settings lists it under Passkeys and sign-in.";
 export const SECOND_PASSKEY_BUTTON = 'Add a passkey on another device';
 export const SECOND_PASSKEY_HINT = 'For a second phone or a security key. You are asked for the one you just made first.';
-// Joining without an invite: what the screen says while the door is full or closed, and when its browser check fails.
-export const CHECK_FAILED = 'We could not check this browser. Try again.';
-export const FULL_LEAD = 'Sign-ups are full for today. Try again tomorrow, or join the waitlist.';
+// After a recovery: the passkeys the account had before, each with a question.
+export const OLDER_HEADING = 'Your older passkeys';
+export const OLDER_LEAD =
+  'Each of these still opens your account. Say whether you still have the device it is on. Removing one signs out everything it signed in.';
+export const OLDER_KEEP = 'I still have it';
+export const OLDER_KEPT = 'You still have it.';
+export const OLDER_REMOVE = 'Remove it';
+export const OLDER_LATER = 'You can check them in Settings, under Passkeys and sign-in.';
+export const CONTINUE_BUTTON = 'Continue to your apps';
+// Joining without an invite: what the screen says while the door is full or closed.
 export const INVITE_ONLY_LEAD = 'Handroll is invite-only for now. Join the waitlist for your invite.';
 export const WAITLIST_BUTTON = 'Join the waitlist';
 // A copy link opened signed out. It names neither the app nor its owner: reading those takes an account.

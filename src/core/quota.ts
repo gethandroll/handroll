@@ -1,8 +1,10 @@
 import { CoreError, LIMITS, type Batchable, type Handle, type Owner, type QuotaCore, type Store } from '../contract';
 import { quotaGuard, quotaRefused } from './apps';
 import { owned } from './db';
-import { untilMidnight } from './history';
+import { jsonBytes, untilMidnight } from './history';
+import { newcomerGuard, newcomerRefused } from './newcomers';
 import { plans } from './plans';
+import { isAdmin } from './users';
 
 // Per-owner quotas. Each guard is a statement for the caller's batch that counts after the writes before it, so two
 // writes racing at a limit cannot both pass it: D1 runs one batch at a time. A removed app's place and its app files,
@@ -75,9 +77,17 @@ const DAILY = {
 
 /**
  * Runs `insert`, which adds one row or none, and counts the row against the owner's limit for the UTC day in the same
- * transaction. Past the limit both are undone and the call is refused with 429. Answers whether a row was added.
+ * transaction. Past the limit both are undone and the call is refused with 429. Answers whether a row was added. `text`
+ * is what the row holds of theirs, for what a new account may add (src/core/newcomers.ts).
  */
-export async function addDaily<S extends Store>(handle: Handle<S>, owner: Owner, counter: keyof typeof DAILY, insert: Batchable<S>): Promise<boolean> {
+export async function addDaily<S extends Store>(
+  env: Env,
+  handle: Handle<S>,
+  owner: Owner,
+  counter: keyof typeof DAILY,
+  insert: Batchable<S>,
+  text = '',
+): Promise<boolean> {
   const now = Date.now();
   const [limit, refusal] = DAILY[counter];
   const counted = handle
@@ -87,15 +97,18 @@ export async function addDaily<S extends Store>(handle: Handle<S>, owner: Owner,
        RETURNING CASE WHEN n <= ?4 THEN 1 ELSE json_extract('{}', 'daily:' || n) END AS within`,
     )
     .bind(`owner:${owner}`, new Date(now).toISOString().slice(0, 10), counter, limit);
-  const [added] = await handle.batch([insert, counted as unknown as Batchable<S>]).catch((error: unknown) => {
-    throw /daily:\d+/.test(String(error)) ? untilMidnight(refusal(limit), now) : error;
+  const newcomer = newcomerGuard(env, owner, 400 + jsonBytes(text), now);
+  const [added] = await handle.batch([insert, ...([counted, newcomer] as unknown as Batchable<S>[])]).catch((error: unknown) => {
+    throw newcomerRefused(error, now) ?? (/daily:\d+/.test(String(error)) ? untilMidnight(refusal(limit), now) : error);
   });
   return added!.meta.changes > 0;
 }
 
 export const quota: QuotaCore = {
   // With billing on the limits are the owner's plan's, and the guards' names say so, so the refusal speaks of the plan.
+  // An admin may have any number of apps, on every plan and with billing off.
   appGuard: async (env, owner) => {
+    if (await isAdmin(env, owner)) return [];
     const { plan, apps } = await plans.limits(env, owner);
     return [quotaGuard(owned(env, owner), plan === null ? 'apps' : 'plan_apps', apps, 'SELECT COUNT(*) FROM apps WHERE owner = ?1 AND deleted IS NULL', owner)];
   },

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c8f031" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1033" media="(prefers-color-scheme: dark)">
+  <title>Long Game</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="home">
+    <header class="brand">
+      <h1>Long Game</h1>
+      <div id="crown" aria-hidden="true"></div>
+    </header>
+    <section id="who" class="slab ink" hidden>
+      <h2>Asking Handroll who is here</h2>
+      <p>Your games come when it answers.</p>
+      <button id="it-is-me" type="button" class="primary"></button>
+    </section>
+    <div id="start" class="stack" hidden>
+      <section id="empty" class="slab ink" aria-labelledby="empty-title" hidden>
+        <h2 id="empty-title">How well do you play?</h2>
+        <p>It sets your first puzzles and who you meet first. You can change it by just playing.</p>
+        <button type="button" data-start="550" data-level="chick">I know how the pieces move</button>
+        <button type="button" data-start="1000" data-level="cow">I play now and then</button>
+        <button type="button" data-start="1500" data-level="badger">I play a lot</button>
+      </section>
+      <div id="now"></div>
+      <div id="doors">
+        <button id="go-play" type="button" class="door orange"><b>Play the phone</b><span id="play-says"></span></button>
+        <button id="go-puzzles" type="button" class="door blue"><b>Puzzles</b><span id="puzzles-say"></span></button>
+        <button id="go-friends" type="button" class="door pink"><b>Play a friend</b><span id="friends-say"></span></button>
+      </div>
+      <div class="pair">
+        <button id="go-games" type="button" class="plain">Your games</button>
+        <button id="go-settings" type="button" class="plain">Settings</button>
+      </div>
+    </div>
+  </main>
+
+  <main id="choose" hidden>
+    <header class="top"><button type="button" class="back" data-back aria-label="Back"></button><h1>Who will you play?</h1></header>
+    <div id="players" role="radiogroup" aria-label="Players"></div>
+    <div class="foot">
+      <div id="about-player" role="status"></div>
+      <div id="side" class="choice" role="group" aria-label="Your side">
+        <button type="button" data-side="w">White</button>
+        <button type="button" data-side="b">Black</button>
+        <button type="button" data-side="any">Either</button>
+      </div>
+      <button id="begin" type="button" class="primary">Play</button>
+      <button id="together" type="button" class="plain">Two of us, one phone</button>
+    </div>
+  </main>
+
+  <main id="play" class="table" hidden>
+    <header class="top">
+      <button type="button" class="back" data-back aria-label="Back"></button>
+      <span id="foe-face"></span>
+      <div class="who"><h1 id="foe"></h1><p id="talk" class="talk"></p><p id="foe-took" class="took"></p></div>
+      <span id="foe-lead" class="lead"></span>
+    </header>
+    <div id="play-board"></div>
+    <section class="under">
+      <div id="mine-line"><p id="mine-took" class="took"></p><span id="mine-lead" class="lead"></span></div>
+      <p id="says" role="status"></p>
+      <p id="heard" class="unseen" role="status"></p>
+      <div id="strip" class="strip" role="group" aria-label="Moves so far"></div>
+      <div id="send" class="ask" hidden><button id="send-no" type="button">Change it</button><button id="send-yes" type="button" class="primary">Send</button></div>
+      <div id="offer" class="ask" hidden><button id="offer-no" type="button">Play on</button><button id="offer-yes" type="button" class="primary">Agree a draw</button></div>
+      <button id="to-now" type="button" class="primary" hidden>Back to the game</button>
+      <button id="retry" type="button" class="primary" hidden>Try again</button>
+    </section>
+    <nav id="play-bar" class="bar" aria-label="Game">
+      <button id="undo" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-4"/></svg>Take back</button>
+      <button id="hint" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17c0-3-3-4-3-7.5a6 6 0 0 1 12 0C18 13 15 14 15 17zM10 21h4"/></svg>Hint</button>
+      <button id="flip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V5M3 9l4-4 4 4M17 4v15M13 15l4 4 4-4"/></svg>Turn round</button>
+      <button id="more" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>More</button>
+    </nav>
+    <section id="result" aria-labelledby="result-title" hidden>
+      <h2 id="result-title"></h2>
+      <p id="result-how"></p>
+      <button id="result-review" type="button" class="primary"></button>
+      <div class="pair"><button id="result-again" type="button"></button><button id="result-home" type="button">Home</button></div>
+    </section>
+  </main>
+
+  <main id="puzzle" class="table" hidden>
+    <header class="top">
+      <button type="button" class="back" data-back aria-label="Back"></button>
+      <div class="who"><h1 id="rating" aria-label="Your puzzle rating"></h1><p id="rating-says"></p></div>
+      <button id="theme" type="button" class="chip"></button>
+    </header>
+    <div id="puzzle-board"></div>
+    <section class="under">
+      <p id="task" role="status"></p>
+      <p id="task-more"></p>
+    </section>
+    <nav class="bar two" aria-label="Puzzle">
+      <button id="show-me" type="button">Show me</button>
+      <button id="next" type="button" class="primary">Next puzzle</button>
+    </nav>
+  </main>
+
+  <main id="review" class="table" hidden>
+    <header class="top">
+      <button type="button" class="back" data-back aria-label="Back"></button>
+      <div class="who"><h1 id="review-title"></h1><p id="review-about"></p></div>
+      <button id="review-more" type="button" class="chip" aria-label="More">More</button>
+    </header>
+    <div id="review-board"></div>
+    <section class="under">
+      <div id="chances"></div>
+      <div id="moments" role="group" aria-label="Moments"></div>
+      <div id="story" role="status"></div>
+    </section>
+    <nav class="bar" aria-label="Step through the game">
+      <button id="first" type="button" aria-label="Start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5l-9 7 9 7z"/></svg></button>
+      <button id="prev" type="button" aria-label="One move back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l-9 7 9 7z"/></svg></button>
+      <button id="step" type="button" aria-label="One move on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l9 7-9 7z"/></svg></button>
+      <button id="last" type="button" aria-label="End"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l9 7-9 7z"/></svg></button>
+    </nav>
+  </main>
+
+  <main id="friends" hidden>
+    <header class="top"><button type="button" class="back" data-back aria-label="Back"></button><h1>Play a friend</h1></header>
+    <div id="matches"></div>
+    <section id="invite" class="slab ink"></section>
+  </main>
+
+  <main id="games" hidden>
+    <header class="top"><button type="button" class="back" data-back aria-label="Back"></button><h1>Your games</h1></header>
+    <div id="lessons"></div>
+    <div id="aside"></div>
+    <ul id="past"></ul>
+  </main>
+
+  <dialog id="menu" aria-labelledby="menu-title"><h2 id="menu-title"></h2><div id="menu-items"></div><button type="button" class="plain" data-close>Close</button></dialog>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <label class="switch"><span>Sound</span><input id="sound" type="checkbox" role="switch"></label>
+    <div id="notify" hidden>
+      <label class="switch"><span>Tell this phone when it is my turn</span><input id="push" type="checkbox" role="switch"></label>
+      <p id="push-says"></p>
+    </div>
+    <h3>What the strengths mean</h3>
+    <p id="strengths"></p>
+    <h3>Made with</h3>
+    <p>Puzzles from lichess.org’s open database (CC0). The engine, the players and the pieces were made for this app.</p>
+    <button type="button" class="plain" data-close>Close</button>
+  </dialog>
+
+  <div id="toast" role="status" hidden><span></span><button type="button" hidden></button></div>
+</body>
+</html>

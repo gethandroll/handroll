@@ -1,0 +1,114 @@
+{
+  "about": "Gin rummy against three opponents behind three doors: the hand sorts itself, scoring is done for you, and one hand teaches a beginner.",
+  "slug": "knocktwice",
+  "name": "Knock Twice",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"d\" x1=\"0\" y1=\"0\" x2=\"0.5\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ff5c93\"/><stop offset=\"1\" stop-color=\"#e4125f\"/></linearGradient></defs><g transform=\"rotate(-10 60 118)\"><rect x=\"10\" y=\"10\" width=\"66\" height=\"96\" rx=\"9\" fill=\"#160a2c\"/></g><g transform=\"rotate(7 60 118)\"><rect x=\"33\" y=\"8\" width=\"74\" height=\"104\" rx=\"10\" fill=\"#9d0640\"/><rect x=\"30\" y=\"5\" width=\"74\" height=\"104\" rx=\"10\" fill=\"url(#d)\"/><rect x=\"37\" y=\"20\" width=\"60\" height=\"32\" rx=\"6\" fill=\"#160a2c\"/><circle cx=\"54\" cy=\"36\" r=\"11\" fill=\"#fff\"/><circle cx=\"80\" cy=\"36\" r=\"11\" fill=\"#fff\"/><circle cx=\"57\" cy=\"38\" r=\"5.4\" fill=\"#160a2c\"/><circle cx=\"83\" cy=\"38\" r=\"5.4\" fill=\"#160a2c\"/><circle cx=\"67\" cy=\"78\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"8\"/><circle cx=\"67\" cy=\"63\" r=\"6.5\" fill=\"#fff\"/></g></svg>",
+  "accent": "#00662f",
+  "kinds": [
+    {
+      "name": "hand",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "game": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "The game the hand was part of: an id the app makes"
+          },
+          "hand": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Its number in the game"
+          },
+          "door": {
+            "type": "string",
+            "enum": [
+              "pip",
+              "otto",
+              "vera"
+            ],
+            "description": "Who it was played against"
+          },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "upcard",
+              "gin"
+            ],
+            "description": "Knock with 10 or less, with what the first card says, or gin only"
+          },
+          "target": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The points the game goes to"
+          },
+          "how": {
+            "type": "string",
+            "enum": [
+              "knock",
+              "gin",
+              "big",
+              "undercut",
+              "none"
+            ],
+            "description": "How it ended; none when the pack ran out"
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "you",
+              "them"
+            ],
+            "description": "Who knocked"
+          },
+          "points": {
+            "type": "integer",
+            "description": "What the player won, or below 0 what they lost"
+          },
+          "you": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The player's score after it"
+          },
+          "them": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The other score after it"
+          },
+          "over": {
+            "type": "boolean",
+            "description": "Whether it ended the game"
+          },
+          "turns": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "game",
+          "hand",
+          "door",
+          "rule",
+          "target",
+          "how",
+          "points",
+          "you",
+          "them",
+          "over",
+          "turns"
+        ]
+      },
+      "search_fields": [
+        "door",
+        "how"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "hand": "write"
+    }
+  }
+}

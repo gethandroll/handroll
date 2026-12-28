@@ -1,0 +1,299 @@
+{
+  "about": "Your own bookshelf: what you read, how far you are, what you thought and what comes next. Every spine is made for its book.",
+  "slug": "spines",
+  "name": "Spines",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"a\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#fff3a0\"/><stop offset=\".35\" stop-color=\"#ffd800\"/><stop offset=\"1\" stop-color=\"#e8a200\"/></linearGradient><linearGradient id=\"b\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\".4\" stop-color=\"#ffe3ec\"/><stop offset=\"1\" stop-color=\"#f0a3bd\"/></linearGradient><linearGradient id=\"c\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#8df0ff\"/><stop offset=\".4\" stop-color=\"#19c8ea\"/><stop offset=\"1\" stop-color=\"#0089b8\"/></linearGradient></defs><path d=\"M4 2h33v106H4z\" fill=\"url(#a)\"/><path d=\"M4 18h33v8H4zM4 84h33v8H4z\" fill=\"#8a1200\"/><path d=\"M41 20h26v88H41z\" fill=\"url(#b)\"/><path d=\"M48 34h12v44H48z\" fill=\"#b90000\"/><path d=\"M74 20l25-7 17 88-25 7z\" fill=\"url(#c)\"/><path d=\"M77 35l25-7 2 9-25 7zM87 86l25-7 2 9-25 7z\" fill=\"#00384f\"/><path d=\"M0 108h120v12H0z\" fill=\"#ffffff\"/><path d=\"M0 114h120v6H0z\" fill=\"#ff9d8a\"/></svg>",
+  "accent": "#b90000",
+  "kinds": [
+    {
+      "name": "book",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "status"
+        ],
+        "description": "One book, whatever its state: there is one record for each, and reading it again changes that record. Title and author are enough; the agent can look up the rest (pages, year, series, number, tags) and fill in only what is empty. Dates are days on the reader's own calendar",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The title alone, with no subtitle after a colon unless it is needed to tell two books apart, and no series: Dune Messiah",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "author": {
+            "type": "string",
+            "description": "Who wrote it, first name first, as on the cover: Ursula K. Le Guin. Several are parted by commas",
+            "maxLength": 200
+          },
+          "status": {
+            "type": "string",
+            "description": "Where it stands: want (not begun, on the pile of what to read next), reading, finished, or stopped (put down for good before its end)",
+            "enum": [
+              "want",
+              "reading",
+              "finished",
+              "stopped"
+            ]
+          },
+          "pages": {
+            "type": "integer",
+            "description": "How many pages it has, in the reader's own edition if known, else a common one. Its spine is as thick as this says",
+            "minimum": 1,
+            "maximum": 20000
+          },
+          "page": {
+            "type": "integer",
+            "description": "The page the reader is on, while reading; for a stopped book the page where it ended. Always goes with the newest item of log",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "percent": {
+            "type": "integer",
+            "description": "How far they are in hundredths, instead of page, for a book whose pages are not known or that is listened to",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "started": {
+            "type": "string",
+            "description": "The day this reading began: 2026-05-03, or only 2026-05 or 2026 when that is all that is known",
+            "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+          },
+          "finished": {
+            "type": "string",
+            "description": "The day this reading ended, by finishing or stopping, written as started is. Left out when nobody remembers. A finished book counts in the year this names",
+            "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+          },
+          "earlier": {
+            "type": "array",
+            "maxItems": 60,
+            "description": "Readings before the latest one, when it was read again. Each counts in its own year. A new reading moves the old started and finished here",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "started": {
+                  "type": "string",
+                  "description": "As the book's started",
+                  "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+                },
+                "finished": {
+                  "type": "string",
+                  "description": "As the book's finished",
+                  "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+                }
+              }
+            }
+          },
+          "log": {
+            "type": "array",
+            "maxItems": 400,
+            "description": "Where the reader was at the end of each day they said so, in this reading, oldest first, one item a day. The app works out their pace from it",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "date"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "description": "The day, as 2026-05-03",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "page": {
+                  "type": "integer",
+                  "description": "The page reached",
+                  "minimum": 0,
+                  "maximum": 20000
+                },
+                "percent": {
+                  "type": "integer",
+                  "description": "Or how far, in hundredths",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              }
+            }
+          },
+          "rating": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 5,
+            "description": "The reader's own stars, 0.25 to 5 in quarters. Only ever theirs: never fill it with a guess or other people's average"
+          },
+          "thoughts": {
+            "type": "string",
+            "description": "What the reader thought, in their own words. Never write or reword it for them",
+            "maxLength": 20000
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it is on the pile, in a few words: who recommended it, or which book it follows. An agent that suggests a book says why here",
+            "maxLength": 300
+          },
+          "place": {
+            "type": "number",
+            "description": "Order on the pile of wanted books, the lowest first. To put one on top, use the lowest there is less 1; to add below, leave it out"
+          },
+          "series": {
+            "type": "string",
+            "description": "The series it belongs to, without a number: Earthsea. Books with the same series get a matching set of spines, so spell it the same each time",
+            "maxLength": 200
+          },
+          "number": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9999,
+            "description": "Its number in the series: 2, or 2.5 for a story between"
+          },
+          "year": {
+            "type": "integer",
+            "description": "The year it was first published, not the year of this edition. Below 0 is BC",
+            "minimum": -3000,
+            "maximum": 2200
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 30,
+            "description": "Genres or the reader's own words, lower case: science fiction, borrowed, book club. Genres tint the spine",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "format": {
+            "type": "string",
+            "description": "How it is read",
+            "enum": [
+              "paperback",
+              "hardback",
+              "ebook",
+              "audio"
+            ]
+          },
+          "isbn": {
+            "type": "string",
+            "description": "Its ISBN of 10 or 13 digits, with no dashes",
+            "maxLength": 20
+          },
+          "lent": {
+            "type": "string",
+            "description": "Who has it now, when it was lent out. Left out once it is back",
+            "maxLength": 100
+          },
+          "added": {
+            "type": "string",
+            "description": "The day it came into the app, as 2026-05-03",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "looked_up": {
+            "type": "string",
+            "description": "The day an agent last looked for the facts of this book (pages, year, series, number, tags), as 2026-05-03. A book without it still waits to be looked up. Set it even when nothing was found, so that no run looks twice",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "For a book found in an import, every id other apps have for it, as goodreads:12345: editions have one each. By these the same file brings no doubles. Leave them as they are"
+          },
+          "spine": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "How its spine looks, where the reader or their agent chose. What is left out the app makes from the title, author, series, genre and pages. An agent that knows the colours of the reader's own copy may put them here; no publisher's mark or cover art",
+            "properties": {
+              "cloth": {
+                "type": "string",
+                "description": "Its colour, as #c8102e",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "ink": {
+                "type": "string",
+                "description": "The colour of its lettering. One that would be hard to read is replaced",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "face": {
+                "type": "string",
+                "description": "Its lettering",
+                "enum": [
+                  "gothic",
+                  "didone",
+                  "slab",
+                  "deco",
+                  "sans",
+                  "roman"
+                ]
+              },
+              "style": {
+                "type": "string",
+                "description": "Its design: plain lines, raised bands, a label, a blocked end, a pattern, a picture, or a frame",
+                "enum": [
+                  "plain",
+                  "bands",
+                  "label",
+                  "block",
+                  "pattern",
+                  "emblem",
+                  "frame"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "search_fields": [
+        "title",
+        "author",
+        "series",
+        "thoughts",
+        "why",
+        "lent",
+        "tags"
+      ]
+    },
+    {
+      "name": "year",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "year"
+        ],
+        "description": "What is kept about one year of reading besides its books: the goal, and the agent's words on it",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Which year, as 2026. There is one record for each year at most",
+            "minimum": 1900,
+            "maximum": 2200
+          },
+          "goal": {
+            "type": "integer",
+            "description": "How many books the reader wants to finish in it",
+            "minimum": 1,
+            "maximum": 2000
+          },
+          "words": {
+            "type": "string",
+            "description": "A few sentences that look back on the year's reading, shown above its numbers. The agent writes them when asked: from the finished books, their dates, ratings and thoughts, with no claim those do not bear out",
+            "maxLength": 4000
+          }
+        }
+      },
+      "search_fields": [
+        "words"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "book": "write",
+      "year": "write"
+    }
+  }
+}

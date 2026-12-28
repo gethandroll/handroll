@@ -1,0 +1,324 @@
+/* A picnic on a lawn: by day in full sun, by night under lanterns. The cloth and its prints are the same in both. What is
+   drawn on a background (grass, flags, thread) comes from art.js, by a sheet app.js adds. */
+:root {
+  --grass: #00b84a;
+  --fg: #15161f;
+  --bg: var(--grass);
+  --white: #fffaf0;
+  --ink: #15161f;
+  --tomato: #ff3b2a;
+  --cobalt: #1b42e6;
+  --sun: #ffc60a;
+  --pink: #ff4a9b;
+  --button: var(--white);
+  --shadow: rgb(0 40 16 / 0.35);
+  --slot: rgb(0 40 16 / 0.4);
+  --bar: #007336;
+  --radius: 10px;
+  font-family: Grandstander, system-ui, sans-serif;
+  font-weight: 600;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --grass: #05381f; --fg: #fff3d6; --button: #ffe9b0; --shadow: rgb(0 0 0 / 0.5); --slot: rgb(255 243 214 / 0.4); --bar: #021d0f; }
+}
+body {
+  background: var(--grass) 0 0 / 216px;
+  padding: 0;
+  overflow-x: clip;
+}
+h1, h2, h3, .big, .key, #question, #answer { font-weight: 900; }
+h1, h2, h3, p { margin: 0; }
+b { font-weight: 900; }
+svg { display: block; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+:focus-visible { outline: 4px solid var(--cobalt); outline-offset: 2px; box-shadow: 0 0 0 2px var(--white); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+button {
+  border: 0;
+  background: var(--button);
+  color: var(--ink);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 0 var(--shadow);
+  font-weight: 600;
+  touch-action: manipulation;
+}
+button:not(:disabled):active { translate: 0 3px; scale: none; box-shadow: 0 1px 0 var(--shadow); }
+.big {
+  position: relative;
+  width: 100%;
+  min-height: 76px;
+  padding: 0.6rem 1rem 0.45rem;
+  background: var(--tomato);
+  color: var(--ink);
+  font-size: min(1.9rem, 9vw);
+  line-height: 1.15;
+}
+/* A running stitch round the main button, inside its edge. */
+.big::before { content: ''; position: absolute; inset: 6px; border: 3px dashed var(--white); border-radius: 6px; pointer-events: none; }
+button:disabled { opacity: 1; }
+.big:disabled, #home-again:disabled { background: #d8cfbb; color: #57503f; }
+
+main {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-width: 30rem;
+  margin: 0 auto;
+  --side: min(0.75rem, 3.5vw);
+  padding: max(var(--side), env(safe-area-inset-top)) max(var(--side), env(safe-area-inset-right)) max(var(--side), env(safe-area-inset-bottom)) max(var(--side), env(safe-area-inset-left));
+}
+
+/* ---- the first screen ---- */
+#home::before, #done::before {
+  content: '';
+  flex: none;
+  height: 48px;
+  width: 100vw;
+  margin: calc(-1 * max(var(--side), env(safe-area-inset-top))) calc(50% - 50vw) 0;
+  background: center 0 / 160px 48px repeat-x;
+}
+#home header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0 0 0.55rem; }
+#home h1 { flex: 1 1 9rem; font-size: min(1.6rem, 9vw); line-height: 1.05; min-width: 0; overflow-wrap: anywhere; }
+#grown-ups { flex-shrink: 0; font-size: 0.95rem; padding: 0.5rem 0.75rem; }
+#look b { margin-left: 0.4em; display: inline-grid; place-items: center; min-width: 1.4em; padding: 0.1em 0.3em 0; border-radius: 6px; background: var(--tomato); }
+#standing { padding: 0.7rem 0.25rem; display: flex; flex-direction: column; gap: 0.35rem; flex: 1; }
+#count { font: 900 1.45rem/1.15 Grandstander, system-ui; }
+#empty { font-size: 1.05rem; line-height: 1.35; }
+#dishes { list-style: none; margin: 0.25rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 3.1rem)); gap: 5px 9px; }
+/* The lawn below the words, where flowers hide nothing. */
+#standing::after, #done-words::after { content: ''; flex: 1 0 0; margin: 0.6rem calc(50% - 50vw) -1rem; background: center / 216px; mask: linear-gradient(transparent, #000 60px); }
+.plate { display: grid; place-items: center; aspect-ratio: 1; margin: 3%; padding-top: 0.15em; border: 3px dashed var(--fg); border-radius: 50%; font: 900 min(1.05rem, 4.2vw)/1 Grandstander, system-ui; opacity: 0.75; }
+#dishes img, .spread img, .brought img { display: block; width: 100%; height: auto; }
+#note {
+  position: relative;
+  align-self: start;
+  max-width: 100%;
+  margin: 0 0 0.3rem;
+  padding: 0.5rem 0.9rem 0.4rem;
+  background: var(--sun);
+  color: var(--ink);
+  font-size: 1.15rem;
+  line-height: 1.3;
+  rotate: -1.2deg;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 0 var(--shadow);
+}
+/* The way on stays in view, on a ground of its own from side to side: what scrolls ends at its hem. */
+footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  display: grid;
+  gap: 10px;
+  margin: 0 calc(50% - 50vw) calc(-1 * max(var(--side), env(safe-area-inset-bottom)));
+  padding: 13px calc(50vw - 50%) max(14px, env(safe-area-inset-bottom));
+  background: var(--bar);
+  box-shadow: 0 2px 0 var(--bar);
+}
+footer::before { content: ''; position: absolute; inset: 4px 0 auto; border-top: 3px dashed var(--white); }
+
+/* ---- the cloth ---- */
+.slot { position: relative; }
+.cloth {
+  --edge: max(18px, min(1.15rem, 3.2vw));
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--edge) repeat(var(--n), minmax(0, 1fr));
+  padding: 0 8px 8px 0;
+  color: var(--ink);
+  background: var(--white);
+  border-radius: 3px;
+  filter: drop-shadow(0 5px 0 var(--shadow));
+}
+/* The hem: scallops along all four sides, each a row of dots half under the cloth. */
+.cloth::before, .cloth::after { content: ''; position: absolute; z-index: -1; }
+.cloth::before { inset: -5px 2px; background: radial-gradient(circle closest-side, var(--white) 96%, transparent) center / 14px 100% repeat-x; background: radial-gradient(circle at 50% 7px, var(--white) 6.6px, transparent 7px) 0 0 / 14px 50% round, radial-gradient(circle at 50% calc(100% - 7px), var(--white) 6.6px, transparent 7px) 0 100% / 14px 50% round; }
+.cloth::after { inset: 2px -5px; background: radial-gradient(circle at 7px 50%, var(--white) 6.6px, transparent 7px) 0 0 / 50% 14px round, radial-gradient(circle at calc(100% - 7px) 50%, var(--white) 6.6px, transparent 7px) 100% 0 / 50% 14px round; }
+.number { display: grid; place-items: center; min-width: 0; font: 900 min(0.95rem, 4.2vw, 26px)/1 Grandstander, system-ui; min-height: var(--edge); padding-top: 0.15em; }
+.cell {
+  position: relative;
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+}
+.cell:not(:disabled):active { translate: none; }
+/* The bare cloth is a yellow check. */
+.cell { --check: var(--white); background: var(--check); box-shadow: 0 0 0 0.6px var(--check); }
+.cell[data-check='00'] { --check: var(--sun); }
+.cell[data-check='01'], .cell[data-check='10'] { --check: #ffe07a; }
+.cell i, .patch i { position: absolute; inset: 0; background-size: 100% 100%; }
+.cell i { display: none; }
+.cell[data-days='1'] i, .cell[data-days='2'] i { display: block; inset: 27%; outline: 1.5px dashed var(--ink); outline-offset: 1.5px; }
+.cell[data-days='2'] i { inset: 13%; }
+.cell[data-days='3'] i { display: block; }
+.cell[data-days='3']::after { content: ''; position: absolute; inset: -3%; z-index: 1; background-size: 100% 100%; pointer-events: none; }
+.cell:focus-visible { z-index: 3; outline-offset: 0; }
+
+.patch { position: relative; aspect-ratio: 1; background: #ffe07a; }
+.patch b { position: absolute; inset: -3%; background-size: 100% 100%; }
+.patch[data-days='0'] :is(i, b), .patch[data-days='1'] b, .patch[data-days='2'] b { display: none; }
+.patch[data-days='1'] i, .patch[data-days='2'] i { inset: 27%; outline: 4px dashed var(--ink); outline-offset: 5px; }
+.patch[data-days='2'] i { inset: 13%; }
+
+/* ---- a patch being sewn on ---- */
+.hero { position: absolute; top: 0; right: 0; bottom: 0; left: 0; margin: auto; z-index: 5; filter: drop-shadow(0 10px 0 var(--shadow)); pointer-events: none; color: var(--ink); }
+.hero span { position: absolute; inset: auto 6% 8%; padding: 0.35em 0.2em 0.2em; background: var(--white); border-radius: 5px; font: 900 1.25rem/1 Grandstander, system-ui; text-align: center; }
+.needle { position: absolute; left: 0; top: 0; width: 60px; height: 60px; margin: -52px 0 0 -8px; }
+
+/* ---- the picnic, laid ---- */
+.spread { position: absolute; inset: 6% 3% 2% 7%; display: flex; flex-wrap: wrap; align-content: space-evenly; justify-content: space-evenly; gap: 1%; z-index: 4; pointer-events: none; }
+.spread img { width: 23.5%; }
+
+/* ---- a round ---- */
+#play { height: 100dvh; gap: min(0.7rem, 1.6dvh); }
+#play header { display: flex; align-items: center; gap: 10px; }
+#play header button { flex: none; width: 48px; height: 48px; padding: 11px; }
+#seam { flex: 1; display: flex; align-items: center; gap: 5px; height: 48px; }
+#seam i { flex: 1; height: 9px; border-radius: 5px; background: var(--slot); }
+#seam .sewn { background: var(--white); box-shadow: 0 0 0 2px var(--ink); }
+#seam .here { background: var(--sun); box-shadow: 0 0 0 2px var(--ink); height: 15px; }
+#ground { position: relative; flex: 1 1 auto; display: grid; place-items: center; align-content: center; min-height: min(13.5rem, 38dvh); padding: min(1rem, 2dvh); border-radius: var(--radius); background: var(--print) center / 88px; box-shadow: 0 5px 0 var(--shadow); }
+#card { position: relative; width: 100%; padding: min(1.3rem, 3dvh) 12px min(1rem, 2.4dvh); text-align: center; background: var(--white); color: var(--ink); border-radius: var(--radius); box-shadow: 0 0 0 5px var(--ink); }
+#card::before { content: ''; position: absolute; inset: 7px; border: 3px dashed var(--ink); border-radius: 5px; opacity: 0.22; pointer-events: none; }
+[data-now='right'] #card::before { border-color: #00883a; opacity: 1; }
+#question { font-size: min(5.2rem, 20vw, 13dvh); line-height: 1; padding-top: 0.12em; }
+#equals { display: none; padding-top: 0.14em; font-weight: 900; font-size: min(2.6rem, 11vw); }
+[data-now='shown'] #equals { display: block; }
+#answer { display: inline-grid; place-items: center; min-width: 2.4em; margin-top: 0.12em; padding: 0.16em 0.3em 0; border-radius: 8px; background: var(--ink); color: var(--white); font-size: min(4.2rem, 17vw, 11dvh); line-height: 1.05; }
+#answer.empty { color: #8d8b86; }
+[data-now='right'] #answer { background: #007a34; }
+[data-now='shown'] #answer { background: var(--sun); color: var(--ink); }
+#reply { position: absolute; bottom: 8px; max-width: calc(100% - 1.5rem); padding: 6px 14px 4px; background: var(--ink); color: var(--white); border-radius: 7px; font-size: min(1.1rem, 4dvh); line-height: 1.25; text-align: center; }
+#reply:empty { visibility: hidden; }
+#pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+#show-me { grid-column: 1 / -1; min-height: 44px; padding: 6px; font-size: min(1.05rem, 4.2dvh); line-height: 1.1; }
+/* The question and every key are on the screen together, however large the text: their sizes are bound to its height. */
+.key { display: grid; place-items: center; min-height: clamp(47px, 8.6dvh, 80px); padding: 4px 0 0; font-size: min(2.2rem, 6dvh); line-height: 1; }
+.key svg { width: 34px; height: 34px; margin-top: -4px; }
+.key.back { background: var(--sun); }
+.key.go { background: var(--cobalt); color: var(--white); }
+.key.go svg { width: 42px; height: 42px; stroke-width: 4; }
+.key:not(:disabled):active { transition: none; }
+
+[data-now='shown'] #ground { flex: none; min-height: 0; padding: 12px; }
+[data-now='shown'] #card { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 0.5rem; padding: 12px; }
+[data-now='shown'] :is(#question, #answer) { font-size: min(2.9rem, 12vw); margin: 0; }
+[data-now='shown'] #reply { display: none; }
+[data-now='shown'] #answer::before { content: none; }
+/* The dots take the height that the words and the button leave, so on an ordinary text size all of it is in view at once. */
+#help { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--white); color: var(--ink); border-radius: var(--radius); box-shadow: 0 5px 0 var(--shadow); }
+#how, #square-how { font-size: 1.3rem; line-height: 1.35; }
+/* In reach of the thumb also where large text makes the card longer than the screen. */
+#help .big { margin-top: auto; position: sticky; bottom: 10px; }
+
+/* Rows of dots. A dot is as large as the space allows, up to 44 pixels. */
+#dots { flex: 1 1 130px; min-height: 130px; max-height: calc(44px * (var(--rows) + 0.4)); container-type: size; }
+#dots .row { --size: min(44px, 100cqw / var(--across), 100cqh / (var(--rows) + 0.4)); }
+#square-dots { --size: min(18px, 66vw / var(--across), 20dvh / var(--rows)); }
+.row { display: flex; justify-content: center; }
+.row i { width: calc(var(--size) * 0.8); height: calc(var(--size) * 0.8); margin: calc(var(--size) * 0.1); border-radius: 50%; background: var(--tomato); }
+.row.two i { background: var(--cobalt); }
+.row.none i { background: none; box-shadow: inset 0 0 0 2px #8d8b86; }
+.one + .two, .one + .none { margin-top: calc(var(--size) * 0.35); }
+
+/* ---- the end of a round ---- */
+#done h1 { font-size: min(2.1rem, 9.5vw); line-height: 1.05; text-align: center; margin: 0.2rem 0 0.8rem; }
+/* The way on is the larger, and under either thumb. */
+#done footer { grid-template-columns: minmax(0, 1fr) auto; }
+#done .big { font-size: min(1.6rem, 6.4vw); }
+#home-again { font-size: min(1.1rem, 5vw); }
+#done-words { flex: 1; display: flex; flex-direction: column; gap: 0.35rem; padding: 1rem 0.25rem; font-size: 1.25rem; line-height: 1.35; }
+.brought { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.35rem; padding: 0.6rem 0.8rem; background: var(--sun); color: var(--ink); border-radius: var(--radius); }
+.brought img { width: 72px; flex: none; }
+
+/* ---- dialogs ---- */
+dialog {
+  width: min(26rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: min(1.1rem, 5vw);
+  border: 5px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+dialog button { background: var(--sun); }
+dialog .big { background: var(--tomato); }
+dialog::backdrop { background: rgb(0 30 12 / 0.6); }
+dialog h2 { font-size: min(1.8rem, 9vw); line-height: 1.1; outline: none; }
+#square { text-align: center; }
+#square[open] { display: flex; flex-direction: column; gap: 0.55rem; }
+#square > * { flex: none; }
+#square-patch { width: min(190px, 26dvh); padding: 14px; margin: 0 auto 0.4rem; background: var(--sun); }
+#square-title { font-size: min(2.4rem, 12vw); }
+#square-days { display: flex; justify-content: center; gap: 10px; }
+#square-days i { width: 26px; height: 26px; border-radius: 6px; border: 3px dashed var(--ink); }
+#square-days .known { border-style: solid; background: var(--tomato); }
+#square-how { font-size: 1.1rem; }
+#square nav { display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr)); gap: 8px; }
+#square nav button { display: grid; place-items: center; padding: 10px; }
+#square nav svg { width: 26px; height: 26px; }
+#square nav button:disabled { background: #e8dfcb; color: #a39a86; box-shadow: none; }
+#square .big { min-height: 60px; font-size: min(1.35rem, 7vw); }
+#gate[open] { display: grid; gap: 0.9rem; }
+#gate p { line-height: 1.4; }
+#hold { overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+#hold span:last-child { position: relative; }
+#held { position: absolute; inset: 0; background: var(--sun); transform-origin: 0 50%; scale: 0 1; }
+#hold.holding #held { scale: 1 1; transition: scale 2s linear; }
+
+@media (max-height: 640px) {
+  #pad { gap: 6px; }
+  #help { gap: 8px; padding: 10px 12px; }
+  #help .big { min-height: 60px; }
+  #how { font-size: 1.15rem; line-height: 1.3; }
+  #home .slot, #done .slot { max-width: max(250px, 100dvh - 240px); width: 100%; align-self: center; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-now='asked'] #question { animation: arrive 180ms ease-out; }
+  [data-now='right'] #answer { animation: pop 260ms ease-out; }
+  .here { animation: arrive 180ms ease-out; }
+  .spread img { animation: serve 420ms cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
+  .spread img:nth-child(3n + 2) { animation-delay: 110ms; }
+  .spread img:nth-child(3n) { animation-delay: 220ms; }
+  .spread img:nth-child(n + 4) { animation-delay: 330ms; }
+  .spread img:nth-child(n + 7) { animation-delay: 480ms; }
+  .spread img:nth-child(n + 10) { animation-delay: 640ms; }
+}
+@keyframes arrive { from { opacity: 0; translate: 0 10px; } }
+@keyframes pop { 40% { scale: 1.12; } }
+@keyframes serve { from { opacity: 0; scale: 1.8; } }
+
+/* Wide, or on its side: the cloth beside the words, the question beside the keys. */
+@media (min-width: 760px), (orientation: landscape) and (min-width: 560px) {
+  #home, #done { display: grid; max-width: 68rem; grid-template-columns: minmax(0, min(50vw, 100dvh - 5.5rem)) minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; column-gap: 2rem; align-content: start; }
+  #home::before, #done::before { grid-column: 1 / -1; }
+  #home .slot, #done .slot { grid-column: 1; grid-row: 2 / 5; align-self: start; }
+  #home header, #home #standing, #home footer, #done h1, #done-words, #done footer { grid-column: 2; }
+  #done h1 { text-align: left; }
+  #play { display: grid; max-width: 64rem; grid-template-columns: minmax(0, 1fr) minmax(0, min(26rem, 46vw)); grid-template-rows: auto minmax(min-content, 1fr); column-gap: 1.25rem; }
+  #play header { grid-column: 1 / -1; }
+  #pad { align-self: center; }
+  [data-now='shown'] #ground { align-self: stretch; }
+  footer { margin-inline: -10px; padding-inline: 10px; border-radius: var(--radius) var(--radius) 0 0; }
+  footer::before { inset-inline: 10px; }
+  #standing::after, #done-words::after { margin: 0.6rem 0 0; border-radius: var(--radius); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .key { min-height: 44px; font-size: min(1.7rem, 8.5dvh); }
+  #play { gap: 6px; }
+  #play header button, #seam { height: 44px; }
+  #ground { min-height: 0; }
+  #dots { flex-basis: 90px; min-height: 90px; }
+  #help { gap: 0.3rem; padding: 0.6rem 0.8rem; }
+  #how { font-size: 1.1rem; }
+  #help .big { min-height: 56px; font-size: 1.4rem; }
+  #question { font-size: min(4rem, 20dvh); }
+  #answer { font-size: min(3.4rem, 17dvh); }
+  #card { padding: 0.8rem 0.5rem 0.6rem; }
+  #home .slot, #done .slot { max-width: none; align-self: start; }
+}

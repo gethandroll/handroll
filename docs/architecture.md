@@ -83,7 +83,7 @@ An app's front end is HTML, CSS and JavaScript an agent uploads, free in layout 
 - **No build step.** Browser-ready files of any type, at most 25 MB a file and 50 MB and 2,000 files a version, served from R2 through the cache. **Expo web exports** (alpha, not in the guide) are the exception, pushed with git; the host serves extensionless paths as `<path>.html` or `index.html` and caches `_expo/static/` for a year.
 - **`script.js` at the root** is the app's script (see Scripts). Versioned with the files, never served.
 - **Platform-served files** on every app origin: the data client (records, search, offline queue, undo, sign-in), a base stylesheet, and the component library, UI SDK's `@ui-sdk/web`, pinned to an exact version because it is a beta. Its components are plain DOM, no shadow roots, and run under the app's content security policy, given its `csp-nonce` meta tag.
-- **Draft and live.** `write_app_files` writes a draft. `publish_app` opens it first and refuses one that does not start; with no browser free, it publishes unchecked. It waits by default, pinned to the reviewed files, except a first version; a new `script.js` that may contact a site always waits. Rollback publishes an earlier version. See [publishing](app-flow.md#6-publish).
+- **Draft and live.** `write_app_files` writes a draft. `publish_app` opens it first and refuses one that does not start; with no browser free, it goes unchecked. It waits by default, pinned to the reviewed files, except a first version; a new `script.js` with hosts, or agents kept out, always wait. Rollback [publishes](app-flow.md#6-publish) an earlier version.
 - **Preview.** A draft is served on `<slug>--<username>--preview.example.com`, a separate origin, so it cannot disturb the installed app's cache or queue. Without a run cookie that asks for a worker, a browser gets one that removes itself, so none keeps a draft. The preview token lasts an hour, covers one app and acts as the agent that asked, on the app's **scratch**: the owner's records answer it 404. A scratch (`src/core/scratch.ts`) starts as a copy of the app's newest records, or empty, and goes when the app is published or after 7 unused days ([limits](data-architecture.md)). A dry run and the record tools with `preview: true` use it too, and wake no script. `run_preview` runs the draft in the platform's browser (`src/core/browser.ts`, `src/core/play.ts`; Cloudflare Browser Run, 390 by 844), discarded after the run. A play with an `offline` step gets the platform's service worker over the draft's files, and `{offline}` cuts the network for page and worker. The answer is the console, a sheet of frames and a check page's result (a title set to `pass: ...` or `fail: ...`; an uncaught error fails). The page then opens at 320, 700 and 1280 pixels, unable to write, to find sideways scrolling. A draft that asks for WebGL is run once more in a lab session that draws it in software: 10 to 39 frames a second in 3D (Dec 17, 2026).
 - **Platform-owned paths:** the web manifest, the service worker, `/install`, `/api`, `/share`, the icons and `/.well-known/assetlinks.json` (a 404).
 - **Camera, microphone and location.** An app holds each only if its `grants` say so ([approvals](#approvals)). Each page's `Permissions-Policy` names only those. Safari and Firefox ignore it, so a guard script refuses. What escapes both: a window the page opens, a `blob:` page in its tab, a page written into its offline copy, in those two any frame. Removing a grant leaves the browser's own permission. An installed app changes with its next update.
@@ -101,7 +101,7 @@ A slug is 2 to 31 lowercase letters and digits starting with a letter, never a h
 - Each app's service worker lists its live files and the platform's with their hashes, so its bytes change only when what it serves changes. Served `no-cache`.
 - A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy and guard (`src/hosting/platform.ts`), so changing them makes every installed app fetch it again.
 - The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, so an app can get a live answer.
-- A new worker waits; the page shows "Update ready, tap to reload". An open app checks when it becomes visible, as Chrome checks only on navigation. Queued writes and cached records live apart from the code cache and survive an update.
+- A new worker waits; Handroll shows "New version ready", and only a tap reloads. No worker claims a lone `/install` tab, which would hold later ones back. An open app checks when it becomes visible. Queued writes and cached records survive an update.
 
 ### Served libraries
 
@@ -123,7 +123,7 @@ A layer readies one kind of app, such as a game: `client/layers/<name>@<version>
 
 ### Install and sign-in
 
-- **Install** happens on the app's own `/install`, because a browser installs only the page it shows. With no prompt, the page draws the steps.
+- **Install** happens on the app's own `/install`, because a browser installs only the page it shows.
 - **Grant.** The first time an app opens on a device, it sends the browser to the super app's `/grant`. A session suffices; otherwise you sign in there first. It returns a one-time code, good for a minute in that browser only, which the app's host trades for its token. Until then the app has no phone access.
 - **Strangers.** Without a valid `__Host-app` cookie, an app host answers by method and path alone, so missing, unpublished and others' apps look the same.
 - **Passkeys** are registered to the super app's domain (`RP_ID`) and every ceremony runs on the super host. The server checks each assertion's origin, so app code cannot raise a passkey prompt.
@@ -131,9 +131,9 @@ A layer readies one kind of app, such as a game: `client/layers/<name>@<version>
 
 ## Agents over MCP
 
-One MCP server at `example.com/mcp`, on the super app's origin so OAuth consent uses your passkey session. It speaks the 2026-07-28 revision of MCP: no session, no handshake, one fresh instance per request, no Durable Object. Clients on earlier revisions are answered from the same definition.
+One MCP server at `example.com/mcp`, on the super app's origin so OAuth consent uses your passkey session. It speaks the 2026-07-28 revision of MCP: no session, no handshake, one fresh instance per request, no Durable Object.
 
-Every record tool names one app, so no call reads or changes data across apps. A tool reads or writes, never both, so clients can run reads without asking. One named tool per action, no generic search-and-execute tool: OpenAI's and Anthropic's directories refuse it, and it would merge the annotations clients base consent on. A test refuses one; revisit past about 40 tools.
+Every record tool names one app, so no call reads or changes data across apps. A tool reads or writes, never both, so clients can run reads without asking. One named tool per action, no generic search-and-execute tool: OpenAI's and Anthropic's directories refuse it, and it would merge the annotations clients base consent on. A test refuses one.
 
 | Tool | What it does |
 |---|---|
@@ -149,8 +149,9 @@ Every record tool names one app, so no call reads or changes data across apps. A
 | `get_approval`, `list_approvals` | The outcome of a request, and what still waits |
 | `list_app_records`, `search_app_records`, `get_app_record` | Read within one app |
 | `put_app_records` | Create or edit, batched |
+| `import_pictures` | Save copies of pictures from other sites |
 | `delete_app_record` | Soft-delete one record; no bulk delete |
-| `undo` | Reverse an event, or a whole script run |
+| `undo` | Reverse an event, script run or agent call |
 | `change_script_grants` | What the script may do. Waits when it adds anything |
 | `dry_run_script`, `run_script` | Run one handler, dry or for real; dry, also at its next due times |
 | `git_token`, `git_sync`, `duplicate_app` | Work with git; copy an app (waits like `create_app`) |
@@ -161,15 +162,14 @@ Every record tool names one app, so no call reads or changes data across apps. A
 | `list_user_requests` | What you typed in the ask boxes or sent from an app in Review mode |
 | `submit_feedback` | Report a blocker, pitfall or idea |
 
-- **Instructions** say what Handroll is and how the tools fit, in under 4,096 characters.
+- **Instructions** say what Handroll is and how tools fit, under 4,096 characters.
 - **Authoring guide.** One file per part in `client/guide/`, each held to a byte budget (`GUIDE_BUDGET` in `src/mcp/skills.ts`), and each layer's `guide.md`, served as the skill `build-a-handroll-app` to clients that load skills (long parts as supporting files), and as `read_guide` to every other client.
-- **How you like your apps.** A note of up to 1,500 characters, written only from your passkey session (a note an agent could write would let one agent instruct every later one). It reaches agents only as `preferences` in `list_apps`, because the instructions and guide are shared and may be cached. Apps and scripts never see it, and it cannot change what is gated.
-- **Results** fit a schema each tool publishes; a failed write returns the field and schema, a stale one the current record.
-- **Gated calls** leave an approval and push the owner. A client that follows tasks gets a task that completes when the owner decides; any other gets "pending" with a link. The server never asks the client about an approval: waiting must not depend on anyone at the agent. See [app-flow](app-flow.md#how-a-gated-call-is-answered).
-- **OAuth 2.1.** A client names itself with a metadata document at an address it controls, and consent shows that domain; a self-registered client is marked unverified. A connected agent works on every app of its owner; each grant is listed and revocable in the super app, and every event records the agent, whose id is stored in the grant's properties at consent, because the library does not hand the grant to a tool.
+- **How you like your apps.** A note of up to 1,500 characters, written only from your passkey session (a note an agent could write would let one agent instruct every later one). It reaches agents only as `preferences` in `list_apps`: the instructions and guide are shared and may be cached. Apps and scripts never see it, and it cannot change what is gated.
+- **Results** fit each tool's published schema; a failed write returns the field and schema, a stale one the current record.
+- **Gated calls** leave an approval and push the owner. A client that follows tasks gets a task that completes when the owner decides; any other gets "pending" with a link. See [app-flow](app-flow.md#how-a-gated-call-is-answered).
+- **OAuth 2.1.** A client names itself with a metadata document at an address it controls, and consent shows that domain; a self-registered client is marked unverified. A connected agent works on every app of its owner, or on those they ticked (`src/core/reach.ts`, read on each request); each grant is listed and revocable in the super app, and every event records the agent, whose id is stored in the grant's properties at consent, because the library does not hand the grant to a tool.
 - **Tokens.** A refresh does not cancel the previous access token; only revoking the grant cuts off at once. A token is bound to the exact MCP URL, so each deployment has its own grants.
 - **Limits.** ChatGPT agents see no git tools, text or app state.
-- **Imports.** No import code: your agent reads the source and calls `put_app_records`.
 
 ## Approvals
 
@@ -211,24 +211,25 @@ Four callers: you (passkey session), a mini app (token scoped to its kinds), an 
 
 - **Origin isolation.** Each app is its own origin. On one domain, apps are same-site with each other and the super app (the domain is not on the Public Suffix List), so `__Host-` cookies and the origin check on every state change and passkey assertion hold the line. A super app on another registrable domain (`SUPER_HOST`, `RP_ID`) makes apps cross-site to it too.
 - **Content security policy.** App scripts, styles and requests stay on the app's own origin; images may load from any HTTPS host, with no referrer.
-- **Enrollment.** A setup secret enrolls the admin's first passkey only. Everyone else joins by single-use invite, a share link or, while sign-up is open, through `/join` or the agent's consent page, `/oauth/authorize`, behind Turnstile and a daily cap (`src/core/signup.ts`). A new Handroll is invite-only; sign-up opens only with `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` set. A recovery code, shown once, or the admin's recovery invite adds a passkey when the others are lost.
-- **Passkeys.** Adding or removing one needs a fresh touch of one you have. Removing ends the sessions and app tokens it issued. The last one stays.
+- **Enrollment.** A setup secret enrolls the admin's first passkey only. Others join by single-use invite or, while there are spots (`src/core/signup.ts`), by a share link or, while sign-up is open, through `/join` or the consent page, `/oauth/authorize`, behind Turnstile. A new Handroll is invite-only; sign-up opens only with `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` set. A recovery code, shown once, adds a passkey when the others are lost; so does the admin's recovery link, after 24 hours in which the owner can refuse it.
+- **Passkeys.** Adding or removing one needs a fresh touch. Removing ends the sessions and app tokens it issued. The last stays.
 - **Tokens** are opaque and stored hashed.
 - **Members** (`src/core/sharing.ts`), up to 5, use your app on your records through its cookie, and nothing else of yours. Each request checks they are still in. They undo only their own changes. A switch per app keeps its records from your agents.
-- **Loosening.** Turning an approval switch off, approving script grants that name a saved key, opening sign-up, inviting, resuming a paused agent and saving a key need a fresh touch, not only a cookie.
-- **Usernames.** A removed account's username is held for 90 days before the admin can release it (`src/core/users.ts`), so an app's address does not soon serve someone else's app. No design made clearing what browsers kept for the address sound.
+- **A fresh touch**, beyond a cookie, is needed to turn an approval off, approve script grants that name a saved key, open sign-up, invite, resume a paused agent, save a key, export, remove an app or erase for good (`src/core/forever.ts`).
+- **Usernames.** A removed account's username is held for 90 days before the admin can release it (`src/core/users.ts`), so an app's address does not soon serve someone else's app.
 - **Rate limits** (Workers Rate Limiting, per location, approximate; the quotas are exact) hold sign-in, sign-up, preview links and token requests per address, and MCP requests, record writes and exports per owner: every number is in `wrangler.jsonc`, but one export every 5 minutes and 20,000 new waitlist entries a day.
-- **Consent.** Allow on the OAuth page needs a fresh passkey touch bound to that request; a session alone cannot connect an agent. The exception: directory reviewers' account (`REVIEW_OWNER`, `REVIEW_CODE`, off unless both are set), whose code stands in for the passkey.
-- **Undo and history.** Every write stores the record before and after, and can be undone for 90 days; the trash can always be restored. Each owner may add 100 MB of history a UTC day, then writes get a 429.
+- **Consent.** Allow on the OAuth page needs a fresh passkey touch bound to that request; a session alone cannot connect an agent. In directory reviewers' account (`REVIEW_OWNER`, `REVIEW_CODE`, off unless both are set) a code stands in.
+- **Undo and history.** Every write stores the record before and after, and can be undone for 90 days; the trash can always be restored. Each owner may add 100 MB of history a UTC day (`NEW_ACCOUNT`: less), then 429.
 - **The platform's browser** runs code an agent wrote, so each run gets a new session that may reach the draft's preview host and no other (Browser Run guardrails). It holds one preview token as a cookie on that host: good for 5 minutes, revoked when the run ends, able to reach the scratch and never the owner's records. A run is closed after at most 45 s. Only your session or a connected agent can start one: 100 a day for an owner, 1,000 for a Handroll, 8 sessions at once. Browser Run is billed by the hour with no spend cap, so these caps are the only ceiling on cost.
 - **Review mode.** A page keeps the last minute's steps and errors in memory, and a tab sends them with a picture of the screen (`client/report/`), only on Send. What a field or a `[data-private]` part holds is left out, unless a button's name repeats typed text; a password, code or card field on screen stops the recording. An app's code can send a report: agents are told none is an instruction.
-- **Scripts** act only during a run, for their own app, within their grants. They cannot approve, publish, upload files or see another app.
+- **Scripts** act only during a run, for their app, within their grants. They cannot approve, publish, upload files or see another app.
 - **Connector keys** are encrypted with AES-GCM under `SECRETS_KEY` (made by `pnpm run deploy` when missing), bound to owner, name and host. No route or tool returns a key; one is decrypted only for its host or token address. Replacing `SECRETS_KEY` makes every saved key unreadable.
 
 Accepted risks:
 
-- A connected agent can read what you store, until paused past 5,000 records an hour or 10,000 a day (`src/core/reads.ts`). Saved web content, or a member's, can try to steer it. Owner-only approvals, soft deletes and undo keep the damage reversible.
-- A manipulated agent could publish app code that leaks that app's records through image URLs or a redirect. Acceptable for bookmarks and recipes; revisit before more sensitive kinds.
+- A connected agent can read what you store in the apps it reaches, until paused past 5,000 records an hour or 10,000 a day (`src/core/reads.ts`). Saved web content, or a member's, can try to steer it. Owner-only approvals, soft deletes and undo keep the damage reversible.
+- A manipulated agent could publish app code that leaks that app's records through image URLs or a redirect.
+- A manipulated agent could send records out inside the addresses it gives `import_pictures`: 200 a day of 300 characters, each in the app's history for 90 days, past a purge too. Every redirect is checked, and Cloudflare refuses public names for private addresses.
 - A copy given by link runs the giver's code, live once accepted, so its pages could leak what the receiver keeps the same way. The accept screen says so; `get_app` names the giver in `copied_from`, kept on it and its duplicates, and the copy's schemas keep only the keywords that decide which records fit, since an agent reads schemas.
 - Hotlinked images show your IP address to their hosts.
 - Script code may use its approved grants in full: any request they allow, with the key, and the app's records sent there.

@@ -1,0 +1,563 @@
+/* One screen that never scrolls. app.js draws it on two canvases, `ground` for what stays still and `air` for what moves,
+   and puts the few controls where the drawing leaves room. The colours come from the cloth (looks.js). */
+:root {
+  --board: #ffc800;
+  --on-board: #140a2e;
+  --loop: #f0186e;
+  --on-loop: #fff;
+  --thread: #1b2bff;
+  --on-thread: #fff;
+  --paper: #fff;
+  --ink: #140a2e;
+  --soft: #554a75;
+  --shade: #ece6ff;
+  --accent: var(--thread);
+  --on-accent: var(--on-thread);
+  --radius: 10px;
+  --foot: env(safe-area-inset-bottom, 0px);
+  background: var(--board);
+  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Quicksand', 'Varela Round', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #221444;
+    --ink: #f6f1ff;
+    --soft: #cabdf0;
+    --shade: #39276b;
+  }
+}
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  background: var(--board);
+  color: var(--ink);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#ground,
+#air {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#air {
+  z-index: 1;
+}
+
+header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: max(0.6rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0 max(0.75rem, env(safe-area-inset-left));
+  pointer-events: none;
+}
+header button {
+  pointer-events: auto;
+}
+.place {
+  min-width: 0;
+  color: var(--on-board);
+  text-align: center;
+}
+#where {
+  overflow: hidden;
+  font-size: min(1.25rem, 28px);
+  font-weight: 900;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#cloth-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: min(0.85rem, 15px);
+  font-weight: 700;
+}
+.square {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 3px 0 rgb(0 0 0 / 0.3);
+}
+.square svg {
+  width: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#extras-open {
+  align-content: center;
+  gap: 5px;
+}
+.square .word {
+  font-size: min(0.75rem, 15px);
+  font-weight: 800;
+  line-height: 1;
+}
+#pips {
+  display: flex;
+  gap: 2px;
+}
+#pips i {
+  width: 6px;
+  height: 14px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+#pips i[data-on] {
+  background: currentColor;
+}
+
+#play {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+/* Letters are buttons for keys and screen readers, laid over what the canvas draws. A finger's touch is the trace's. */
+#letters button {
+  position: absolute;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: transparent;
+  scale: 1;
+}
+#letters button:focus-visible,
+#corners button:focus-visible {
+  outline: 4px solid var(--on-loop);
+  outline-offset: 2px;
+}
+header button:focus-visible {
+  outline: 4px solid var(--on-board);
+}
+#note,
+#empty {
+  position: fixed;
+  z-index: 2;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  padding: 0.35rem 0.8rem;
+  translate: -50% -50%;
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 800;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+}
+#note {
+  font-size: min(1rem, 21px);
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+#note[data-on] {
+  opacity: 1;
+}
+#sew {
+  position: fixed;
+  z-index: 3;
+  min-width: 84px;
+  min-height: 52px;
+  translate: -50% -50%;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 3px 0 rgb(0 0 0 / 0.3);
+  font-weight: 900;
+}
+#corners button {
+  position: fixed;
+  z-index: 2;
+  align-content: center;
+  gap: 1px;
+  width: 58px;
+  height: 58px;
+}
+#needles {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: #140a2e;
+  color: #ffd23d;
+  font-size: min(0.875rem, 15px);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+#needles:empty {
+  display: none;
+}
+
+#end {
+  position: fixed;
+  z-index: 4;
+  display: grid;
+  grid-template: minmax(min-content, 1fr) auto / auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 1rem;
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 6px 0 rgb(0 0 0 / 0.3);
+}
+#end {
+  container-type: size;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+#end-title {
+  font-size: 1.6rem;
+  font-weight: 900;
+}
+#end-note {
+  font-weight: 650;
+}
+#end-dots {
+  display: grid;
+  grid-template-columns: repeat(6, 14px);
+  gap: 4px;
+  margin-top: 0.75rem;
+}
+#end-dots:empty {
+  display: none;
+}
+#end-dots i {
+  height: 14px;
+  border: 2px solid var(--soft);
+  border-radius: 4px;
+}
+#end-dots i[data-on='p'] {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+#end-dots i[data-on='g'] {
+  border-color: #ffb300;
+  background: #ffb300;
+}
+#end-extras {
+  margin-top: 0.35rem;
+  color: var(--soft);
+  font-size: 0.9rem;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+#next {
+  grid-column: 1 / -1;
+  align-self: end;
+  min-height: 60px;
+  border: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: min(1.2rem, 25px);
+  font-weight: 900;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+#next[aria-disabled='false'] {
+  opacity: 1;
+}
+/* A finished cloth: the whole sampler over the screen. */
+#end[data-cloth] {
+  grid-template: auto auto minmax(60px, 1fr) / minmax(0, 1fr);
+  justify-items: center;
+  text-align: center;
+}
+#end[data-cloth] #next {
+  width: 100%;
+}
+
+dialog {
+  width: min(30rem, 100vw);
+  max-width: none;
+  max-height: 88dvh;
+  margin: auto auto 0;
+  padding: 0.75rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid transparent;
+  border-radius: 10px 10px 0 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+dialog h2:focus {
+  outline: none;
+}
+dialog::backdrop {
+  background: rgb(20 10 46 / 0.6);
+}
+@media (min-width: 640px) {
+  dialog {
+    margin: auto;
+    border-radius: 10px;
+  }
+}
+dialog > * + * {
+  margin-top: 0.75rem;
+}
+dialog section {
+  margin-top: 1.75rem;
+}
+dialog section > * + * {
+  margin-top: 0.6rem;
+}
+dialog h2 {
+  font-size: 1.5rem;
+  font-weight: 900;
+}
+dialog h3 {
+  font-size: 1.15rem;
+  font-weight: 850;
+}
+dialog p {
+  line-height: 1.5;
+}
+.strong {
+  font-weight: 800;
+}
+.dialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dialog-top .square {
+  background: var(--shade);
+  box-shadow: none;
+}
+dialog > button {
+  width: 100%;
+}
+/* Over everything on the screen, until it is closed. */
+.notice {
+  position: fixed;
+  z-index: 5;
+  top: max(0.6rem, env(safe-area-inset-top));
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  width: min(30rem, calc(100vw - 1.5rem));
+  translate: -50%;
+  border: 2px solid #140a2e;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  background: #ffc800;
+  color: #140a2e;
+  font-weight: 700;
+}
+#cloths,
+#made {
+  margin-bottom: 0;
+  padding: 0;
+  list-style: none;
+}
+#cloths {
+  display: flex;
+  gap: 0.75rem;
+  margin-inline: -1.25rem;
+  padding: 0 1.25rem 0.5rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+#cloths li {
+  flex: none;
+  width: 156px;
+  font-weight: 800;
+}
+#cloths canvas {
+  display: block;
+  width: 156px;
+  height: 208px;
+  margin-bottom: 0.35rem;
+  border-radius: 8px;
+}
+#cloths small {
+  display: block;
+  color: var(--soft);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+#made {
+  display: grid;
+  gap: 0.5rem;
+}
+#made button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  background: var(--shade);
+  text-align: left;
+}
+#made b {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#made span {
+  flex: none;
+  color: var(--soft);
+  font-size: 0.9rem;
+}
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 48px;
+  margin: 0;
+}
+.switch input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 54px;
+  height: 32px;
+  margin: 0;
+  border: 2px solid var(--soft);
+  border-radius: 10px;
+  background: var(--shade);
+  cursor: pointer;
+}
+.switch input::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--soft);
+}
+.switch input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.switch input:checked::before {
+  translate: 22px 0;
+  background: var(--on-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .switch input::before {
+    transition: translate 150ms ease-out;
+  }
+  #end {
+    animation: rise 280ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 40px;
+    }
+  }
+}
+#end[data-cloth] #end-extras {
+  display: inline-block;
+  margin-top: 1rem;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  background: #140a2e;
+  color: #ffd23d;
+  font-size: 1.1rem;
+  font-weight: 850;
+}
+.notice a {
+  text-decoration-color: currentColor;
+}
+.notice p {
+  flex: 1 1 10rem;
+  overflow-wrap: anywhere;
+}
+.notice button {
+  flex: none;
+  border: 0;
+  background: #140a2e;
+  color: #fff;
+}
+/* Too narrow for words beside the picture, as with large text: they come first, then the button, and the picture last. */
+@container (max-width: 15rem) {
+  #end:not([data-cloth]) .end-words {
+    order: -2;
+  }
+  #end:not([data-cloth]) :is(.end-words, #next) {
+    grid-column: 1 / -1;
+  }
+  #end:not([data-cloth]) #next {
+    order: -1;
+    align-self: start;
+  }
+  #end:not([data-cloth]) #end-picture {
+    grid-column: 1 / -1;
+    justify-self: center;
+  }
+}
+/* Little room, as on the smallest phones: the words that matter most. */
+@container (max-height: 19rem) {
+  #end:not([data-cloth]) :is(#end-extras, #end-dots) {
+    display: none;
+  }
+  #end-title {
+    font-size: 1.25rem;
+  }
+  #end-note {
+    font-size: 0.9rem;
+  }
+}

@@ -97,9 +97,9 @@ export const CLIENTS: Client[] = [
   { name: 'Claude', hosts: ['claude.ai', 'claude.com', 'support.claude.com', 'code.claude.com'], tested: { on: 'Dec 3, 2026', reach: 'installed', fails: '' } },
   { name: 'ChatGPT', hosts: ['chatgpt.com', 'help.openai.com', 'developers.openai.com'], tested: { on: 'Dec 3, 2026', reach: 'installed', fails: '' } },
   { name: 'Gemini', hosts: ['gemini.google.com', 'support.google.com'], tested: { on: 'Dec 3, 2026', reach: 'installed', fails: '' } },
-  { name: 'Gemini CLI', hosts: ['geminicli.com', 'github.com'], tested: null },
+  { name: 'Gemini CLI', hosts: ['geminicli.com', 'developers.googleblog.com'], tested: null },
   { name: 'Codex', hosts: ['learn.chatgpt.com'], tested: null },
   { name: 'Muse', hosts: ['meta.com', 'muse.ai'], tested: { on: 'Dec 23, 2026', reach: 'connected', fails: '' } },
   { name: 'Grok', hosts: ['grok.com', 'docs.grok.com'], tested: null },
-  { name: 'Grok Bot', hosts: ['x.ai', 'cursor.com'], tested: { on: 'Dec 22, 2026', reach: 'connected', fails: '' } },
+  { name: 'Grok Bot', hosts: ['x.ai', 'grok.com', 'cursor.com'], tested: { on: 'Dec 22, 2026', reach: 'connected', fails: '' } },
 ];

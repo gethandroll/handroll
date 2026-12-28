@@ -29,6 +29,8 @@ export function guideOf(agents: Guide[], agent: Agent, pick = picked): Guide {
 export const nextIn = (agent: Agent) => load().then((a) => guideOf(a.agents, agent).next);
 
 export interface CardProps {
+  /** The card's heading, where it is not "Connect an agent". */
+  title?: string;
   /** An agent that connected while the page was open. The card's heading says so. */
   joined?: Agent;
   /** Shows the agents to pick from again. */

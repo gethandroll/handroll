@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffdb00">
+  <title>Browbeat</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="home">
+    <header>
+      <h1>Browbeat</h1>
+      <button id="menu-open" class="square" type="button" aria-label="Open the menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </header>
+    <ol id="empty">
+      <li><b>Phone on your forehead.</b> Screen to your friends.</li>
+      <li><b>They give clues.</b> You guess the word.</li>
+      <li><b>Nod down: got it.</b> Tip up: pass.</li>
+    </ol>
+    <p id="notice" class="notice" hidden><span></span> <button type="button"></button></p>
+    <div id="board" hidden></div>
+    <div class="find">
+      <label for="find" class="unseen">Find a deck</label>
+      <input id="find" type="search" placeholder="Find a deck" autocomplete="off" enterkeyhint="search">
+    </div>
+    <section id="decks" aria-label="Decks"></section>
+    <div id="none" hidden>
+      <p></p>
+      <button id="none-clear" type="button">Clear search</button>
+    </div>
+    <nav aria-label="Play your way">
+      <button id="teams-open" type="button">Play in teams</button>
+      <button id="write-open" type="button">Write a deck</button>
+    </nav>
+  </main>
+
+  <section id="place" class="full" aria-labelledby="place-title" hidden>
+    <div id="place-face" class="bust" aria-hidden="true"></div>
+    <h2 id="place-title"></h2>
+    <p id="place-note"></p>
+    <ul id="moves">
+      <li class="pass"></li>
+      <li class="right"></li>
+    </ul>
+    <button id="go" class="big" type="button">Start the count</button>
+    <div class="aside">
+      <button id="place-touch" type="button">Tap instead</button>
+      <button id="place-leave" type="button">Not now</button>
+    </div>
+  </section>
+
+  <section id="stage" aria-label="The round" hidden>
+    <div id="top">
+      <span id="tally"></span>
+      <button id="pause" type="button" aria-label="Pause the round"><span>Hold to pause</span></button>
+      <span id="clock"></span>
+    </div>
+    <div id="word" translate="no"></div>
+    <div id="halves" hidden>
+      <button id="half-pass" type="button"><span>Pass</span></button>
+      <button id="half-right" type="button"><span>Got it</span></button>
+    </div>
+    <div id="bar" aria-hidden="true"><i></i></div>
+  </section>
+
+  <section id="paused" class="full" aria-labelledby="paused-title" hidden>
+    <div id="paused-face" class="bust" aria-hidden="true"></div>
+    <h2 id="paused-title">Paused</h2>
+    <p id="paused-note"></p>
+    <button id="carry-on" class="big" type="button">Carry on</button>
+    <div class="aside"><button id="end-round" type="button">End the round</button></div>
+  </section>
+
+  <section id="result" aria-labelledby="result-title" hidden>
+    <header>
+      <p id="result-score"></p>
+      <h2 id="result-title"></h2>
+      <p id="result-team"></p>
+    </header>
+    <ul id="standings" aria-label="Scores" hidden></ul>
+    <ul id="marks"></ul>
+    <p id="marks-note">Marked wrong? Tap a card to change it.</p>
+    <nav aria-label="What next">
+      <button id="home-again" type="button">Decks</button>
+      <button id="again" class="go" type="button"></button>
+    </nav>
+  </section>
+
+  <dialog id="deck" aria-labelledby="deck-name">
+    <div id="deck-face"></div>
+    <p id="deck-about"></p>
+    <p id="deck-left"></p>
+    <fieldset id="length">
+      <legend>Round length</legend>
+    </fieldset>
+    <button id="start" class="go" type="button">Start</button>
+    <div class="row">
+      <button id="star" type="button" aria-pressed="false"></button>
+      <button id="hide" type="button">Hide deck</button>
+      <button id="edit" type="button">Edit deck</button>
+      <button id="refresh" type="button">Reshuffle</button>
+      <button class="close" type="button">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="teams" aria-labelledby="teams-title">
+    <h2 id="teams-title">Play in teams</h2>
+    <p>Pass the phone on after each round. Browbeat keeps the score.</p>
+    <fieldset id="team-count">
+      <legend>How many</legend>
+    </fieldset>
+    <ol id="team-names"></ol>
+    <div class="row">
+      <button id="scores-clear" type="button">Scores to zero</button>
+      <button class="close go" type="button">Done</button>
+    </div>
+  </dialog>
+
+  <dialog id="write" aria-labelledby="write-title">
+    <form method="dialog" novalidate>
+      <h2 id="write-title">Write a deck</h2>
+      <label for="write-name">Name</label>
+      <input id="write-name" maxlength="40" placeholder="Our family" autocomplete="off" aria-describedby="write-wrong">
+      <label for="write-cards">Cards, one on each line</label>
+      <textarea id="write-cards" rows="7" placeholder="Grandad's shed&#10;The camping trip&#10;Auntie's trifle" autocomplete="off" aria-describedby="write-count write-wrong"></textarea>
+      <p id="write-count"></p>
+      <p id="write-wrong" role="alert"></p>
+      <button id="write-save" class="go" type="submit">Save deck</button>
+      <div class="row">
+        <button id="write-delete" type="button">Delete deck</button>
+        <button class="close" type="button">Close</button>
+      </div>
+      <p class="tip">Or ask your assistant: “Write me a Browbeat deck about our holiday in Cornwall.” It appears here.</p>
+    </form>
+  </dialog>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Menu</h2>
+    <label class="switch"><span>Sound</span><input id="sound" type="checkbox"></label>
+    <fieldset id="by">
+      <legend>Answer by</legend>
+    </fieldset>
+    <p id="by-note"></p>
+    <div id="hidden-decks" hidden>
+      <h3>Hidden decks</h3>
+      <ul></ul>
+    </div>
+    <h3>How to play</h3>
+    <p>One player holds the phone to their forehead, sideways, with the screen to everyone else. The others explain, act or hum the word without saying it. Nod down when you guess it. Tip up to pass. Come back upright for the next card.</p>
+    <p>Lay the phone down and the round pauses. A call or a locked phone pauses it too.</p>
+    <div class="row"><button class="close go" type="button">Done</button></div>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <p id="say" class="unseen" role="status"></p>
+</body>
+</html>

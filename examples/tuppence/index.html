@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffd60a" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#062120" media="(prefers-color-scheme: dark)">
+  <title>Tuppence</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header id="top">
+  <h1>Tuppence</h1>
+  <p id="sync" role="status"></p>
+</header>
+<nav id="tabs" aria-label="Screens">
+  <button type="button" data-tab="add"></button>
+  <button type="button" data-tab="left"></button>
+  <button type="button" data-tab="list"></button>
+  <button type="button" data-tab="chart"></button>
+  <button type="button" data-tab="more"></button>
+</nav>
+
+<main>
+<section id="add" aria-label="Add">
+  <button type="button" id="glance"></button>
+  <div id="slip">
+    <div id="ways"></div>
+    <div id="typed" data-private><output id="amount" aria-live="off"></output><button type="button" id="code"></button></div>
+    <div id="about"></div>
+  </div>
+  <div id="said"><p id="empty" hidden>Type what you paid, then tap what it was for.</p><p id="said-text" role="status"></p><div id="said-do"></div></div>
+  <div id="tiles" role="group" aria-label="What it was for"></div>
+  <div id="keys" role="group" aria-label="Number pad"></div>
+</section>
+
+<div id="view">
+  <div id="alerts"></div>
+  <section id="wait" aria-label="Loading" hidden></section>
+  <section id="month" aria-label="Month" data-private>
+    <button type="button" id="before" aria-label="Show the month before"></button>
+    <div><h2 id="month-name"></h2><p id="month-range"></p></div>
+    <button type="button" id="after" aria-label="Show the month after"></button>
+  </section>
+  <section id="left" aria-label="What is left" data-private hidden></section>
+  <section id="list" aria-label="List" data-private hidden>
+    <div id="sums"></div>
+    <div class="tools">
+      <div class="field"><label for="find" class="vh">Find in every month</label><input id="find" type="search" placeholder="Find" enterkeyhint="search" autocomplete="off"></div>
+      <div id="how"></div>
+    </div>
+    <div id="filters"></div>
+    <div id="days"></div>
+  </section>
+  <section id="chart" aria-label="Chart" data-private hidden></section>
+  <section id="more" aria-label="More" data-private hidden></section>
+</div>
+</main>
+<div id="toast" role="status"></div>
+</body>
+</html>

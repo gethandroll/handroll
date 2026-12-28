@@ -42,6 +42,7 @@ const OWNED_BY_APP = [
   'scripts',
   'script_runs',
   'routines',
+  'agent_apps',
   'egress_log',
   'app_repos',
   'app_errors',
@@ -78,6 +79,13 @@ async function eraseApp(env: Env, owner: Owner, appId: string) {
   ]);
 }
 
+/** 404 for an app `owner` does not have, 409 for one that is not removed. */
+export async function mustBeRemoved(env: Env, owner: Owner, appId: string) {
+  const app = await owned(env, owner).prepare('SELECT deleted FROM apps WHERE id = ? AND owner = ?').bind(appId, owner).first<{ deleted: number | null }>();
+  if (!app) throw new CoreError(404, 'not_found', `No app "${appId}"`);
+  if (app.deleted === null) throw new CoreError(409, 'conflict', 'Only a removed app can be deleted for good. Remove it first.');
+}
+
 export const removedApps: RemovedAppsCore = {
   async list(env, session) {
     const { results } = await owned(env, session.owner)
@@ -94,13 +102,8 @@ export const removedApps: RemovedAppsCore = {
 
   async erase(env, session, appId) {
     if (session.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can delete an app for good');
-    const app = await owned(env, session.owner)
-      .prepare('SELECT id, deleted FROM apps WHERE id = ? AND owner = ?')
-      .bind(appId, session.owner)
-      .first<{ id: string; deleted: number | null }>();
-    if (!app) throw new CoreError(404, 'not_found', `No app "${appId}"`);
-    if (app.deleted === null) throw new CoreError(409, 'conflict', 'Only a removed app can be deleted for good. Remove it first.');
-    await eraseApp(env, session.owner, app.id);
+    await mustBeRemoved(env, session.owner, appId);
+    await eraseApp(env, session.owner, appId);
   },
 
   async sweep(env, now) {

@@ -3,6 +3,7 @@
 import { handroll } from '/_handroll/client.js';
 import { createLoop } from '/_handroll/lib/loop@1.0.1/index.js';
 import { drag } from '/_handroll/lib/pointer@1.1.0/index.js';
+import { settle } from '/_handroll/lib/settle@1.0.1/index.js';
 import { createSound } from '/_handroll/lib/sound@1.0.0/index.js';
 import { SHAPES, SIZE, fits, fullLines, sewn, spotsFor, squaresOf } from './board.js';
 import { LOOKS, drawGround, drawMat, makePatches } from './cloth.js';
@@ -746,6 +747,7 @@ function showEnd() {
   $('again').textContent = mode === 'endless' ? 'New cloth' : game.day === today() ? 'Practise it again' : 'Start today’s cloth';
   $('end-undo').hidden = !canUndo();
   $('end').hidden = false;
+  settle($('end')); // its buttons lie where the pieces did
   $('tray').hidden = true;
   // The pieces make way for the panel.
   for (const slot of [0, 1, 2]) away.add(slot);
@@ -842,13 +844,14 @@ const { me: whoIsHere } = handroll;
 
 /**
  * One score a person, highest first: their best or, with `first`, their earliest, should two of their phones each have sent
- * one. A record is only ever added, so two phones cannot lose one.
+ * one. A record is only ever added, so two phones cannot lose one. One `made_here` is this person's, `me`, whose name the
+ * server has yet to give; it comes after those the server has dated.
  */
-function leaders(records, first = false) {
+function leaders(records, me, first = false) {
   const top = new Map();
-  const inOrder = first ? records.toSorted((a, b) => a.created - b.created) : records;
-  for (const { data, created_by } of inOrder) {
-    const who = created_by ?? null;
+  const inOrder = first ? records.toSorted((a, b) => Boolean(a.made_here) - Boolean(b.made_here) || a.created - b.created) : records;
+  for (const { data, created_by, made_here } of inOrder) {
+    const who = made_here ? me : (created_by ?? null);
     if (first ? !top.has(who) : data.score > (top.get(who) ?? 0)) top.set(who, data.score);
   }
   return [...top].map(([who, score]) => ({ who, score })).sort((a, b) => b.score - a.score);
@@ -876,7 +879,7 @@ async function readScores() {
   }
   const me = who.me?.id ?? null;
   const nameOf = (id) => (id === me ? 'You' : (who.people?.find((p) => p.id === id)?.name ?? 'Someone who left'));
-  const lists = { all: leaders(all), day: leaders(day, true) };
+  const lists = { all: leaders(all, me), day: leaders(day, me, true) };
   const mine = (list) => list.find((l) => l.who === me)?.score ?? 0;
   if (mine(lists.all) > bests.endless) keep('best', (bests.endless = mine(lists.all)));
   if (mine(lists.day)) keep('best-day', (bests.day = { date: today(), score: mine(lists.day) }));
@@ -944,8 +947,6 @@ $('look').addEventListener('change', () => {
   dress();
   layout();
 });
-handroll.on('update-ready', () => void ($('update').hidden = false));
-$('update').addEventListener('click', () => handroll.applyUpdate());
 
 // ---- start ----
 

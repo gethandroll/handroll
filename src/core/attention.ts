@@ -1,7 +1,7 @@
 import retiring from '../../client/lib/retiring.json' with { type: 'json' };
 import type { AttentionCore, AttentionReason, RetiringLibraries } from '../contract';
 import { behindSql } from './behind';
-import { crossing, directory, owned, type Batchable, type Handle } from './db';
+import { crossing, directory, type Batchable, type Handle } from './db';
 import { READ } from './library-sql';
 import { billingOn, lockedSql } from './plan-sql';
 
@@ -77,15 +77,16 @@ FROM json_each(?1) i
 JOIN apps a ON a.id = i.value AND a.deleted IS NULL AND a.live_version IS NOT NULL AND (?2 IS NULL OR a.owner = ?2)`;
 
 // The pages of an app's live version keep failing: the errors last seen within 7 days were seen 3 times or more in
-// all. Each holds how many times it was ever seen, so one that repeats raises this alone. A write that lost to a newer one
-// (client/client.js reports it as `Queued write refused: 409 ...`) is not a fault, and is left out. Read by the index on
-// (app_id, last), each app once. Only the owner's own list asks: what blocks a script does not depend on it.
+// all. Each holds how many times it was ever seen, so one that repeats raises this alone. One only its previews met is no
+// fault of the live app, and a write that lost to a newer one (client/client.js reports it as `Queued write refused:
+// 409 ...`) is not a fault: both are left out. Read by the index on (app_id, last), each app once. Only the owner's own
+// list asks: what blocks a script does not depend on it.
 const PAGES_FAILING = `
 SELECT a.id
 FROM json_each(?1) i
 JOIN apps a ON a.id = i.value AND a.deleted IS NULL AND a.live_version IS NOT NULL AND a.owner = ?2
 WHERE (SELECT SUM(e.count) FROM app_errors e
-       WHERE e.app_id = a.id AND e.version = a.live_version AND e.last >= ?3 AND e.message NOT GLOB 'Queued write refused: 409*') >= 3`;
+       WHERE e.app_id = a.id AND e.version = a.live_version AND NOT e.preview AND e.last >= ?3 AND e.message NOT GLOB 'Queued write refused: 409*') >= 3`;
 
 const RETIRING: RetiringLibraries = retiring;
 
@@ -130,8 +131,8 @@ type Row = {
   seen: number | null;
 };
 
-// One owner's apps are read on that owner's handle; the apps of many owners at once, with no owner, are a crossing.
-async function read<S extends 'owned' | 'crossing'>(env: Env, db: Handle<S>, owner: string | null, appIds: string[]): Promise<Row[]> {
+// A crossing for one owner's apps too: whether one is locked asks if its owner is an admin.
+async function read(env: Env, db: Handle<'crossing'>, owner: string | null, appIds: string[]): Promise<Row[]> {
   const ids = JSON.stringify(appIds);
   const now = Date.now();
   // One call to D1, whichever of the statements are asked. With billing off no app is locked or asleep.
@@ -140,7 +141,7 @@ async function read<S extends 'owned' | 'crossing'>(env: Env, db: Handle<S>, own
     ...(billingOn(env) && { plan: db.prepare(PLAN_REASONS).bind(ids, owner, now) }),
     ...(owner !== null && { failing: db.prepare(PAGES_FAILING).bind(ids, owner, now - WEEK) }),
   };
-  const answers = await db.batch<never>(Object.values(statements) as Batchable<S>[]);
+  const answers = await db.batch<never>(Object.values(statements) as Batchable<'crossing'>[]);
   const rows = <T>(name: 'reasons' | 'plan' | 'failing'): T[] => answers[Object.keys(statements).indexOf(name)]?.results ?? [];
   const none = { secret: null, host: null, routine: null, agent: null, seen: null };
   return [
@@ -169,7 +170,7 @@ const BLOCKING = new Set<AttentionReason['reason']>(['script_needs_key', 'connec
 
 export const attention: AttentionCore = {
   async forApps(env, owner, appIds) {
-    const [out, rows] = await Promise.all([unsafe(env, owner, appIds), read(env, owned(env, owner), owner, appIds)]);
+    const [out, rows] = await Promise.all([unsafe(env, owner, appIds), read(env, crossing(env, 'attention.apps'), owner, appIds)]);
     const unreached = rows.filter((r) => r.reason === 'notify_reaches_no_device').map((r) => r.id);
     const reached = unreached.length ? await reachable(env, owner, unreached) : new Set<string>();
     for (const { id, reason, secret, host, routine, agent, seen } of rows) {

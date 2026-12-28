@@ -8,9 +8,10 @@ import {
 import { getMcpAuthContext } from 'agents/mcp/server';
 import type { z } from 'zod';
 import { CoreError, type Actor } from '../contract';
-import { ownedAppBySlug } from '../core/apps';
+import { reachedAppBySlug } from '../core/apps';
 import { asCoreError } from '../core/errors';
-import type { AgentProps } from './grants';
+import { appNotFound } from '../core/reach';
+import type { AgentProps, CallProps } from './grants';
 
 // What every tool is made of. A tool is a thin caller of core: it names itself for people (`title`), says what it
 // does to the world (`annotations`), takes strict input and answers with a value that fits its `output` schema.
@@ -79,22 +80,22 @@ export const ADDS = { readOnlyHint: false, destructiveHint: false, idempotentHin
 /** Replaces or removes something that exists. */
 export const CHANGES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const;
 
-/** The agent behind this call. routes.ts has already checked that its agents row is live. */
 /**
  * Whether this request's agent is connected through ChatGPT, which gives it no shell: it is offered no git tool and is
  * told nothing of git. Where the browser went back after consent says which agent this is (`opens`).
  */
 export const throughChatGPT = () => (getMcpAuthContext()?.props as AgentProps | undefined)?.opens === 'chatgpt';
 
+/** The agent behind this call. routes.ts has checked that its agents row is live, and put the reach read with it beside the grant's props. */
 export function agent(): Agent {
-  const props = getMcpAuthContext()?.props as unknown as AgentProps;
-  return { type: 'agent', owner: props.owner, id: props.agentId!, name: props.agentName };
+  const props = getMcpAuthContext()?.props as unknown as CallProps;
+  return { type: 'agent', owner: props.owner, id: props.agentId!, name: props.agentName, reach: props.reach };
 }
 
-/** A slug the agent named → the app, if it is this owner's. */
+/** A slug the agent named → the app, if it is this owner's and the agent may reach it. */
 export async function appOf(env: Env, actor: Agent, slug: string) {
-  const app = await ownedAppBySlug(env, actor.owner, slug);
-  if (!app) throw new CoreError(404, 'not_found', `No app "${slug}". Call list_apps to see the apps that exist.`);
+  const app = await reachedAppBySlug(env, actor, slug);
+  if (!app) throw appNotFound(actor, `No app "${slug}". Call list_apps to see the apps that exist.`);
   return app;
 }
 

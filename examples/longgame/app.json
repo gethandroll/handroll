@@ -1,0 +1,119 @@
+{
+  "about": "Chess against eight players of rising strength, 3,000 puzzles at your level, a review that says in words what went wrong, and slow games with a friend.",
+  "slug": "longgame",
+  "name": "Long Game",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"a\" x1=\"0\" y1=\"0\" x2=\"0.7\" y2=\"1\"><stop offset=\"0\" stop-color=\"#3a2470\"/><stop offset=\"1\" stop-color=\"#150a2b\"/></linearGradient><linearGradient id=\"b\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ff7db4\"/><stop offset=\"1\" stop-color=\"#e83c86\"/></linearGradient></defs><path d=\"M30 88c0-19 10-27 22-39L33 57l-14-3-6-14L42 9V-1L58 7c27 4 45 26 45 57v24z\" transform=\"translate(0 3)\" fill=\"url(#a)\"/><path d=\"M61 13c23 6 34 25 34 53v23h9V68c0-32-17-53-43-58z\" fill=\"url(#b)\"/><path d=\"M22 91h85l7 26H14z\" fill=\"url(#b)\"/><path d=\"M22 91h85l1.5 6h-88z\" fill=\"#ffc9e1\"/><circle cx=\"50\" cy=\"35\" r=\"5.5\" fill=\"#c8f031\"/><path d=\"M15 45l5 11 6 1-4-13z\" fill=\"#ff7db4\"/></svg>",
+  "accent": "#4dffff",
+  "kinds": [
+    {
+      "name": "game",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": { "type": "string", "enum": ["phone", "friend", "together"], "description": "phone: against a player of the app. friend: against another person, each on their own phone. together: two people at one phone" },
+          "moves": { "type": "string", "maxLength": 6000, "description": "Every move in order, in standard notation with a space between, White first: e4 e5 Nf3" },
+          "played": { "type": "string", "enum": ["white", "black"], "description": "The side of the person who made this record. Left out for two people at one phone" },
+          "result": { "type": "string", "enum": ["won", "lost", "draw"], "description": "For that person" },
+          "winner": { "type": "string", "enum": ["white", "black", "nobody"] },
+          "ended_by": { "type": "string", "enum": ["mate", "resign", "stalemate", "bare", "fifty", "three", "agreed", "closed"], "description": "bare: too few pieces to win. fifty: fifty moves with nothing taken. three: a position came up three times" },
+          "against": { "type": "string", "maxLength": 40, "description": "The app's player" },
+          "strength": { "type": "integer", "minimum": 0, "maximum": 4000, "description": "Its measured strength" },
+          "friend": { "type": "string", "maxLength": 80, "description": "The other person's id in the app, or owner" },
+          "match": { "type": "string", "maxLength": 40, "description": "The match record a friend's game was played as" },
+          "hints": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Hints asked for" },
+          "taken_back": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Moves taken back" },
+          "opening": { "type": "string", "maxLength": 120 },
+          "key": { "type": "string", "maxLength": 40, "description": "The same for one game however often it is saved" },
+          "reviewed": { "type": "boolean", "description": "The engine has gone through the game: chances and mistakes are there" },
+          "chances": { "type": "array", "maxItems": 700, "items": { "type": "integer", "minimum": 0, "maximum": 100 }, "description": "White's chances in 100 before the first move and after each move" },
+          "mistakes": {
+            "type": "array",
+            "maxItems": 3,
+            "description": "The moves that cost this person the most, up to three, in the order they were played. This is what to explain",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ply": { "type": "integer", "minimum": 1, "maximum": 700, "description": "Counting both sides' moves from 1: 23 is White's 12th" },
+                "side": { "type": "string", "enum": ["white", "black"] },
+                "position": { "type": "string", "maxLength": 100, "description": "The board before the move, as FEN" },
+                "move": { "type": "string", "maxLength": 12, "description": "What was played" },
+                "better": { "type": "string", "maxLength": 12, "description": "What the engine would have played" },
+                "answer": { "type": "string", "maxLength": 80, "description": "How the other side punishes the move played" },
+                "better_line": { "type": "string", "maxLength": 80, "description": "How it goes on after the better move, which comes first" },
+                "chance_before": { "type": "integer", "minimum": 0, "maximum": 100, "description": "The player's chances in 100 with the better move" },
+                "chance_after": { "type": "integer", "minimum": 0, "maximum": 100, "description": "And after the move played" },
+                "title": { "type": "string", "maxLength": 80, "description": "The kind of mistake, as the app told the person" },
+                "what": { "type": "string", "maxLength": 500 },
+                "instead": { "type": "string", "maxLength": 500 }
+              },
+              "required": ["ply", "side", "position", "move", "better", "title", "what", "instead"]
+            }
+          }
+        },
+        "required": ["mode", "moves", "winner", "ended_by", "key"]
+      },
+      "search_fields": ["against", "opening", "match"]
+    },
+    {
+      "name": "puzzle",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "puzzle": { "type": "string", "maxLength": 12, "description": "Its id in Lichess's database: lichess.org/training/ and the id shows it" },
+          "difficulty": { "type": "integer", "minimum": 0, "maximum": 4000 },
+          "solved": { "type": "boolean", "description": "Right at the first try" },
+          "themes": { "type": "array", "maxItems": 15, "items": { "type": "string", "enum": ["a", "m", "b", "s", "h", "f", "i", "k", "d", "t", "w", "v", "q", "u", "e"] }, "description": "What it teaches. a: mate in one. m: mate in a few. b: back-row mate. s: smothered mate. h: loose pieces. f: forks. i: pins. k: skewers. d: discovered attacks. t: trapped pieces. w: lure and remove. v: defending. q: quiet moves. u: pawns that run. e: endgames" },
+          "position": { "type": "string", "maxLength": 100, "description": "Of one that was missed: the board, as FEN, with the person to move" },
+          "tried": { "type": "string", "maxLength": 12, "description": "The wrong move played. Left out when they asked to be shown" },
+          "answer": { "type": "string", "maxLength": 120, "description": "The right moves, both sides', in standard notation" }
+        },
+        "required": ["puzzle", "difficulty", "solved"]
+      }
+    },
+    {
+      "name": "match",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "white": { "type": "string", "maxLength": 80, "description": "A person's id in the app, or owner" },
+          "black": { "type": "string", "maxLength": 80, "description": "A person's id in the app, or owner" }
+        },
+        "required": ["white", "black"]
+      }
+    },
+    {
+      "name": "turn",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "match": { "type": "string", "maxLength": 40, "description": "The id of its match record" },
+          "act": { "type": "string", "enum": ["move", "resign", "offer", "accept", "decline", "close", "forget"], "description": "offer, accept and decline are about a draw. close ends a game nobody goes on with, with no loser. forget is no part of the game: who made it has removed it when it was over, and is not shown it again" },
+          "number": { "type": "integer", "minimum": 0, "maximum": 700, "description": "How many moves had been played before it, so that a move that arrives twice counts once" },
+          "offer": { "type": "string", "maxLength": 40, "description": "Of accept and decline: the id of the turn record that made the offer" },
+          "move": { "type": "string", "maxLength": 5, "description": "From and to, and what a pawn becomes: e2e4, e7e8q" }
+        },
+        "required": ["match", "act", "number"]
+      },
+      "search_fields": ["match"]
+    },
+    {
+      "name": "lesson",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string", "maxLength": 80, "description": "The one thing to remember, in a few words" },
+          "text": { "type": "string", "maxLength": 600, "description": "Written by the person's agent from their games and missed puzzles, for a learner: two or three sentences, with the move and the game it is from" },
+          "game": { "type": "string", "maxLength": 40, "description": "The id of the game record it is about, to show it there" }
+        },
+        "required": ["title", "text"]
+      }
+    }
+  ],
+  "grants": { "records": { "game": "write", "puzzle": "write", "match": "write", "turn": "write", "lesson": "read" } }
+}

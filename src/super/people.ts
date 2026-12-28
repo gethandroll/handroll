@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { jsonBody } from '../body';
 import type { Actor } from '../contract';
+import { requestOrigin } from '../core/auth';
 import { sharing } from '../core/sharing';
 
 // The people in an app: the owner's side, `/s/apps/:id/people`, and the side of someone in another person's app,
@@ -21,7 +22,8 @@ people.delete('/apps/:id/people/links/:link', async (c) => {
 });
 
 people.put('/apps/:id/people/agents', async (c) => {
-  await sharing.setAgents(c.env, c.var.me, c.req.param('id'), (await jsonBody(c)).on);
+  const { on, challengeId, response } = await jsonBody(c);
+  await sharing.setAgents(c.env, c.var.me, c.req.param('id'), on, { challengeId: String(challengeId ?? ''), response, origin: requestOrigin(c.req.raw) });
   return c.body(null, 204);
 });
 

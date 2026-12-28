@@ -1,0 +1,49 @@
+{
+  "about": "One line a day, and what you wrote on this day in other years.",
+  "slug": "hindsight",
+  "name": "Hindsight",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><defs><linearGradient id=\"p\" x1=\"0\" y1=\"0\" x2=\"0.7\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\"1\" stop-color=\"#e9ddff\"/></linearGradient><linearGradient id=\"k\" x1=\"0\" y1=\"0\" x2=\"0.7\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffe24d\"/><stop offset=\"1\" stop-color=\"#f5b800\"/></linearGradient><linearGradient id=\"b\" x1=\"0\" y1=\"0\" x2=\"0.7\" y2=\"1\"><stop offset=\"0\" stop-color=\"#3cc4ff\"/><stop offset=\"1\" stop-color=\"#0a8fe0\"/></linearGradient></defs><path d=\"M42 2H112A6 6 0 0 1 118 8V78A6 6 0 0 1 112 84H42A6 6 0 0 1 36 78V8A6 6 0 0 1 42 2Z\" fill=\"url(#b)\"/><path d=\"M36 19H96V80H100V25A6 6 0 0 0 96 19Z\" fill=\"#1c0a3c\" opacity=\".35\"/><path d=\"M25 19H95A6 6 0 0 1 101 25V95A6 6 0 0 1 95 101H25A6 6 0 0 1 19 95V25A6 6 0 0 1 25 19Z\" fill=\"url(#k)\"/><path d=\"M19 36H79A6 6 0 0 1 84 42V101H79Z\" fill=\"#1c0a3c\" opacity=\".3\"/><path d=\"M8 36H78A6 6 0 0 1 84 42V112A6 6 0 0 1 78 118H8A6 6 0 0 1 2 112V42A6 6 0 0 1 8 36Z\" fill=\"url(#p)\"/><path d=\"M14 70H58V82H14Z\" fill=\"#1c0a3c\"/><path d=\"M64 60H72V92H64Z\" fill=\"#e81e74\"/></svg>",
+  "accent": "#ff5c9d",
+  "kinds": [
+    {
+      "name": "line",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "day": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "The date on the calendar where it was lived, as 2026-12-26. One record for each day" },
+          "text": { "type": "string", "description": "What was written. Empty when there is only a photo" },
+          "photo": { "type": "string", "description": "The file of the day's photo" }
+        },
+        "required": ["day", "text"],
+        "additionalProperties": false
+      },
+      "search_fields": ["day", "text"],
+      "file_fields": ["photo"]
+    },
+    {
+      "name": "old",
+      "schema": {
+        "type": "object",
+        "description": "Entries brought in from another journal, about a month of them in one record. The lists run side by side: days[3], times[3], texts[3] and keys[3] are one entry",
+        "properties": {
+          "batch": { "type": "string", "description": "Which import it came with. All of one can be taken out again" },
+          "source": { "type": "string", "description": "The name of the journal it came from" },
+          "at": { "type": "number", "description": "When it was brought in, in unix milliseconds" },
+          "days": { "type": "array", "items": { "type": "string" }, "description": "The date of each entry where it was written, as 2019-03-04" },
+          "times": { "type": "array", "items": { "type": "string" }, "description": "The time it was written, as 21:14, or empty" },
+          "moments": { "type": "array", "items": { "type": "number" }, "description": "When it was written, in unix milliseconds" },
+          "zones": { "type": "array", "items": { "type": "string" }, "description": "The time zone it was written in, as Europe/Lisbon" },
+          "texts": { "type": "array", "items": { "type": "string" } },
+          "keys": { "type": "array", "items": { "type": "string" }, "description": "What the other journal calls each entry, so that none comes in twice" },
+          "photos": { "type": "array", "items": { "type": "string" }, "description": "The files of all the entries' photos" },
+          "photo_of": { "type": "array", "items": { "type": "integer" }, "description": "For each photo, the place in the lists of its entry, counted from 0" }
+        },
+        "required": ["batch", "source", "at", "days", "times", "moments", "zones", "texts", "keys", "photos", "photo_of"],
+        "additionalProperties": false
+      },
+      "search_fields": ["source", "texts"],
+      "file_fields": ["photos"]
+    }
+  ],
+  "grants": { "records": { "line": "write", "old": "write" }, "share_target": true }
+}

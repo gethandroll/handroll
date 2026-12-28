@@ -1,0 +1,1288 @@
+/* A travel poster: one flat colour to the edges, one time in the largest letters, one horizon. White paper under it, and
+   ink. The colour says what kind of booking it is, everywhere. It is a poster in the light and in the dark, on purpose. */
+:root {
+  color-scheme: light;
+  --ink: #0a0a0a;
+  --paper: #fff;
+  --soft: #595959;
+  --rule: #d9d9d9;
+  --green: #14c814;
+  --cobalt: #1238ff;
+  --coral: #ff4a36;
+  --yellow: #ffd400;
+  --sky: #12c4ff;
+  --violet: #7a22ff;
+  --bar: calc(66px + env(safe-area-inset-bottom));
+  --edge: min(1.25rem, 5.2vw);
+  font-family: Jost, 'Futura', 'Century Gothic', 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-text-size-adjust: 100%;
+}
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+/* What is read scrolls above the bar and above a message, so that neither ever lies on a control. */
+body {
+  margin: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding: 1rem 0 2rem;
+  padding-bottom: 1.5rem;
+}
+h1,
+h2,
+p,
+ul,
+ol,
+dl,
+dd,
+blockquote,
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+h1,
+h2,
+b,
+.giant,
+.btn,
+.kicker {
+  font-weight: 800;
+}
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+h1:focus {
+  outline: none;
+}
+h2 {
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+a {
+  color: inherit;
+}
+small {
+  font-size: 0.9375rem;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+:focus-visible {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  display: block;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.pad {
+  padding-inline: var(--edge);
+}
+.hint {
+  color: var(--soft);
+}
+
+/* ---- what each colour means ---- */
+.t-flight {
+  --c: var(--cobalt);
+  --t: #fff;
+  --sun: var(--coral);
+  --stripe: var(--yellow);
+}
+.t-train {
+  --c: var(--coral);
+  --t: var(--ink);
+  --sun: var(--yellow);
+  --stripe: var(--cobalt);
+}
+.t-stay {
+  --c: var(--ink);
+  --t: #fff;
+  --sun: var(--yellow);
+  --stripe: var(--green);
+}
+.t-car {
+  --c: var(--yellow);
+  --t: var(--ink);
+  --sun: var(--coral);
+  --stripe: var(--cobalt);
+}
+.t-ticket {
+  --c: var(--sky);
+  --t: var(--ink);
+  --sun: var(--yellow);
+  --stripe: var(--coral);
+}
+.t-other {
+  --c: var(--violet);
+  --t: #fff;
+  --sun: var(--yellow);
+  --stripe: var(--sky);
+}
+.t-trip,
+body.setting {
+  --c: var(--green);
+  --t: var(--ink);
+  --sun: var(--coral);
+  --stripe: var(--cobalt);
+}
+
+/* ---- controls ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0.5rem 1.1rem;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: var(--ink);
+  color: #fff;
+  line-height: 1.15;
+  text-decoration: none;
+  text-align: center;
+  cursor: pointer;
+}
+.btn.quiet {
+  background: transparent;
+  color: var(--ink);
+}
+.btn.solid .icon {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+.btn.wide {
+  display: flex;
+  margin: 1rem var(--edge);
+  width: calc(100% - 2 * var(--edge));
+}
+.row:empty {
+  display: none;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.round {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  margin: -0.4rem calc(-0.6 * var(--edge));
+}
+.round .icon {
+  width: 1.35rem;
+  height: 1.35rem;
+}
+.link {
+  border: 0;
+  background: none;
+  padding: 0.75rem 0.5rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 1.1rem var(--edge) 0.75rem;
+}
+.bar h1 {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- the poster ---- */
+#poster {
+  display: none;
+}
+body[data-tab='now'] #poster {
+  display: block;
+}
+.poster {
+  container-type: inline-size;
+}
+.field {
+  position: relative;
+  isolation: isolate;
+  background: var(--c);
+  color: var(--t);
+  padding: calc(1.1rem + env(safe-area-inset-top)) var(--edge) 0;
+  overflow: hidden;
+}
+.field :focus-visible {
+  outline-color: currentColor;
+}
+.kicker {
+  font-size: 1.0625rem;
+}
+/* Above the giant time, whose tall letters reach over it and would take its taps. */
+.field h1 {
+  position: relative;
+  z-index: 1;
+  margin-top: 0.35rem;
+}
+.field h1 a {
+  text-decoration: none;
+}
+.field h1 .to {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35em;
+}
+.field h1 .icon,
+.band .to .icon {
+  width: 0.72em;
+  height: 0.72em;
+}
+.says {
+  margin-top: 1.1rem;
+  font-size: 1.0625rem;
+}
+.giant {
+  font-size: 34cqw;
+  line-height: 0.86;
+  letter-spacing: -0.045em;
+  margin: 0.04em 0 0.1em -0.045em;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums;
+}
+.giant.word {
+  line-height: 1;
+}
+.giant small {
+  font-size: 0.3em;
+  letter-spacing: 0;
+  margin-left: 0.2em;
+}
+.giant .icon {
+  width: 0.72em;
+  height: 0.86em;
+}
+.count {
+  font-size: 1.625rem;
+  line-height: 1.15;
+  font-weight: 800;
+}
+.place,
+.home {
+  font-size: 1.0625rem;
+}
+.home:empty {
+  display: none;
+}
+.scene {
+  display: block;
+  position: relative;
+  z-index: -1;
+  overflow: visible;
+  width: calc(100% + 2 * var(--edge));
+  height: 35.4cqw;
+  margin: -0.5rem calc(-1 * var(--edge)) -1px;
+}
+.scene .sun,
+.scene .moon {
+  fill: var(--sun);
+}
+.scene .bite {
+  fill: var(--c);
+}
+.scene .stripe {
+  fill: var(--stripe);
+}
+.scene .land {
+  fill: var(--paper);
+}
+.scene .mark {
+  fill: var(--t);
+}
+.under {
+  display: grid;
+  gap: 1.1rem;
+  padding: 0.25rem var(--edge) 1.5rem;
+}
+.under > section > h2 {
+  margin-bottom: 0.5rem;
+}
+.under .btn.wide {
+  margin: 0;
+  width: 100%;
+}
+
+/* The number a desk asks for. */
+.confirmation {
+  display: grid;
+  justify-items: start;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: copy;
+}
+.number {
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem 2rem;
+}
+.facts dt {
+  font-size: 0.9375rem;
+}
+.facts dd {
+  font-size: 1.75rem;
+  line-height: 1.1;
+  font-weight: 800;
+}
+.where {
+  display: grid;
+  gap: 0.75rem;
+  font-size: 1.125rem;
+}
+.swatch {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 3rem;
+  align-self: stretch;
+  min-height: 3rem;
+  background: var(--c);
+  color: var(--t);
+}
+.then a,
+.tonight a.t-stay {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  text-decoration: none;
+}
+.then li + li {
+  margin-top: 0.5rem;
+}
+.then b,
+.then small {
+  display: block;
+  line-height: 1.25;
+}
+/* On a small phone too, the buttons of a place are side by side. */
+.where .btn {
+  font-size: 1rem;
+}
+.btn .box {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-width: 2px;
+}
+:is(.where, .tonight) .row {
+  gap: 0.5rem;
+}
+:is(.where, .tonight) .btn {
+  padding-inline: 0.75rem;
+}
+/* A long name takes the whole line where the letters are large. */
+.tonight a.t-stay {
+  flex-wrap: wrap;
+}
+.tonight h2 {
+  flex: 1 1 8rem;
+}
+section.tonight {
+  display: grid;
+  gap: 0.75rem;
+}
+.warn {
+  border-left: 0.5rem solid var(--coral);
+  padding: 0.35rem 0 0.35rem 0.9rem;
+}
+.warn .btn {
+  margin-top: 0.6rem;
+}
+.check {
+  display: grid;
+  gap: 0.6rem;
+  background: var(--yellow);
+  margin-inline: calc(-1 * var(--edge));
+  padding: 1rem var(--edge) 1.1rem;
+}
+.check table,
+.check thead,
+.check tbody {
+  display: block;
+  text-align: left;
+}
+/* In a form it stands just before what saves. */
+.settle {
+  margin: 1.5rem 0 0;
+}
+.settle .tick input {
+  background-color: var(--paper);
+}
+/* What it is above, and the two beside each other under it. */
+.check tr {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 0.75rem;
+  padding: 0.35rem 0;
+  line-height: 1.25;
+}
+.check th,
+.check td {
+  padding: 0;
+}
+.check tbody th {
+  grid-column: 1 / -1;
+}
+.check tbody tr {
+  border-top: 1px solid var(--ink);
+}
+.check td {
+  font-weight: 800;
+}
+.check th {
+  font-weight: 500;
+}
+.agent + .hint {
+  margin-top: 1.5rem;
+}
+.agent {
+  display: grid;
+  gap: 0.75rem;
+}
+.agent blockquote {
+  font-size: 1.375rem;
+  line-height: 1.25;
+  font-weight: 800;
+}
+
+/* ---- a booking's own page ---- */
+.page .field {
+  padding-bottom: 2.75rem;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 2.5rem), 0 100%);
+}
+.page .bar {
+  padding: 0;
+}
+.page h1 {
+  margin-top: 0.6rem;
+  font-size: 2.25rem;
+}
+.sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
+  gap: 0 1.5rem;
+}
+.side {
+  container-type: inline-size;
+}
+.sides .mid {
+  white-space: nowrap;
+  font-size: 2.5rem;
+  line-height: 1.05;
+  font-weight: 800;
+}
+.sides .mid small {
+  font-size: 0.45em;
+}
+.plus {
+  font-size: 0.5em;
+  margin-left: 0.15em;
+  line-height: 0;
+}
+.page .count {
+  margin-top: 1.1rem;
+}
+.page .under {
+  padding-top: 1rem;
+}
+.cancelled h1,
+.cancelled b {
+  text-decoration: line-through;
+}
+.note {
+  white-space: pre-wrap;
+}
+.cost {
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+/* ---- papers ---- */
+.papers {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+.paper {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3rem;
+  text-decoration: none;
+}
+.paper b,
+.paper small {
+  display: block;
+  line-height: 1.25;
+}
+.pick {
+  position: relative;
+}
+.pick .icon {
+  width: 1rem;
+  height: 1rem;
+}
+.file {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.pick:focus-within {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.sheet {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  min-height: 12rem;
+  align-content: start;
+}
+.sheet img,
+.sheet canvas {
+  display: block;
+  width: 100%;
+  max-width: 56rem;
+  height: auto;
+}
+.sheet .hint {
+  padding: 1rem var(--edge);
+}
+
+/* ---- the plan ---- */
+.plan > h1 {
+  padding-top: 1.1rem;
+  font-size: 2.25rem;
+}
+.plan > .warn {
+  margin: 0.75rem var(--edge) 0;
+}
+.day {
+  margin-top: 1.75rem;
+  scroll-margin-top: 1rem;
+}
+.day header {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 var(--edge) 0.5rem;
+}
+.day header h2 {
+  flex: 1 1 8rem;
+  padding-right: 3rem;
+}
+.day header .round {
+  position: absolute;
+  top: 0;
+  right: var(--edge);
+  margin-top: 0;
+}
+.day .num {
+  font-size: 3.75rem;
+  line-height: 0.8;
+  letter-spacing: -0.04em;
+}
+.day h2 small {
+  display: block;
+  font-weight: 500;
+}
+.today .num {
+  color: var(--ink);
+  background: var(--green);
+  padding: 0.12em 0.14em;
+  margin-left: -0.14em;
+}
+.band {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  min-height: 5rem;
+  padding: 0.75rem calc(var(--edge) + 2.25rem) 0.75rem var(--edge);
+  background: var(--c);
+  color: var(--t);
+  text-decoration: none;
+}
+.band:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -6px;
+}
+.band + .band {
+  margin-top: 2px;
+}
+.band .grow {
+  flex: 1 1 9rem;
+}
+.band > .icon {
+  position: absolute;
+  top: calc(50% - 0.75rem);
+  right: var(--edge);
+}
+.band .when {
+  flex: none;
+  min-width: 5.6rem;
+  font-size: 1.75rem;
+  white-space: nowrap;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.band .when small {
+  display: block;
+  letter-spacing: 0;
+}
+.band .when.any {
+  white-space: normal;
+  width: 5.6rem;
+  font-size: 1.125rem;
+  letter-spacing: 0;
+}
+.band b,
+.band small,
+.band em {
+  display: block;
+  line-height: 1.25;
+}
+.band b {
+  font-size: 1.1875rem;
+}
+.band .to {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35em;
+}
+.band em {
+  font-style: normal;
+  font-weight: 800;
+  margin-top: 0.3rem;
+  padding-left: 0.6rem;
+  border-left: 4px solid var(--stripe);
+}
+.aside,
+.free {
+  padding: 0.5rem var(--edge);
+}
+.free {
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #757575;
+}
+.plan > p:last-child {
+  margin-top: 2rem;
+}
+
+/* ---- packing ---- */
+.pack .field {
+  padding-bottom: 1.25rem;
+}
+.head .field {
+  padding-bottom: 1.5rem;
+}
+.head h1 {
+  font-size: 2.5rem;
+}
+.head .btn {
+  margin-top: 1rem;
+}
+.tabs {
+  display: flex;
+  overflow-x: auto;
+  background: var(--ink);
+  color: #fff;
+  scrollbar-width: none;
+}
+.tab {
+  flex: none;
+  max-width: 14rem;
+  min-height: 3.25rem;
+  padding: 0.5rem var(--edge);
+  border: 0;
+  background: none;
+  font-weight: 800;
+  cursor: pointer;
+}
+.tab small {
+  margin-left: 0.5rem;
+  font-weight: 500;
+}
+.tab[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--ink);
+}
+.tab:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -5px;
+}
+.quick {
+  display: grid;
+  gap: 0.4rem;
+  padding-block: 1.25rem;
+}
+.quick .row {
+  align-items: flex-end;
+}
+.quick input,
+.quick textarea {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+.things li {
+  display: flex;
+  align-items: stretch;
+  border-top: 1px solid var(--rule);
+}
+.things li:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+.thing {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: min(1rem, 4vw);
+  min-height: 3.75rem;
+  padding: 0.6rem 0 0.6rem var(--edge);
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: 1.1875rem;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.thing small {
+  display: block;
+}
+.box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: min(2rem, 9vw);
+  height: min(2rem, 9vw);
+  border: 3px solid var(--ink);
+  border-radius: 4px;
+}
+.box .icon {
+  width: 60%;
+  height: 60%;
+}
+.in .box {
+  background: var(--green);
+}
+.in .grow {
+  text-decoration: line-through;
+  color: var(--soft);
+}
+.things .more {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  flex: none;
+  font-weight: 800;
+  text-decoration: none;
+}
+#view > div:not(.plan) > section,
+#view > div:not(.plan) > .pad {
+  margin-top: 2rem;
+}
+#view section.pad {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+#view section.pad > ul,
+#view section.pad > .papers {
+  width: 100%;
+}
+.plain a {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  min-height: 3rem;
+  text-decoration: none;
+  font-size: 1.1875rem;
+}
+.plain a span {
+  text-decoration: underline;
+  font-size: 1rem;
+}
+
+/* ---- forms ---- */
+.fields {
+  display: grid;
+  gap: 1rem;
+}
+.fieldset,
+.fields > label {
+  display: grid;
+  gap: 0.3rem;
+  align-content: start;
+}
+input,
+textarea,
+select {
+  width: 100%;
+  min-width: 0;
+  min-height: 3rem;
+  padding: 0.6rem 0.75rem;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: var(--paper);
+  font-size: max(16px, 1.0625rem);
+  appearance: none;
+}
+textarea {
+  resize: vertical;
+}
+.quick textarea {
+  resize: none;
+}
+input::placeholder,
+textarea::placeholder {
+  color: #6b6b6b;
+}
+input[aria-invalid] {
+  border-color: #c81e0c;
+}
+.error {
+  color: #c81e0c;
+  font-weight: 800;
+}
+/* Red on green cannot be read. */
+body.setting .error {
+  padding: 0.25rem 0.75rem;
+  background: var(--paper);
+}
+.error:empty,
+.sum:empty,
+.offers:empty {
+  display: none;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+  gap: 1rem 0.75rem;
+}
+.types {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(6.2rem, 100%), 1fr));
+  margin-inline: calc(-1 * var(--edge));
+}
+.type {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.3rem;
+  min-height: 4.75rem;
+  padding: 0.5rem 0.25rem 0.75rem;
+  line-height: 1.15;
+  border: 0;
+  background: var(--c);
+  color: var(--t);
+  font-weight: 800;
+  cursor: pointer;
+  position: relative;
+}
+.type[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.6rem;
+  background: var(--t);
+  clip-path: polygon(0 60%, 100% 0, 100% 100%, 0 100%);
+}
+.type:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -6px;
+}
+.offers {
+  display: grid;
+}
+.offer {
+  min-height: 3rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.zoned {
+  margin-top: -0.6rem;
+}
+.zone {
+  font-weight: 800;
+  font-size: 1.375rem;
+}
+.sum {
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.label {
+  margin-bottom: -0.4rem;
+}
+.more summary {
+  min-height: 3rem;
+  display: flex;
+  align-items: center;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.pair.dates {
+  grid-template-columns: repeat(auto-fit, minmax(min(9.75rem, 100%), 1fr));
+}
+.more[open] {
+  display: grid;
+  gap: 1rem;
+}
+.more > * + * {
+  margin-top: 1rem;
+}
+.tick {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+}
+.tick input {
+  flex: none;
+  width: 1.75rem;
+  min-height: 0;
+  height: 1.75rem;
+  padding: 0;
+  border-width: 3px;
+  border-radius: 4px;
+}
+.tick input:checked {
+  background: linear-gradient(var(--ink), var(--ink)) center / 0.8rem 0.8rem no-repeat var(--paper);
+}
+.save {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 1.5rem var(--edge) 0;
+}
+.save .solid {
+  flex: 1;
+}
+.first {
+  container-type: inline-size;
+  padding: calc(1.5rem + env(safe-area-inset-top)) var(--edge) 1.5rem;
+}
+.first .giant {
+  margin-left: 0.06em;
+  font-size: 27cqw;
+}
+.first p {
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.first .btn {
+  margin-top: 1.5rem;
+}
+body.setting,
+body[data-tab='wait'] {
+  background: var(--green);
+}
+body.setting .scene {
+  width: 100%;
+  margin: 1rem 0 0;
+}
+body.setting main {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+body.setting #view {
+  isolation: isolate;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+body.setting #view > .scene {
+  margin-top: auto;
+}
+body[data-tab='wait'] #nav,
+body.setting #nav {
+  display: none;
+}
+
+/* ---- what is said ---- */
+.state,
+.strip {
+  padding: 0.75rem var(--edge);
+  background: var(--ink);
+  color: #fff;
+}
+#told > :first-child {
+  padding-top: calc(0.75rem + env(safe-area-inset-top));
+}
+.state.bad,
+.strip.note {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.strip {
+  display: grid;
+  gap: 0.6rem;
+  background: var(--paper);
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+}
+/* Several at once, as one line. */
+.fold {
+  display: flex;
+  gap: 1rem;
+  width: 100%;
+  min-height: 3rem;
+  align-items: center;
+  padding: 0.5rem var(--edge);
+  border: 0;
+  border-bottom: 2px solid var(--ink);
+  background: var(--yellow);
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+}
+.fold span:last-child {
+  text-decoration: underline;
+}
+#toast {
+  flex: none;
+  order: 1;
+  background: var(--ink);
+  color: #fff;
+}
+#toast > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0.5rem 0.35rem var(--edge);
+}
+#toast button {
+  flex: none;
+  min-width: 3rem;
+  min-height: 3rem;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-weight: 800;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#toast .icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+/* ---- the screens ---- */
+#nav {
+  flex: none;
+  order: 2;
+  display: flex;
+  height: var(--bar);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--paper);
+  border-top: 2px solid var(--ink);
+}
+#nav a {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.1rem;
+  text-decoration: none;
+  font-size: min(0.9375rem, 5vw);
+  line-height: 1.1;
+}
+#nav .icon {
+  width: 24px;
+  height: 24px;
+}
+#nav a[aria-current] {
+  background: var(--ink);
+  color: #fff;
+}
+#nav a[data-tab='new'] {
+  background: var(--green);
+  color: var(--ink);
+}
+#nav a:focus-visible {
+  outline-offset: -5px;
+}
+#nav a[aria-current]:focus-visible {
+  outline-color: #fff;
+}
+
+@media (hover: hover) {
+  .btn:hover {
+    background: var(--cobalt);
+    border-color: var(--cobalt);
+    color: #fff;
+  }
+  .band:hover b,
+  .then a:hover b,
+  .tonight a:hover h2,
+  .paper:hover b {
+    text-decoration: underline;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scene .sun,
+  .scene .moon,
+  .scene .mark {
+    animation: up 450ms ease-out;
+  }
+  @keyframes up {
+    from {
+      translate: 0 24px;
+    }
+  }
+}
+
+/* A computer, or a tablet on its side, with room for two columns at the size its letters have (app.js): the poster stays, and
+   the rest is beside it. */
+body.wide {
+  main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    align-content: flex-start;
+    column-gap: 2.5rem;
+    padding-bottom: 3rem;
+  }
+  #told {
+    flex: 1 0 100%;
+  }
+  &:not(.setting):not([data-tab='wait']) #poster {
+    display: block;
+    flex: 1 1 24rem;
+    max-width: 30rem;
+  }
+  #view {
+    flex: 1 1 26rem;
+    min-width: 0;
+    max-width: 46rem;
+  }
+  &.setting main,
+  &[data-tab='wait'] main {
+    width: 100%;
+    max-width: 34rem;
+    margin: auto;
+    padding: 0;
+    flex-flow: column;
+  }
+  .first {
+    flex: none;
+    width: 100%;
+  }
+  /* Its whole width beside other things would be the whole height in this column. */
+  &.setting #told,
+  &[data-tab='wait'] #told {
+    flex: none;
+  }
+  &.setting #view,
+  &[data-tab='wait'] #view {
+    flex: 1 0 auto;
+    width: 100%;
+  }
+  #nav {
+    order: -1;
+    height: 4rem;
+    min-height: 66px;
+    padding: 0;
+    border-top: 0;
+    border-bottom: 2px solid var(--ink);
+  }
+  #nav a {
+    display: flex;
+    flex: 0 1 9rem;
+    justify-content: center;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: min(1.0625rem, 26px);
+  }
+  #nav a[data-tab='now'] {
+    display: none;
+  }
+  #nav a[data-tab='new'] {
+    margin-left: auto;
+  }
+  &[data-tab='now'] #nav a[data-tab='plan'] {
+    background: var(--ink);
+    color: #fff;
+  }
+}

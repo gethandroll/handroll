@@ -3,6 +3,7 @@
 import { CoreError, type Actor, type RequestView } from '../contract';
 import { owned } from './db';
 import { addDaily } from './quota';
+import { reachParam } from './reach';
 
 export const REQUEST_MAX = 2000;
 
@@ -45,7 +46,7 @@ export const requests = {
       .prepare('INSERT INTO requests (id, owner, app_id, text, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING')
       .bind(id, actor.owner, appId, words, Date.now());
     if (
-      !(await addDaily(db, actor.owner, 'asks', ask)) &&
+      !(await addDaily(env, db, actor.owner, 'asks', ask, words)) &&
       !(await db.prepare('SELECT 1 FROM requests WHERE id = ? AND owner = ?').bind(id, actor.owner).first())
     )
       throw new CoreError(409, 'conflict', 'That request id is already in use');
@@ -57,11 +58,14 @@ export const requests = {
     if (actor.type !== 'session' && actor.type !== 'agent') throw new CoreError(403, 'forbidden', 'App tokens cannot see requests');
     const limit = Math.min(Math.max(Math.trunc(q.limit ?? 10) || 10, 1), 50);
     const filter = q.appId === undefined ? '' : q.appId === null ? ' AND r.app_id IS NULL' : ' AND r.app_id = ?';
-    const args: unknown[] = [actor.owner, ...(q.appId ? [q.appId] : []), limit];
+    // To a limited agent a request about an app out of its reach is not there; one for a new app is.
+    const reach = reachParam(actor);
+    const within = reach === null ? '' : ' AND (r.app_id IS NULL OR r.app_id IN (SELECT value FROM json_each(?)))';
+    const args: unknown[] = [actor.owner, ...(q.appId ? [q.appId] : []), ...(reach === null ? [] : [reach]), limit];
     const { results } = await owned(env, actor.owner)
       .prepare(
         `SELECT r.id, r.text, r.source, r.created, r.app_id, a.slug AS app_slug, a.name AS app_name
-         FROM requests r LEFT JOIN apps a ON a.id = r.app_id WHERE r.owner = ?${filter} ORDER BY r.created DESC, r.rowid DESC LIMIT ?`,
+         FROM requests r LEFT JOIN apps a ON a.id = r.app_id WHERE r.owner = ?${filter}${within} ORDER BY r.created DESC, r.rowid DESC LIMIT ?`,
       )
       .bind(...args)
       .all<RequestRow>();

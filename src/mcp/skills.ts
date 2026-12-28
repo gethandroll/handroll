@@ -5,6 +5,7 @@ import browserSource from '../../client/guide/browser.md?raw';
 import connectorsSource from '../../client/guide/connectors.md?raw';
 import coreSource from '../../client/guide/core.md?raw';
 import designSource from '../../client/guide/design.md?raw';
+import existingSource from '../../client/guide/existing.md?raw';
 import gitSource from '../../client/guide/git.md?raw';
 import scriptsSource from '../../client/guide/scripts.md?raw';
 import sharedSource from '../../client/guide/shared.md?raw';
@@ -54,6 +55,11 @@ const PARTS = {
     about:
       "libraries and the phone's features: charts, maps, scanning, PDF, sound, video, 3D, WebAssembly, WebGPU, camera and sensors; what is tested here and what is refused. Read it before adding a library or promising one of these.",
   },
+  existing: {
+    source: existingSource,
+    about:
+      'an app the user already has, made elsewhere: whether it fits, what to change in its code, building it outside and sending the result, and bringing its entries. Read it before proposing to make one here.',
+  },
   shared: {
     source: sharedSource,
     about:
@@ -75,6 +81,7 @@ export const GUIDE_BUDGET: Record<'core' | GuideSection, number> = {
   connectors: 8_000,
   git: 5_000,
   browser: 7_000,
+  existing: 4_000,
   shared: 3_000,
 };
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];

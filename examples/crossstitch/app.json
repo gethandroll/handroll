@@ -1,0 +1,140 @@
+{
+  "about": "Number clues along the edge, and the right squares make a picture in coloured thread: 90 to stitch, never a guess, and room for ones your agent draws.",
+  "slug": "crossstitch",
+  "name": "Cross Stitch",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"n\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\"1\" stop-color=\"#8fb0ff\"/></linearGradient></defs><g fill=\"none\" stroke-linecap=\"round\"><path stroke=\"#8a0050\" stroke-width=\"9\" d=\"M24.6 5.6L35.4 16.4M64.6 5.6L75.4 16.4M4.6 25.6L15.4 36.4M24.6 25.6L35.4 36.4M44.6 25.6L55.4 36.4M64.6 25.6L75.4 36.4M84.6 25.6L95.4 36.4M4.6 45.6L15.4 56.4M24.6 45.6L35.4 56.4M44.6 45.6L55.4 56.4M64.6 45.6L75.4 56.4M84.6 45.6L95.4 56.4M24.6 65.6L35.4 76.4M44.6 65.6L55.4 76.4M64.6 65.6L75.4 76.4M44.6 85.6L55.4 96.4\"/><path stroke=\"#e0107a\" stroke-width=\"5.6\" d=\"M24.6 5.6L35.4 16.4M64.6 5.6L75.4 16.4M4.6 25.6L15.4 36.4M24.6 25.6L35.4 36.4M44.6 25.6L55.4 36.4M64.6 25.6L75.4 36.4M84.6 25.6L95.4 36.4M4.6 45.6L15.4 56.4M24.6 45.6L35.4 56.4M44.6 45.6L55.4 56.4M64.6 45.6L75.4 56.4M84.6 45.6L95.4 56.4M24.6 65.6L35.4 76.4M44.6 65.6L55.4 76.4M64.6 65.6L75.4 76.4M44.6 85.6L55.4 96.4\"/><path stroke=\"#8a0050\" stroke-width=\"9.4\" d=\"M24.6 16.4L35.4 5.6M64.6 16.4L75.4 5.6M4.6 36.4L15.4 25.6M24.6 36.4L35.4 25.6M44.6 36.4L55.4 25.6M64.6 36.4L75.4 25.6M84.6 36.4L95.4 25.6M4.6 56.4L15.4 45.6M24.6 56.4L35.4 45.6M44.6 56.4L55.4 45.6M64.6 56.4L75.4 45.6M84.6 56.4L95.4 45.6M24.6 76.4L35.4 65.6M44.6 76.4L55.4 65.6M64.6 76.4L75.4 65.6M44.6 96.4L55.4 85.6\"/><path stroke=\"#ff2f9a\" stroke-width=\"6.2\" d=\"M24.6 16.4L35.4 5.6M64.6 16.4L75.4 5.6M4.6 36.4L15.4 25.6M24.6 36.4L35.4 25.6M44.6 36.4L55.4 25.6M64.6 36.4L75.4 25.6M84.6 36.4L95.4 25.6M4.6 56.4L15.4 45.6M24.6 56.4L35.4 45.6M44.6 56.4L55.4 45.6M64.6 56.4L75.4 45.6M84.6 56.4L95.4 45.6M24.6 76.4L35.4 65.6M44.6 76.4L55.4 65.6M64.6 76.4L75.4 65.6M44.6 96.4L55.4 85.6\"/><path stroke=\"#ffb0d9\" stroke-width=\"1.5\" d=\"M25.1 13.8L32.8 6.1M65.1 13.8L72.8 6.1M5.1 33.8L12.8 26.1M25.1 33.8L32.8 26.1M45.1 33.8L52.8 26.1M65.1 33.8L72.8 26.1M85.1 33.8L92.8 26.1M5.1 53.8L12.8 46.1M25.1 53.8L32.8 46.1M45.1 53.8L52.8 46.1M65.1 53.8L72.8 46.1M85.1 53.8L92.8 46.1M25.1 73.8L32.8 66.1M45.1 73.8L52.8 66.1M65.1 73.8L72.8 66.1M45.1 93.8L52.8 86.1\"/><path stroke=\"#1b1464\" stroke-width=\"9.5\" d=\"M61 96L96 61\"/><path stroke=\"url(#n)\" stroke-width=\"5.5\" d=\"M61 96L96 61\"/><path stroke=\"#1b1464\" stroke-width=\"2.6\" d=\"M88 69L93 64\"/><path stroke=\"#f0107f\" stroke-width=\"3.4\" d=\"M91 66C99 76 88 82 95 95\"/></g></svg>",
+  "accent": "#12f5b4",
+  "layers": [
+    {
+      "name": "games",
+      "version": "1.2.0"
+    }
+  ],
+  "kinds": [
+    {
+      "name": "picture",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A picture drawn for the owner to stitch: their cat, their street. The app looks at each one when it is opened and lets it through only if its numbers can be worked out one row or column at a time, with no guess. To try yours before you send it, import look from the app’s files check.js and logic.js, which need no browser, and call look(data): it answers {picture} or {why}.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "What it is of, shown once it is finished: \"Biscuit in the window\""
+          },
+          "rows": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 25,
+            "items": {
+              "type": "string",
+              "minLength": 5,
+              "maxLength": 25
+            },
+            "description": "The picture from top to bottom, one letter a square, every row as long as the first; 10 by 10 to 15 by 15 suits a phone. A capital is a stitch the owner must find. A small letter is a trimming in the same thread, which gives nothing away: it stays bare in the puzzle and is sewn on at the end, for stars, grass or a glint. A dot is bare cloth. Threads: R red, E dark red, O orange, Y yellow, H honey, S peach, C brown, L lime, G green, D dark green, T teal, A sky, B blue, N navy, U lilac, V violet, M magenta, P pink, W white, K black. Draw bold solid shapes that fill 40 to 70 squares in a hundred and are not the same on both sides at top and bottom: thin lines and scattered single squares are what leaves a guess."
+          },
+          "cloth": {
+            "type": "string",
+            "maxLength": 7,
+            "description": "The colour of the cloth, a thread’s letter or a colour like #35c0ff. A strong one that no stitch shares. Yellow when left out."
+          },
+          "threads": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 7
+            },
+            "description": "Threads of your own or other shades of those above, a capital letter to a colour, as for the owner’s own cat: {\"F\": \"#c96f2e\"}"
+          },
+          "by": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Who drew it, shown under the finished picture"
+          },
+          "check": {
+            "type": "string",
+            "maxLength": 600,
+            "description": "Written by the app when the owner opens it, never by you: \"Ready to stitch\", or \"Not ready\" and what to put right in rows."
+          }
+        },
+        "required": [
+          "name",
+          "rows"
+        ]
+      },
+      "search_fields": [
+        "name"
+      ]
+    },
+    {
+      "name": "work",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "How far the owner is with one picture. The app writes it.",
+        "properties": {
+          "picture": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Which picture: the id of one of the app’s own, or a drawn one’s record id, a colon and a mark of its rows"
+          },
+          "cells": {
+            "type": "string",
+            "maxLength": 625,
+            "description": "A letter a square, row after row: . open, x stitched, o marked bare"
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Finished once, also while it is being stitched again"
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "slips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hints": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at": {
+            "type": "integer",
+            "description": "When it was last stitched, in unix milliseconds"
+          },
+          "finished": {
+            "type": "string",
+            "maxLength": 30,
+            "description": "When it was first finished, as an ISO date"
+          },
+          "restarted": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "When it was last started again from an empty cloth, in unix milliseconds, or 0"
+          }
+        },
+        "required": [
+          "picture",
+          "cells",
+          "done",
+          "seconds",
+          "slips",
+          "hints",
+          "at",
+          "restarted"
+        ]
+      },
+      "search_fields": [
+        "picture"
+      ]
+    }
+  ],
+  "grants": {
+    "records": {
+      "picture": "write",
+      "work": "write"
+    }
+  }
+}

@@ -79,7 +79,8 @@ export function PlanSection({ me, onPlan }: { me: Me; onPlan: () => Promise<void
         )}
       </p>
       <p class="muted">
-        {plan.used.apps} of {plan.limits.apps} apps. Each can have {peopleBeside(plan.limits.app_members)}.
+        {plan.limits.apps === null ? `${plan.used.apps} apps, with no limit` : `${plan.used.apps} of ${plan.limits.apps} apps`}. Each can have{' '}
+        {peopleBeside(plan.limits.app_members)}.
       </p>
       {plan.refund && <p>We cancelled a payment you made on {dated(plan.refund)} that was not needed. Its refund goes to the card you paid with.</p>}
       {waiting &&

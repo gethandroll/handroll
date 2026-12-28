@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Rota</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body data-tab="today">
+<header id="top">
+  <div id="top-quilt"></div>
+  <div class="plate"><h1 id="title">Rota</h1><p id="under"></p></div>
+  <button type="button" id="holder" aria-label="Who uses this phone"></button>
+</header>
+<div id="alerts">
+  <p id="status" role="status"></p>
+  <a id="auth" href="/install" hidden>This phone is signed out. Sign in again: what you tapped is kept here and is sent then.</a>
+  <div id="notes"></div>
+</div>
+<main id="main" tabindex="-1"><p class="lead" id="empty">Setting out the board.</p></main>
+<div id="said"><div id="said-text" role="status"></div><div id="said-do"></div></div>
+<nav id="tabs" aria-label="Screens"></nav>
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="sheet">
+    <header><h2 id="sheet-title" tabindex="-1"></h2><button type="button" id="sheet-close" aria-label="Close"></button></header>
+    <div id="sheet-body"></div>
+    <footer id="sheet-foot"></footer>
+  </div>
+</dialog>
+</body>
+</html>

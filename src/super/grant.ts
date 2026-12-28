@@ -101,7 +101,7 @@ export const passkeyStep = (nonce: string, label: string, options: string, finis
 <script nonce="${nonce}">${raw(CONFIRM)}</script>`;
 
 /** A page of the Worker's own, outside the super app, under its own policy: this response's style and scripts, and images from here only. */
-export function respond(nonce: string, title: string, main: unknown, status: 200 | 400 | 403 | 404 | 429) {
+export function respond(nonce: string, title: string, main: unknown, status: 200 | 400 | 403 | 404) {
   const body = html`<!doctype html>
 <html lang="en">
 <head>

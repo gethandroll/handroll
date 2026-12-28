@@ -4,6 +4,7 @@
 // object written under it.
 import { ATTACHMENT_TYPES, CoreError, LIMITS, type Actor, type FileView } from '../contract';
 import { quotaRefused } from './apps';
+import { newcomerGuard, newcomerRefused } from './newcomers';
 import { batchAs } from './auth';
 import { crossing, owned } from './db';
 import { quota } from './quota';
@@ -21,6 +22,8 @@ export interface PutInput {
   /** The request's `content-length`, or null, which is refused with 411. */
   length: number | null;
   body: ReadableStream;
+  /** The write rate has counted this file already, with the call that asked for it. */
+  counted?: boolean;
 }
 
 /** A byte range as the `Range` header asks for it: `end` is the last byte, inclusive, and left out means to the end. */
@@ -144,7 +147,7 @@ export const put: FilesCore['put'] = async (env, actor, appId, input) => {
   const ctx = await loadApp(env, actor, appId);
   need(actor, ctx, kind, 'write');
   if (!ctx.kinds.has(kind)) throw new CoreError(422, 'invalid', `unknown kind "${kind}"`, { field: 'kind' });
-  await countWrite(env, actor);
+  if (!input.counted) await countWrite(env, actor);
   const contentType = typeOf(input.type);
   const owner = actor.owner;
   const db = owned(env, owner);
@@ -184,9 +187,10 @@ export const put: FilesCore['put'] = async (env, actor, appId, input) => {
       claim,
       db.prepare('DELETE FROM file_removals WHERE key = ?1').bind(key(owner, id)),
       ...(await quota.attachmentsGuard(env, owner)),
+      newcomerGuard(env, owner, 500, now), // the row; the bytes are in R2
     ]);
   } catch (error) {
-    const refused = quotaRefused(error);
+    const refused = quotaRefused(error) ?? newcomerRefused(error, now);
     if (refused) throw refused;
     // The id is another owner's, or a file of this owner's sent twice at once.
     if (String(error).includes('UNIQUE')) throw conflict(id);

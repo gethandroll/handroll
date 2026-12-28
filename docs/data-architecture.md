@@ -59,7 +59,7 @@ Every write is one D1 batch, one transaction. The offline queue and retries: [ar
 | Search | The record's `records_fts` row is replaced. A trashed or wordless record has none |
 | Event | One `events` row per record, with the whole record before and after |
 | Quotas | Guards on `record_totals`: at most 20,000 live records and 50 MB of their data per owner (`LIMITS.user_records`, `LIMITS.user_record_bytes`) |
-| History cap | The bytes of `before` and `after` count against the owner's 100 MB a UTC day (`LIMITS.user_history_bytes_per_day`, `src/core/history.ts`). Past it, every actor's writes are 429 `rate_limited` until midnight UTC; the owner's own undo is counted, never refused |
+| History cap | The bytes of `before` and `after` count against the owner's 100 MB a UTC day (`LIMITS.user_history_bytes_per_day`, `src/core/history.ts`). Past it, writes are 429 `rate_limited` until midnight UTC, but not the owner's undo. `NEW_ACCOUNT` is less |
 | Idempotency | A key is scoped to owner, app, operation and actor, kept 90 days. A repeat returns the first result |
 | Trigger | After commit, the app's new events go to its script in the background. A script's own writes do not trigger it |
 
@@ -67,8 +67,8 @@ Every write is one D1 batch, one transaction. The offline queue and retries: [ar
 |---|---|---|
 | Delete | Soft: sets `deleted`, bumps `version`, drops the search row. One record at a time | Anyone who may write the kind |
 | Undo | Reverses one event with a new write. 409 if the record changed since or the event was already undone. The two events link (`undoes`, `undone_by`) | Anyone who may write the kind, except a script; a member, only their own change |
-| Undo a run | Reverses every write of one script run, newest first, all or none | The owner or an agent |
-| Purge | Deletes a trashed record's row and blanks its data in its events, which keep who and when, and in `idempotency` | The owner, from the super app's trash |
+| Undo a run | Reverses a script run's or agent call's writes, all or none | The owner or an agent |
+| Purge | Deletes a trashed record's row and any scratch copy, and blanks its data in events, which keep who and when, and `idempotency` | The owner, from the super app's trash |
 
 **Search** is FTS5 within one app over the kind's `search_fields`: top-level strings and strings in top-level string arrays, not text inside arrays of objects. Each query term is quoted, so FTS syntax is literal; the last term matches as a prefix. Best match first, 50 results, up to 200 on request.
 
@@ -84,20 +84,21 @@ Every write is one D1 batch, one transaction. The offline queue and retries: [ar
 | `action`, `record_id`, `kind` | What, below |
 | `before`, `after` | The whole record either side, or what changed for an app-level event |
 | `undoes`, `undone_by` | Undo links |
-| `run_id` | The script run it belongs to |
+| `run_id` | The script run, or agent's call of several records, it belongs to |
 
 | Group | Actions |
 |---|---|
 | Records | `record.create`, `record.update`, `record.delete`, `record.restore`, `record.purge` |
-| Apps | `app.create`, `app.update` (draft files), `app.publish`, `app.remove`, `identity.change`, `kind.change`, `grants.change`, `app.notify` (counted for the 20-a-day limit), `app.notify_unreached` (one reached no device; written once until one is sent), `app.safety_notice` (Handroll itself told the owner) |
+| Apps | `app.create`, `app.update` (draft files), `app.publish`, `app.remove`, `identity.change`, `kind.change`, `grants.change`, `app.notify` (counted for the 20-a-day limit), `app.notify_unreached` (once until one is sent), `app.safety_notice` |
+| Files | `file.import`: an agent's `import_pictures`, with every address |
 | Routines | `routine.change`, `routine.claim`, `routine.release` |
 | Scripts | `script.change`, `script.run` (one per run that wrote, notified or failed), `script.pause`, `script.resume` |
 
-**Retention.** The five-minute cron (`history.prune`) deletes record and `script.run` events older than 90 days (`LIMITS.history_days`), 500 a tick. It keeps a `record.delete` not undone, for the trash, and other app and script events. The same tick prunes script runs (keeping each app's newest ten), `egress_log` rows and idempotency keys past the same age.
+**Retention.** The five-minute cron (`history.prune`) deletes record, `file.import` and `script.run` events older than 90 days (`LIMITS.history_days`), 500 a tick. It keeps other events and a `record.delete` not undone. The tick prunes script runs (keeping each app's newest ten), `egress_log` rows and idempotency keys as old.
 
 ## Who can touch what
 
-Core narrows every call's `Actor` again, so a mistaken route or tool cannot widen access.
+Core narrows every call's `Actor` again, so no mistaken route widens access.
 
 | Actor | Is | Records |
 |---|---|---|
@@ -133,24 +134,25 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 
 | Table | One row per | Notable columns |
 |---|---|---|
-| `users` | Owner | `username` (unique; the `<user>` in app hosts), `admin`, `suspended`, `invited_by`, `recovery_hash`, `terms`, `joined_via`, `removed` (row stays, so the name stays taken), `week_one_asked` (answered or dismissed) |
+| `users` | Owner | `username` (unique; the `<user>` in app hosts), `admin`, `suspended`, `invited_by`, `recovery_hash`, `terms` (accepted or told of), `joined_via`, `removed` (row stays, name taken), `week_one_asked` |
 | `passkeys` | Passkey | `public_key`, `counter`, `name` |
 | `challenges` | WebAuthn challenge | `purpose`, `expires` |
 | `sessions` | Super app session | `token_hash`, `passkey_id` (removing it ends the session), `expires` |
 | `invites` | Single-use link, an admin's or app's | `kind` (`join`, `recover`, `share`), `owner`, `app_id`, `note`, `expires`, `used`, `revoked` |
 | `members` | Person in another's app | `app_id`, `owner` (the app's), `member`, `joined`, `ended`. `member` on a token, code or subscription: who holds it, null for the owner |
-| `signup` | The one open sign-up row | `open`, `daily_cap`. Starts closed |
-| `grant_codes` | One-time code of an app's sign-in | `app_id`, `actor_id`, `state_hash`, `path`, `expires` (60 s) |
+| `signup` | The one open sign-up row | `open`, `spots`. Starts closed |
+| `grant_codes` | One-time app sign-in code | `app_id`, `actor_id`, `state_hash`, `path`, `expires` (60 s) |
 | `settings` | Owner | `gates` (`create_app`, `change_kinds`, `change_grants`, `sensitive_grants`, `publish`), `preferences` (1,500 characters), `tips` (`{}` from day 32) |
-| `agents` | Connected agent | `name`, `client_id`, `grant_id` (grant in KV), `redirect_uri`, `revoked` |
-| `app_tokens` | Installed-app, preview or agent's repo token | `type`, `app_id`, `actor_id`, `expires`, `revoked`, `opened`. A preview token is revoked on first open, which mints the browser its own |
-| `approvals` | Gated request | `type`, `payload` (the exact change), `reason`, `status`, `result`. An MCP task for a gated call is this row (`apr-<id>`) |
+| `agents` | Connected agent | `name`, `client_id`, `grant_id` (grant in KV), `redirect_uri`, `revoked`, `limited` |
+| `agent_apps` | App a limited agent reaches | `agent_id`, `app_id` |
+| `app_tokens` | Installed-app, preview or repo token | `type`, `app_id`, `actor_id`, `expires`, `revoked`, `opened`. First open revokes a preview token and mints the browser its own |
+| `approvals` | Gated request | `type`, `payload` (the exact change), `reason`, `status`, `result`. A gated call's MCP task is this row (`apr-<id>`) |
 
 ### Apps and their files
 
 | Table | One row per | Notable columns |
 |---|---|---|
-| `apps` | App | `slug` (unique among the owner's live apps; never changes), `name`, `about` (at most 160 characters), `brief` (`AppBrief` as JSON or null: what the app is for, hidden from its pages), `icon` (SVG), `accent`, `shortcuts` (up to four), `grants` (`AppGrants`), `live_version`, `draft_version`, `review_mode`, `agent_records`, `deleted` (soft; frees the slug) |
+| `apps` | App | `slug` (unique among the owner's live apps; never changes), `name`, `about` (max 160 characters), `brief` (`AppBrief` JSON or null, hidden from its pages), `icon` (SVG), `accent`, `shortcuts` (up to four), `grants` (`AppGrants`), `live_version`, `draft_version`, `review_mode`, `agent_records`, `agents_kept_out`, `deleted` (soft; frees the slug) |
 | `app_versions` | Version | `version`, `note`, `created_by`, `published`, `commit` |
 | `app_files` | File of a version | `path`, `blob` (sha-256 in R2), `size`, `content_type`, `git` |
 | `routines` | Routine | `name` (unique in the app), `does`, `cadence` (`{cron, tz}` or null), `reads`, `writes`, `needs`, `instructions`, `agent_id` (no foreign key), `seen`, `since`, `behind` (last visit, recount, sweep's mark) |
@@ -189,8 +191,8 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `scripts` | App with a script | `grants`, `cursor`, `delivering_until` (lease), `next_run`, `failures`, `paused` |
 | `script_runs` | Run | `version`, `trigger` (`scheduled`, `records`, `manual`), `dry_run`, `ok`, `error`, `logs`, `usage`, `ms` |
 | `runs_in_flight` | Run writing now | `run_id`, `app_id`, `until` |
-| `app_errors` | One error an app's pages met | `version`, `message` (cut), `at` (`path:line:column`), `count`, `first`, `last`. At most `LIMITS.app_errors` an app |
-| `usage` | App, UTC day, counter | `counter`, `n`. `app_id` of `owner:<id>` counts per owner: `ai`, `notify`, `browser` (`run_preview` runs), `history_bytes`, `export_started`, `stored_bytes`, `stored:<blob>`, and the counters of `addDaily`. `app_id` of `all` with `browser` counts everyone's runs, in one batch with the owner's. An app's own use for `get_app` (`src/core/app-usage.ts`): `opened` (devices that day), `refused:<kind>:<code>:<field>`, `empty:<kind>`, `action:<name>`; at most `LIMITS.usage_counters` of each a day. The cron deletes rows older than `LIMITS.usage_days` |
+| `app_errors` | One error an app's pages met | `version`, `message` (cut), `at` (`path:line:column`), `count`, `first`, `last`, `preview`. At most `LIMITS.app_errors` an app |
+| `usage` | App, UTC day, counter | `counter`, `n`. `app_id` of `owner:<id>` counts per owner: `ai`, `notify`, `browser` (`run_preview` runs), `history_bytes`, `export_started`, `stored_bytes`, `stored:<blob>`, `imports`, the counters of `addDaily`, and `new`. `all` holds everyone's: `browser`, `runs_ok`, `runs_failed`, `runs_until`, `d1_bytes` and `d1_gb:<n>` (day `once`, kept), and `d1_size`, a warning. An app's own use for `get_app` (`src/core/app-usage.ts`): `opened` (devices that day), `refused:<kind>:<code>:<field>`, `empty:<kind>`, `action:<name>`; at most `LIMITS.usage_counters` of each a day. The cron deletes rows older than `LIMITS.usage_days` |
 | `connector_keys` | Saved key or OAuth connection | `name`, `host`, `header`, `scheme`, sealed value; OAuth and token-exchange fields |
 | `oauth_flows` | Connection being set up | `state`, `verifier`, `expires`. Single use |
 | `egress_log` | Outbound script request | `method`, `host`, `path`, `allowed`, `status` |

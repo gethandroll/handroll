@@ -46,6 +46,7 @@ export type Crossing =
   | 'apps.install'
   | 'apps.list'
   | 'apps.remove'
+  | 'attention.apps'
   | 'attention.blocked'
   | 'attention.libraries'
   | 'auth.gitTokens'
@@ -72,6 +73,8 @@ export type Crossing =
   | 'git.repair'
   | 'grantcodes.app'
   | 'grants.active'
+  | 'glance.keep'
+  | 'health.size'
   | 'history.prune'
   | 'idle.sweep'
   | 'landing.waitlist'
@@ -80,6 +83,7 @@ export type Crossing =
   | 'libraries.counts'
   | 'libraries.sweep'
   | 'libraries.tell'
+  | 'plans.locked'
   | 'plans.start'
   | 'push.address'
   | 'queries.feedback'
@@ -100,10 +104,13 @@ export type Crossing =
   | 'users.list'
   | 'users.suspend';
 
+/** The apps an agent may reach: null for every app, else their ids (src/core/reach.ts). */
+export type Reach = readonly string[] | null;
+
 /** Who is making a call. Built by the auth layer, trusted by core. */
 export type Actor =
   | { type: 'session'; owner: Owner; id: string; name: string; username: string } // passkey session on the super host; `name` is always 'You', `username` is the account's
-  | { type: 'agent'; owner: Owner; id: string; name: string } // OAuth grant; id = agents.id
+  | { type: 'agent'; owner: Owner; id: string; name: string; reach: Reach } // OAuth grant; id = agents.id, `reach` as its row says for this request
   // `access` on an app or preview actor is what core needs to know of the app for a records call. Only the code that
   // read it in the same batch as the token sets it, so it is never older than the request; without it, core reads it.
   // `clock` on a preview or script actor is milliseconds added to real time when a write is stamped, for a dry run at a
@@ -128,7 +135,15 @@ export type RecordAccess = 'read' | 'write';
 export type RecordGrants = Record<string, RecordAccess>;
 
 /** What a records call needs to know of an app: the installed app's record grants, its kinds, and whether its script listens for record changes. `review_mode` is as on `AppDetail`. `agent_records` is false once the owner keeps the app's records from their own agents. */
-export type AppAccess = { records: Record<string, RecordAccess>; kinds: KindDef[]; listens: boolean; review_mode: boolean; agent_records: boolean };
+export type AppAccess = {
+  records: Record<string, RecordAccess>;
+  kinds: KindDef[];
+  listens: boolean;
+  review_mode: boolean;
+  agent_records: boolean;
+  /** With `agent_records` false: 1 when the owner did it, 0 when sharing the app did, null when that was not kept. */
+  agents_kept_out: number | null;
+};
 
 /** The kinds a grant set gives exactly this access, sorted. */
 export const kindsGranted = (records: RecordGrants = {}, access: RecordAccess) =>
@@ -329,12 +344,14 @@ export interface AppUsage {
 /**
  * One error an app's page met, as the data client reported it. `message` is text the page made, at most
  * `LIMITS.app_error_chars`: data, never an instruction. `at` is `<path>:<line>:<column>` on the app's host, '' when the
- * page gave no place. `version` is the app version that page was. `count` is how often it came, `first` and `last` when.
+ * page gave no place. `version` is the app version that page was, and `preview` is true while only previews of that
+ * version have met it, before or after it was published. `count` is how often it came, `first` and `last` when.
  */
 export interface AppErrorView {
   message: string;
   at: string;
   version: number;
+  preview: boolean;
   count: number;
   first: number;
   last: number;
@@ -366,7 +383,7 @@ export const LIMITS = {
   version_bytes: 50_000_000, // all files of one version
   version_files: 2_000, // files in one version; a pushed commit's tree with more is refused before any file is read
   // per owner, across all their apps (src/core/quota.ts)
-  user_apps: 20, // apps not removed, where billing is off; with it on, the plan's `apps` (PLANS)
+  user_apps: 20, // apps not removed (an admin may have any number), where billing is off; with it on, the plan's `apps` (PLANS)
   user_file_bytes: 250_000_000, // distinct blobs across all the owner's versions, where billing is off; with it on, the plan's `file_bytes`
   // New app-file bytes one owner stores in one UTC day: files none of their apps already holds. Bytes a write replaces
   // stay in storage for a while (src/core/blobs.ts), and this is what bounds them.
@@ -387,7 +404,7 @@ export const LIMITS = {
   user_links_per_day: 100, // links that give a copy, and as many again that share an app
   // sharing an app's records (src/core/sharing.ts)
   app_members: 5, // people in one app beside its owner, where no plan applies
-  share_accounts: 5, // accounts one owner's share links may ever make
+  share_accounts: 5, // accounts one owner's share links may ever make; none, for an owner whose own account came by one
   share_link_days: 7, // how long a share link works
   changes_poll_seconds: 15, // how often a shared app on screen asks for changes
   changes_ids: 50, // with this many changes since, the answer no longer names them
@@ -431,6 +448,14 @@ export const LIMITS = {
   check_ms: 20_000, // how long a run with no steps waits for a check page to report
   // files on records (src/core/files.ts)
   attachment_bytes: 10_000_000, // one file on a record
+  // pictures an agent asks to be saved from other sites (src/core/picture-import.ts)
+  import_addresses: 20, // addresses one call may name
+  import_address_chars: 300, // one address: what it can carry out is what it can say
+  import_hop_chars: 2_000, // an address a site redirects to, which the site wrote; signed ones are long
+  import_redirects: 3, // redirects followed for one address
+  import_ms: 15_000, // one address, all its hops and the reading
+  import_call_ms: 45_000, // one call; the addresses it did not get to are answered `timeout`
+  user_imports_per_day: 200, // addresses the owner's agents may name in a UTC day between them, failed ones too (`usage` counter `imports`)
   record_file_ids: 20, // file ids one record may name across its file fields
   kind_file_fields: 8, // file fields one kind may have
   user_ai_per_day: 100, // AI requests per UTC day; the per-app `ai_per_day` still applies
@@ -495,9 +520,24 @@ export const LIMITS = {
   findings_per_file: 10, // findings one file may carry in an answer
   findings_max: 50, // findings in one answer; `Findings.cut` counts the rest
   finding_chars: 500, // one finding's message: it may quote the file
-  findings_file_bytes: 1_000_000, // a page, style or script larger than this is not parsed for findings: a dense script of 1.5 MB takes half of a Worker's 128 MB of memory to parse
+  findings_file_bytes: 1_000_000, // a style or script larger than this is not parsed for findings, and a larger page only in part: a dense script of 1.5 MB takes half of a Worker's 128 MB of memory to parse
+  findings_page_bytes: 10_000_000, // a page up to this is checked without its embedded data and its largest scripts (src/core/findings/lean.ts)
   findings_call_bytes: 4_000_000, // what one call parses in all, about two seconds of CPU; the files past it are noted as not checked
   file_note_bytes: 5_000_000, // a file larger than this is noted as too big to carry well on a phone
+} as const;
+
+/**
+ * What an account that joined without an invite of the admin's may add to the database at first (src/core/newcomers.ts).
+ * Apart from `LIMITS`, which the super app loads whole.
+ */
+export const NEW_ACCOUNT = {
+  // How long it is new; then the limits of any account are its own. An app keeps a refused save on the device for seven days
+  // (`MAX_AGE_MS` in client/sw.js), so this ends two days sooner at the least, which a test holds.
+  days: 5,
+  bytes: 20_000_000, // in all, over those days, as stored: 5,000 records of 300 characters are about 14 MB
+  owner_bytes: 1_000_000, // and past them, for the owner's own undo and small changes to an app
+  scratch_records: 200, // records its apps' scratches copy, all together
+  scratch_bytes: 200_000,
 } as const;
 
 /**
@@ -516,6 +556,12 @@ export const HOST_SERVED_PATHS = [
   'badge-96.png',
   'install',
 ] as const;
+
+/**
+ * The paths an app's host serves under `/api/`, `:id` standing for one segment, and answers 404 for any other: the routes
+ * of src/hosting/api.ts, kept here for the same reason.
+ */
+export const API_PATHS = ['me', 'records', 'records/:id', 'changes', 'undo', 'errors', 'opened', 'reports', 'usage', 'push', 'files/:id'] as const;
 
 /** The files the platform serves to every app under `_handroll/`, beside the libraries (`LIBRARY_PREFIX`): what `platformFile` in src/hosting/platform.ts answers, kept here for the same reason. */
 export const PLATFORM_PATHS = ['_handroll/client.js', '_handroll/base.css', '_handroll/ui.js', '_handroll/report.js', '_handroll/libraries.json'] as const;
@@ -544,7 +590,7 @@ export interface Finding {
 
 /**
  * What a write says about the files it stored, without refusing them. `breaks` will stop a page working; `notes` are
- * files too big to carry well on a phone, or to check. At most `LIMITS.findings_per_file` a file and `LIMITS.findings_max` in all:
+ * files too big to carry well on a phone, or to check, and what the page's policy drops while the page starts all the same. At most `LIMITS.findings_per_file` a file and `LIMITS.findings_max` in all:
  * `cut` counts the findings left out.
  */
 export interface Findings {
@@ -850,7 +896,7 @@ export interface FreshAssertion {
 
 /**
  * The `purpose` of the fresh assertion that saving a connector key, connecting or reconnecting a service, turning a
- * gate off, approving script grants that name a key, and opening sign-up need.
+ * gate off, approving script grants that name a key, opening sign-up, and everything in `ForeverCore` need.
  */
 export const SECRET_PURPOSE = 'connector-key';
 
@@ -1257,6 +1303,7 @@ export type EventAction =
   | 'record.delete'
   | 'record.restore' // an undone delete
   | 'record.purge' // permanent removal from trash; session only; cannot be undone
+  | 'file.import' // an agent asked for pictures from other sites; `after` is `{kind, addresses}`, written before any was asked
   | 'app.create'
   | 'app.update' // draft files changed
   | 'app.publish'
@@ -1292,7 +1339,10 @@ export interface EventView {
   after: unknown;
   undoes: number | null;
   undone_by: number | null;
-  /** The script run this event belongs to: its writes, its notifications and its `script.run` line. */
+  /**
+   * What this event was done with, which `undoRun` takes back whole: a script run (its writes, its notifications and its
+   * `script.run` line), or an agent's `put` of more than one record. `actor_type` tells the two apart.
+   */
   run_id: string | null;
   created: number;
 }
@@ -1302,6 +1352,8 @@ export interface FeedEvent extends EventView {
   who: string;
   /** Null for a script's run, whose line the page ends itself: it has a time in it, in the reader's own time zone. */
   did: string | null;
+  /** On a change made by an agent's `put` of more than one record: how many changes that made, and how many are not undone. */
+  call?: { changes: number; left: number };
 }
 
 export interface Gates {
@@ -1317,6 +1369,8 @@ export interface Gates {
  * or `duplicate_app` approved the app. Every later version is gated as usual.
  * A version whose script.js is not the live one always waits, a first one too and with the gate off, while the app's script
  * may contact a site (`ScriptGrants.hosts`): the approval of the grant showed no code.
+ * Any version waits, a first one too and with the gate off, while the owner keeps their agents out of the app's records (its
+ * agent switch): its code would read them all.
  * `sensitive_grants` is no type of request: it holds every request that gives an app the camera, the microphone or the
  * location, or adds to what its script may do, also when that request's own gate is off.
  * A change of identity has no gate of its own: `create_app`, which approved the name and look in the first place, decides.
@@ -1448,6 +1502,15 @@ export interface ApprovalView {
    * that file is not the live one. Absent when there is none. Such a request waits whatever the `publish` gate says.
    */
   script_sites?: HostGrant[];
+  /** `publish`, while it waits: the owner's agents are kept out of the app's records, by making its first link (`sharing`), by the owner's own switch, or by one of them before which it was is kept (`unknown`). Such a request waits whatever the `publish` gate says. */
+  agents_off?: 'sharing' | 'owner' | 'unknown';
+  /** `agents_off` as the owner reads it. The page adds the way to the switch. */
+  agents_off_words?: string;
+  /**
+   * `publish`, while it waits: the waiting `change_kinds` of the same app to decide first. The version may save what that
+   * one adds, so it cannot be approved before it. `endRefused` (src/core/apps.ts) says when a refused one ends it. Absent for a version that has been live before.
+   */
+  after?: string;
   reason: string;
   status: 'pending' | 'approved' | 'denied';
   result: unknown;
@@ -1487,7 +1550,7 @@ export class CoreError extends Error {
       | 'turnstile' // 403: an open sign-up whose Turnstile token is missing or did not pass
       | 'turnstile_off' // 409: the door cannot open without this deployment's Turnstile keys
       | 'review_off' // 409: a report from an app that is not in Review mode
-      | 'signup_full' // 409: the day's open sign-ups have reached the admin's cap
+      | 'signup_full' // 409: all the spots for accounts without an invite are taken
       | 'upstream', // 502: a service Handroll called failed: the AI model, for a script; Artifacts, for `apps.gitAccess` and `apps.syncPush`; or Stripe, with `detail.checkout` when that one was paid and has no plan yet
     message: string,
     public detail: Record<string, unknown> = {},
@@ -1557,15 +1620,22 @@ export interface RecordsCore {
    * Atomic: every record is written with its event in one D1 batch, or none is.
    * At most 100 records. With `idempotencyKey`, a repeat returns the first result and writes nothing. A key is
    * remembered for good, per actor and operation; a script's actor is its app on every run, so its keys outlive the run.
+   * `run_id` is what `undoRun` takes, for an agent's put of more than one record.
    */
-  put(env: Env, actor: Actor, appId: string, records: PutRecord[], idempotencyKey?: string): Promise<{ records: RecordView[]; event_ids: number[] }>;
+  put(
+    env: Env,
+    actor: Actor,
+    appId: string,
+    records: PutRecord[],
+    idempotencyKey?: string,
+  ): Promise<{ records: RecordView[]; event_ids: number[]; run_id?: string }>;
   /** Soft delete. `version` must match. */
   remove(env: Env, actor: Actor, appId: string, id: string, version: number, idempotencyKey?: string): Promise<{ record: RecordView; event_id: number }>;
   /** Reverse a record event. 409 `conflict` if the record changed since, or the event is already undone. */
   undo(env: Env, actor: Actor, appId: string, eventId: number): Promise<{ record: RecordView; event_id: number }>;
   /**
-   * Reverse every write of one script run, newest first, in one batch: all or none. Session or agent.
-   * 409 `conflict` naming the record if any of them changed since.
+   * Reverse every write of one script run, or of one agent's `put`, newest first, in one batch: all or none. Session or
+   * agent. 409 `conflict`, with the record's id in `detail.record_id`, if any of them changed or was purged since.
    */
   undoRun(env: Env, actor: Actor, appId: string, runId: string): Promise<{ event_ids: number[] }>;
   /** Permanent. Session actors only; the record must already be soft-deleted. */
@@ -1700,6 +1770,11 @@ export interface ApprovalsCore {
    * grants that name a key (a `hosts[].secret`) also takes a fresh assertion, as `secrets.save` does.
    */
   decide(env: Env, actor: Actor, id: string, approve: boolean, assertion?: FreshAssertion): Promise<ApprovalView>;
+  /**
+   * The agent that asked takes its request back: 403 for any other kind of actor, 404 for another agent's request. A pending
+   * one becomes `denied` with the result `{code: 'withdrawn', message}`; one already decided stays as it is.
+   */
+  withdraw(env: Env, actor: Actor, id: string): Promise<void>;
   gates(env: Env, owner: Owner): Promise<Gates>;
   /**
    * Session only. Changes one gate, leaves the others as they are, and answers all of them as they are now. Turning a
@@ -1820,7 +1895,8 @@ export interface AppErrorsCore {
    * From the app's own pages: the installed app's or its preview's token for `appId`, else 404 `not_found` (403 for
    * any other actor). `errors` is `[{message, at, version}]`, at most 10 a call: a message is cut, an `at` that is not a
    * path, line and column is dropped, and a version the app does not have becomes its live (or draft) one. A repeat
-   * adds to its count. The app then keeps its `LIMITS.app_errors` errors seen last.
+   * adds to its count; the installed app's first report of an error only previews had met counts from 1, and a preview's
+   * report of one the installed app has met is left out. The app then keeps its `LIMITS.app_errors` errors seen last.
    */
   report(env: Env, actor: Actor, appId: string, errors: unknown): Promise<void>;
   /** The app's errors as `AppUsage.errors` lists them. Core callers only: they have already scoped `appId` to `owner`. */
@@ -2073,8 +2149,18 @@ export interface AuthCore {
       opens?: 'claude' | 'chatgpt' | null;
       /** The client's id is one every installation of it shares, so only a grant from the same redirect URI is replaced. */
       shared?: boolean;
+      /** The apps ticked at consent; null or left out for every app. One that is not the owner's is left out, never refused. */
+      reach?: Reach;
     },
   ): Promise<{ id: string }>;
+  /** What the agent that `registerAgent` would replace may reach now, for the consent page to start from; null, every app, when it replaces none. */
+  replacedReach(env: Env, a: { owner: Owner; clientId: string; redirectUri: string; shared: boolean }): Promise<Reach>;
+  /**
+   * Chooses which apps a connected agent may reach, from the next call on. `seen` is what the owner was shown it reaches:
+   * 409 `conflict`, with nothing changed, when that is no longer so. Letting it into more takes a fresh passkey touch.
+   * What it held of an app taken away ends: its waiting requests, its routines, its previews and its repo tokens.
+   */
+  setReach(env: Env, session: Actor, agentId: string, reach: { seen: Reach; chosen: Reach }, assertion?: FreshAssertion): Promise<void>;
   /** Whether `registerAgent` would refuse this client now: the owner is at `LIMITS.user_agents` and it replaces none of their agents. */
   agentsFull(env: Env, a: { owner: Owner; clientId: string; redirectUri: string; shared: boolean }): Promise<boolean>;
   /**
@@ -2082,15 +2168,15 @@ export interface AuthCore {
    * no token at all, changes nothing. Its browser's notifications end with it. For a caller done with a token it holds.
    */
   revokeAppToken(env: Env, owner: Owner, token: string): Promise<void>;
-  /** Remembers that the owner or an agent holds a repo token, by the token's id, for as long as it works. False, and nothing kept, when the agent is disconnected or the owner suspended. */
+  /** Remembers that the owner or an agent holds a repo token, by the token's id, for as long as it works. False, and nothing kept, when the agent is disconnected or kept out of the app, or the owner suspended. */
   keepGitToken(env: Env, actor: Extract<Actor, { type: 'agent' | 'session' }>, appId: string, token: { id: string; expires: number }): Promise<boolean>;
   /** The ids of the repo tokens an agent, or the owner by their own id, holds that have not run out, by app; with neither, all those of the owner's apps. */
   gitTokens(env: Env, owner: Owner, agentId?: string): Promise<Map<string, string[]>>;
   /**
-   * Ends those tokens. Called only once the agent is revoked or the owner suspended: from then on no token made for them is
-   * kept or handed over. Never rejects: what is left runs out within the hour.
+   * Ends those tokens. Called only once the agent is revoked or kept out of the apps not in `kept`, or the owner suspended: from
+   * then on no token made for them is kept or handed over. Never rejects: what is left runs out within the hour.
    */
-  endGitTokens(env: Env, owner: Owner, agentId?: string): Promise<void>;
+  endGitTokens(env: Env, owner: Owner, agentId?: string, kept?: readonly string[]): Promise<void>;
   /** Deletes app tokens that expired or were revoked more than 7 days before `now`, and preview and repo tokens past their hour. Returns how many. */
   purgeTokens(env: Env, now: number): Promise<number>;
   /** The owner's devices signed in to one of their apps: its installed tokens that still work, but those of people they let in. */
@@ -2138,10 +2224,15 @@ export interface ReviewCore {
 // ---- accounts ------------------------------------------------------------------------------------------------
 
 /** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
-export const TERMS_VERSION = '2026-12-24';
+export const TERMS_VERSION = '2026-12-27';
 
 /** How long an invite lasts unless the admin sets another expiry. */
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
+/**
+ * How long a recovery link waits, from when it was made, before it works: a day, so that whoever has the account can see
+ * it and refuse it first (`UsersCore.recovery`). A recovery code does not wait.
+ */
+export const RECOVERY_WAIT_MS = 24 * 60 * 60_000;
 /** How long a grant's one-time code and its `__Host-grant` cookie last. */
 export const GRANT_CODE_TTL_MS = 60_000;
 export const GRANT_STATE_TTL_MS = 5 * 60_000;
@@ -2161,45 +2252,80 @@ export interface User {
   created: number;
 }
 
+/**
+ * A person's plan as the admin sees it, in words, and what they can do about it: `give` one to an account that has none,
+ * `end` one that was given; null for one paid through Stripe, which is changed there. With billing off there is none.
+ */
+export type HeldPlan = { says: string; can: 'give' | 'end' | null };
+
 /** One row of Admin → People. The only read across owners besides invites and feedback; it never holds a record, a file or a key. */
 export interface PersonView extends User {
-  invited_by_username: string | null;
-  apps: number;
-  storage_bytes: number; // distinct blobs across all the person's versions, as the file quota counts them
-  removed: number | null; // when the account was removed; its username stays taken until `users.releaseUsername`
-  /** How the person joined: by an invite, through the open door, or by a link to an app someone shares. `null` for the first account, made with the setup secret. */
-  joined_via: 'invite' | 'open' | 'share' | null;
-  /** The person's `plans` row, in force or not (compare `until` with now); null when there is none. */
-  plan: { plan: PlanKey; until: number; source: 'stripe' | 'grant'; note: string } | null;
+  /** How the person joined, in words that follow "Joined": by whose invite or link, or through the open door. '' for the first account, made with the setup secret. */
+  how: string;
+  /** When the account was removed; its username stays taken until `users.releaseUsername`. */
+  removed: number | null;
+  /** How many apps they have and what those keep, distinct blobs across all versions, as the file quota counts them; for a removed account, from when its username may be released, or '' once it may. */
+  about: string;
+  /** Whether `users.releaseUsername` may be called for it now. */
+  can_release: boolean;
+  plan?: HeldPlan;
 }
 
 /** The door, as the admin sees it at `GET /s/admin/signup`. */
 export interface SignupState {
   /** Whether a stranger may join without an invite. */
   open: boolean;
-  /** How many open sign-ups one UTC day may take: an integer from 1 to `SIGNUP_CAP_MAX`. */
-  daily_cap: number;
-  /** Accounts made through the open door since the start of the current UTC day. */
-  joined_today: number;
+  /** How many accounts may be made without an invite in all, door open or closed: an integer from 1 to `SIGNUP_SPOTS_MAX`. */
+  spots: number;
+  /** Accounts made through the open door or by a share link, ever. */
+  taken: number;
   /** Whether this deployment has Turnstile keys it may open with. Without them the door stays closed. */
   turnstile: boolean;
 }
 
-export const SIGNUP_CAP_MAX = 10_000;
+export const SIGNUP_SPOTS_MAX = 10_000;
 
-/** What a signed-out `/s/me` says about joining: by invite only, open, or open but full for the day. */
+/** What someone with no account reads while the spots are taken. */
+export const ALL_TAKEN = 'All the spots are taken for now. Join the waitlist for the next ones.';
+
+/** The refusal of a join whose browser check did not pass or could not run. Both pages that join show it as it is. */
+export const CHECK_FAILED = 'We could not check that you are a person: turn off any ad blocker or VPN for this page, or use another browser, then try again.';
+
+/** What a signed-out `/s/me` says about joining: by invite only, open, or open with all the spots taken. */
 export type SignupDoor = 'invite' | 'open' | 'full';
 
 /**
- * src/core/signup.ts: the door. `set` is the admin's alone (404 `not_found` for anyone else). A `daily_cap` that is not
- * an integer from 1 to `SIGNUP_CAP_MAX` is 422 `invalid` with `field: 'daily_cap'`, and an `open` that is not a boolean
+ * src/core/signup.ts: the door. `set` is the admin's alone (404 `not_found` for anyone else). A `spots` that is not
+ * an integer from 1 to `SIGNUP_SPOTS_MAX` is 422 `invalid` with `field: 'spots'`, and an `open` that is not a boolean
  * the same with `field: 'open'`. Opening without Turnstile keys, or with a published test secret on a deployment that
  * is not local, is 409 `turnstile_off`; closing is never refused. Fields left out keep their value.
  */
 export interface SignupCore {
   state(env: Env): Promise<SignupState>;
   /** Opening the door while it is closed takes a fresh assertion, as `secrets.save` does. */
-  set(env: Env, admin: AdminSession, input: { open?: unknown; daily_cap?: unknown }, assertion?: FreshAssertion): Promise<SignupState>;
+  set(env: Env, admin: AdminSession, input: { open?: unknown; spots?: unknown }, assertion?: FreshAssertion): Promise<SignupState>;
+}
+
+/** Someone waiting for an invite. */
+export interface WaitlistEntry {
+  email: string;
+  created: number;
+}
+
+/**
+ * What one of the admin's lists is asked for: words to look for, one of the list's own filters, and the `cursor` of the
+ * page before. A filter the list does not have, or a cursor it did not give, is 400 `bad_request`.
+ */
+export type Find = { q?: unknown; show?: unknown; cursor?: unknown };
+/** A page of one of the admin's lists; `cursor` is null on the last. */
+export type Found<T> = { items: T[]; cursor: string | null };
+
+/** src/core/waitlist.ts: who waits for an invite. The admin's alone: 404 `not_found` for anyone else. */
+export interface WaitlistCore {
+  /** One page, whoever has waited longest first. `q` is part of an address. */
+  find(env: Env, admin: AdminSession, find: Find): Promise<Found<WaitlistEntry>>;
+  /** Deletes the entry. 404 `not_found` when the address is not listed. */
+  remove(env: Env, admin: AdminSession, email: unknown): Promise<void>;
 }
 
 export interface InviteView {
@@ -2209,8 +2335,9 @@ export interface InviteView {
   created: number;
   expires: number;
   used: number | null;
-  used_by_username: string | null;
   revoked: number | null;
+  /** Where it stands, in words: `Open`, `Used by <username>`, `Revoked` or `Expired`. One used or revoked stays so after its time runs out. */
+  state: string;
 }
 
 /** What a join or a recovery answers, once: the code is stored only as its hash. */
@@ -2226,7 +2353,7 @@ type AdminSession = Extract<Actor, { type: 'session' }>;
  * src/core/users.ts. Every `admin` argument is a session whose user has `admin = 1`; anyone else gets 404 `not_found`.
  * An invite here is an admin's; an app owner's share links are `SharingCore`'s, and only joining takes one of their codes.
  * Refusals: an unknown, used, revoked or expired invite is one 404 `not_found` with one message; a username that
- * fails `USERNAME` or is in `RESERVED_USERNAMES` is 422 `invalid`, and one that is taken is 409 `conflict`, each with `field: 'username'`.
+ * fails `USERNAME` or is reserved (src/core/reserved-names.ts) is 422 `invalid`, and one that is taken is 409 `conflict`, each with `field: 'username'`.
  */
 export interface UsersCore {
   /** The username in an app's host. `''` only for an owner who has none yet, who then has no app host. */
@@ -2238,9 +2365,9 @@ export interface UsersCore {
   claimUsername(env: Env, session: AdminSession, username: unknown): Promise<void>;
   /**
    * Registration options for a new account. Checks the invite and the username, spends nothing. `code` is an invite's, or a
-   * share link's, which is 409 `conflict` once its owner's links have made `LIMITS.share_accounts` accounts. With no `code` it is an
+   * share link's, which is 409 `conflict` while it can make no account (`ShareOffer.new_accounts`). With no `code` it is an
    * open sign-up: while the door is closed, the same 404 `not_found` as an unknown invite; a `turnstile` token that is
-   * missing or does not pass is 403 `turnstile`; at the day's cap, 409 `signup_full`. Its challenge's purpose is
+   * missing or does not pass is 403 `turnstile`; with all spots taken, 409 `signup_full`. Its challenge's purpose is
    * `open:<owner>:<username>`, an invite's `join:<owner>:<invite id>:<username>`. `ip` is the browser's address, sent to Turnstile
    * and kept nowhere.
    */
@@ -2253,7 +2380,7 @@ export interface UsersCore {
    * Creates the user, settings, passkey and recovery hash and spends the invite, in one batch. `terms` must equal
    * `TERMS_VERSION`. The challenge is spent before the code is read: with a `code`, only a challenge whose options
    * were for that same invite finishes it, and any other code is 404 `not_found`. With no `code`, only an open challenge finishes it, and the batch writes nothing unless the door
-   * is still open and the day's open sign-ups, this one included, are within the cap: 404 `not_found` if it closed,
+   * is still open and the accounts made without an invite, this one included, are within the spots: 404 `not_found` if it closed,
    * 409 `signup_full` if it is full. The account's `joined_via` is `invite`,
    * `share` or `open`; a share link also makes it a member of the app, in the same batch. The sign-up is counted with `ref`,
    * the label of the link the person arrived by, as its source (src/core/counters.ts).
@@ -2263,7 +2390,7 @@ export interface UsersCore {
     req: Request,
     body: { challenge_id?: unknown; response?: unknown; code?: unknown; username?: unknown; terms?: unknown; name?: unknown; ref?: unknown },
   ): Promise<Enrolled>;
-  /** Registration options for one more passkey: `{username, code}` with a recovery code, or `{invite}` with a recovery invite. A wrong pair is 404. */
+  /** Registration options for one more passkey: `{username, code}` with a recovery code, or `{invite}` with a recovery invite. A wrong pair is 404. An invite made less than `RECOVERY_WAIT_MS` ago is 409 `conflict`, with `detail.opens`, when it starts to work; so is it at `recoverVerify`. */
   recoverOptions(env: Env, req: Request, input: { username?: unknown; code?: unknown; invite?: unknown }): Promise<{ challenge_id: string; options: unknown }>;
   /** Enrols the passkey, replaces the recovery hash and answers the new code. */
   recoverVerify(
@@ -2272,18 +2399,30 @@ export interface UsersCore {
     body: { challenge_id?: unknown; response?: unknown; username?: unknown; code?: unknown; invite?: unknown; name?: unknown },
   ): Promise<Enrolled>;
   invites: {
-    /** `kind: 'recover'` needs `owner`. Both kinds take a fresh touch of the admin's passkey, checked after the input. The code is 128 random bits in base32; `url` is `/join/<code>` on the super host. */
+    /** `kind: 'recover'` needs `owner`, whose devices are told, and an `expires` after the link's wait. Both kinds take a fresh touch of the admin's passkey, checked after the input. The code is 128 random bits in base32; `url` is `/join/<code>` on the super host. */
     create(
       env: Env,
       admin: AdminSession,
       input: { kind: 'join' | 'recover'; note: string; owner?: Owner; expires?: number },
       assertion: FreshAssertion,
-    ): Promise<{ code: string; url: string }>;
-    list(env: Env, admin: AdminSession): Promise<InviteView[]>;
+    ): Promise<{ code: string; url: string; says: string }>;
+    /** Newest first. `show`: `open`, `used`, or `ended` for the expired and the revoked. `q` is part of the note, or of the name of who used it. */
+    find(env: Env, admin: AdminSession, find: Find): Promise<Found<InviteView>>;
     revoke(env: Env, admin: AdminSession, id: string): Promise<void>;
   };
+  /** The recovery links an admin made for the session's own account, as that account sees them. */
+  recovery: {
+    /** When the first of its live links starts to work, or did. Null when none is live. */
+    pending(env: Env, session: AdminSession): Promise<{ opens: number } | null>;
+    /** Ends every live one, after a fresh touch of the owner's passkey. 409 `conflict` when none is live: used, or ended. */
+    refuse(env: Env, session: AdminSession, assertion: FreshAssertion): Promise<void>;
+  };
   users: {
-    list(env: Env, admin: AdminSession): Promise<PersonView[]>;
+    /**
+     * Who joined last first. `show`: `new` for the last seven days, `suspended`, `removed`, or how they joined, `invited`,
+     * `no-invite` or `shared-app`; only `removed` lists removed accounts. `q` is part of a username.
+     */
+    find(env: Env, admin: AdminSession, find: Find): Promise<Found<PersonView>>;
     /** Suspending revokes the person's phone tokens. Their session, agents and app hosts stop until `on` is false again, and their routines are counted from then. */
     suspend(env: Env, admin: AdminSession, owner: Owner, on: boolean): Promise<void>;
     /** Clears the username of a removed account so it can be taken again. 409 `conflict` for an account that is not removed. */
@@ -2294,8 +2433,12 @@ export interface UsersCore {
     remove(env: Env, session: AdminSession, id: string): Promise<void>;
   };
   sessions: {
-    /** Deletes every session of the owner but the caller's; `req` carries the caller's cookie. */
-    endAll(env: Env, session: AdminSession, req: Request): Promise<void>;
+    /**
+     * Deletes every session of the owner but the caller's; `req` carries the caller's cookie. With `apps`, every app
+     * sign-in the person holds ends too, on this device as on others: in their own apps and in apps they joined, with
+     * the codes that were about to open one. Other people in their apps stay signed in.
+     */
+    endAll(env: Env, session: AdminSession, req: Request, also: { apps: boolean }): Promise<void>;
   };
 }
 
@@ -2359,7 +2502,8 @@ export interface PlanView {
   /** Whether the same plan goes on at `until`: not when it was given or cancelled, a payment is due, or a smaller plan starts then. */
   renews: boolean;
   source: 'stripe' | 'grant' | null;
-  limits: { apps: number; app_members: number };
+  /** `apps` is null for an admin, who may have any number. */
+  limits: { apps: number | null; app_members: number };
   used: { apps: number };
   manage: 'checkout' | 'portal' | null;
   /** When a payment that was not needed was cancelled, for 30 days; else null. */
@@ -2377,12 +2521,12 @@ export interface PlansCore {
   /** The plan in force for `owner`: their row while its `until` is in the future, else Free (the larger plan until `start` has run). Null with billing off. */
   effective(env: Env, owner: Owner): Promise<PlanKey | null>;
   view(env: Env, owner: Owner): Promise<PlanView | null>;
-  /** What `owner` may have now, by the `plan` in force; `plan` null, and the limits those of `LIMITS`, with billing off. */
+  /** What `owner` may have now, by the `plan` in force; `plan` null, and the limits those of `LIMITS`, with billing off. `apps` is not held against an admin. */
   limits(env: Env, owner: Owner): Promise<{ plan: PlanKey | null; apps: number; app_members: number; file_bytes: number }>;
   /** Whether this app is locked: the owner has more apps than their plan allows and it is not one of the most recently opened. False with billing off. */
   locked(env: Env, owner: Owner, appId: string): Promise<boolean>;
-  /** The admin gives an account a plan until a date, with no payment; `free` removes a grant. 409 for an account with a subscription at Stripe. */
-  grant(env: Env, session: { owner: Owner }, owner: Owner, input: { plan?: unknown; until?: unknown; note?: unknown }): Promise<void>;
+  /** The admin gives an account a plan until a date, with no payment; `free` removes a grant. 409 for an account with a subscription at Stripe. Answers what the account has then. */
+  grant(env: Env, session: { owner: Owner }, owner: Owner, input: { plan?: unknown; until?: unknown; note?: unknown }): Promise<HeldPlan>;
 }
 
 export interface BillingCore {
@@ -2509,8 +2653,7 @@ export interface AgentFeedback {
 }
 
 /**
- * Feedback from everyone, for the admin, newest first. A person's note has a `device` and no agent; an agent's has an
- * `agent_name` and a `type`, and no device.
+ * Feedback from everyone, for the admin, newest first: people's notes and their agents'.
  */
 export interface AdminFeedback {
   source: 'person' | 'agent';
@@ -2518,11 +2661,10 @@ export interface AdminFeedback {
   username: string;
   app_id: string | null;
   text: string;
-  device: string | null;
-  agent_name: string | null;
-  type: string | null;
+  /** What a person was on, or which agent it was and the kind of note, in words. */
+  from: string;
   created: number;
-  status: 'new' | 'triaged';
+  done: boolean;
 }
 
 /**
@@ -2620,8 +2762,11 @@ export interface ShareOffer {
   devices: Device[];
   /** The hosts its script may reach. */
   hosts: string[];
-  /** Whether a person with no account may make one with this link: the owner's links have made fewer than `LIMITS.share_accounts`. */
-  can_make_account: boolean;
+  /**
+   * Whether a person with no account may make one with this link: `full` while all the spots are taken, `none` once
+   * the owner's links have made `LIMITS.share_accounts`, or when the owner's own account came by a share link.
+   */
+  new_accounts: 'yes' | 'full' | 'none';
   /** Whether the app has all the people it can have, so nobody can join by the link until there is room. */
   full: boolean;
   expires: number;
@@ -2630,11 +2775,14 @@ export interface ShareOffer {
 /** An app of someone else's, as a person in it sees it. */
 export interface JoinedApp {
   id: string;
+  slug: string;
   name: string;
   url: string;
   icon_url: string;
   accent: string;
   owner_name: string;
+  /** Whether the app takes shares, as `AppListItem` says it. */
+  shares: boolean;
   /** Where to report the app to whoever runs this Handroll, and an email to there that names it. Null where ABUSE_EMAIL is not set. */
   report: { to: string; link: string } | null;
 }
@@ -2653,8 +2801,8 @@ export interface ShareInvite {
  */
 export interface SharingCore {
   /**
-   * A link to a published app. The app's first link also stores `agents`: whether the owner's agents may use its records from
-   * now on (422 `invalid` for anything but true or false). The code is 128 random bits; `url` is `/shared/<code>` on the super host.
+   * A link to a published app. The app's first link also takes `agents` (422 `invalid` for anything but true or false): false
+   * keeps the owner's agents out of its records from now on, as `sharing`'s doing and not the owner's (`ApprovalView.agents_off`), and true changes nothing, since only `setAgents` lets them in. The code is 128 random bits; `url` is `/shared/<code>` on the super host.
    * 409 `quota` with `limit` and `used`, and no link, for an app with as many people as the owner's plan allows.
    */
   offer(env: Env, session: AdminSession, appId: string, agents: unknown): Promise<{ code: string; url: string; link: ShareLink }>;
@@ -2666,8 +2814,11 @@ export interface SharingCore {
   ): Promise<{ people: { id: Owner; name: string; joined: number; suspended: boolean }[]; links: ShareLink[]; shared: boolean; agents: boolean; most: number }>;
   /** Ends an open link. 404 for one that is not open. */
   cancel(env: Env, session: AdminSession, appId: string, linkId: string): Promise<void>;
-  /** Whether the owner's agents may use the app's records. Off also deletes its scratch, a copy of them. 422 `invalid` for anything but true or false. */
-  setAgents(env: Env, session: AdminSession, appId: string, on: unknown): Promise<void>;
+  /**
+   * Whether the owner's agents may use the app's records. Off also deletes its scratch, a copy of them. On takes a fresh touch
+   * of the owner's passkey (400, 401 or 403 without one, as `freshTouch` says). 422 `invalid` for anything but true or false.
+   */
+  setAgents(env: Env, session: AdminSession, appId: string, on: unknown, assertion?: FreshAssertion): Promise<void>;
   /** Ends a person's membership, and with it their sign-ins, codes and notifications, in one batch. 404 for someone who is not in. */
   remove(env: Env, session: AdminSession, appId: string, member: Owner): Promise<void>;
   /** What the link offers. An unknown, used, cancelled or expired code, one to a removed app and one of a suspended owner are one 404 `not_found` with one message. */
@@ -2703,12 +2854,66 @@ export interface ExportCore {
   filename(session: AdminSession, now: number): string;
 }
 
+/**
+ * src/core/forever.ts exports `forever`: what the owner cannot take back, and a copy of everything they keep. Each takes a
+ * fresh touch of their passkey (`freshTouch`), checked after the refusals that need none.
+ */
+export interface ForeverCore {
+  /** `records.purge`. 404 for no such record, 409 `conflict` for one that is not in the trash. */
+  eraseRecord(env: Env, session: AdminSession, appId: string, id: string, assertion: FreshAssertion): Promise<void>;
+  /** `apps.remove`: no button brings the app back. 404 for no such app. */
+  removeApp(env: Env, session: AdminSession, appId: string, assertion: FreshAssertion): Promise<void>;
+  /** `removedApps.erase`. 404 for an app the owner does not have, 409 `conflict` for one that is not removed. */
+  eraseRemovedApp(env: Env, session: AdminSession, appId: string, assertion: FreshAssertion): Promise<void>;
+  /**
+   * What `GET /s/export` takes for one download, within five minutes. 429 `rate_limited` within five minutes of the last
+   * one; a touch that is refused does not start that wait.
+   */
+  exportTicket(env: Env, session: AdminSession, assertion: FreshAssertion): Promise<string>;
+  /** Spends a ticket, whoever presents it. True when it was good, and this account's. */
+  takeExportTicket(env: Env, session: AdminSession, ticket: string | undefined): Promise<boolean>;
+}
+
 /** src/core/feedback.ts exports `feedback`: what people type in the super app's feedback box. */
 export interface FeedbackCore {
   /** 404 `not_found`, storing nothing, when `app_id` is not an app of the sender's. */
   send(env: Env, session: AdminSession, input: { text: unknown; app_id?: unknown; device: unknown }): Promise<void>;
-  /** Every person's and agent's feedback, newest first. Admin only. */
-  all(env: Env, admin: AdminSession): Promise<AdminFeedback[]>;
+  /** Every person's and agent's feedback, newest first. `show`: `open` or `done`. `q` is part of the words or of a username. Admin only. */
+  find(env: Env, admin: AdminSession, find: Find): Promise<Found<AdminFeedback>>;
+  /** Marks a note as done with, or open again. 404 `not_found` when there is none. Admin only. */
+  mark(env: Env, admin: AdminSession, id: string, done: unknown): Promise<void>;
+}
+
+/** What waits on the admin, in a sentence, and the screen where it is dealt with; null where that is not in Handroll. */
+export type GlanceNeed = { text: string; to: string | null };
+
+/**
+ * One card of the admin's overview, in words ready to show: the big `value`, what it is `of` and how it moved (`trend`),
+ * how much of a whole it is (`part`, 0 to 1), what waits on the admin, and the newest few of what it counts. The words
+ * are the server's so that the super app's script stays small.
+ */
+export interface Glance {
+  value: string;
+  of: string;
+  trend: string;
+  part?: number;
+  needs: GlanceNeed[];
+  /** `at`: when, which the page adds to the end of `detail` in the reader's own time. */
+  rows: { label: string; detail: string; at?: number }[];
+}
+
+/** src/core/glance.ts: the admin's overview, a card at a time, so that one that fails spoils no other. 404 `not_found` for anyone else. */
+export interface GlanceCore {
+  people(env: Env, admin: AdminSession): Promise<Glance>;
+  spots(env: Env, admin: AdminSession): Promise<Glance>;
+  waitlist(env: Env, admin: AdminSession): Promise<Glance>;
+  production(env: Env, admin: AdminSession): Promise<Glance>;
+  feedback(env: Env, admin: AdminSession): Promise<Glance>;
+  invites(env: Env, admin: AdminSession): Promise<Glance>;
+  /** Not on the overview, as it reads every live app's list of files: how many live apps name each of the `served` ids, and the apps on one with a known problem, by address. */
+  libraries(env: Env, admin: AdminSession, served: string[], find: Find): Promise<Found<{ id: string; detail: string }>>;
+  /** From the cron: adds the script runs that ended since the last tick to their day's counts, and notes each day's first size of D1. */
+  keep(env: Env, now: number): Promise<void>;
 }
 
 /** The `purpose` of the assertion that removing an account needs. */

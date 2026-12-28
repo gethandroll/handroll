@@ -1,22 +1,46 @@
 import { useState } from 'preact/hooks';
 import { FEEDBACK_DEVICES } from '../../src/contract';
-import { get } from './api';
+import { api, get, send } from './api';
 import { RemoveAccount } from './settings-remove';
 import { RemovedApps } from './settings-removed-apps';
+import { touch } from './signin';
 import { Tell, thisDevice } from './tell';
-import { Back, Heading, useLoad } from './ui';
+import { Back, Heading, Problem, useAction, useLoad } from './ui';
 
-/** Everything the account keeps: a download of it, then the way to delete the account, which says to export first. */
+/** Everything the account keeps, in a file: the passkey first, then the browser goes to the address it is saved from. */
+function Export() {
+  const act = useAction();
+  const [note, setNote] = useState('');
+  const save = () => {
+    setNote('');
+    void act.run(async () => {
+      const { url } = await send(api.export.$post({ json: await touch('nothing was exported') }));
+      location.assign(url);
+      setNote('Your file is on its way.');
+    });
+  };
+  return (
+    <>
+      <p class="muted">One file with your apps and their files, records, activity and settings. It leaves out every key, token and secret.</p>
+      <p>
+        <button type="button" disabled={act.busy} onClick={save}>
+          Export my data
+        </button>
+      </p>
+      <p class="muted" role="status">
+        {note}
+      </p>
+      <Problem>{act.error}</Problem>
+    </>
+  );
+}
+
+/** What the account keeps: a download of it, the removed apps, then the way to delete the account, which says to export first. */
 export const Data = () => (
   <>
     <Back to="/settings" name="Settings" />
     <Heading title="Your data" />
-    <p class="muted">One file with your apps and their files, records, activity and settings. It leaves out every key, token and secret.</p>
-    <p>
-      <a class="button" href="/s/export">
-        Export my data
-      </a>
-    </p>
+    <Export />
     <RemovedApps />
     <RemoveAccount />
   </>

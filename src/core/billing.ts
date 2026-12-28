@@ -53,13 +53,17 @@ async function end(client: Stripe, id: string, message: string) {
 }
 
 /**
- * Cancels a subscription that someone paid for and that was not needed. The refund is by hand: an `Error` in the log
- * alerts the maintainer, a search for `metadata:refund=owed` in Stripe's dashboard lists every one still owed, and
- * Settings tells its owner. The mark comes after both and before the cancel, so a run cut short is taken up by the next
- * one: without the mark it may tell twice, and with it only the cancel is left.
+ * Cancels a subscription that was not needed. What it charged is refunded by hand: an `Error` in the log alerts the
+ * maintainer, a search for `metadata:refund=owed` in Stripe's dashboard lists every one still owed, and Settings tells its
+ * owner. The mark comes after both and before the cancel, so a run cut short is taken up by the next one: without the mark
+ * it may tell twice, and with it only the cancel is left. One that charged nothing, as with a code for the whole price, is
+ * only cancelled.
  */
 async function endPaid(env: Env, client: Stripe, sub: Stripe.Subscription, owner: Owner, why: string) {
-  if (!sub.metadata.refund) {
+  // By its total: one paid from the customer's credit has an `amount_paid` of 0 too, and it cost them that credit.
+  const { status, total } = sub.latest_invoice as Stripe.Invoice;
+  const free = status === 'paid' && total === 0;
+  if (!free && !sub.metadata.refund) {
     await owned(env, owner).prepare('UPDATE plans SET refund = ?2 WHERE owner = ?1').bind(owner, Date.now()).run();
     console.error(new Error(`stripe ${why}: subscription ${sub.id} of account ${owner} was not needed and is cancelled. Refund what it charged, in Stripe.`));
     await atStripe('Stripe did not mark a subscription to refund.', () => client.subscriptions.update(sub.id, { metadata: { refund: 'owed' } }));
@@ -280,6 +284,10 @@ export const billing: BillingCore = {
           // Of what the Stripe account takes, only these. Apple Pay and Google Pay come with cards. The portal's
           // configuration names the same.
           allowed_payment_method_types: ['card', 'link'],
+          // A field for a code made at Stripe. A code that takes off the whole price asks for no card: when it ends, the
+          // renewal has nothing to charge, and the plan lapses as one whose payment failed.
+          allow_promotion_codes: true,
+          payment_method_collection: 'if_required',
           // The owner goes here and nowhere else, so not in client_reference_id: the webhook reads it from the subscription.
           subscription_data: { metadata: { owner } },
           // The name at the top of the page, which is otherwise the Stripe account's.

@@ -9,6 +9,7 @@
 // that were decided go when their owner's agent next asks for one (src/core/apps.ts).
 import { CoreError, LIMITS, type Owner } from '../contract';
 import { crossing, owned, type Batchable } from './db';
+import { newcomerGuard, newcomerRefused } from './newcomers';
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -41,20 +42,23 @@ export const FILE_ROW = 400;
  * Counts the file list a new version starts with towards the day's history, after the statements that write it. Every
  * version keeps its own list, so an app of many files that is published over and over adds rows and no new file bytes.
  */
-export function versionGuard(env: Env, owner: Owner, appId: string, version: number, now: number): Batchable<'owned'> {
-  return owned(env, owner)
-    .prepare(
-      `INSERT INTO usage (app_id, day, counter, n)
+export function versionGuard(env: Env, owner: Owner, appId: string, version: number, now: number): Batchable<'owned'>[] {
+  return [
+    owned(env, owner)
+      .prepare(
+        `INSERT INTO usage (app_id, day, counter, n)
        SELECT ?1, ?2, 'history_bytes', COUNT(*) * ${FILE_ROW} FROM app_files WHERE app_id = ?3 AND version = ?4
        ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + excluded.n
        RETURNING CASE WHEN n <= ${LIMITS.user_history_bytes_per_day} THEN 1 ELSE json_extract('{}', 'history:' || n) END AS within`,
-    )
-    .bind(`owner:${owner}`, new Date(now).toISOString().slice(0, 10), appId, version);
+      )
+      .bind(`owner:${owner}`, new Date(now).toISOString().slice(0, 10), appId, version),
+    newcomerGuard(env, owner, { sql: `(SELECT COUNT(*) * ${FILE_ROW} FROM app_files WHERE app_id = ?5 AND version = ?6)`, binds: [appId, version] }, now),
+  ];
 }
 
-/** The 429 a failed batch stands for, when `historyGuard` is what failed it; else null. It waits until midnight UTC. */
+/** The 429 a failed batch stands for, when `historyGuard` is what failed it, which waits until midnight UTC, or `newcomerGuard`; else null. */
 export function historyRefused(error: unknown, now = Date.now()): CoreError | null {
-  if (!/history:\d+/.test(String(error))) return null;
+  if (!/history:\d+/.test(String(error))) return newcomerRefused(error, now);
   return untilMidnight(
     `This account has written ${LIMITS.user_history_bytes_per_day / 1_000_000} MB of changes to its apps and records today, the most one account may write in a day. Nothing was written.`,
     now,
@@ -77,7 +81,7 @@ const PRUNE_BATCH = 500;
  * The record events the cron may prune once they are old enough. A delete that was not undone is kept: the trash
  * restores a record by undoing it. Events about apps and scripts are few (`historyGuard` bounds a day's) and some are read for good (the
  * latest `script.pause` says why a script stopped), so only record events and `script.run` lines, whose runs go too,
- * are pruned. migrations/0001_init.sql indexes exactly these rows by `created`; the query must repeat the terms.
+ * are pruned here; `IMPORTS` has a read of its own. migrations/0001_init.sql indexes exactly these rows by `created`; the query must repeat the terms.
  */
 const PRUNABLE = "(action LIKE 'record.%' OR action = 'script.run') AND (action != 'record.delete' OR undone_by IS NOT NULL)";
 
@@ -87,15 +91,17 @@ const RUNS = `SELECT r.id FROM script_runs r WHERE r.started < ?1
   AND r.started < (SELECT n.started FROM script_runs n WHERE n.app_id = r.app_id ORDER BY n.started DESC LIMIT 1 OFFSET ${LIMITS.last_runs - 1})
   ORDER BY r.started LIMIT ${PRUNE_BATCH}`;
 const EGRESS = `SELECT id FROM egress_log WHERE created < ?1 ORDER BY created LIMIT ${PRUNE_BATCH}`;
+/** Addresses agents had pictures saved from. Nothing undoes or is undone by one. migrations/0020_picture_imports.sql indexes them. */
+const IMPORTS = `SELECT id FROM events WHERE created < ?1 AND action = 'file.import' ORDER BY created LIMIT ${PRUNE_BATCH}`;
 const IDEMPOTENCY = `SELECT rowid FROM idempotency WHERE created < ?1 ORDER BY created LIMIT ${PRUNE_BATCH}`;
 
 export const history = {
   PRUNE_BATCH,
   /** The reads that pick what a tick prunes: each must find its rows through an index, never by reading the whole table. */
-  PRUNE_READS: [EVENTS, RUNS, EGRESS, IDEMPOTENCY],
+  PRUNE_READS: [EVENTS, IMPORTS, RUNS, EGRESS, IDEMPOTENCY],
 
   /**
-   * Deletes what is older than `LIMITS.history_days` at `now`: record events, script runs, the egress log and
+   * Deletes what is older than `LIMITS.history_days` at `now`: record events, the addresses of imported pictures, script runs, the egress log and
    * idempotency keys, up to `PRUNE_BATCH` of each. Reads across owners, from the five-minute cron.
    *
    * An undo and the event it reversed point at each other (`undoes`, `undone_by`), with foreign keys. The events are
@@ -117,6 +123,7 @@ export const history = {
             db.prepare(`DELETE FROM events WHERE id IN (${doomed})`).bind(ids),
           ]
         : []),
+      db.prepare(`DELETE FROM events WHERE id IN (${IMPORTS})`).bind(before),
       db.prepare(`DELETE FROM script_runs WHERE id IN (${RUNS})`).bind(before),
       db.prepare(`DELETE FROM egress_log WHERE id IN (${EGRESS})`).bind(before),
       db.prepare(`DELETE FROM idempotency WHERE rowid IN (${IDEMPOTENCY})`).bind(before),

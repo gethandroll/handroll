@@ -16,6 +16,8 @@
   --field-line: #8d7259;
   --surface: #f0e4d1;
   --good: #1c6b62;
+  --accent: #5a3423;
+  --on-accent: #fff;
   --black: #17191f;
   --red: #cd2f17;
   --back: #263b57;
@@ -84,7 +86,6 @@ header p { margin: 0; font-size: min(0.8125rem, 4.6vw); line-height: 1.25; }
 #numbers { text-align: right; font-variant-numeric: tabular-nums; color: var(--on-rail-soft); }
 #time { display: block; font-size: min(1.0625rem, 7vw); font-weight: 600; color: var(--on-rail); line-height: 1.2; }
 #open-menu { position: relative; padding: 0 10px; flex-shrink: 0; }
-#dot { position: absolute; top: 8px; right: 6px; width: 9px; height: 9px; border-radius: 50%; background: #ffb84d; }
 
 #table {
   grid-area: table;
