@@ -25,6 +25,11 @@
     "start": "Make me a timer that "
   },
   {
+    "name": "Sound",
+    "line": "Music or noise, made on your phone.",
+    "start": "Make me an instrument that "
+  },
+  {
     "name": "Routine",
     "line": "Work your agent comes back to do, if it can run on a schedule.",
     "start": "Make me an app where, every morning, you "

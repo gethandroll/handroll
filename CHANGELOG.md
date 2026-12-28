@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Every finished example on Explore
+
+Explore has 34 more apps to add as they are: games, among them pool, chess and gin rummy, and apps for spending, training, habits, trips, chores, shopping and reading. Only Marble stays off it, a first 3D scene for agents to start from. There is a new tag, Sound.
+
+If you deployed before this: there is no migration, var or secret.
+
 ## Sign-up with a number of spots, and updates while an app loads
 
 Open sign-up has a number of spots in place of a daily cap: how many accounts may be made without an admin's invite, in all, 100 at first. Open sign-up and links to a shared app both take one, removed accounts keep theirs, and an admin's invite takes none. When all are taken, new people get the waitlist until the admin raises the number, and the admin's devices are told at 80% and at the last. An account that came by a share link can no longer bring in new accounts with links of its own.

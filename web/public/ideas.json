@@ -58,23 +58,24 @@
     "tags": [
       "Tracker"
     ],
-    "about": "A budgeting app: everything you spend, in two taps.",
+    "about": "Type what you spend, tap a category, and see what is left of the month.",
     "gets": [
-      "A number pad, a category, done: two taps to log it",
+      "Type the amount, tap a category, and it is saved",
       "A budget for each category, and what is left in it",
-      "This month against the last six, category by category"
+      "This month against the six before it, in total or by category"
     ],
     "page": {
       "title": "Budget app and daily spending tracker",
-      "description": "Log what you spend in two taps, set a monthly budget for each category, and see what is left. Made exactly how you like it, by your AI.",
+      "description": "Type what you spend, tap a category, set a monthly budget for each category, and see what is left. Made exactly how you like it, by your AI.",
       "body": [
         "A budget is easier to keep when logging a purchase is quick. Tuppence opens on a number pad. You enter the amount, tap a category such as groceries or eating out, and it is saved with today’s date. It works with no signal too, so you can log a purchase while you are still in the shop.",
-        "Each category has its own monthly budget. The home screen shows what is left, in total and by category, with the days still to go. Another screen compares this month with each of the last six. Rent, phone bills and other costs that repeat are entered once, and the app adds them on their day.",
+        "Each category has its own monthly budget. The first screen shows what is left in total, with the days still to go, and a tap on it shows each category. Another screen compares this month with each of the last six. Rent, phone bills and other costs that repeat are entered once, and the app adds them on their day.",
         "Your AI makes Tuppence on Handroll around your currency, your categories and the day your month starts. If you already track spending somewhere else, give your AI an export and it can add your past purchases. When your budget changes, or you want a new screen, ask for it."
       ]
     },
     "devices": [],
-    "ask": "A spending tracker that I will use every day. Logging a purchase must take two taps: the app opens on a number pad, I type the amount and tap a category, and it is saved with today's date. A note, and a different date, are optional. Start me with groceries, eating out, transport, bills, home, fun and other; let me add, rename and reorder categories and give each a colour. I give each category a monthly budget. The home screen shows what is left to spend this month, in total and for each category, as bars that fill, with the days left in the month. A second screen lists every purchase by day, with search, and I can edit or delete one, with undo. A third compares this month with each of the last six, category by category. Costs that repeat every month, such as rent or a phone contract, I enter once with their day, and the app adds them on that day. Keep every amount as a whole number of the smallest unit of my currency, so that the sums are exact. It must work with no signal, because I will use it at the till. If I give you an export from the budgeting app I use now, read it, work out what its columns mean rather than assuming them, match its categories to mine, and add my past spending as records before anything else. Ask me first for my currency, the day of the month my month starts, and a budget for each category. Call it Tuppence. Accent #ffe08a. Icon: two copper coins, the front one showing a 2, on pale yellow."
+    "ask": "A spending tracker for every day. The app opens on a number pad: I type the amount and tap a category, and it is saved with today's date. A note, another day, the account or another currency can be added first. It also takes refunds, income and transfers. Start me with groceries, eating out, transport, bills, home, fun, health and other, and let me add, rename, reorder and colour them. I set a budget for the month, for everything or for each category. The first screen shows what is left and the days to go; a tap shows each category, with costs still to come counted. A second screen lists the entries by day or on a calendar, with search. A third shows where the money went, and this month against the six before it. Costs that repeat, such as rent, I enter once and they count themselves on their day. I can bring in a CSV or Excel file from my bank or another app, and take everything out. Keep amounts as whole numbers of the smallest unit, so the sums are exact. Entries, repeats, categories, accounts and files are records. It works with no signal. Ask me first for my currency, the day my month starts, and my budgets. Call it Tuppence. Accent #c266cc. Icon: two copper coins, the front one showing a 2, on orchid purple. Start from the example tuppence: read it with get_example.",
+    "example": "tuppence"
   },
   {
     "slug": "iron",
@@ -84,56 +85,110 @@
       "Tracker",
       "Timer"
     ],
-    "about": "Your lifts, set by set, in a gym log.",
+    "about": "A gym log: last time’s numbers beside each set, and a rest timer that starts itself.",
     "gets": [
-      "Your own routines, and today’s workout one tap away",
-      "Last time’s weight and reps beside every set",
-      "A rest timer, and a chart of every lift over time"
+      "Last time’s weight and reps beside each set, and one tap to repeat them",
+      "A rest timer that starts when you log a set, as long as you choose",
+      "A chart for each exercise, and a star when you beat your best"
     ],
     "page": {
       "title": "Gym log and workout tracker for lifting",
       "description": "Log every set in a tap or two, with last time’s weight and reps beside it, a rest timer, and a chart per lift. Made exactly how you like it, by your AI.",
       "body": [
-        "Iron is a strength training log that shows what you lifted last time next to every set. Repeating it takes one tap. Changing the weight or reps takes two, with large plus and minus buttons. A rest timer starts when you log a set, and you choose how long it runs for each exercise.",
-        "Set up push, pull and legs, or a routine of your own, and start today’s workout from the first screen. You can swap, add or skip an exercise partway through. Afterwards, each lift has a chart over time and your records: heaviest weight, most reps and best estimated one-rep maximum.",
-        "It works with no signal, for gyms in basements, and the screen stays on while you train. Your AI makes it on Handroll in kilograms or pounds, with the routine you follow and a starting library of 40 exercises. If your gym log can export your history, your AI can add your past workouts."
+        "Iron is a strength training log that shows what you lifted last time next to every set. Repeating it takes one tap. To change the weight or reps, tap the number and use the number pad or its plus and minus buttons. A rest timer starts when you log a set, and you choose how long it runs for each exercise.",
+        "Set up push, pull and legs, or a routine of your own, and start today’s workout from the first screen. You can swap, add or skip an exercise partway through. Afterwards, each lift has a chart over time and your records, such as the heaviest weight and the best estimated one-rep maximum.",
+        "It works with no signal, for gyms in basements, and the screen stays on while you train. Your AI makes it on Handroll in kilograms or pounds, with the routine you follow and a starting library of 776 exercises. If your gym log can export your history, your AI can add your past workouts."
       ]
     },
     "devices": [],
-    "ask": "A strength training log for the gym. I build routines (push, pull, legs, or my own), each a list of exercises with a target number of sets and reps. Starting a workout opens the first exercise with a row for each set. Each row shows what I lifted last time; logging a set is one tap to repeat it, or two to change the weight or the reps with large plus and minus buttons. Logging a set starts a rest timer on the screen, with a sound and a vibration at the end; let me set the rest for each exercise. I can swap, add or skip an exercise mid-workout, and the screen stays on while a workout runs. Finishing saves the workout with its date, how long it took and the total weight moved. A history screen lists past workouts. Each exercise has a chart of its best set over time and my records: heaviest weight, most reps, best estimated one-rep maximum. Start me with a library of 40 common barbell, dumbbell, machine and bodyweight exercises grouped by muscle, and let me add my own. It must work with no signal, because gyms are in basements. If I give you an export from the gym log I use now, read it, work out what its columns mean rather than assuming them, match its exercises to mine, and add my past workouts as records before anything else. Ask me first whether I lift in kilograms or pounds, and which routine I follow. Call it Iron. Accent #39424e. Icon: a cream dumbbell with orange collars, tilted, on gunmetal grey."
+    "ask": "A strength training log for the gym. I build routines, each a list of exercises with sets and reps, and the one I did longest ago comes first. Each set shows what I lifted last time; one big button logs it, and a number pad with plus and minus buttons changes the weight or the reps. It shows which plates go on each side of a barbell. Logging a set starts a rest timer, set for each exercise, with a sound and a buzz at the end while the app is open. Let me mark warm-ups, drop sets and sets to failure, pair exercises as supersets, time a hold, and swap, add or take out an exercise halfway through. The screen stays on while I train. Star a set that beats my best, and draw a chart for each exercise, workouts a week and my body weight. Start me with a library of common exercises with instructions and three starter routines, and let me add my own. Workouts, routines, my own exercises and weigh-ins are kept as records. I can correct a past workout, bring in a CSV from the gym log I use now, and take all my workouts out as one. It works in kilograms or pounds, and with no signal. Call it Iron. Accent #80ff80. Icon: a dark steel dumbbell with orange plates, tilted, on bright green. Start from the example iron: read it with get_example.",
+    "example": "iron"
   },
   {
     "slug": "notch",
     "name": "Notch",
     "shelf": "daily",
     "tags": [
-      "Tracker",
-      "Reminders"
+      "Tracker"
     ],
-    "about": "A habit tracker, and a run you will not want to break.",
+    "about": "A habit tracker: one tap cuts today’s notch, and a run forgives one miss.",
     "gets": [
-      "Today’s habits on one screen, one tap each",
-      "Your current run and your longest, for every habit",
-      "The whole year as a grid of days, and a nudge in the evening"
+      "One tap to mark a habit done, or one for each glass of water",
+      "A run that forgives one miss, and days off that do not count",
+      "Your whole year as a grid, for one habit or all of them"
     ],
     "devices": [],
-    "ask": "A habit tracker. I keep a handful of habits. Each has a name, a colour, and how often it is due: every day, on certain weekdays, or so many times a week. The first screen is today: each habit due today is a large button that I tap to mark done, and tap again to undo; a habit that counts, such as glasses of water, takes one tap for each, up to its target. Beside each is its current run. A habit's own page shows the current and the longest run, the share of due days I kept in the last 30, and the whole year as a grid of days, darker where it was done. A day I was ill or away can be marked as skipped, which does not break a run. I can fill in yesterday if I forgot, but nothing older than a week. Each evening at 8 a script sends my phone one notification listing the habits still not done today, and sends nothing when all are done; so the app needs a switch for notifications. It must work with no signal. If I give you an export from the habit tracker I use now, read it, work out what its columns mean rather than assuming them, and add my history as records before anything else. Ask me first which habits I want to start with, and my time zone. Call it Notch. Accent #b9a6ff. Icon: a tally of four black strokes with a red one across them, on lilac."
+    "ask": "A habit tracker. Each habit has a name, a colour, and how often it is due: every day, on certain weekdays, or so many times a week. The first screen is today: I tap a habit to cut its notch, with a short buzz, and can undo it. A habit that counts, such as glasses of water, takes one tap for each up to its target, or I type the number. Beside each is its current run. One miss does not end a run, but a second one soon after does; let me choose strict runs for a habit instead. A day I was ill or away can be marked as a day off, and a habit can be paused, and neither counts as a miss. A habit's own page shows its current and longest run, how much I kept lately, a month where I can correct any past day, and the whole year as a grid. Another page shows every habit's year as a grid. I can put a habit away and keep its history. Show how many are left today as a number on the app's icon. If I share the app, each person keeps their own habits. Habits, marks and pauses are kept as records, and I can export them as a CSV. It works with no signal, and sends no notifications. Ask me first which habits I want to start with. Call it Notch. Accent #b9a6ff. Icon: a red tally stick with notches cut along its top and a yellow blade above the last, on lilac. Start from the example notch: read it with get_example.",
+    "example": "notch"
   },
   {
     "slug": "hush",
     "name": "Hush",
     "shelf": "daily",
     "tags": [
-      "Timer"
+      "Timer",
+      "Sound"
     ],
-    "about": "Sleep and focus sounds, made on your phone.",
+    "about": "Rain, waves and noise to sleep by, made on your phone, with a timer that fades.",
     "gets": [
-      "Rain, waves, wind, fire, and white, pink and brown noise",
-      "Layers mixed with a slider each, and saved as named mixes",
-      "A sleep timer that fades out, and a focus timer with a soft chime"
+      "18 sounds, from rain on a tin roof to a night train and brown noise",
+      "Layers mixed by loudness, and saved as named mixes",
+      "A timer from 15 minutes to four hours that fades out at the end"
     ],
     "devices": [],
-    "ask": "A sound machine for sleep and focus. It makes every sound on the phone itself, with no sound files: rain, waves, wind, a crackling fire, and white, pink and brown noise. Each sound is a layer with its own volume slider, so I can lay rain over brown noise, and save a mix under a name to play again with one tap. A sleep timer of 15, 30 or 60 minutes, or my own, fades the sound out over its last minutes and stops. A focus timer runs 25 minutes of work and 5 of rest, both changeable, with a soft chime at each change, and counts the rounds. The sound must keep playing with the screen locked and the phone face down: if Web Audio alone stops when the screen locks, render the mix to a looping buffer and play it through an audio element. Play and stop is one large button, on a dark screen that is easy on the eyes at night. It needs no signal. Call it Hush. Accent #1c3557. Icon: a cream rain cloud with pale blue rain, on midnight blue."
+    "ask": "A sound machine for sleep. It makes every sound on the phone itself, with no sound files: rain, a tin roof, thunder, waves, a stream, cave drips, wind, leaves, fire, crickets, frogs, a purring cat, a night train, a fan, a plane cabin, and white, pink and brown noise. Each sound is a large sticker: a tap turns it on or off, and a finger drawn across it sets how loud it is, so I can lay rain over brown noise. I save a mix under a name, kept as a record, and play it again with one tap. A timer from 15 minutes to four hours makes the sound quieter over its last five minutes and stops it, and shows the time it will be silent. Make the night as one long sound file, with the fade in it, and play it through an audio element, since a phone may stop what a page makes once it is locked. Some phones stop it even so: give me a test that says how long it played with the phone locked, tell me when the sound was cut off, and let me keep the screen on, nearly dark. The screen is black, for use at night, and dims by itself when left alone. It works with no signal. Call it Hush. Accent #00d652. Icon: a pale mint drop asleep, with pink cheeks, on bright green. Start from the example hush: read it with get_example.",
+    "example": "hush"
+  },
+  {
+    "slug": "rota",
+    "name": "Rota",
+    "shelf": "daily",
+    "tags": [
+      "Shared"
+    ],
+    "about": "A chore rota that says whose turn it is and why, and keeps the turns fair.",
+    "gets": [
+      "Whose turn it is today, with the reason in a sentence",
+      "Days away do not count, so nobody comes home to a debt of chores",
+      "Points for each chore, a score by week or month, and goals to save for"
+    ],
+    "devices": [],
+    "ask": "A chore rota for the people I live with. Today shows my own turns first, then everybody else's, what is done when needed, and what is coming up; one tap marks a chore done, and undo takes it back. A chore comes round every day, on certain weekdays, on a day of the month, every few days, some days after it was last done, once, or when needed. Whoever is furthest behind an equal share goes next, and the app says why in a sentence. I can pass a turn or give it to somebody, or say that somebody else did it. Days away are left out, so nobody owes turns when they come back. If two of us mark the same turn, it counts once. Each chore is worth one to five points; a score shows who did how much by week, by month or since the start, and we can set goals with a reward, for one person or for everybody. Each person has a colour and a shape. Children can take turns without an account, and one phone or tablet can be used by everybody. Start me with a list of common chores to tick. People, chores, turns done and passed, days away and goals are kept as records. It works with no signal. Ask me first who lives here. Call it Rota. Accent #590000. Icon: a white, blue and red spinner board with a yellow broom as its pointer, on dark red. Start from the example rota: read it with get_example.",
+    "example": "rota"
+  },
+  {
+    "slug": "tallyho",
+    "name": "Tallyho",
+    "shelf": "daily",
+    "tags": [
+      "Tracker"
+    ],
+    "about": "A counter for anything, with one big tap, goals and a history that stays.",
+    "gets": [
+      "One tap to count, on as many counters as you like",
+      "A goal to reach or a limit to stay under, starting over by itself",
+      "Charts by day, week, 30 days or year, with the time of every count"
+    ],
+    "devices": [],
+    "ask": "A counter for anything I like: coffees, laps, birds, late trains. The list shows each counter as a wide coloured band with its number, and a tap on the number adds one. Opened, a counter fills the screen and all of it is the button. Below it I can take one off, undo, type a number with another time or a note, or start over. Each counter has a name, a pair of colours, how much a tap adds and, if I want one, a goal to reach or a limit to stay under. It can start over by itself each day, each week on Monday or each month, or only when I say so, and its history always stays. Keep each count as a record of its own with its time, never a running total, so that two phones counting at once both count; quick taps can go into one record. The history has a chart by day, week, 30 days or year, the total, the most in a day, and every count listed by day, which I can take out again. I can put a counter away and bring it back, keep the screen on while one is open, and save everything as a spreadsheet. A tap buzzes where the phone can. It must work with no signal. Call it Tallyho. Accent #ff9ecf. Icon: a red tally counter that reads 17, with a white button and a yellow ring, on pink. Start from the example tallyho: read it with get_example.",
+    "example": "tallyho"
+  },
+  {
+    "slug": "trolley",
+    "name": "Trolley",
+    "shelf": "daily",
+    "tags": [
+      "Shared"
+    ],
+    "about": "One shopping list for the household, sorted by aisle, that works with no signal.",
+    "gets": [
+      "Type milk or 6 eggs, and it goes under its own aisle",
+      "One list on everybody’s phone, with who asked for what and who got it",
+      "The usuals a tap away, and the last shop put back in one"
+    ],
+    "devices": [],
+    "ask": "A shopping list for my household, on everybody's phone. I type a thing, with how many if I like, such as 6 eggs, and it finds its own aisle. I can paste a whole list, one thing on each line. If a thing is on the list already, say so and keep the larger number rather than listing it twice. Things are shown aisle by aisle; I can put the aisles in the order I walk them, rename, add and delete them, and move a thing to another aisle for everyone. A tap puts a thing in the trolley, drawn at the top as it fills, and finishing the shop takes what we got off the list. Say who asked for a thing and who got it, and tell me when somebody else changes the list. Never move the rows under my thumb while I use them. A thing can have a note, such as which kind, and one shop it must come from, and I can show one shop alone. Things we have had before wait as the usuals, most often first, and the last shop can be put back in one tap. The screen stays on while I shop. Undo what I do. The things and the aisles are kept as records. It works with no signal, and what two of us change meanwhile is joined. I can send the list as text. Call it Trolley. Accent #ff9500. Icon: a yellow shopping trolley with a milk carton and a green apple in it, on orange. Start from the example trolley: read it with get_example.",
+    "example": "trolley"
   },
   {
     "slug": "pawnroll",
@@ -250,14 +305,15 @@
       "Game",
       "Daily"
     ],
-    "about": "A daily word game: one hidden word, seven guesses.",
+    "about": "A daily word game: one hidden word, seven guesses, marked in pen.",
     "gets": [
       "One six-letter word a day, the same all day, in seven guesses",
-      "Letters circled, underlined or struck through as you close in",
-      "Your runs and your spread of guesses, shared without the letters"
+      "Letters ringed or struck out, with arrows that say which way to move them",
+      "Words of your own hidden on days you choose, with a clue"
     ],
     "devices": [],
-    "ask": "A daily word game in the look of a detective's notebook. Each day has one hidden six-letter word, the same all day, chosen from the date. I have seven guesses, each a real word, written in ink on lined paper. After each guess every letter is marked: circled in red if it is in the right place, underlined in blue if it is in the word but elsewhere, and struck through in grey if it is not in the word. The marks differ in shape as well as colour, so they can be read without colour, and the page never looks like a grid of coloured squares. An on-screen keyboard shows what I know about each letter with the same marks. A stats screen shows games played, games won, my current and best run of days, and how many guesses my wins took, as bars. I can share the result as text: one row of symbols for each guess and no letters, with ● for the right place, ○ for in the word and · for not in it. Keep the word lists, the answers and the words allowed as guesses, in a file of the app, and keep the game in progress and every finished game as records. It needs no signal. Call it Hunch. Accent #c4325e. Icon: a magnifying glass over a red question mark, on raspberry."
+    "ask": "A daily word game in the look of a notebook. Each day has one hidden six-letter word, the same all day, chosen from the date. I have seven guesses, each a real word. After each guess every letter is marked in pen: ringed if it is in its place, an arrow if it is in the word but further left or right, and struck out if it is not in the word. The marks differ in shape, so they can be read without colour. The on-screen keyboard carries the same marks, and a real keyboard works too. Strict rules, if I turn them on, make every guess fit all the marks so far. A calendar lets me play past days, counted apart. A numbers screen shows my current and best run of days and how many guesses my wins took, as bars. I can share the result as text with no letters: ○ for in its place, ← and → for the arrows and · for not in the word. When I ask, hide words of our own on days to come, three to ten letters each with a clue, as records, and never tell me what they are. Keep the word lists in files of the app, and each day's game as a record. It works with no signal. Call it Hunch. Accent #365900. Icon: a pale notebook page with a purple H ringed in amber pen, on dark green. Start from the example hunch: read it with get_example.",
+    "example": "hunch"
   },
   {
     "slug": "sorted",
@@ -267,14 +323,15 @@
       "Game",
       "Daily"
     ],
-    "about": "A daily grouping puzzle, written around what you like.",
+    "about": "A daily grouping puzzle: sixteen words, four hidden groups of four.",
     "gets": [
-      "Sixteen words to sort into four groups of four",
-      "“One away” when three are right, and four mistakes allowed",
-      "Puzzles your agent writes from what you are into"
+      "Sixteen words to sort into four groups of four, with a puzzle each day",
+      "“One away” when three are right, and the fourth mistake ends it",
+      "Puzzles your agent writes about your own life"
     ],
     "devices": [],
-    "ask": "A daily word puzzle in the look of a post room. Sixteen words, each on a cream envelope, are to be sorted into four groups of four that share something, such as kinds of pasta, words before \"house\" or rivers of Europe. I choose four and submit them. If all four belong together they go into a pigeonhole labelled with what links them; if three of them do, it says \"one away\". Four mistakes end the game, and the groups still unsolved are then filed for me. Groups run from easiest to hardest, marked with one to four stamps rather than colours, and solved groups line up in that order. I can shuffle the envelopes and clear my choice. The puzzles are records that you write: when I ask, write a week of them from what I like, one for each day, each with one group of every difficulty and a few words that seem to fit two groups but only one answer. The app shows one puzzle a day, in order, and keeps each game as a record; a stats screen shows games played, puzzles solved, my run of days and the mistakes I made. When the puzzles run out, it says to ask you for more. It needs no signal. Ask me first what I am into. Call it Sorted. Accent #2f7a50. Icon: a cream rack of four pigeonholes holding envelopes, one of them yellow, on green."
+    "ask": "A daily word puzzle in the look of a cabinet of drawers. Sixteen words, each on a paper slip, are to be sorted into four groups of four that share something, such as joints, things on a washing line or words that make one word with \"board\". I choose four and shut the drawer. If all four belong together, the drawer says what links them; if three of them do, it says \"one away\". Four mistakes end the game, and the groups still unsolved are then shown to me. Groups run from easiest to hardest, marked with one to four holes. I can shuffle the slips and clear my choice. Build in 55 puzzles, one for each day, the same for everyone, coming round again after the last. Each has words that seem to fit two groups but only one answer, and at the end it says what was there to fool me. You can also write puzzles about my own life as records, and one can stay locked until a date such as a birthday. Keep my game of each puzzle as a record; a count screen shows puzzles sorted, my run of days and the mistakes I made. I can share a result without giving the words away. Sound with a switch. It can be played with no signal. Call it Sorted. Accent #ffb3a7. Icon: a dark drawer with orange, white and yellow slips sticking out and a yellow handle like a grin, on pale pink. Start from the example sorted: read it with get_example.",
+    "example": "sorted"
   },
   {
     "slug": "offcuts",
@@ -293,6 +350,290 @@
     "devices": [],
     "ask": "A block puzzle made of scraps of cloth. The square is eight by eight. I am dealt three pieces at a time and drag each one on, held a little above my finger, or place it by taps or keys; pieces do not turn. When a row or a column is full it clears, several at once score more, and clearing again soon makes a run that multiplies the points. The next hand comes when all three are placed. Deal fairly: check that every hand can be placed in some order before dealing it, start gently, and never look at my score. The game ends when no piece left fits. One undo a game. Besides the endless game there is a cloth of the day that starts the same for everyone, where only my first try counts. The game in progress survives closing the app. My best scores are kept as records, and if I share the app with my household we see each other's. Draw the cloth and its stitches yourself, with no image files. Sound and buzz can be turned off. It works with no signal. Call it Offcuts. Accent #e0246e. Icon: a cream L of cloth with pinked edges and a raspberry running stitch, and a scrap of yellow, on hot pink. Start from the example offcuts: read it with get_example.",
     "example": "offcuts"
+  },
+  {
+    "slug": "bluechalk",
+    "name": "Blue Chalk",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "3D"
+    ],
+    "about": "Pool in 3D with real spin, against three opponents, a friend beside you or alone.",
+    "gets": [
+      "Eight-ball and nine-ball, with a referee who knows the rules",
+      "Twenty lessons and tricks, each with a button that shows the shot",
+      "A cue ball you can draw, follow, swerve and jump"
+    ],
+    "devices": [],
+    "ask": "Pool on a 3D table with real physics and spin. I tap a ball or turn the aim, choose where the tip strikes the cue ball, pull the cue back and let go; raising the cue lets me swerve and jump. I can see the table from above or from behind the cue, and the arrow keys and space work on a computer. Eight-ball and nine-ball by the world rules, with every foul judged and explained, or alone, clearing the table in the fewest shots. I play one of three opponents, a rookie, a regular and a shark, or a friend beside me on the same phone, one rack or first to three or five. The opponent plays through the same physics as I do, with a hand that shakes more the weaker it is. A school has thirteen shots to learn and seven tricks: each says what to do, checks that I did it, says why I missed, and can show me. Past the hit, guide lines can be long, short or off, and I can watch the last shot again. A game I leave can be gone back to. Racks I finish alone or against the app, lessons done and games under way are kept as records. Sound can be turned off. It works with no signal. Call it Blue Chalk. Accent #ff66ff. Icon: a cube of blue chalk with a hollow worn in the top and a white band round it, on bright pink. Start from the example bluechalk: read it with get_example.",
+    "example": "bluechalk"
+  },
+  {
+    "slug": "branchline",
+    "name": "Branch Line",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "3D",
+      "Daily"
+    ],
+    "about": "Draw railway lines across a paper country, join its towns and watch them grow.",
+    "gets": [
+      "Draw a line with your thumb and the trains start to run",
+      "A new country every day, and any other by its number",
+      "Seasons with floods, snow and fallen trees, or a calm game with no losing"
+    ],
+    "devices": [],
+    "ask": "A railway game on a country that looks folded from coloured paper, in 3D. I draw lines from town to town with my thumb and trains run on them. People wait with a sign for the kind of place they want, such as a market, a mill or the harbour, and change trains by themselves. Towns grow as they are served, and new ones appear. Bridges, tunnels and flyovers use up arches, which I get back when I take the track up. Each season brings another train and a choice of gifts, such as a new line, two arches or two carriages, and its own trouble: floods in spring, crowds in summer, leaves and fallen trees in autumn, snow in winter. A town with too many waiting gives up, and when three have, the railway closes and I am told what closed it. A calm game has no losing. Every number is a country of its own, the same on every phone, and there is one for today. I can undo, pause, speed it up, ride along with a train and save a picture. Each country is kept as a record, so I can go on with it later. Sounds and music can be turned off. It works with no signal. Call it Branch Line. Accent #66cc00. Icon: a white railway line with a yellow branch and a round station with a house in it, on bright green. Start from the example branchline: read it with get_example.",
+    "example": "branchline"
+  },
+  {
+    "slug": "browbeat",
+    "name": "Browbeat",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "The party game on your forehead: friends give clues, you guess the word.",
+    "gets": [
+      "Nod down when you have it, tip up to pass, or tap instead",
+      "Eighteen decks of over a hundred cards, and any you write",
+      "Up to four teams, with the score kept as the phone goes round"
+    ],
+    "devices": [],
+    "ask": "A party game for one phone. I hold it sideways to my forehead with the screen to my friends, who explain, act or hum the word without saying it. I nod the phone down when I guess it and tip it up to pass, and coming back upright brings the next card; if the phone does not tell its tilt, or I prefer it, we tap instead. A round starts with a count of three and lasts 60, 90 or 120 seconds, and laying the phone down pauses it. No card comes back until the whole deck has been seen. At the end all the cards are listed, and a tap corrects one marked wrong. We can play in up to four teams with the score kept. Write eighteen decks of a hundred cards or more: things to act out, films, animals, food, songs to hum, jobs, sayings, famous people from the past, places and so on, with an easy one for children. Each deck has a face of its own with the card on its forehead. I can star and hide decks and write my own, which are kept as records, so you can write one for me when I ask. Sound can be turned off. It works with no signal. Call it Browbeat. Accent #ffdb00. Icon: two big eyes looking up at a pink card on the forehead, on yellow. Start from the example browbeat: read it with get_example.",
+    "example": "browbeat"
+  },
+  {
+    "slug": "crossstitch",
+    "name": "Cross Stitch",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "Number clues along the edge, and the right squares make a picture in thread.",
+    "gets": [
+      "90 pictures on five levels, from 5 squares wide to 25",
+      "Never a guess: a hint shows the next step and says why",
+      "Pictures of your own to stitch, drawn by your agent"
+    ],
+    "devices": [],
+    "ask": "A picture puzzle in cross stitch. Numbers beside each row and above each column say how long its runs of stitches are, in order, and when all the right squares are stitched the picture is sewn in its colours and gets its name. Ninety pictures on five levels, from 5 by 5 to 25 by 25, each checked by a solver that reads one row or column at a time, so none needs a guess. I drag to fill a run, and nothing is stitched until I lift my finger. There is a tool to mark squares bare, undo, and a hint that shows the next step with its reason. A mistake is put right at once, unless I turn that off. Large cloths can be zoomed and moved. The first picture teaches me as I go. Finished pictures make a quilt, and I can send one as an image. Keep how far I am with each picture as a record, with time, mistakes and hints, so that I can go on from another phone. You can draw pictures for me as records, such as my cat: rows of letters, one for each square. The app checks each one and, if it would need a guess, says what to put right. Sound and buzz can be turned off, the keyboard works too, and so does playing with no signal. Call it Cross Stitch. Accent #12f5b4. Icon: a heart in pink cross stitches with a needle and thread, on mint green. Start from the example crossstitch: read it with get_example.",
+    "example": "crossstitch"
+  },
+  {
+    "slug": "fivebones",
+    "name": "Five Bones",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "3D"
+    ],
+    "about": "A dice game for the family: five dice, thirteen boxes and up to three throws a turn.",
+    "gets": [
+      "Flick real-looking dice across the table, and tap the ones to keep",
+      "Alone, against the phone, or passed round up to six people",
+      "Throws sealed before the game starts, which anyone can check after it"
+    ],
+    "devices": [],
+    "ask": "A dice game for the family on one phone. Each turn I throw five dice, keep the ones I like with a tap and throw the rest again, up to twice, then score in one of thirteen boxes: ones to sixes, three alike, four alike, three and two, four in a row, five in a row, five alike, and anything. The six number boxes earn 35 more when they reach 63, and each later five alike earns 50 more. I flick the dice and they roll in 3D with real physics. I can play alone, against the phone at three strengths, or pass it round up to six people. Before the first throw the phone draws a secret and shows its seal; all the dice come from that secret, and when the game is over it opens, so anyone can check that nothing was changed. A game left unfinished can be gone back to. Each finished game is kept as a record with its players, sheets and throws, and a score book shows wins, averages, the best game and the best in each box. Games from an old paper score book can be written in too, with only names and totals. Sound can be turned off. It works with no signal. Call it Five Bones. Accent #7a22ff. Icon: a cream and orange die standing on its corner, showing one, two and three, on violet. Start from the example fivebones: read it with get_example.",
+    "example": "fivebones"
+  },
+  {
+    "slug": "gloamburst",
+    "name": "Gloamburst",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "Carry the last lantern through the night while the dark closes in. You only move.",
+    "gets": [
+      "One thumb to walk, while your light and tools strike by themselves",
+      "Twelve tools and twelve charms, which pair up into twelve blends",
+      "Three great creatures, six lanterns, and five nights, each harder"
+    ],
+    "devices": [],
+    "ask": "A survival game for one thumb. I carry the last lantern through the night while a crowd of creatures closes in, hundreds of them later on. I only move, by dragging or with the arrow keys; my light and tools strike by themselves. The sparks I gather raise my level, and each level offers three cards to choose from: a new tool, a charm, or a better one of what I hold. There are twelve tools, such as a kite on a string, and an ember fox, and twelve charms that change how all my tools work. A tool at its fifth level blends with its own charm into something stronger. Three great creatures come in a night, each showing what it is about to do; when the last falls, dawn comes and I have won. Six lanterns begin a night in different ways, five of them won by deeds, and five nights get harder, each opened by seeing the dawn on the one before. A night I leave can be gone on with. Each finished night is kept as a record with its time, lantern and tools, and a night book shows my best. Music, sounds and buzz can be turned off, with settings for a calm picture and softer nights. It works with no signal. Call it Gloamburst. Accent #fcfc60. Icon: a pink lantern with a yellow flame and a purple frame, on pale yellow. Start from the example gloamburst: read it with get_example.",
+    "example": "gloamburst"
+  },
+  {
+    "slug": "hairpin",
+    "name": "Tornanti",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "3D",
+      "Daily"
+    ],
+    "about": "Race the clock and the ghosts down nine mountain roads and a new one every day.",
+    "gets": [
+      "One thumb steers and brakes; the gas looks after itself",
+      "Tar, dirt and snow, with crests, drops and hairpins to slide round",
+      "Four medals a road, each a ghost you can race"
+    ],
+    "devices": [],
+    "ask": "A 3D driving game for one thumb, down mountain roads against the clock. I slide my thumb to steer and pull it down to brake; the gas looks after itself. On a computer the arrow keys drive. Turning in and braking at once makes the tail slide. There are nine roads, each with one thing to teach: steering, braking before the bend, sliding, dirt, crests, a road with no rail, snow, nine hairpins in a row, and everything at once. There is also a new road every day, made from the date, the same on every phone, and proven on the phone by drivers made of rules before I get it. Each road has bronze, silver, gold and ace medals, and each medal is a run that was driven, so I can race its ghost as well as my own best. Show how far ahead or behind I am on the way, warn me of the next bend, and let me start again in one tap. My quickest run on each road is kept as a record of what my hands did, so it can be driven again to check its time. If I share the app, we race each other's ghosts. Sound can be turned off, and there is a setting for less motion. It works with no signal. Call it Tornanti. Accent #0054c0. Icon: a dark road winding in hairpins with a white dashed line and a pink arrowhead at its end, on blue. Start from the example hairpin: read it with get_example.",
+    "example": "hairpin"
+  },
+  {
+    "slug": "herbarium",
+    "name": "Herbarium",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "Daily"
+    ],
+    "about": "Mahjong solitaire with pressed flowers, where every sheet can be cleared.",
+    "gets": [
+      "24 tables of stacked tiles, with no clock and no adverts",
+      "A sheet for each day, and the last seven to go back to",
+      "60 flowers to collect in an album, each with a line about it"
+    ],
+    "devices": [],
+    "ask": "Mahjong solitaire with pressed flowers on the tiles. I tap two flowers that are the same and both are taken; a tile is free when nothing lies on it and its left or right side is open. The aim is to clear the table. Deal every sheet so that it can be cleared, and have no clock. There are 24 tables, from 24 tiles to 78, and numbered sheets go through them from few tiles to many; I can also pick a table myself. Each day has a sheet of its own, the same all day, with the last seven days to go back to and a count of days in a row. Undo goes back to the start, a hint lights a pair, and says so when there is no way on from here, and a shuffle deals what is left so that it can be cleared. Tiles that are not free are darker, which I can turn off. There are 60 flowers, all drawn in code, each with its name and a line about it. A flower goes into my album when I clear a sheet it is on, and is in full bloom after five. Keep each cleared sheet as a record with its pairs, hints, shuffles and flowers. A sheet I leave stays as it was. Sound can be turned off, arrow keys work on a computer, and it works with no signal. Call it Herbarium. Accent #b8e61a. Icon: a white daisy on a pink tile in front of a blue tile, on lime green. Start from the example herbarium: read it with get_example.",
+    "example": "herbarium"
+  },
+  {
+    "slug": "knocktwice",
+    "name": "Knock Twice",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "Gin rummy against three opponents, each behind a door of their own.",
+    "gets": [
+      "Pip knocks fast, Otto waits for gin and Vera remembers all you throw",
+      "Your hand sorts itself and the scoring is done for you",
+      "One hand that teaches a beginner, and hints that say why"
+    ],
+    "devices": [],
+    "ask": "Gin rummy for one player against three opponents, each behind a door with eyes in its slot. Pip knocks as soon as it may, Otto waits for gin, and Vera remembers what I take and throw. They know only what a player in their place could know. My hand sorts itself into sets and runs and shows what my loose cards count; I can also move the cards about. I draw from the pack or the pile, throw one, and knock with two taps. Score knock, undercut, gin and big gin for me and show how the hand ended. For new games I choose to knock with 10 or less, with what the first card says, or gin only, and play to 50, 100 or 250. One hand teaches a beginner step by step, a hint says what to do and why, and a sheet shows all the cards I have seen. Each door keeps its own game, so I can leave one and come back to it. Each finished hand but the lesson is kept as a record, and a page shows hands and games won and points a hand, by door and over time. Four colours for the suits, quick opponents and sound can each be turned on or off. It works with no signal. Call it Knock Twice. Accent #00662f. Icon: a pink playing card drawn as a door, with two eyes in its slot and a round knocker, on dark green. Start from the example knocktwice: read it with get_example.",
+    "example": "knocktwice"
+  },
+  {
+    "slug": "longgame",
+    "name": "Long Game",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "Shared"
+    ],
+    "about": "Chess against eight players, 3,000 puzzles, and slow games with a friend.",
+    "gets": [
+      "Eight players from a beginner to one few people could beat",
+      "A review that says in words what went wrong, and lets you try again",
+      "Puzzles near your level; the ones you miss come back later"
+    ],
+    "devices": [],
+    "ask": "Chess to play and to learn from. Eight players of rising strength live in the app, from Chick, who has just learned the moves, to Owl, whom few people could beat; the weaker ones make the mistakes that people of their strength make. I can take moves back and ask for a hint, or two of us can play at one phone. After a game the engine goes through it on the phone, draws how my chances went, and picks up to three moves that cost me most: for each it says in words what went wrong and what was better, and lets me try it again. There are 3,000 puzzles from an open database, chosen near my level, by theme if I like, and one I miss comes back soon, then after days, until I know it. I will share the app with a friend: we play slow games with no clock, each on our own phone, and can offer a draw. Games, moves with friends and puzzles are kept as records. When I ask, read my games and missed puzzles and write me a lesson, two or three sentences on the one thing to remember, as a record the app shows. Sound can be turned off. All but the games with a friend works with no signal. Call it Long Game. Accent #4dffff. Icon: a dark purple knight with a pink mane on a pink base, on bright cyan. Start from the example longgame: read it with get_example.",
+    "example": "longgame"
+  },
+  {
+    "slug": "marmalanche",
+    "name": "Marmalanche",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "3D",
+      "Daily"
+    ],
+    "about": "Tower defence on a street of steps, to stop spilt fruit reaching a wedding table.",
+    "gets": [
+      "Eight kinds of stall to build, each with two sides to improve",
+      "Six streets, and a new one every day where only your first try counts",
+      "Eight recipes to find where stalls reach the same fruit"
+    ],
+    "devices": [],
+    "ask": "A tower defence game in 3D on a street of steps. A lorry at the top spills its fruit, which rolls and bounces down towards a wedding table at the bottom, and goes round whatever I build, all but the grapes. I spend coins on eight kinds of stall, such as mallets, knives, gelato, a jam pan and a fan. Each has two sides with three improvements, and going far on one side closes the rest of the other. Where certain stalls reach the same fruit they make a recipe, eight in all, kept in a recipe book as I find them. Fruit that gets through stains the tablecloth of 20 squares, and up to three stars go to the cleanest cloths. Six streets of 12 to 18 spills, each opened by keeping the one before, and a gentle hill setting for an easier game. Once a spill I can tip a bucket of ice. Also a street of the day, the same on every phone, that goes on until the cloth is gone: only my first try counts, on a board of everyone in the app. Keep wins, days and recipes as records. Pause, undo, three speeds, and switches for sounds and music. Results wait on the phone when there is no signal. Call it Marmalanche. Accent #8f0099. Icon: a shiny orange with a green leaf bouncing down white and yellow steps, on purple. Start from the example marmalanche: read it with get_example.",
+    "example": "marmalanche"
+  },
+  {
+    "slug": "potshots",
+    "name": "Potshots",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "Two gardens, a wall, and vegetables to throw over it, for two people and one phone.",
+    "gets": [
+      "Ten vegetables that drill, bounce, float, stink or explode",
+      "Play a friend on one phone, or one of three opponents the phone plays",
+      "Ground that breaks and falls, and a cat that can bat a throw back"
+    ],
+    "devices": [],
+    "ask": "A throwing game for two people on one phone, or me against the phone. Two gardens with a wall between them, and three plant pots on each side with 100 health each. We take turns: pull back, let go, and a vegetable flies over the wall. In the same wind, the same pull gives the same throw, and the pot's last throw is shown, so aim can be corrected. The wind holds for two rounds. Before throwing, a pot can hop up to four times. Ten vegetables: potatoes never run out, and the rest are few, such as a carrot that drills, a beetroot that bounces, a broccoli that floats down and a pumpkin that comes once. The ground breaks, and what has nothing under it falls. A cat on the wall, when awake, bats throws back. The first throw of a match does half harm, and from round 11 hits do more. Three opponents to play: easy, fair and fierce. Two players have 40 seconds a turn, which can be switched off. It ends on a newspaper front page with a throw to watch again slowly. Keep each match as a record, and let a match go on after the app is closed. Sounds, music and a buzz, with switches. It can be played with buttons or a keyboard. Call it Potshots. Accent #ff1230. Icon: a blue flowerpot with a surprised face and green leaves, on bright red. Start from the example potshots: read it with get_example.",
+    "example": "potshots"
+  },
+  {
+    "slug": "quicklime",
+    "name": "Quicklime",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "A world of 46 substances that melt, burn, freeze and grow, with 34 puzzles to solve.",
+    "gets": [
+      "46 substances to pour, and a book of 79 finds to fill by trying things",
+      "34 puzzles in five chapters, with three marks to earn on each",
+      "Worlds to build, save and share with the people in your app"
+    ],
+    "devices": [],
+    "ask": "A world of falling sand to play with. I choose one of 46 substances, such as water, sand, lava, ice, acid or seeds, and pour it with a finger. They fall, flow, melt, burn, freeze, grow and blow up when they meet, each by its own rules. Three brush sizes, a rubber, undo, pause, a faster speed, and a view that shows heat and reads the temperature under my finger. A book notes each of 79 things the first time I make it happen. Beside free play, 34 puzzles in five chapters: pour, mix, heat, life and think. Each has three marks: solved, solved with little, and solved in two ways. There are hints, and an answer to watch if I am stuck. Six worlds to start from; I can save my own, and everyone in the app sees them. You can write puzzles as records: the app checks each one and plays its answer before it shows it. Keep worlds, solved puzzles and the book as records, and keep the world I am in on the phone just as I left it. Switches for sound and for a buzz when a puzzle is solved. What I do with no signal is kept and sent later. Call it Quicklime. Accent #78e1c3. Icon: a tipped purple flask pouring glowing orange and pink, on pale mint. Start from the example quicklime: read it with get_example.",
+    "example": "quicklime"
+  },
+  {
+    "slug": "ravel",
+    "name": "Ravel",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "A word game on a loop of thread: trace letters to find every word, with no clock.",
+    "gets": [
+      "600 levels, with a picture stitched for each one you finish",
+      "Hints earned by finding extra words, five to a hint",
+      "Patterns your agent sews from names and places you know"
+    ],
+    "devices": [],
+    "ask": "A calm word game sewn on cloth. Letters lie on a loop of thread, and I trace from one to the next to spell a word. Each word I find is stitched into its place where the words cross. When all are in, the level is done and sews a picture; twelve pictures make a cloth. Loops start at three letters and grow slowly to seven. Make 600 levels, and after those bring the longer loops round again, words chosen afresh, so there is always a next one. No clock and nothing to lose. I can also tap the letters one by one, or type. Real words that are not on the cloth count as extra: five of them earn a hint, and a hint sews in one letter. I start with three hints, and a finished cloth gives two more. A button mixes the letters. You can sew patterns for me as records, from names and places I know: two to 14 words that fit one loop of at most nine letters, and the app says which words do not fit. Keep finished levels as records, so I can go on from another phone. Switches for sound and buzz. It can be played with no signal and sends what I did later. Call it Ravel. Accent #dc14e6. Icon: a yellow cloth patch with an R cut out of it, a needle and white thread, on magenta. Start from the example ravel: read it with get_example.",
+    "example": "ravel"
+  },
+  {
+    "slug": "westering",
+    "name": "Westering",
+    "shelf": "fun",
+    "tags": [
+      "Game",
+      "3D",
+      "Daily"
+    ],
+    "about": "Fly a cloth glider over a chain of islands into the sunset, with one thumb.",
+    "gets": [
+      "Dive for speed, let go, and swoop back up",
+      "New islands every day, the same for everybody who flies them",
+      "Twelve marks to earn, each with a new sail, and a calm flight with no end"
+    ],
+    "devices": [],
+    "ask": "A gliding game in three dimensions. I fly a cloth glider from a cliff over a chain of islands towards the setting sun, and the score is how far I get. One thumb anywhere on the screen flies it: sideways to lean, down to dive, up to hold the nose up; on a computer the arrow keys do. Speed from a dive carries me up again. Warm air under clouds lifts me, so does the side of a hill the wind blows on, and a whale's breath throws me up. Strings of sparks hold the sun up a little, a lantern saves me once, and hoops give other wings and a new lantern. A fast glider skips off the sea and a slow one ends there; from land I kick off again for 15 seconds of light. The islands are made from a number: the day's number is the same for everybody, and I can fly random ones or type a number. A calm flight has no end and no score. Twelve marks, such as flying 5,000 metres or skipping off the sea three times, each give a new sail. Keep my best flights and those that earn a mark as records, and if I share it, show everybody's farthest today. Wind, sounds and music can be turned off. It works with no signal. Call it Westering. Accent #e0006c. Icon: a white cloth glider with purple wing tips in front of a yellow sun over the sea, on hot pink. Start from the example westering: read it with get_example.",
+    "example": "westering"
+  },
+  {
+    "slug": "whereabouts",
+    "name": "Whereabouts",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "Find places, capitals and rivers on the map, in rounds that bring back your misses.",
+    "gets": [
+      "195 places to find on the map, and capitals and rivers too",
+      "What you miss comes back sooner, and what you know comes seldom",
+      "Sets of your own, such as the towns of a holiday, added by your agent"
+    ],
+    "devices": [],
+    "ask": "A map game. It names a place and I tap it on the map. I choose places, capitals or rivers, then Africa, Europe, Asia, North and Central America, the Caribbean, South America, Oceania or the world, and a round of ten, all of them, or just looking around with the names shown. I have three tries, then it shows me and waits for my tap there, and asks again a few questions later. A tap in open sea costs nothing. I pinch to zoom, and where places crowd under my finger the map moves closer by itself. Ask the 193 members of the United Nations and its two observers, or every inhabited place on the ISO list if I choose, and follow the United Nations' map for borders. Keep each round as a record, and work out from those what I know: found at the first try two rounds running. Later rounds bring back what I missed first. Show my best round of each kind and a list of my misses. Sets of my own are records you write, each place with its name and position: look every position up, for a wrong one teaches a wrong place. Sound can be turned off, arrow keys and Enter work on a computer, and it works with no signal. Call it Whereabouts. Accent #00c2ff. Icon: a black map pin with Africa in black on a yellow disc, on sky blue. Start from the example whereabouts: read it with get_example.",
+    "example": "whereabouts"
   },
   {
     "slug": "bars",
@@ -327,23 +668,24 @@
     "tags": [
       "Shared"
     ],
-    "about": "A trip planner: the plan, the bookings and the packing.",
+    "about": "Holds one trip: what is next, every booking, papers and packing, with no signal.",
     "gets": [
-      "Each day of the trip in order, with times and addresses",
-      "Every booking and its confirmation number, even with no signal",
-      "A packing list for each traveller, ticked off as you go"
+      "What is next, with its time, its address and its confirmation number",
+      "Tickets and vouchers as pictures or PDFs, there with no signal",
+      "A packing list to share, and one for each traveller"
     ],
     "page": {
       "title": "Trip planner with itinerary and packing list",
       "description": "Keep one trip’s daily plan, bookings, confirmation numbers and packing lists together, even with no signal. Made exactly how you like it, by your AI.",
       "body": [
-        "Jaunt is a travel app for one trip: yours. It opens on today, with what happens next, where it is and the booking that goes with it. Every day of the trip is laid out in order with times and addresses, and you can show any address in large type to a taxi driver.",
-        "Paste your confirmations to your AI and it adds the flights, trains, hotels, cars and tables, each with its dates, address, confirmation number and cost. They are there when you have no signal abroad. Ideas for places to eat or things to see wait in a list until you move them onto a day.",
-        "Share the app with the people coming along, each with their own Handroll account, and everyone sees the same plan. Each person has a packing list to tick off on their own phone. When you are home again, Jaunt shows what the trip cost. Ask your AI for changes at any point along the way."
+        "Jaunt is a travel app for one trip: yours. It opens on today, with what happens next, where it is and the booking that goes with it. Every day of the trip is laid out in order, each time as it is in its own place, and you can open an address in a map or copy it.",
+        "Paste your confirmations to your AI and it adds the flights, trains, hotels, cars and tables, each with its dates, address, confirmation number and cost. They are there when you have no signal abroad. Boarding passes and vouchers go in as pictures or PDFs, and open full size when you need to show them.",
+        "Share the app with the people coming along, each with their own Handroll account, and everyone sees the same plan. Each person has a packing list to tick off on their own phone. Jaunt also adds up what the trip costs, in each currency. Ask your AI for changes at any point along the way."
       ]
     },
     "devices": [],
-    "ask": "An app for one trip, and only that trip. It keeps three things. First, the days: each day of the trip in order, with what is planned, at what time and where. Second, the bookings: flights, trains, places to stay, cars and tables, each with its dates and times, address, confirmation number and cost. I will paste my confirmations to you and you add them as records; I can also add and edit them myself. Third, a packing list for each traveller, ticked off as we pack. I will share the app with whoever is coming, so all of us see the plan and each ticks off their own list on their own phone. The app opens on today: what happens next, where it is, and the booking that goes with it. Any address can be shown full-screen in large type, to hold up to a taxi driver. Let me share a link from my phone into the app as an idea for the trip (somewhere to eat, something to see) and move ideas onto a day later. Everything must work with no signal, because I will be abroad. When the trip is over, show what it all cost. Ask me first where and when I am going, and who with. Call it Jaunt. Accent #0aa39a. Icon: a cream luggage tag on turquoise."
+    "ask": "An app for one trip, and only that trip. It opens on what is next: how long until it, where it is, and its confirmation number large enough to read out, with a tap to copy it or open the address in a map. Bookings are flights, trains, places to stay, cars, tickets and anything else, each with its times, address, confirmation number and cost. Keep each time in the time zone of its own place, and show the time at home beside it. A plan lists the trip day by day, today first, and warns me of a night with nowhere to sleep. I will paste my confirmations to you and you add them as records; I can also add and edit them myself, or share text or a file into the app from my phone. Boarding passes and vouchers are kept as pictures or PDFs and open full size with the screen kept on. There is a shared packing list and one for each traveller, with starter lists for a beach, a city, the cold and others. Add up the cost in each currency. I will share the app with whoever is coming, and we all see and change the same trip. It must work with no signal once it has been opened. Ask me first where and when I am going, and who with. Call it Jaunt. Accent #c0f060. Icon: a tilted white and blue suitcase with a red sun on it, on lime green. Start from the example jaunt: read it with get_example.",
+    "example": "jaunt"
   },
   {
     "slug": "smallhours",
@@ -380,14 +722,15 @@
     "tags": [
       "Routine"
     ],
-    "about": "A learning app: lessons your agent writes for you.",
+    "about": "Study cards made from your notes, that come back just before you forget them.",
     "gets": [
-      "A course cut to fit your deadline, a few minutes a day",
-      "Cards that come back just before you forget them",
-      "The days left, and whether you are on pace"
+      "Hand over your notes, and your agent drafts the cards for you to keep",
+      "Two taps a card: show the answer, then say how it went",
+      "A date for a deck, with new cards spread over the days before it"
     ],
     "devices": [],
-    "ask": "An app to learn one thing by one date: enough Portuguese for a week in Lisbon, the Highway Code before my test, the names of everyone at my new job. Before you build, ask me what I want to learn, by when, how many minutes a day I have, and what I already know. Then write the course yourself, as records: short lessons in order, and for each lesson a set of cards with a prompt on the front and the answer on the back. Size the course to fit the days I have. Each day the app shows today's lesson and then tests me on cards, old and new. I say whether I knew each one; cards I get wrong come back sooner and cards I know come back later (spaced repetition, with each card's next date kept on its record). The first screen shows the days left, today's session, and whether I am ahead or behind. It must work with no signal. Set up a routine: once a week, read my results and rewrite the lessons still to come around what I keep getting wrong. Call it Swot. Accent #f0287c. Icon: three flashcards fanned out, on hot pink."
+    "ask": "A study app of question and answer cards. Two taps a card: I show the answer, then say again, hard, good or easy, and each card comes back just before I would forget it. The first screen says how many cards wait today. After a break, spread what is waiting over days, let me choose the pace, and say when it is cleared. A deck can have a day I need it by, and its new cards are then spread over the days before. I can practise without moving any dates, take back an answer, fix or pause a card, and put pictures and sounds on it. I paste my notes, and you make cards from them as drafts, each with the line it came from; nothing is asked until I keep it. I can also write cards myself, or bring in a deck from a file. Decks, cards, notes and my answers are kept as records. I can study with no signal, and the answers are sent later. Set up two routines: each morning, make cards from new notes and offer better versions of cards I keep missing; each evening, send one notification if cards are waiting. Ask me first what I am learning, and at what hour to remind me. Call it Swot. Accent #1fdb35. Icon: three flashcards fanned out, purple, white and pink, the front one with a curved arrow, on bright green. Start from the example swot: read it with get_example.",
+    "example": "swot"
   },
   {
     "slug": "pace",
@@ -422,14 +765,15 @@
     "tags": [
       "Shared"
     ],
-    "about": "Shared expenses with no adverts: who paid, who owes, and how to settle.",
+    "about": "Who paid and who owes, among friends or flatmates, and how to settle up.",
     "gets": [
-      "A tab for each trip or household, split equally, by shares or exactly",
-      "Any currency at a rate you enter, and balances at a glance",
-      "Shared with the others, and settled in the fewest payments"
+      "Split equally, by shares, by percent, by exact amounts, or with extras",
+      "Any currency, at a rate you enter, and balances at a glance",
+      "Who should pay whom, in few payments, to be square"
     ],
     "devices": [],
-    "ask": "An app for sharing costs, which I will share with the others so that each of us adds what we paid from our own phone. Each tab is a trip or a household, with its people and its currency. An expense has what it was, who paid, how much, the date, and how it is split: equally among some or all of us, by shares (such as 2 to 1), or by exact amounts. An expense in another currency is converted at a rate I enter. Balances show who is owed and who owes, and a settle-up screen works out the fewest payments that clear every debt; I mark each payment made when it happens. Each expense shows who added it. A summary of the tab can be shared as text, for anyone who does not have the app. Keep every amount as a whole number of the smallest unit of its currency, so the sums are exact, and give any penny left over from a split to someone rather than lose it. If I give you an export from the shared-expenses app I use now, read it, work out what its columns mean rather than assuming them, and add its groups, people and expenses as records before anything else. It must work with no signal, and two of us adding at once must lose nothing. Ask me first for my first tab: who is in it, and its currency. Call it Tab. Accent #4d6cd8. Icon: a cream receipt torn in two, on blue."
+    "ask": "An app for sharing costs, which I will share with the others so that each of us adds what we paid from our own phone. Each tab is a trip, a flat or an evening, with its people and its currency; people need no account to be in it. An expense has what it was, how much, the date, who paid, one person or several, and how it is split: equally, by exact amounts, by shares, by percent, or equally with more or less for some. Refunds count too. An expense in another currency is converted at a rate I enter. Balances show who gets back and who owes. A settle-up screen works out as few payments as it can, and I mark each one paid; the app moves no money. A history shows who added or changed what, and a deleted entry can be put back. If two of us seem to have entered the same thing, ask. Someone who moves out keeps their balance and is left out of new expenses. A summary can be sent as text, and the entries saved as a spreadsheet. Keep amounts as whole numbers of the smallest unit, so the sums are exact. Tabs, people, expenses and payments are records. It works with no signal. Ask me first who is in my first tab, and its currency. Call it Tab. Accent #b3e5ff. Icon: a receipt torn in two, one half white and one lime yellow, on pale blue. Start from the example tab: read it with get_example.",
+    "example": "tab"
   },
   {
     "slug": "everafter",
@@ -448,6 +792,42 @@
     "devices": [],
     "ask": "A bedtime story app for my child, as a pop-up book. The book opens and paper scenery stands up off the page; turning the page folds it away and raises the next. A story is a record of four to six pages, and each page's picture is data too: a place, paper pieces with their positions, who is in it and the light, drawn from a kit, so a new scene needs no new code. I set up my child and our pets as paper figures, and they star in every story. At any time I can note a line about today, such as a first swim or a wobbly tooth. Set up a routine: each evening at half past six, write tonight's story from my notes, as writing.md in the app's files says, then send me a notification that it is ready. The stories are gentle and end in sleep, with nothing frightening. The words are large and calm, and the device's own voice can read them aloud. Every story is kept, and I can star favourites. It needs no signal to read. Ask me first for my child's name and age, what they love, our pets, and my time zone. Call it Ever After. Accent #ef8354. Icon: an open pop-up book with a night sky, a star and a moon standing up from it, on coral. Start from the example everafter: read it with get_example.",
     "example": "everafter"
+  },
+  {
+    "slug": "stowaway",
+    "name": "Stowaway",
+    "shelf": "season",
+    "tags": [
+      "Tracker"
+    ],
+    "about": "A packing list in photos: what is in each box, and a label that opens its list.",
+    "gets": [
+      "Take photos as you pack, and name the things later",
+      "Search that says which box a thing is in",
+      "A label for each box: scan it in the app and its list opens"
+    ],
+    "devices": [
+      "camera"
+    ],
+    "ask": "An app for moving house or filling a store room, so I know what is in each box. I open a box and photograph things one after another as they go in; names can wait, and it counts how many have none. Boxes go inside places and other boxes, as deep as I like. A thing can have a number, a worth, a serial number or barcode, tags, a note and several photos. Search finds a thing even with a slip in the spelling and says where it is. Each box has a short code, and I can print a label with a QR code, eight, two or one to a page, marked fragile, heavy, open first or keep dry. Scan a label in the app, or type its code, and the box's list opens, with no signal too. Mark boxes as packed. Move many things at once, undo, and put back what was deleted. A manifest of one box or of everything shows the count and the worth, to print or save as a spreadsheet. Keep boxes and things as records. Several people may pack at once: if two of us change the same thing, say so and lose nothing quietly. With no signal, changes wait on the phone and are sent later. It needs the camera. Call it Stowaway. Accent #0000d8. Icon: two eyes peeping out of an orange crate under a white lid, on deep blue. Start from the example stowaway: read it with get_example.",
+    "example": "stowaway"
+  },
+  {
+    "slug": "tablecloth",
+    "name": "Tablecloth",
+    "shelf": "season",
+    "tags": [
+      "Tracker"
+    ],
+    "about": "Times tables for one child: each fact learned sews a square onto a picnic cloth.",
+    "gets": [
+      "Know an answer on three different days, and its square is sewn on",
+      "A missed answer is explained with dots, and comes back in the same round",
+      "You pick the tables, and can leave a note for your child"
+    ],
+    "devices": [],
+    "ask": "Times tables practice for one child, from 2 up to 10 or 12. The tables are a picnic cloth, a square for each answer. A round is twelve questions, answered on a number pad. When an answer comes right and quickly on three different days, its square is sewn on and stays; 6 × 7 and 7 × 6 are one fact and fill both squares. Never show a clock. A wrong answer is explained with rows of dots and an easier fact to go by, and comes back later in the round. A \"show me\" button does the same for one my child does not know. The next day starts with what was missed, and known facts come back after longer and longer gaps. A finished row brings a dish to the picnic, and the whole cloth a feast. Behind a button held for two seconds, a page for me: the facts to practise, what was done on which day, which tables to ask, how many seconds count as knowing it by heart, and a note for the first screen. Keep rounds and settings as records, so you can read the answers and tell me what to practise. Read questions aloud where the phone has a voice. Sounds with a switch. Rounds are kept on the phone with no signal and sent later. Call it Tablecloth. Accent #0078ff. Icon: four bright patterned squares of cloth with a large cream times sign, on blue. Start from the example tablecloth: read it with get_example.",
+    "example": "tablecloth"
   },
   {
     "slug": "checkit",
@@ -497,16 +877,17 @@
     "name": "Hindsight",
     "shelf": "keeps",
     "tags": [
-      "Reminders"
+      "Tracker"
     ],
-    "about": "A journal: one line a day, and this day in other years.",
+    "about": "A journal: one line a day, and what you wrote on this day in other years.",
     "gets": [
-      "Today’s line, written in under a minute",
-      "The same date in earlier years, right beneath it",
-      "A nudge at nine if today is still blank"
+      "The same date in earlier years, right beneath today’s line",
+      "Each line back after a week, a month and 100 days too",
+      "A photo for each day, a search, and a zip of it all to keep"
     ],
     "devices": [],
-    "ask": "A journal of one line a day. The app opens on today with the cursor ready: I write a sentence or two, up to about 300 characters with a quiet counter, and pick a mood from five faces if I want to. It saves as I type. Directly underneath it shows what I wrote on this same date in every earlier year, newest first; that is the point of the app. I can go to any day from a calendar that marks the days I wrote on, and fill in or edit a day I missed. A search finds any word I have ever written. A year view shows the twelve months as rows of days, coloured by mood, with the number of days written. Let me set one question to show as the placeholder, such as \"What will you remember about today?\". Each evening at 9 a script sends my phone one notification if today is still blank, and nothing otherwise; so the app needs a switch for notifications. Once a year I will ask you to read the year back and tell me what you notice. It must work with no signal. If I give you an export from the journal I use now, read it, work out what its fields mean rather than assuming them, and add my past entries as records, one for each day, before anything else; keep a long entry whole. Ask me first for my time zone, and whether I want the mood faces. Call it Hindsight. Accent #5a3422. Icon: a cream notebook held shut by a black band, with a red ribbon hanging out, on dark brown."
+    "ask": "A journal of one line a day. The app opens on today, ready to write, with a question as the placeholder that is another each day and can be changed for the next. It saves as I type, at any length, and a day can have a photo. Until four in the morning it opens on yesterday if nothing is written there yet. Directly underneath it shows what I wrote on this same date in other years, newest first; that is the point of the app. A line also returns after a week, a month and 100 days. I can go to any day from a calendar that marks the days I wrote on, and fill in or edit a day I missed. An old photo goes on the day it was taken. A search finds any word, month or year. What I share from another app is added to today. Keep one record for each day. It sends no reminders. I can write with no signal, and it is sent later. Everything can be saved as a zip with the photos. If I give you an export from the journal I use now, read it, work out what its fields mean rather than assuming them, and add my past entries before anything else; keep a long entry whole. Call it Hindsight. Accent #ff5c9d. Icon: three overlapping cards in white, yellow and blue, the front one with a dark line and a red cursor, on pink. Start from the example hindsight: read it with get_example.",
+    "example": "hindsight"
   },
   {
     "slug": "drip",
@@ -534,5 +915,58 @@
     },
     "devices": [],
     "ask": "A tracker for my subscriptions. Each has its name, price and currency, how often it renews (weekly, monthly, yearly or every so many months), the next renewal date, how I pay for it, and a note. The first screen lists them by next renewal, with what they cost a month and a year in total, and each renewal date moves on once it passes. A script sends me a notification three days before each renewal, so the app needs a switch for notifications. When I mark one to cancel, it goes on a list with its cancellation link, until I mark it cancelled. When I ask, and once a month as a routine, search my email for receipts and renewal notices, add any subscription that is missing, update a price that has changed, and tell me what you changed. If I give you my bank's CSV, read it, work out what its columns mean rather than assuming them, find the charges that repeat, and add them as subscriptions before anything else, for me to confirm. It must work with no signal. Ask me first for my currency and my time zone. Call it Drip. Accent #f05d3b. Icon: a cream tap dripping a copper coin, on orange-red."
+  },
+  {
+    "slug": "spines",
+    "name": "Spines",
+    "shelf": "keeps",
+    "tags": [
+      "Tracker"
+    ],
+    "about": "Your own bookshelf: what you read, how far you are, and what comes next.",
+    "gets": [
+      "A spine drawn for each book, as thick as its pages",
+      "How far you are, your pace, and the days to go",
+      "A year of reading: your goal, a pile for each month, a picture to share"
+    ],
+    "devices": [],
+    "ask": "A reading log that looks like a bookshelf. Each book is a spine drawn in code: its thickness comes from the number of pages, its cloth, lettering and pattern from its title, author, series and genre, and books of one series match. I can change the colour, the letters and the design. A book is one I want to read, am reading, have finished, or stopped. While I read I enter the page or the percent, and see my pace and the days to go. When I finish, I give it stars, in halves if I like, and write what I thought. I can note who I lent it to. The books I want to read next are a pile, each with why I want it, and a button picks one for me. Arrange the shelf by year, author, colour or stars, and let me search it. A page for the year shows my goal, a pile for each month and a few facts, and makes a picture to share. Books and years are kept as records. I can bring in a CSV from the book app I use now, asked about doubles, and take my books out again. If I share the app, each person has their own shelf. It works with no signal. I will ask you to look up pages and series, and to suggest books with a reason. Call it Spines. Accent #b90000. Icon: three books on a shelf, yellow, pale pink and a leaning sky blue one, on red. Start from the example spines: read it with get_example.",
+    "example": "spines"
+  },
+  {
+    "slug": "stamped",
+    "name": "Stamped",
+    "shelf": "keeps",
+    "tags": [
+      "Tracker"
+    ],
+    "about": "A travel map: a stamp for every place you have been, kept as a passport.",
+    "gets": [
+      "Tap a place to stamp it: been, want to go, or lived there",
+      "A passport of your stamps, by region or by year",
+      "A picture of your map to share, with the years or without"
+    ],
+    "devices": [],
+    "ask": "A map of the world to stamp. I tap a place and choose: been, want to go, or lived there. The map can be flat or drawn as four round seals, and where a place is hard to see, a ring makes it easy to tap. Count my places out of 195, the United Nations members and its two observers, with 54 more places such as Greenland counted beside them, and explain that count in plain words. I can add places of my own, counted apart, and pin them on the map. Where the map leaves land undecided, ask me whose stamp I mean. I can also find a place by name, by another name for it or by its capital. Each place takes visits, by year, month or day, and a note. A passport shows my stamps page by page, by region or by year. Make a picture of my map and stamps to share or save, tall or square, with the years only if I like, and never with my notes. Keep each stamp as a record, so you can stamp places from my old itineraries when I ask. Undo for changes, and a short buzz on stamping. With no signal, keep changes on the phone and send them later. Call it Stamped. Accent #590047. Icon: a pale passport stamp with an aeroplane in a violet ring, on dark plum. Start from the example stamped: read it with get_example.",
+    "example": "stamped"
+  },
+  {
+    "slug": "thump",
+    "name": "Thump",
+    "shelf": "keeps",
+    "tags": [
+      "Sound"
+    ],
+    "about": "A beat maker that turns any noise you record into a creature on a pad.",
+    "gets": [
+      "Hold an empty pad, make a noise, and it is yours to play",
+      "Sixteen pads, sixteen sounds to start with and six effects to hold down",
+      "Tap a beat in on the nearest step, then send it as a sound file"
+    ],
+    "devices": [
+      "microphone"
+    ],
+    "ask": "A beat maker with sixteen pads. I hold an empty pad and make a noise, up to 8 seconds, and it becomes a creature drawn from the shape of its sound, which shouts when it is hit. Trim the silence around a recording and bring its level up. The app has sixteen sounds of its own, such as a kick, a snare, a hat and a bass, all made in code with no sound files; leave the bottom row empty for mine. A loop is 1, 2 or 4 bars of 16 steps. I tap hits in while it plays, after a bar of count-in, and each goes to the nearest step, or I set them on a grid, loud or soft. I can set the tempo from 50 to 200, or tap it, and add swing. Each pad has its start, end, pitch and loudness, and can play backwards or be silent. Six effects work for as long as I hold them: stutter, rewind, brake, dive, crush and echo. There are three beats to start from, and undo. Keep each beat and each recording as a record, saved as I go, and let me send a beat as a sound file. On a computer the keys play the pads. Without the microphone the rest still works, and it plays with no signal. Call it Thump. Accent #000059. Icon: a shaggy lime green creature with big eyes and its mouth wide open, on midnight blue. Start from the example thump: read it with get_example.",
+    "example": "thump"
   }
 ]
