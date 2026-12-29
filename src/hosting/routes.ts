@@ -15,8 +15,8 @@ import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { actorOf, apiRoutes } from './api';
 import { grantExpiredPage, installPage, messagePage } from './pages';
 import { isPage, platformFile, serviceWorker, webManifest } from './platform';
-import { NO_GRANTS, appCsp, fileCsp, permissionsPolicy } from './policy';
-import { ICONS, SECURITY, appPage, blobBody, file, fileHeaders, fileTarget, iconPng, libraryAnswer, nonceOf, notModified } from './serve';
+import { BARE_CSP, NO_GRANTS, appCsp, fileCsp, permissionsPolicy } from './policy';
+import { ICONS, SECURITY, appPage, blobBody, file, fileHeaders, fileTarget, appIcon, libraryAnswer, nonceOf, notModified } from './serve';
 import { iconHeaders } from '../icon';
 import { libraryFile } from '../libraries';
 import { clockShim, readRunCookie } from '../preview-run';
@@ -48,7 +48,7 @@ hostingRoutes.onError((error, c) => {
 });
 
 const csp = (nonce: string) =>
-  `default-src 'self'; img-src 'self' https: data:; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+  `default-src 'self'; img-src 'self' data:; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; connect-src 'self'; frame-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 /** Every HTML response: the app policy with a fresh nonce, never cached by the browser (the nonce is per response). */
 function page(c: C, render: (nonce: string) => unknown, status: 200 | 400 | 403 | 404 | 429 = 200) {
@@ -61,16 +61,26 @@ function page(c: C, render: (nonce: string) => unknown, status: 200 | 400 | 403 
     'content-security-policy': csp(nonce),
     'permissions-policy': permissionsPolicy(grants),
     ...extra,
-    ...SECURITY,
   });
 }
 
 /** The answer to a page opened once too often from one address: a sentence, as every page here gives. */
 const tooManyPage = (c: C) => page(c, (n) => messagePage(n, 'Too many tries', TOO_MANY), 429);
 
-// An Expo export names every file under _expo/static/ by a hash of its content, so the browser keeps it for a year
-// without asking again. Private: an app's files are its owner's alone, and no shared cache may keep them.
-const cacheOf = (path: string) => (path.startsWith('_expo/static/') ? 'private, max-age=31536000, immutable' : 'no-cache');
+// On every answer, errors and redirects too. Cross-Origin-Resource-Policy: all apps are one site, so a page of one sends
+// the visitor's cookie when it loads an address of another as an image or a script. The browser now refuses it the
+// answer, which told whether it loaded and how large it was. An app's own pages, and whoever opens an address, still get it.
+const EVERY_ANSWER = Object.entries({ ...SECURITY, 'cross-origin-resource-policy': 'same-origin' });
+hostingRoutes.use('*', async (c, next) => {
+  await next();
+  for (const [name, value] of EVERY_ANSWER) c.header(name, value);
+});
+
+// No answer goes out without a policy. A 304 has its file's already.
+hostingRoutes.use('*', async (c, next) => {
+  await next();
+  if (!c.res.headers.has('content-security-policy')) c.header('content-security-policy', BARE_CSP);
+});
 
 // The host decides who is asking before it decides what exists. Only a request with the app cookie reads anything
 // stored; the rest is a stranger, whose answer depends on the method, the path and whether the host is live or a
@@ -84,7 +94,7 @@ hostingRoutes.use('*', async (c, next) => {
   // a POST. A navigation from the share sheet may carry no Origin, so this answers before the same-origin check below.
   // That is safe: it writes nothing and only redirects, with the text and link and without the files.
   if (c.req.method === 'POST' && c.req.path === '/share') {
-    if (host.preview) return c.text('Not found', 404, SECURITY);
+    if (host.preview) return c.text('Not found', 404);
     const form = await c.req.formData().catch(() => new FormData());
     const query = new URLSearchParams();
     for (const field of ['title', 'text', 'url']) {
@@ -116,7 +126,7 @@ const NO_WORKER = "addEventListener('install',()=>skipWaiting());addEventListene
 hostingRoutes.use('*', async (c, next) => {
   const platforms = c.req.path === '/sw.js' && (!c.get('preview') || readRunCookie(c.req.raw).worker);
   if (!c.req.header('service-worker') || platforms) return next();
-  return c.body(NO_WORKER, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', ...SECURITY });
+  return c.body(NO_WORKER, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
 });
 
 // A preview link carries ?t=<token> once: the first open spends it for a cookie of its own, and drops it from the address bar.
@@ -158,7 +168,7 @@ hostingRoutes.use('*', async (c, next) => {
   const app = c.get('app');
   // Someone the owner let in is told whose plan it is, and nothing of their own.
   const why = lockedWords(app.name, actor.type === 'app' && actor.member !== undefined);
-  if (c.req.path === '/api' || c.req.path.startsWith('/api/')) return c.json(new CoreError(403, 'plan', why).toJSON(), 403, SECURITY);
+  if (c.req.path === '/api' || c.req.path.startsWith('/api/')) return c.json(new CoreError(403, 'plan', why).toJSON(), 403);
   return page(c, (n) => messagePage(n, `${app.name} is locked`, why, app), 403);
 });
 
@@ -218,15 +228,15 @@ hostingRoutes.get('/_handroll/*', async (c) => {
   const lib = libraryFile(c.req.path);
   if (lib) return libraryAnswer(c, lib);
   const f = await platformFile(c.req.path);
-  return f ? file(c, f) : c.text('Not found', 404, SECURITY);
+  return f ? file(c, f) : c.text('Not found', 404);
 });
 
 // The well-known files, such as the Digital Asset Links an Android app built from this one would need. None is served
 // from an app host, and an app cannot upload a dot path, so the answer is the platform's.
-hostingRoutes.get('/.well-known/*', (c) => c.text('Not found', 404, SECURITY));
+hostingRoutes.get('/.well-known/*', (c) => c.text('Not found', 404));
 
 // The app's server script is stored and versioned with its files and never served, on either host.
-hostingRoutes.get('/script.js', (c) => c.text('Not found', 404, SECURITY));
+hostingRoutes.get('/script.js', (c) => c.text('Not found', 404));
 
 // ---- the stranger's answer: from here on, a route may read the app ----
 
@@ -234,7 +244,7 @@ hostingRoutes.get('/script.js', (c) => c.text('Not found', 404, SECURITY));
 // them a link is needed; anything else is refused. Other methods fall through to the router's own 404.
 hostingRoutes.use('*', async (c, next) => {
   if (actorOf(c) || !['GET', 'HEAD'].includes(c.req.method)) return next();
-  if (!target(c).isPage) return c.text(NO_GRANT, 401, SECURITY);
+  if (!target(c).isPage) return c.text(NO_GRANT, 401);
   if (c.get('preview'))
     return page(c, (n) => messagePage(n, 'Preview link needed', 'Open this preview from the link your agent gave you. It lasts an hour.'), 403);
   const url = new URL(c.req.url);
@@ -247,14 +257,13 @@ hostingRoutes.get('/manifest.webmanifest', (c) =>
   c.body(JSON.stringify(webManifest(c.get('app'), requestOrigin(c.req.raw))), 200, {
     'content-type': 'application/manifest+json; charset=utf-8',
     'cache-control': 'no-cache',
-    ...SECURITY,
   }),
 );
 
 // An icon is the agent's SVG: served as its own document with nothing allowed, never inlined into a page.
-hostingRoutes.get('/icon.svg', (c) => c.body(c.get('app').icon, 200, { ...iconHeaders('no-cache'), ...SECURITY }));
+hostingRoutes.get('/icon.svg', (c) => c.body(c.get('app').icon, 200, iconHeaders('no-cache')));
 
-for (const path of Object.keys(ICONS)) hostingRoutes.get(path, (c) => iconPng(c, c.get('app'), path));
+for (const path of Object.keys(ICONS)) hostingRoutes.get(path, (c) => appIcon(c, c.get('app'), path));
 
 // A preview has a service worker only in a run whose cookie asks for one, since the platform's browser is thrown away
 // after the run: any other browser would keep a draft and queue writes. It lists the draft's files, with the run's clock
@@ -262,14 +271,13 @@ for (const path of Object.keys(ICONS)) hostingRoutes.get(path, (c) => iconPng(c,
 hostingRoutes.get('/sw.js', async (c) => {
   const preview = c.get('preview');
   const run = preview ? readRunCookie(c.req.raw) : { clock: 0, worker: false };
-  if (preview ? !run.worker : c.get('app').live_version === null) return c.text('No service worker here', 404, SECURITY);
+  if (preview ? !run.worker : c.get('app').live_version === null) return c.text('No service worker here', 404);
   const type = 'text/javascript; charset=utf-8';
   const worker = await serviceWorker(c.env, c.get('app'), preview);
   return c.body(run.clock ? `${clockShim(String(run.clock))};\n${worker}` : worker, 200, {
     'content-type': type,
     'cache-control': 'no-cache',
     'content-security-policy': fileCsp(type),
-    ...SECURITY,
   });
 });
 
@@ -305,7 +313,9 @@ hostingRoutes.get('*', async (c) => {
     html = true;
   }
   if (!f) return missing();
-  const headers = fileHeaders(f, cacheOf(path));
+  // `no-cache` whatever the name: one that looks like a hash of the content (an Expo export's) is not checked to be, and a
+  // file kept by its path would outlive a rollback.
+  const headers = fileHeaders(f);
   if (!html && notModified(c, f.blob)) return c.body(null, 304, headers);
   const body = await blobBody(c, f.blob);
   if (!body) return missing();

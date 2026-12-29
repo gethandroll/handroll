@@ -1,6 +1,6 @@
-// The OAuth 2.0 client behind a connection: the authorization code flow with PKCE (RFC 6749, RFC 7636) and the
-// refresh grant; and the trade of a pasted key for a short-lived token at a grant's `token_path`. No SQL and nothing
-// stored: `src/core/secrets.ts` keeps what this makes and reads.
+// The OAuth 2.0 client behind a connection: the authorization code flow with PKCE (RFC 6749, RFC 7636), the refresh
+// grant, and ending the tokens at the service (RFC 7009); and the trade of a pasted key for a short-lived token at a
+// grant's `token_path`. No SQL and nothing stored: `src/core/secrets.ts` keeps what this makes and reads.
 // Both addresses are the owner's to type, so the token endpoint is held to the rule of a script's hosts, is never
 // followed through a redirect, and its answer is read strictly and never passed on, logged or put in an error.
 import { CLIENT_AUTH, type ClientAuth } from '../contract';
@@ -125,16 +125,9 @@ function parseTokens(text: string | null, now: number): Tokens | null {
 
 const formEncoded = (text: string) => new URLSearchParams({ v: text }).toString().slice(2);
 
-/**
- * One POST to the token endpoint: `grant` is the grant's own fields (`grant_type` and what goes with it). The client
- * is named in the form, or with its secret in a Basic header when the connection says so. Never throws.
- */
-export async function requestTokens(env: OwnHosts, settings: OAuthSettings, clientSecret: string | null, grant: Record<string, string>): Promise<TokenAnswer> {
-  const passing: TokenAnswer = { ok: false, refused: false };
-  // Checked again on every use: what is stored is not trusted to still be an outside address.
-  const url = outsideUrl(settings.token_url, env);
-  if (!url) return passing;
-  const form = new URLSearchParams(grant);
+/** A POST of `fields` that says which client asks: in the form, or with its secret in a Basic header when the connection says so. No redirect is followed. */
+function clientPost(settings: OAuthSettings, clientSecret: string | null, fields: Record<string, string>, signal: AbortSignal): RequestInit {
+  const form = new URLSearchParams(fields);
   const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
   if (clientSecret !== null && settings.client_auth === 'client_secret_basic') {
     headers.authorization = `Basic ${btoa(`${formEncoded(settings.client_id)}:${formEncoded(clientSecret)}`)}`;
@@ -142,9 +135,18 @@ export async function requestTokens(env: OwnHosts, settings: OAuthSettings, clie
     form.set('client_id', settings.client_id);
     if (clientSecret !== null) form.set('client_secret', clientSecret);
   }
+  return { method: 'POST', headers, body: form.toString(), redirect: 'manual', signal };
+}
+
+/** One POST to the token endpoint: `grant` is the grant's own fields (`grant_type` and what goes with it). Never throws. */
+export async function requestTokens(env: Env, settings: OAuthSettings, clientSecret: string | null, grant: Record<string, string>): Promise<TokenAnswer> {
+  const passing: TokenAnswer = { ok: false, refused: false };
+  // Checked again on every use: what is stored is not trusted to still be an outside address.
+  const url = outsideUrl(settings.token_url, env);
+  if (!url) return passing;
   try {
     const now = Date.now();
-    const response = await fetch(url, { method: 'POST', headers, body: form.toString(), redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const response = await fetch(url, clientPost(settings, clientSecret, grant, AbortSignal.timeout(TIMEOUT_MS)));
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       return { ok: false, refused: response.status === 400 || response.status === 401 };
@@ -154,6 +156,72 @@ export async function requestTokens(env: OwnHosts, settings: OAuthSettings, clie
   } catch {
     return passing;
   }
+}
+
+// ---- ending the tokens at the service ------------------------------------------
+
+/** An answer's body as a JSON object; an empty one for anything else. */
+async function readObject(response: Response): Promise<Record<string, unknown>> {
+  const body: unknown = JSON.parse((await readText(response, MAX_ANSWER_BYTES)) ?? '{}');
+  return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+}
+
+/**
+ * Where the service ends a token, from the metadata it publishes (RFC 8414, or OpenID Connect discovery) at the root of
+ * the token address's host or of the sign-in address's; null when neither names one. The metadata must be that host's
+ * own and name exactly the connection's token address. The tokens and the client secret have only ever gone to the token
+ * address's host, so only its own metadata may name another: the sign-in host's may name an address on the token host.
+ */
+export async function revocationUrl(env: Env, settings: OAuthSettings, signal: AbortSignal): Promise<string | null> {
+  const [token, signIn] = [outsideUrl(settings.token_url, env), outsideUrl(settings.authorization_url, env)];
+  if (!token) return null;
+  const home = new URL(token).origin;
+  const origins = new Set([home, ...(signIn ? [new URL(signIn).origin] : [])]);
+  const read = async (origin: string, document: string) => {
+    const response = await fetch(`${origin}/.well-known/${document}`, { headers: { accept: 'application/json' }, redirect: 'manual', signal });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('no metadata');
+    }
+    const { issuer, token_endpoint, revocation_endpoint } = await readObject(response);
+    const url = outsideUrl(revocation_endpoint, env);
+    if (!url || outsideUrl(issuer, env) !== `${origin}/` || outsideUrl(token_endpoint, env) !== token) throw new Error('not this service');
+    if (origin !== home && new URL(url).origin !== home) throw new Error('not where the tokens go');
+    return url;
+  };
+  // Asked side by side, and the first that will do is taken, so one that hangs does not hold up another.
+  const asked = [...origins].flatMap((origin) => ['oauth-authorization-server', 'openid-configuration'].map((document) => read(origin, document)));
+  return Promise.any(asked).catch(() => null);
+}
+
+/**
+ * Ask the service at `url` (from `revocationUrl`) to end these tokens (RFC 7009), the refresh token first. True only when it says each is
+ * ended; `invalid_token` says so too, from a service that ends the access token along with the refresh token. Never throws.
+ */
+export async function revokeTokens(
+  env: Env,
+  url: string,
+  settings: OAuthSettings,
+  clientSecret: string | null,
+  tokens: { refresh_token: string | null; access_token: string },
+  signal: AbortSignal,
+): Promise<boolean> {
+  let ended = true;
+  for (const hint of ['refresh_token', 'access_token'] as const) {
+    const token = tokens[hint];
+    if (token === null) continue;
+    try {
+      const response = await fetch(url, clientPost(settings, clientSecret, { token, token_type_hint: hint }, signal));
+      if (response.status === 400) ended = (await readObject(response)).error === 'invalid_token' && ended;
+      else {
+        ended = response.ok && ended;
+        await response.body?.cancel().catch(() => {});
+      }
+    } catch {
+      ended = false;
+    }
+  }
+  return ended;
 }
 
 // ---- a key traded for a token --------------------------------------------------

@@ -152,6 +152,7 @@ function tell(quiet) {
   $('#words').setAttribute('aria-live', quiet ? 'off' : 'polite');
   $('#words').replaceChildren(make('p', {}, ...sentences(wordsOn(at), lang).map((s) => make('span', { textContent: s }))));
   $('#tell').scrollTop = 0;
+  if ($('#changes').hidden) $('.paper').scrollTop = 0; // what scrolls when text is large
   const sample = data.sample === true && at === 0;
   $('#empty').hidden = !sample;
   if (sample) {
@@ -191,8 +192,25 @@ function go(step) {
   else show(at + step, { turn: step, quiet: voice.reading, settled: () => voice.reading && turn === voice.turn && speak() });
 }
 
+/**
+ * Whether text is larger than usual and leaves a phone little room across. The whole sheet then scrolls, not the story alone,
+ * and the header is at its foot, so the book has the top of the screen to itself.
+ */
+let large = false;
+function dressSheet() {
+  const root = document.documentElement; // its width, as the window's own grows with a page that is too wide
+  const size = parseFloat(getComputedStyle(root).fontSize);
+  const now = size > 16 && root.clientWidth < 22.5 * size;
+  if (now === large) return;
+  large = now;
+  document.body.classList.toggle('large', large);
+  if (large) $('.paper').append($('header'));
+  else $('main').before($('header'));
+}
+
 /** Fits the book to the room the sheet of words leaves it. The sheet is as tall as the story's longest page needs. */
 function fit() {
+  dressSheet();
   if (narrow.matches && story) {
     const words = $('#words');
     const keep = [...words.childNodes];
@@ -646,5 +664,7 @@ const opening = wanted || own()[0] || withOnce()[0];
 document.body.classList.add('ready');
 open(opening);
 $('#said').textContent = trouble;
-new ResizeObserver(fit).observe(document.documentElement);
+const sizes = new ResizeObserver(fit);
+sizes.observe(document.documentElement);
+sizes.observe($('#text-size'));
 narrow.addEventListener('change', () => { hush(); fit(); show(at); });

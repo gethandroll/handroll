@@ -8,7 +8,7 @@ import { active } from '../core/counters';
 import { TOO_MANY, overLimit, ownerOverMcpLimit, tooManyHeaders } from '../core/ratelimit';
 import type { Limit } from '../core/reads';
 import { consentRoutes } from './consent';
-import { agentState, registerGrant, type AgentProps, type CallProps } from './grants';
+import { DISCONNECTED, agentState, registerGrant, type AgentProps, type CallProps } from './grants';
 import { createServer } from './server';
 import { superHost } from '../host';
 
@@ -50,10 +50,9 @@ const options: OAuthProviderOptions<Env> = {
       // KV may serve a revoked token for a while; the agents row is the immediate cut-off.
       const live = await agentState(env, props);
       if (!live) {
-        const description = 'This agent was disconnected from Handroll. Connect again to continue.';
         return Response.json(
-          { error: 'invalid_token', error_description: description },
-          { status: 401, headers: { 'WWW-Authenticate': challenge('invalid_token', description) } },
+          { error: 'invalid_token', error_description: DISCONNECTED },
+          { status: 401, headers: { 'WWW-Authenticate': challenge('invalid_token', DISCONNECTED) } },
         );
       }
       // The protocol asks a server to limit how fast its tools can be called. Per owner: their agents share one

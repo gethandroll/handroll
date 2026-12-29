@@ -111,8 +111,9 @@ const MAKE = 'Make your own app';
 /**
  * No apps yet. Before an agent is connected: the way to make an app of one's own comes first, as what Handroll is for,
  * and apps to add as they are follow. The list of those is long, and the card was missed below it. Once one is
- * connected: the three steps and the first ask, with the examples after. What waits for the owner comes under the
- * heading, as on the list of apps, so it is read next once the heading has focus (go()).
+ * connected: the three steps and the first ask, with the examples after. The iOS app is the other way round, with a few
+ * examples first: an agent is connected in the browser, and somebody who uses none has only those. What waits for the
+ * owner comes under the heading, as on the list of apps, so it is read next once the heading has focus (go()).
  */
 function FirstRun({
   agents,
@@ -129,6 +130,7 @@ function FirstRun({
 }) {
   const app = inApp();
   const connected = !!agents?.length;
+  const ready = <Examples few={app} />;
   return (
     <>
       <Heading class="hero" title="Software made just for you">
@@ -137,7 +139,9 @@ function FirstRun({
       <p class="lede">
         {connected
           ? 'Say what you wish existed. Your agent builds it, and it lands right here.'
-          : 'Connect the AI you already use, then ask it for an app. It lands right here.'}
+          : app
+            ? 'Start with a ready-made app, or connect the AI you already use.'
+            : 'Connect the AI you already use, then ask it for an app. It lands right here.'}
       </p>
       {waiting}
       {connected ? (
@@ -157,21 +161,18 @@ function FirstRun({
           )}
           <Joined agent={joined} />
           {!app && <Ask id="first-ask" label="What your first app should do" phrases={NEW_APP} agents={agents!} initial={ask} wide />}
-          <p class="center-link">
-            <Link to="/explore">Not sure yet? Browse ideas</Link>
-          </p>
-          {!app && <Examples title="Or start from an example" />}
         </>
       ) : (
         <>
           <Joined agent={joined} />
+          {app && ready}
           {agents ? <ConnectCard title={MAKE} /> : <AgentsUnknown check={check} />}
-          {!app && <Examples title={agents ? 'Or start with a ready-made app' : 'Start with a ready-made app'} />}
-          <p class="center-link">
-            <Link to="/explore">Browse app ideas</Link>
-          </p>
         </>
       )}
+      <p class="center-link">
+        <Link to="/explore">Browse app ideas</Link>
+      </p>
+      {!app && ready}
     </>
   );
 }
@@ -238,6 +239,9 @@ function Shared({ apps, reload }: { apps: JoinedApp[]; reload: () => void }) {
                 </button>
               )}
             </div>
+            <a class="button plain" href={installLink(`${a.url}/install`)} aria-label={`Install ${a.name}`}>
+              Install
+            </a>
             <button type="button" class="plain" disabled={act.busy} aria-label={`Leave ${a.name}`} onClick={() => setLeaving(a)}>
               Leave
             </button>
@@ -314,13 +318,15 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
   const joinedApps = useLoad(() => call<{ apps: JoinedApp[] }>('/s/joined'));
   const sharedApps = joinedApps.data?.apps ?? [];
   const { agents, check, joined } = useAgents(true);
-  // Home asks one thing at a time. First, once per device, whether to turn on notifications (`notify`), unless there is
-  // no app yet or an approval waits, or may; then a tip or the week-one question (`lead`). After an answer to the first, nothing
-  // takes its place until Home is opened again (`quiet`).
+  // Home asks one thing at a time. First, once per device, whether to turn on notifications (`notify`), unless an approval
+  // waits, or may, or there is no app yet and no agent to make one; then a tip or the week-one question (`lead`). The iPhone
+  // app asks even so: its person connects an agent in the browser, and may not open the app again before the agent asks for
+  // something. After an answer to the first, nothing takes its place until Home is opened again (`quiet`).
   const [turn, setTurn] = useState<'wait' | 'notify' | 'lead' | 'quiet'>(wasAsked() ? 'lead' : 'wait');
   useEffect(() => {
-    if (turn === 'wait' && apps && pending !== undefined) setTurn(apps.length && pending?.length === 0 ? 'notify' : 'lead');
-  }, [apps, pending]);
+    if (turn === 'wait' && apps && agents !== undefined && pending !== undefined)
+      setTurn((apps.length || agents?.length || inApp()) && pending?.length === 0 ? 'notify' : 'lead');
+  }, [apps, agents, pending]);
   // The tip due now, asked for in its turn (asking records it as told) and drawn where the week-one question stands.
   // undefined while the answer is awaited, and then the question is not drawn; null when there is none or it could not be
   // had, and Home is as it is without tips. A tip put away leaves undefined, so nothing takes its place either. Its code
@@ -366,6 +372,7 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
   const shared = <Shared apps={sharedApps} reload={joinedApps.reload} />;
   return (
     <>
+      {turn === 'notify' && <NotifyAsk me={me} waits={!!pending?.length} skip={() => setTurn('lead')} done={() => setTurn('quiet')} />}
       {apps.length === 0 ? (
         <FirstRun
           agents={agents}
@@ -441,7 +448,6 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
             </ul>
           </div>
           <Joined agent={joined} />
-          {turn === 'notify' && <NotifyAsk me={me} waits={!!pending?.length} skip={() => setTurn('lead')} done={() => setTurn('quiet')} />}
           {!agents ? (
             <AgentsUnknown check={check} />
           ) : hasAgent && inApp() ? (

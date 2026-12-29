@@ -2,6 +2,32 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Pictures from four sites only, and easier installs and sign-up
+
+An app's page shows a picture from another site only when it comes from `i.ytimg.com`, `image.tmdb.org`, `thumb.wikimedia.org` or `upload.wikimedia.org`; the list is `IMAGE_SITES` in `src/contract.ts`. A picture's address can carry a record out, and any site was allowed before. Pictures from other sites that nobody saved into the app go blank, and so do street maps made of another site's tiles. A page also shows no file in a frame, an `object` or an `embed`, its own files included: use the pdfjs library for a PDF. `write_app_files` and `git_sync` tell an agent of each such picture and frame, and `import_pictures` saves pictures into an app's records.
+
+An app opened in a phone's browser offers to go on the Home Screen the first two times, and each app under "Shared with you" has an Install button. A link that shares an app or gives a copy shows the app's icon, name and description when it is pasted in a chat; a link that was used, cancelled or has run out shows none of them.
+
+While sign-up is open, "Create an account" is a full button on the sign-in screen, first for someone new.
+
+In the iPhone app, Home shows somebody with no agent and no app five ready-made apps, and "Get it in your browser" opens one there to add it. The question about notifications also opens for somebody with an agent and no app, and in the iPhone app on the first visit. In Settings, somebody in their first four weeks can turn on tips as notifications wherever the device can have them, and doing so asks the device at once.
+
+Removing or replacing a connection, or removing an account, now also asks the service to end the access it gave, where the service publishes an address for that. When it does not confirm it for a connection, Settings says where to end it; whoever removes an account is told beforehand to end the access at the services too. A connection that shares its sign-in with another is left alone, and Settings says so. This is tested only against stand-ins for a service.
+
+After you approve a request other than a publish, the page tells you to let your agent know, with words to copy. An agent whose client hears nothing once its reply has ended is told to stay for the answer: `get_approval` waits up to 24 seconds for it while the request is less than three minutes old.
+
+A script's `ctx.records.list` refuses `where`, `sort` and `total` with a 400. Until now it ignored them and gave every record. If a script of yours passes one, take it out before you deploy.
+
+A new icon has at most 60 elements and one `clipPath`, and no filters, masks or `<use>`, which could take a request's whole CPU limit to draw. An icon that an app already has is kept.
+
+Every answer of an app host carries `Cross-Origin-Resource-Policy: same-origin` and `X-Content-Type-Options: nosniff`, so the pages of one app can no longer load another app's files. Files under `_expo/static/` are checked for a new version like every other file.
+
+Branch Line, open in two windows on one phone, no longer writes one railway over another. Morsel no longer asks for a link to a photo in a new recipe, and shows a recipe's letter where a picture does not load. Offcuts and Ever After have a layout for large text on a phone. Fusebox, Hush, Nines, Pawnroll, Scout, Stowaway and Whereabouts fit narrow windows better, Marmalanche, Quicklime and Trolley have small mends, and Patience says “No way to win” when a game is lost. Copies already added change only when they are updated.
+
+The super app keeps its own files in a cache named by what is in them, so a deploy brings changed brand files to installs that exist and drops the files of past builds.
+
+If you deployed before this: there is no migration, var or secret.
+
 ## Every finished example on Explore
 
 Explore has 34 more apps to add as they are: games, among them pool, chess and gin rummy, and apps for spending, training, habits, trips, chores, shopping and reading. Only Marble stays off it, a first 3D scene for agents to start from. There is a new tag, Sound.

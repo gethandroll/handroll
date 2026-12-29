@@ -23,8 +23,9 @@ import {
   linkOpens,
 } from './account-words';
 import { api, ApiError, get, send, type Passkey } from './api';
+import { inSheet } from './native';
 import { addPasskey, arrivedBy, passkeyDates, register, removePasskey, Screen, usePasskey, UsernameField } from './signin';
-import { copyText, Failed, Heading, Link, Loading, Problem, useAction, useLoad } from './ui';
+import { copyText, Failed, Heading, Loading, Problem, useAction, useLoad } from './ui';
 import { when } from './words';
 
 const BAD_INVITE = 'This invite does not work. Ask the person who sent it for a new one.';
@@ -229,9 +230,20 @@ function Waitlist({ full }: { full: boolean }) {
     <Screen>
       <Heading title="Join Handroll" />
       <form method="post" action="/waitlist">
+        {/* From the iOS app's sheet, which has no way back from the front page and may show no price, the answer leads to the app. */}
+        {inSheet && <input type="hidden" name="from" value="app" />}
         <p>{full ? ALL_TAKEN : INVITE_ONLY_LEAD}</p>
         <label for="email">Email</label>
-        <input id="email" name="email" type="email" required autocomplete="email" />
+        <input
+          id="email"
+          name="email"
+          type="email"
+          required
+          autocomplete="email"
+          maxlength={254}
+          pattern="[^\s@]+@[^\s@]+\.[^\s@]+"
+          title="An email address, like you@example.com"
+        />
         <div class="row">
           <button type="submit" class="action">
             {WAITLIST_BUTTON}
@@ -369,7 +381,8 @@ export function Recover({ invite, onDone }: { invite: string | null; onDone: () 
         </button>
       </form>
       <p class="center-link">
-        <Link to={`/signin${location.search}`}>Back to sign in</Link>
+        {/* A load, which closes the iOS app's sheet. */}
+        <a href={`/signin${location.search}`}>Back to sign in</a>
       </p>
     </Screen>
   );

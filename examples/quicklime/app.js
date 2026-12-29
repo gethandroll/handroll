@@ -380,6 +380,8 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerleave', () => !touching && ($('ring').hidden = true));
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// Or a quick stroke is a flick to Chrome, and it takes the next tap, on any button, for the end of that flick.
+canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 canvas.addEventListener('keydown', (e) => {

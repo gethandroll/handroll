@@ -1,18 +1,21 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { waitUntil } from 'cloudflare:workers';
 import { CoreError, LIMITS, type AppDetail, type ApprovalView, type Gated } from '../contract';
+import { approvals } from '../core/approvals';
 import { apps, publishWaits } from '../core/apps';
 import { push } from '../core/push';
 import { isWithdrawn } from '../headline';
 import { appView, approvalShort } from './schemas';
-import { followsTasks, ok, throughChatGPT, type Agent, type Call } from './tool';
+import { agentNow, followsTasks, ok, throughChatGPT, type Agent, type Call } from './tool';
 
 // A change that needs the owner's yes. Core leaves an approval and the owner decides on a passkey-protected page;
 // this file is how the agent's client learns of it and of the outcome. Two ways, the better the request allows:
 //
 //  1. A task (the Tasks extension). The call is answered at once with a task; the client follows it with tasks/get
 //     while the agent goes on working, and gets the tool's result when the owner has decided. Minutes or days.
-//  2. The plain answer: pending, with the link for the agent to pass on and the id to ask about later (get_approval).
+//  2. The plain answer: pending, with the link for the agent to pass on and the id to ask about (get_approval). Nothing
+//     wakes such an agent once its reply has ended, so for the first minutes get_approval waits for the owner, and the
+//     agent is told to stay in its reply and call it again.
 //
 // In both the approval is the only state: it is in D1 before the call is answered, the owner's phone hears of it,
 // and get_approval and list_approvals find it whatever became of the client's task.
@@ -40,11 +43,43 @@ const pagesNext = async (env: Env, actor: Agent, a: ApprovalView) =>
       ? ' publish_app would wait as well: if new pages use this change, call it now, and tell the user there are two taps, this one first.'
       : ' publish_app would not wait: if new pages use this change, call it only once this is approved.';
 
+/** Whether the request is so new that its agent stays in its reply for the answer. */
+const stays = (a: ApprovalView) => Date.now() < a.created + LIMITS.approval_stay_ms;
+
+/**
+ * The approval once the owner has decided, or as it is when this call has waited long enough, and the agent as it is by
+ * then. An older request is answered at once.
+ *
+ * What the agent may do was read when the call arrived, and the owner can change it while the call waits: they may
+ * disconnect the agent, and a yes to a new app puts that app on a limited agent's list. So the wait looks only at the
+ * agent's own request, whatever its list says, and what is answered is read again as the agent is now.
+ */
+export async function awaited(env: Env, actor: Agent, id: string): Promise<{ actor: Agent; approval: ApprovalView }> {
+  const until = Date.now() + LIMITS.approval_hold_ms;
+  let approval = await approvals.get(env, actor, id);
+  const holds = () => approval.status === 'pending' && stays(approval) && Date.now() < until;
+  if (!holds()) return { actor, approval };
+  while (holds()) {
+    await scheduler.wait(2_000);
+    approval = await approvals.get(env, { ...actor, reach: null }, id);
+  }
+  const now = await agentNow(env, actor);
+  return { actor: now, approval: approval.status === 'pending' ? approval : await approvals.get(env, now, id) };
+}
+
+/** What the agent does while a request waits. Only a client that follows tasks hears of the answer after its reply has ended. */
+const meanwhile = (a: ApprovalView, follows: boolean) =>
+  follows
+    ? `To learn the outcome, call get_approval with approval_id "${a.id}".`
+    : stays(a)
+      ? `Once they have the link, stay in this reply and call get_approval with approval_id "${a.id}": it waits a while for their answer. While it says pending, call it again; once they approve, carry on.`
+      : `They have not answered yet, so end your reply: ask them to tell you here once they have approved, and then call get_approval with approval_id "${a.id}".`;
+
 /**
  * One approval as the agent should read it. An approved one reads like a call that applied at once: the app as it is
- * now, as this agent sees it.
+ * now, as this agent sees it. `follows`: its client follows tasks.
  */
-export async function settled(env: Env, actor: Agent, a: ApprovalView) {
+export async function settled(env: Env, actor: Agent, a: ApprovalView, follows: boolean) {
   if (a.status === 'approved') {
     const app = a.app_id
       ? await apps.get(env, actor, a.app_id).catch((error) => (error instanceof CoreError && error.code === 'not_found' ? null : Promise.reject(error)))
@@ -64,7 +99,7 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView) {
     .join('');
   const message =
     a.status === 'pending'
-      ? `Nothing has changed yet: this waits for the user's approval at ${a.url} . Only they can approve, on that page, with their passkey. Give them the link.${why}${await pagesNext(env, actor, a)} To learn the outcome, call get_approval with approval_id "${a.id}".`
+      ? `Nothing has changed yet: this waits for the user's approval at ${a.url} . Only they can approve, on that page, with their passkey. Give them the link.${why}${await pagesNext(env, actor, a)} ${meanwhile(a, follows)}`
       : isWithdrawn(a)
         ? 'You withdrew this request before the user decided, so nothing changed. Ask again only if the user still wants it.'
         : 'This request was not applied: the user denied it, or it could no longer be applied (see approval.result). Do not send it again unchanged; ask the user what they want.';
@@ -72,7 +107,7 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView) {
 }
 
 const outcome = async (env: Env, actor: Agent, g: Gated<AppDetail>) =>
-  g.status === 'applied' ? { status: g.status, value: appView(g.value, !throughChatGPT()) } : settled(env, actor, g.approval);
+  g.status === 'applied' ? { status: g.status, value: appView(g.value, !throughChatGPT()) } : settled(env, actor, g.approval, false);
 
 // ---- the approval as a task ------------------------------------------------------------------------------------
 
@@ -98,7 +133,7 @@ export async function taskOf(env: Env, actor: Agent, a: ApprovalView) {
       ...task,
       status: 'completed' as const,
       statusMessage: a.status === 'approved' ? 'The user approved it.' : 'The user did not approve it.',
-      result: ok(await settled(env, actor, a)),
+      result: ok(await settled(env, actor, a, true)),
     };
   // People decide in seconds when they are there and in hours when they are not: ask often at first, then rarely.
   const age = Date.now() - a.created;
@@ -117,7 +152,7 @@ export async function taskOf(env: Env, actor: Agent, a: ApprovalView) {
  */
 async function created(env: Env, actor: Agent, a: ApprovalView, said: { check?: string }) {
   // The SDK's types know the result types of the core protocol; "task" is the extension's.
-  return { ...ok({ ...(await settled(env, actor, a)), ...said }), resultType: 'task', ...(await taskOf(env, actor, a)) } as unknown as CallToolResult;
+  return { ...ok({ ...(await settled(env, actor, a, true)), ...said }), resultType: 'task', ...(await taskOf(env, actor, a)) } as unknown as CallToolResult;
 }
 
 // ---- the tool's side -----------------------------------------------------------------------------------------
@@ -132,5 +167,5 @@ export async function gated({ env, actor, ctx }: Call, change: () => Promise<Gat
   if (result.status !== 'pending') return ok({ ...(await outcome(env, actor, result)), ...said });
   const { approval } = result;
   waitUntil(push.notifyApproval(env, actor.owner, approval)); // the owner's phone hears of it; the call does not wait
-  return followsTasks(ctx) ? created(env, actor, approval, said) : ok({ ...(await settled(env, actor, approval)), ...said });
+  return followsTasks(ctx) ? created(env, actor, approval, said) : ok({ ...(await settled(env, actor, approval, false)), ...said });
 }

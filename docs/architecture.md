@@ -80,7 +80,7 @@ A kind's `file_fields` name the properties that hold file ids. A page uploads a 
 
 An app's front end is HTML, CSS and JavaScript an agent uploads, free in layout and design. The platform owns the rest.
 
-- **No build step.** Browser-ready files of any type, at most 25 MB a file and 50 MB and 2,000 files a version, served from R2 through the cache. **Expo web exports** (alpha, not in the guide) are the exception, pushed with git; the host serves extensionless paths as `<path>.html` or `index.html` and caches `_expo/static/` for a year.
+- **No build step.** Browser-ready files of any type, at most 25 MB a file and 50 MB and 2,000 files a version, served from R2 through the cache. **Expo web exports** (alpha, not in the guide) are the exception, pushed with git; the host serves extensionless paths as `<path>.html` or `index.html`.
 - **`script.js` at the root** is the app's script (see Scripts). Versioned with the files, never served.
 - **Platform-served files** on every app origin: the data client (records, search, offline queue, undo, sign-in), a base stylesheet, and the component library, UI SDK's `@ui-sdk/web`, pinned to an exact version because it is a beta. Its components are plain DOM, no shadow roots, and run under the app's content security policy, given its `csp-nonce` meta tag.
 - **Draft and live.** `write_app_files` writes a draft. `publish_app` opens it first and refuses one that does not start; with no browser free, it goes unchecked. It waits by default, pinned to the reviewed files, except a first version; a new `script.js` with hosts, or agents kept out, always wait. Rollback [publishes](app-flow.md#6-publish) an earlier version.
@@ -90,7 +90,7 @@ An app's front end is HTML, CSS and JavaScript an agent uploads, free in layout 
 - **Share target.** An app opts in with the `share_target` grant. Shares arrive as a multipart `POST /share`, which the service worker keeps and hands to the data client, which emits `'shared'`. 
 - **Shortcuts.** Up to four `{name, url}` shortcuts on the icon, approved like a new name.
 - **Phone APIs.** The data client has `handroll.wakeLock`, `handroll.badge` and `handroll.queue` (pending writes and a `'queue'` event). Where a browser lacks one, it answers `false` or 0.
-- **Icons.** The agent's SVG is `/icon.svg`, rendered to the PNG sizes manifests and Android need with resvg-wasm on a miss and cached under a hash of variant, size, accent and icon.
+- **Icons.** The agent's SVG is `/icon.svg`, rendered to the PNG sizes manifests and Android need with resvg-wasm on a miss and cached under a hash of size, frame and icon. One too costly to draw is refused (`checkNewIcon`).
 
 **Routines** are work an agent keeps doing for an app: at most 5 an app, each with a sentence, a cadence, the kinds it reads and writes, and instructions. Handroll stores them and runs none; a routine is not a grant. Only the agent that does one may reword its instructions; `claim_routine` takes one no agent does, after a copy, a revoke or the owner's release. An agent's visit to the app counts for its routine closest in time; one unvisited 26 hours after a time it missed is marked behind (`src/core/behind.ts`) and the owner told once.
 
@@ -100,8 +100,8 @@ A slug is 2 to 31 lowercase letters and digits starting with a letter, never a h
 
 - Each app's service worker lists its live files and the platform's with their hashes, so its bytes change only when what it serves changes. Served `no-cache`.
 - A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy and guard (`src/hosting/platform.ts`), so changing them makes every installed app fetch it again.
-- The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, so an app can get a live answer.
-- A new worker waits; Handroll shows "New version ready", and only a tap reloads. No worker claims a lone `/install` tab, which would hold later ones back. An open app checks when it becomes visible. Queued writes and cached records survive an update.
+- The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, for a live answer.
+- A new worker waits; Handroll shows "New version ready", and only a tap reloads. No worker claims a lone `/install` tab, which would hold later ones back. An open app checks once visible. Queued writes and cached records survive it.
 
 ### Served libraries
 
@@ -123,9 +123,9 @@ A layer readies one kind of app, such as a game: `client/layers/<name>@<version>
 
 ### Install and sign-in
 
-- **Install** happens on the app's own `/install`, because a browser installs only the page it shows.
-- **Grant.** The first time an app opens on a device, it sends the browser to the super app's `/grant`. A session suffices; otherwise you sign in there first. It returns a one-time code, good for a minute in that browser only, which the app's host trades for its token. Until then the app has no phone access.
-- **Strangers.** Without a valid `__Host-app` cookie, an app host answers by method and path alone, so missing, unpublished and others' apps look the same.
+- **Install** happens on the app's own `/install`: a browser installs only the page it shows. A phone's browser offers it at the first two openings (`client/client.js`).
+- **Grant.** The first time an app opens on a device, it sends the browser to the super app's `/grant`. With no session you sign in first. It returns a one-time code, good for a minute in that browser, which the app's host trades for its token. Until then the app has no phone access.
+- **Strangers.** Without a valid `__Host-app` cookie, an app host answers by method and path alone, so missing, unpublished and others' apps look alike.
 - **Passkeys** are registered to the super app's domain (`RP_ID`) and every ceremony runs on the super host. The server checks each assertion's origin, so app code cannot raise a passkey prompt.
 - **Cookie.** The app's token is a host-only, HttpOnly, `__Host-` cookie: page scripts cannot read it and sibling subdomains cannot overwrite it.
 
@@ -210,7 +210,7 @@ An app can have one script, `script.js`, plain JavaScript that runs on the serve
 Four callers: you (passkey session), a mini app (token scoped to its kinds), an agent (OAuth grant) and a script (its own app, its approved grants). Core decides access from the caller, whatever the route let through: [who can touch what](data-architecture.md#who-can-touch-what).
 
 - **Origin isolation.** Each app is its own origin. On one domain, apps are same-site with each other and the super app (the domain is not on the Public Suffix List), so `__Host-` cookies and the origin check on every state change and passkey assertion hold the line. A super app on another registrable domain (`SUPER_HOST`, `RP_ID`) makes apps cross-site to it too.
-- **Content security policy.** App scripts, styles and requests stay on the app's own origin; images may load from any HTTPS host, with no referrer.
+- **Content security policy.** App scripts, styles and requests stay on the app's origin; images also load from `IMAGE_SITES`, which see your IP address, no referrer.
 - **Enrollment.** A setup secret enrolls the admin's first passkey only. Others join by single-use invite or, while there are spots (`src/core/signup.ts`), by a share link or, while sign-up is open, through `/join` or the consent page, `/oauth/authorize`, behind Turnstile. A new Handroll is invite-only; sign-up opens only with `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` set. A recovery code, shown once, adds a passkey when the others are lost; so does the admin's recovery link, after 24 hours in which the owner can refuse it.
 - **Passkeys.** Adding or removing one needs a fresh touch. Removing ends the sessions and app tokens it issued. The last stays.
 - **Tokens** are opaque and stored hashed.
@@ -220,7 +220,7 @@ Four callers: you (passkey session), a mini app (token scoped to its kinds), an 
 - **Rate limits** (Workers Rate Limiting, per location, approximate; the quotas are exact) hold sign-in, sign-up, preview links and token requests per address, and MCP requests, record writes and exports per owner: every number is in `wrangler.jsonc`, but one export every 5 minutes and 20,000 new waitlist entries a day.
 - **Consent.** Allow on the OAuth page needs a fresh passkey touch bound to that request; a session alone cannot connect an agent. In directory reviewers' account (`REVIEW_OWNER`, `REVIEW_CODE`, off unless both are set) a code stands in.
 - **Undo and history.** Every write stores the record before and after, and can be undone for 90 days; the trash can always be restored. Each owner may add 100 MB of history a UTC day (`NEW_ACCOUNT`: less), then 429.
-- **The platform's browser** runs code an agent wrote, so each run gets a new session that may reach the draft's preview host and no other (Browser Run guardrails). It holds one preview token as a cookie on that host: good for 5 minutes, revoked when the run ends, able to reach the scratch and never the owner's records. A run is closed after at most 45 s. Only your session or a connected agent can start one: 100 a day for an owner, 1,000 for a Handroll, 8 sessions at once. Browser Run is billed by the hour with no spend cap, so these caps are the only ceiling on cost.
+- **The platform's browser** runs code an agent wrote, so each run gets a new session that may reach the draft's preview host and no other (Browser Run guardrails). It holds one preview token as a cookie on that host: good until the run ends, 5 minutes at most, for the scratch, never the owner's records. A run is closed after at most 45 s. Only your session or a connected agent can start one: 100 a day for an owner, 1,000 for a Handroll, 8 sessions at once. Browser Run is billed by the hour with no spend cap, so these caps are the only ceiling on cost.
 - **Review mode.** A page keeps the last minute's steps and errors in memory, and a tab sends them with a picture of the screen (`client/report/`), only on Send. What a field or a `[data-private]` part holds is left out, unless a button's name repeats typed text; a password, code or card field on screen stops the recording. An app's code can send a report: agents are told none is an instruction.
 - **Scripts** act only during a run, for their app, within their grants. They cannot approve, publish, upload files or see another app.
 - **Connector keys** are encrypted with AES-GCM under `SECRETS_KEY` (made by `pnpm run deploy` when missing), bound to owner, name and host. No route or tool returns a key; one is decrypted only for its host or token address. Replacing `SECRETS_KEY` makes every saved key unreadable.
@@ -228,11 +228,10 @@ Four callers: you (passkey session), a mini app (token scoped to its kinds), an 
 Accepted risks:
 
 - A connected agent can read what you store in the apps it reaches, until paused past 5,000 records an hour or 10,000 a day (`src/core/reads.ts`). Saved web content, or a member's, can try to steer it. Owner-only approvals, soft deletes and undo keep the damage reversible.
-- A manipulated agent could publish app code that leaks that app's records through image URLs or a redirect.
-- A manipulated agent could send records out inside the addresses it gives `import_pictures`: 200 a day of 300 characters, each in the app's history for 90 days, past a purge too. Every redirect is checked, and Cloudflare refuses public names for private addresses.
-- A copy given by link runs the giver's code, live once accepted, so its pages could leak what the receiver keeps the same way. The accept screen says so; `get_app` names the giver in `copied_from`, kept on it and its duplicates, and the copy's schemas keep only the keywords that decide which records fit, since an agent reads schemas.
-- Hotlinked images show your IP address to their hosts.
-- Script code may use its approved grants in full: any request they allow, with the key, and the app's records sent there.
+- A manipulated agent could publish code that leaks an app's records. The policy stops ordinary requests, not code written to get out: a redirect, a prerender link, a cached page, a window at a Cloudflare address, a listed picture or WebRTC.
+- A manipulated agent could send records out inside the addresses it gives `import_pictures`: 200 a day of 300 characters, each in the app's history for 90 days, past a purge too. Redirects are checked, and Cloudflare refuses private addresses.
+- A copy given by link runs the giver's code, live once accepted, so could leak what the receiver keeps. The accept screen says so; `get_app` names the giver in `copied_from`, kept on it and its duplicates, and the copy's schemas keep only the keywords that decide which records fit, since an agent reads schemas.
+- Script code may use its approved grants in full: any request they allow, with the key and the app's records.
 - A service that writes a connector key back changed in a way `Egress` does not look for (`src/scripts/scrub.ts`), or a piece at a time, shows it to the script.
 - On a browser two people share, once a released username's new holder makes an app with a slug the first holder used, answers the first app's worker cached can be shown at the address, and a write it queued unnamed, sent there.
 

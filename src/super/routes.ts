@@ -7,6 +7,7 @@ import { refSource } from '../core/counters';
 import { demoHost, demoOf } from '../examples';
 import { api } from './api';
 import { associationRoutes } from './association';
+import { copyCard } from './copies';
 import { authRoutes } from './auth';
 import { demoRoutes } from './demo';
 import { answerCoreError } from './errors';
@@ -38,6 +39,7 @@ superRoutes.post('/hooks/stripe', async (c) => {
 });
 superRoutes.route('/', grantRoutes);
 superRoutes.route('/', sharedRoutes);
+superRoutes.route('/', copyCard);
 superRoutes.route('/', reachRoutes);
 superRoutes.route('/', demoRoutes);
 superRoutes.route('/', landingRoutes);
@@ -113,6 +115,13 @@ const CSP =
 
 // The landing page uses none of these, so it asks for none of them.
 const LANDING_PERMISSIONS = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
+
+// The way out of the iOS app: its view hands this path to the person's browser, which goes on to the screen in `to`. Only
+// the screens the app sends people to, so the link leads nowhere else.
+superRoutes.get('/add-to-home', async (c, next) => {
+  const to = c.req.query('to');
+  return to && /^\/(settings#connect|explore\/[a-z0-9-]+#add)$/.test(to) ? c.redirect(to, 302) : next();
+});
 
 superRoutes.all('*', async (c) => {
   // Whether the cookie is still a live session doesn't matter here: a stale one gets the super app's sign-in screen.

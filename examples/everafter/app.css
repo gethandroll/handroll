@@ -171,6 +171,31 @@ fieldset input:focus-visible + span { outline: 3px solid var(--go); outline-offs
 #toast { position: fixed; z-index: 5; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2rem); display: flex; align-items: center; gap: 0.8rem; padding: 0.5rem 1rem; min-height: 48px; color: #fffdf6; background: #14304a; border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.4); }
 dialog #toast button { color: inherit; background: none; text-decoration: underline; box-shadow: none; }
 
+/* As wide as the text is large: app.js watches it, for text whose size is changed while the app is open. */
+#text-size { position: absolute; width: 1rem; visibility: hidden; }
+
+/* Large text on a phone, as app.js finds it: the sheet scrolls whole and holds the header at its foot, and what lay side by
+   side may go on to the next line. */
+.large .paper { overflow-y: auto; overscroll-behavior: contain; padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }
+.large .paper > * { flex: none; }
+.large :is(#tell, #changes) { overflow: visible; }
+.large #sheet { max-height: 70%; }
+.large :is(#turning, #extras, #empty, nav, #notes li) { flex-wrap: wrap; }
+.large #turning { margin-top: 0; }
+.large #next { flex: 1 1 0; }
+.large #aloud { flex: 1 0 100%; }
+.large #extras { margin-top: 0; }
+.large #empty p { flex: 1 0 100%; }
+.large #empty button { flex: 0 1 auto; }
+.large header { display: grid; justify-content: stretch; margin-top: 0.4rem; padding: 0.9rem 0 0; border-top: 2px dotted var(--edge); }
+.large nav button { flex: 1 0 auto; background: var(--well); }
+.large dialog { width: 100vw; max-width: none; padding-inline: 12px; scroll-padding-top: 5rem; }
+/* The title scrolls away, and the row with the button to close stays. */
+.large .bar { flex-wrap: wrap; justify-content: flex-end; top: -2.7rem; }
+.large .bar h2 { flex: 0 0 100%; letter-spacing: -0.03em; }
+.large #figure-list li { max-width: 100%; overflow-wrap: anywhere; }
+.large #figure-list li > * { max-width: 100%; }
+
 @media (prefers-reduced-motion: no-preference) {
   #words p { animation: laid 0.7s 0.25s backwards ease-out; }
   @keyframes laid { from { opacity: 0; } }

@@ -14,7 +14,7 @@ import { didNotStart, publishCheck } from '../../core/publish-check';
 import { scratch } from '../../core/scratch';
 import { users } from '../../core/users';
 import { appHost } from '../../host';
-import { gated, settled } from '../gated';
+import { awaited, gated, settled } from '../gated';
 import {
   MB,
   appAbout,
@@ -46,7 +46,7 @@ import {
 import { layerNames, layerOf, resolveLayers } from '../../layers';
 import { LIBRARY_INDEX, RETIRING } from '../../libraries';
 import { CHATGPT_SECTIONS, GUIDE_SECTIONS, guideSection, layerGuide, type GuideSection } from '../skills';
-import { ADDS, CHANGES, READS, appOf, ok, throughChatGPT, tool } from '../tool';
+import { ADDS, CHANGES, READS, appOf, followsTasks, ok, throughChatGPT, tool } from '../tool';
 
 // Apps: looking at them, creating them, writing their files, publishing, and the changes that wait for the owner.
 
@@ -507,10 +507,10 @@ tool({
       // Every version but the draft was live once, and a person may need it back in a hurry: only the draft is checked.
       if (draft === null || (version ?? draft) !== draft) return apps.publish(env, actor, app.id, version, reason, brief);
       const found = await publishCheck(env, actor, { ...app, draft_version: draft }, LIBRARY_INDEX);
-      const { files, failed, unknown } = found;
+      const { files, failed, unknown, pictures } = found;
       if (failed.length && !anyway) throw didNotStart(app.name, draft, found);
       const result = await apps.publish(env, actor, app.id, draft, reason, brief, { files, ...(failed.length && { failed }) });
-      return { ...result, check: unknown ?? `Handroll checked this version and it ${failed.length ? 'did not start' : 'started'}.` };
+      return { ...result, check: [unknown ?? `Handroll checked this version and it ${failed.length ? 'did not start' : 'started'}.`, ...pictures].join(' ') };
     }),
 });
 
@@ -554,10 +554,10 @@ tool({
   input: z.strictObject({
     app: slug,
     name: appName.optional(),
-    about: appAbout.optional().describe(`${appAbout.description} Empty removes it.`),
-    icon: appIcon.optional(),
+    about: z.string().optional().describe("What it does, written as create_app's about. Empty removes it."),
+    icon: z.string().optional().describe("SVG source, within create_app's limits."),
     accent: appAccent.optional(),
-    shortcuts: appShortcuts.optional().describe(`${appShortcuts.description} The whole list: [] removes them.`),
+    shortcuts: appShortcuts.optional().describe("The whole list, written as create_app's: [] removes them."),
     reason,
   }),
   output: gatedOutput,
@@ -580,9 +580,10 @@ tool({
   input: z.strictObject({ approval_id: z.string().describe('The approval.id from a "pending" result, or from list_approvals.') }),
   output: gatedAsked,
   annotations: READS,
-  run: async ({ approval_id }, { env, actor }) => {
-    const approval = await approvals.get(env, actor, approval_id);
-    const result = await settled(env, actor, approval);
+  run: async ({ approval_id }, { env, actor, ctx }) => {
+    const follows = followsTasks(ctx);
+    const { actor: now, approval } = follows ? { actor, approval: await approvals.get(env, actor, approval_id) } : await awaited(env, actor, approval_id);
+    const result = await settled(env, now, approval, follows);
     // What was asked for is part of this answer, and of no other: here the agent has asked what the request was.
     return ok('approval' in result ? { ...result, approval: { ...result.approval, payload: approval.payload } } : result);
   },

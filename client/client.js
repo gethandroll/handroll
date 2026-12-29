@@ -765,8 +765,8 @@ function keep(step, field = null) {
   typing = field;
 }
 
-// What is done in the tab, the sheet and the notice of a new version is Handroll's own, never a step.
-const ours = (path) => path.some((n) => n.localName === 'handroll-report' || n.localName === 'handroll-update');
+// What is done in the tab, the sheet and the notice is Handroll's own, never a step.
+const ours = (path) => path.some((n) => n.localName === 'handroll-report' || n.localName === 'handroll-notice');
 const hidden = (path) => path.some((n) => n.nodeType === 1 && n.hasAttribute('data-private'));
 const textField = (el) => el.isContentEditable || el.localName === 'textarea' || (el.localName === 'input' && !NOT_TEXT.test(el.type));
 const point = (e) => [Math.round(e.clientX), Math.round(e.clientY)];
@@ -877,15 +877,12 @@ if (RECORDS) {
   review(stored);
 }
 
-// ---- the notice of a new version ----
+// ---- the notice: a new version, or a way onto the Home Screen ----
 
-// A new version waits until its owner takes it, so an open page keeps the files it started with. Handroll says so in every
-// app, whatever the app's own code draws, and nothing but a tap reloads. The notice lives as Review mode's tab does: on
-// <html>, over the app, in a closed shadow root with a constructed style sheet. It takes no focus.
-//
-// It shows only as the app is opened or shown again, and goes at the first touch, key or wheel until the next time, so it
-// is never drawn over a page in use. For the first second where it stands a tap goes through to the app, as the thumb was
-// on its way before the notice was. It stands as low as it can where little to tap or read is under it.
+// Handroll's one line over an app, whatever the app's own code draws. It lives as Review mode's tab does: on <html>, over
+// the app, in a closed shadow root with a constructed style sheet. It takes no focus. For the first second where it stands
+// a tap goes through to the app, as the thumb was on its way before the notice was. It stands as low as it can where little
+// to tap or read is under it.
 
 const NOTICE_CSS = `
 :host{all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483647!important;width:auto!important;height:auto!important;margin:0!important;padding:calc(env(safe-area-inset-top) + 8px) 0 calc(env(safe-area-inset-bottom) + 8px)!important;border:0!important;background:none!important;overflow:visible!important;pointer-events:none!important;color-scheme:light dark!important;-webkit-text-size-adjust:100%!important;
@@ -903,16 +900,58 @@ const POPOVER = 'showPopover' in HTMLElement.prototype; // a browser from before
 const OVER = `html[inert],${POPOVER ? 'dialog:modal,[role=dialog]:popover-open,[role=alertdialog]:popover-open' : 'dialog[open]'}`;
 const NEWER = 'New version ready. Tap to reload.';
 const STEP = 12; // how far apart the points are where the page is asked what is there, in px
+const CONTROL_COST = 100; // what a point on a control weighs, against 1 on words
 const EARLY_MS = 1000; // how long a tap is too early to be an answer to what the notice says
 
-let notice = null; // {host, bar}
-let away = document.hidden; // the app is in use, or the notice was put away: until the app is next shown
+let notice = null; // {host, bar, hides, yields}: `hides` says whether what it says now has to wait, `yields` from when it may not stand on a control
 let stood = null; // where the notice stands: `{y, cost}`, its top in px and what is under it there
 let deaf = 0; // the timer that runs while a tap goes through the notice
 
-function tellUpdate() {
-  if (notice || !RECORDS || self !== top) return;
-  const host = document.createElement('handroll-update');
+const button = (text, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent: text, onclick });
+
+/** A button that would lose what the person typed. Where `risky()`, it asks `question` first and acts at the next tap. */
+function careful(text, risky, question, act) {
+  let asked = 0; // when it last asked
+  const take = button(text, () => {
+    if (asked ? performance.now() - asked < EARLY_MS : risky()) {
+      asked = performance.now(); // again at each early tap, so a double click or a held key is no answer
+      take.textContent = question;
+      return place(true);
+    }
+    act(take);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (asked) take.textContent = text; // what was typed may be saved by now
+    asked = 0;
+    place();
+  });
+  return take;
+}
+
+/** Puts a button and the × that puts it away in the notice, in place of what it said before. */
+function say(take, putAway, hides) {
+  const later = button('×', () => {
+    putAway();
+    place();
+  });
+  later.setAttribute('aria-label', 'Not now');
+  notice ??= hang();
+  notice.hides = hides;
+  notice.yields = 0;
+  stood = null; // so a tap meant for what it said before goes through
+  notice.bar.replaceChildren();
+  place();
+  // A screen reader speaks what comes into a status line that is already there.
+  clearTimeout(notice.timer);
+  notice.timer = setTimeout(() => {
+    notice.bar.append(take, later);
+    place();
+  }, 100);
+}
+
+/** The notice's place in the page, with nothing in it yet. */
+function hang() {
+  const host = document.createElement('handroll-notice');
   if (POPOVER) host.popover = 'manual';
   const root = host.attachShadow({ mode: 'closed' });
   const sheet = new CSSStyleSheet();
@@ -921,27 +960,9 @@ function tellUpdate() {
   const bar = document.createElement('div');
   bar.setAttribute('role', 'status');
   root.append(bar);
-  notice = { host, bar };
   // A tap here is not one in the app: it plays no game and closes nothing.
   for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend'])
     host.addEventListener(type, (e) => e.stopPropagation());
-  const button = (text, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent: text, onclick });
-  let asked = 0; // when the notice last asked whether to reload anyway
-  const take = button(NEWER, () => {
-    if (asked ? performance.now() - asked < EARLY_MS : unsaved) {
-      asked = performance.now(); // again at each early tap, so a double click or a held key is no answer
-      take.textContent = 'What you typed may be lost. Reload anyway?';
-      return place(true);
-    }
-    take.textContent = 'Reloading…';
-    take.disabled = true;
-    handroll.applyUpdate();
-  });
-  const later = button('×', () => {
-    away = true;
-    place();
-  });
-  later.setAttribute('aria-label', 'Not now');
 
   // An app draws again as it likes, so what it changes is looked at, twice a second at most.
   let timer = 0;
@@ -952,17 +973,7 @@ function tellUpdate() {
     stood = null;
     soon();
   });
-  document.addEventListener('visibilitychange', () => {
-    if (asked) take.textContent = NEWER; // what was typed may be saved by now
-    asked = 0;
-    place();
-  });
-  place();
-  // A screen reader speaks what comes into a status line that is already there.
-  setTimeout(() => {
-    bar.append(take, later);
-    place();
-  }, 100);
+  return { host, bar };
 }
 
 /** Whether an element can be scrolled up, or down, by `by` px with what it is in. */
@@ -985,7 +996,7 @@ function coverage(left, width, height) {
   const weigh = (el, up) => {
     const control = el.closest(CONTROL);
     if (!control && ![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) return 0;
-    return scrolls(el, up, height + STEP) ? 0 : control ? 100 : 1;
+    return scrolls(el, up, height + STEP) ? 0 : control ? CONTROL_COST : 1;
   };
   return (top) => {
     let sum = 0;
@@ -1007,7 +1018,7 @@ function place(still = false) {
   if (POPOVER && !host.matches(':popover-open')) host.showPopover();
   const hide = (yes) => host.hidden !== yes && (host.hidden = yes);
   const shown = !host.hidden && !!stood;
-  if (away || document.fullscreenElement || document.querySelector(OVER)) return hide(true);
+  if (notice.hides() || document.fullscreenElement || document.querySelector(OVER)) return hide(true);
   hide(false);
   const { offsetTop, height } = visualViewport; // less than the page's while the keyboard is up
   const { paddingTop, paddingBottom } = getComputedStyle(host);
@@ -1026,9 +1037,40 @@ function place(still = false) {
     }
   }
   bar.style.top = `${stood.y}px`;
+  if (notice.yields && performance.now() > notice.yields && stood.cost >= CONTROL_COST) {
+    stood = null; // the next look is for a place anywhere
+    return hide(true);
+  }
   if (still || (shown && was === stood.y)) return (bar.style.pointerEvents = pointerEvents);
   clearTimeout(deaf);
   deaf = setTimeout(() => (bar.style.pointerEvents = ''), EARLY_MS);
+}
+
+// A new version waits until its owner takes it, so an open page keeps the files it started with, and nothing but a tap
+// reloads. This shows only as the app is opened or shown again, and goes at the first touch, key or wheel until the next
+// time, so it is never drawn over a page in use.
+
+let away = document.hidden; // the app is in use, or the notice was put away: until the app is next shown
+let updating = false;
+
+function tellUpdate() {
+  if (updating || !RECORDS || self !== top) return;
+  updating = true;
+  const take = careful(
+    NEWER,
+    () => unsaved,
+    'What you typed may be lost. Reload anyway?',
+    () => {
+      take.textContent = 'Reloading…';
+      take.disabled = true;
+      handroll.applyUpdate();
+    },
+  );
+  say(
+    take,
+    () => (away = true),
+    () => away,
+  );
 }
 
 let unsaved = 0; // what the person typed since the last record was saved, counted in input events
@@ -1067,6 +1109,91 @@ if (RECORDS) {
   for (const type of ['pointerdown', 'keydown', 'wheel', 'input']) addEventListener(type, used, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => (away = document.hidden));
 }
+
+// A phone's browser says nothing of the Home Screen, and a tab is soon lost. So the first times an app is opened in one,
+// the notice leads there, and stays until it is tapped, put away or in the way of a game: Chrome's own install where it is
+// offered, which makes a real Android app of it, else the steps on Handroll's install page. A new version, which is the
+// more urgent, takes its place.
+
+const INVITE = 'handroll-install'; // stored: how often the app was opened in this browser, and in the tab's session whether it was put away
+const INVITES = 2;
+const INSTALLED = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const SEEN_MS = 8000; // how long the invitation may stand on a control where the app has no other room: after it, it waits for some
+/** The keyboard is up: it takes a good part of the height that is seen and none of the page's. A browser's own bars take less. */
+const typingNow = () => {
+  const { width, height } = visualViewport;
+  const { clientWidth, clientHeight } = document.documentElement;
+  return height / width < (0.75 * clientHeight) / clientWidth;
+};
+
+/** A touch on a surface an app draws itself, or beside a large one: a game, where the next touch may land on the notice. */
+const plays = (e) =>
+  e.composedPath().some((n) => n.localName === 'canvas' || (n.nodeType === 1 && getComputedStyle(n).touchAction === 'none')) ||
+  [...document.querySelectorAll('canvas')].some((c) => c.clientWidth * c.clientHeight > (innerWidth * innerHeight) / 2);
+
+async function invite() {
+  let offer = null; // Chrome's prompt, which works once
+  const caught = new AbortController();
+  addEventListener(
+    'beforeinstallprompt',
+    (e) => {
+      e.preventDefault(); // the notice offers it in place of Chrome's own banner
+      offer = e;
+    },
+    { signal: caught.signal },
+  );
+  try {
+    const session = sessionStorage.getItem(INVITE);
+    const opened = Number(localStorage.getItem(INVITE));
+    if (session === 'away' || (!session && opened >= INVITES)) return caught.abort();
+    // Chrome on Android knows whether the app is on this phone already: the manifest names it, and is fetched for this.
+    if ((await navigator.getInstalledRelatedApps?.().catch(() => []))?.length) return caught.abort();
+    if (!session) localStorage.setItem(INVITE, String(opened + 1)); // a reload, or another page of the app, is the same opening
+    sessionStorage.setItem(INVITE, 'open');
+  } catch {
+    return caught.abort(); // a browser that keeps nothing would be asked every time
+  }
+  let gone = false;
+  const go = () => {
+    gone = true;
+    caught.abort();
+    try {
+      sessionStorage.setItem(INVITE, 'away');
+    } catch {}
+  };
+  addEventListener('appinstalled', () => {
+    go();
+    try {
+      localStorage.setItem(INVITE, String(INVITES));
+    } catch {}
+    if (!updating) place();
+  });
+  if (updating) return;
+  const take = careful(
+    'Add this app to your Home Screen',
+    () => unsaved && !offer,
+    'What you typed may be lost. Leave anyway?',
+    async () => {
+      go();
+      place();
+      try {
+        await offer.prompt();
+      } catch {
+        location.href = '/install'; // no prompt was offered, or the app used it itself
+      }
+    },
+  );
+  const touched = (e) => {
+    if (updating || ours(e.composedPath()) || !plays(e)) return;
+    go();
+    place();
+  };
+  addEventListener('pointerdown', touched, { capture: true, passive: true, signal: caught.signal });
+  say(take, go, () => gone || typingNow());
+  notice.yields = performance.now() + SEEN_MS;
+  setTimeout(place, SEEN_MS + 100);
+}
+if (RECORDS && self === top && !INSTALLED && matchMedia('(pointer: coarse)').matches) invite();
 
 // ---- service worker: queue flushes, updates, refused writes ----
 
@@ -1123,7 +1250,7 @@ if (sw) {
   });
   sw.ready.then(collectRejected);
   // Installed, the queue and the cached records are the app's data: ask the browser not to evict them under storage pressure.
-  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) navigator.storage?.persist?.().catch(() => {});
+  if (INSTALLED) navigator.storage?.persist?.().catch(() => {});
   addEventListener('online', () => flush('online'));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;

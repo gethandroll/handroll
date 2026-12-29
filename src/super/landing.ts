@@ -96,12 +96,14 @@ export const landingRoutes = new Hono<{ Bindings: Env }>();
 landingRoutes.post('/waitlist', async (c) => {
   if (await overLimit(c.env, c.req.raw, 'signup')) return c.text(TOO_MANY, 429, tooManyHeaders);
   const form = await c.req.parseBody();
-  const end = form.from === 'end' ? '-end' : '';
+  // The iOS app's sheet has a form of its own, on `/join`. `/signin` closes the sheet (native/ios/README.md).
+  const app = form.from === 'app';
+  const joined = app ? '/signin?listed' : `/?waitlist#joined${form.from === 'end' ? '-end' : ''}`;
   // The hidden "fax_number" field is for bots: a person never sees or fills it, and its name avoids browser profile
   // autofill (which often populates fields named "website"). Answer as if it worked.
-  if (typeof form.fax_number === 'string' && form.fax_number !== '') return c.redirect(`/?waitlist#joined${end}`, 303);
+  if (typeof form.fax_number === 'string' && form.fax_number !== '') return c.redirect(joined, 303);
   const email = typeof form.email === 'string' ? form.email.trim().toLowerCase() : '';
-  if (email.length > 254 || !EMAIL.test(email)) return c.redirect(`/?waitlist#invalid${end}`, 303);
+  if (email.length > 254 || !EMAIL.test(email)) return c.redirect(app ? '/join?app=ios' : `/?waitlist#invalid${form.from === 'end' ? '-end' : ''}`, 303);
   const day = new Date().toISOString().slice(0, 10);
   // Only a new address counts toward the day, and none is stored once the day's count is reached. The rowid is the time,
   // or one past the last where that is later: SQLite's own choice reuses that of a removed last entry, which the admin's
@@ -127,5 +129,5 @@ landingRoutes.post('/waitlist', async (c) => {
       .prepare(`INSERT INTO usage (app_id, day, counter, n) VALUES ('waitlist', ?1, 'joins', 1) ON CONFLICT (app_id, day, counter) DO UPDATE SET n = n + 1`)
       .bind(day)
       .run();
-  return c.redirect(`/?waitlist#joined${end}`, 303);
+  return c.redirect(joined, 303);
 });

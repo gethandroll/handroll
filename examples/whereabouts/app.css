@@ -718,7 +718,9 @@ label[for='find'] {
     font-size: min(1.1rem, 29px, calc((var(--side) - env(safe-area-inset-left) - 156px) / 3));
   }
   .facts {
-    font-size: min(0.95rem, calc((var(--side) - env(safe-area-inset-left)) * 0.08));
+    gap: 8px;
+    /* As large as "Find" and the count and the time, which are --n letters, fit beside the button. */
+    font-size: min(0.95rem, (var(--side) - env(safe-area-inset-left)) * 0.08, (var(--side) - 2 * var(--pad) - 66px) / (var(--n) * 0.556 + 1.7));
   }
   #say {
     left: var(--side);

@@ -522,3 +522,11 @@ dialog p { margin: 0 0 1rem; color: var(--muted); font-size: 0.9rem; }
   .card:not(:disabled):hover { border-color: var(--gold-bright); }
   .chip:not(.static):hover { border-color: var(--gold); }
 }
+
+/* Large text on a narrow phone, where a rem is the size of text asked for: the turn goes under the treasury. */
+#battle, #shop { container-type: inline-size; }
+@container (max-width: 17rem) {
+  .hud { grid-template-columns: 1fr auto; }
+  .hud-cell.center { text-align: right; align-items: flex-end; }
+  .hud-cell.right { grid-column: 2; }
+}

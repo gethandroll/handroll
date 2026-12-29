@@ -33,19 +33,12 @@ export type Facts = {
 
 /**
  * What a list that comes in follows: the first load, from a link (with the key it said to add) or back from a service
- * (with how that went, in the address's one word); a save; or a removal.
+ * (with how that went, in the address's one word); a save or a removal, with what the server says it did.
  */
 export type Moment =
   | { addKey: { name: string; host: string } | null }
   | { back: { connected: string | null; connection: string | null } }
-  | { saved: string }
-  | { removed: string; connection: boolean };
-
-// How the way back from a service went when it did not connect: the address says it in one fixed word.
-const CAME_BACK: Record<string, string> = {
-  expired: 'That took too long, or was started in another browser, so nothing was connected. Start again.',
-  refused: 'The service did not let Handroll in, so nothing was connected. Check what you copied from the service, then try again.',
-};
+  | { did: string; saved?: boolean };
 
 const formOf = (n: Need) => (n.by === 'save' ? 'key' : 'link');
 const holds = (form: Form, n: Need) => form.name.trim() === n.name && bareAddress(form.host) === n.host;
@@ -75,10 +68,23 @@ export const nextStep = (f: Facts): Need | undefined => needs(f)[0];
 /** What the hint says to do: the page goes on with "below" and where to go back to. */
 export const hint = (n: Need) => (n.by === 'reconnect' ? `Reconnect ${n.name}` : n.by === 'connect' ? `Connect ${n.name} again` : `Add ${called(n.name)}`);
 
-/** The way back from a service names a connection only when that connection is really there and working. */
+/**
+ * How the way back from a service went: the address says it in one fixed word, and any other says nothing. It names a
+ * connection only when that connection is really there and working.
+ */
 function cameBack({ connected, connection }: { connected: string | null; connection: string | null }, keys: Facts['keys']): Note | null {
-  if (connected && keys.some((k) => k.name === connected && k.connection?.connected)) return { text: `${connected} is connected.` };
-  return connection && Object.hasOwn(CAME_BACK, connection) ? { error: true, text: CAME_BACK[connection] } : null;
+  if (connected && keys.some((k) => k.name === connected && k.connection?.connected)) {
+    const end =
+      connection === 'shared'
+        ? ', and another connection may use the same sign-in: ending it in your account there can end both.'
+        : connection === 'replaced' && ': end that in your account there.';
+    return { text: `${connected} is connected.${end ? ` The connection it replaced may still work at its service${end}` : ''}` };
+  }
+  const text =
+    connection === 'expired'
+      ? 'That took too long, or was started in another browser, so nothing was connected. Start again.'
+      : connection === 'refused' && 'The service did not let Handroll in, so nothing was connected. Check what you copied from the service, then try again.';
+  return text ? { error: true, text } : null;
 }
 
 export type Settled = {
@@ -114,17 +120,10 @@ export function settle(f: Facts, m: Moment): Settled {
     form && (f[form].open || 'name' in set[form]) && holds({ ...f[form], ...set[form] }, next!) ? (form === 'key' ? 'key-value' : 'link-authorize') : null;
   if (form && field) set[form].open = true;
   // A save empties the form for keys; it closes once the visit needs no more keys.
-  if ('saved' in m && f.waiting && !all.some((n) => n.by === 'save')) set.key.open = false;
-  const note =
-    'saved' in m
-      ? { text: `Saved ${called(m.saved)}.` }
-      : 'removed' in m
-        ? { text: `Removed ${called(m.removed, m.connection ? 'connection' : 'key')}.` }
-        : 'back' in m
-          ? cameBack(m.back, f.keys)
-          : null;
+  if ('did' in m && m.saved && f.waiting && !all.some((n) => n.by === 'save')) set.key.open = false;
+  const note = 'did' in m ? { text: m.did } : 'back' in m ? cameBack(m.back, f.keys) : null;
   // With no step to go to after a save or a removal, focus goes to the note, when the button pressed lost it.
-  const focus = done || next?.by === 'reconnect' ? 'step' : (field ?? ('saved' in m || 'removed' in m ? 'note' : null));
+  const focus = done || next?.by === 'reconnect' ? 'step' : (field ?? ('did' in m ? 'note' : null));
   // What the way back from a service said stays in view, as does what a save or a removal did when the way back is
   // right under it, or nothing else takes focus.
   return { note, ...set, focus, keep: !!note && ('back' in m || done || focus === 'note') };

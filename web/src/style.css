@@ -528,6 +528,16 @@ dialog h2 {
   width: 100%;
   margin-top: 1rem;
 }
+/* Two ways in, each as wide as the other, so neither is taken for a footnote. */
+.doors {
+  display: grid;
+  gap: 12px;
+  margin: 1rem 0;
+}
+.center .doors > * {
+  margin: 0;
+  text-align: center;
+}
 .recovery code {
   font-size: 1.25rem;
   font-weight: 600;
@@ -933,6 +943,15 @@ dialog h2 {
 .shared-open small {
   display: block;
   font-weight: 400;
+}
+/* Too narrow for Install and Leave beside the name: they go under it together. */
+@media (max-width: 480px) {
+  .cards li:has(.shared-open) {
+    justify-content: flex-start;
+  }
+  .cards li:has(.shared-open) > div:first-child {
+    flex-basis: 100%;
+  }
 }
 /* Quiet, and under the app's name: past its icon (44px) and the gap. */
 .cards .shared-report {

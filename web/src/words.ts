@@ -28,14 +28,6 @@ export const fields = (kind: KindDef) =>
     return kind.file_fields?.includes(k) ? `${name} ${def?.type === 'array' ? '(files)' : '(a file)'}` : name;
   });
 
-/**
- * Whether a kind has a field that looks like the address of a picture, which the app would load from another site.
- * A file field is not one: its pictures come from the app's own address.
- */
-export const loadsPictures = (kinds: KindDef[]) =>
-  kinds.some((k) => properties(k).some(([f]) => !k.file_fields?.includes(f) && /image|photo|picture|thumbnail/i.test(f)));
-export const PICTURES = 'This app may load pictures from other websites, which lets those sites see your IP address.';
-
 export function plural(kind: string) {
   const k = text(kind);
   return /[^aeiou]y$/.test(k) ? `${k.slice(0, -1)}ies` : /(s|x|ch|sh)$/.test(k) ? `${k}es` : `${k}s`;

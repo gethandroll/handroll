@@ -28,6 +28,7 @@ import { GLANCES, doorSays, glance } from '../core/glance';
 import { events } from '../core/events';
 import { forever } from '../core/forever';
 import { redirectUrl } from '../core/oauth';
+import { didWith } from '../headline';
 import { review } from '../core/review';
 import { preferences } from '../core/preferences';
 import { plans } from '../core/plans';
@@ -167,8 +168,8 @@ export const api = new Hono<SessionEnv>()
     try {
       const me = await auth.session(c.env, c.req.raw);
       if (!me) return done('connection=expired');
-      const view = await secrets.finishConnection(c.env, me, await sessionOf(c), { state: c.req.query('state'), code: c.req.query('code') });
-      return done(`connected=${encodeURIComponent(view.name)}`);
+      const { key, left } = await secrets.finishConnection(c.env, me, await sessionOf(c), { state: c.req.query('state'), code: c.req.query('code') });
+      return done(`connected=${encodeURIComponent(key.name)}${left ? `&connection=${left.shared ? 'shared' : 'replaced'}` : ''}`);
     } catch (error) {
       return done(`connection=${error instanceof CoreError && error.code === 'bad_request' ? 'expired' : 'refused'}`);
     }
@@ -480,7 +481,8 @@ export const api = new Hono<SessionEnv>()
   .post('/secrets', sends.json<ConnectorKeyInput & Proof>(), async (c) => {
     const b = c.req.valid('json');
     const { name, host, header, scheme, value } = b;
-    return c.json(await secrets.save(c.env, c.var.me, { name, host, header, scheme, value } as ConnectorKeyInput, proof(c, b)), 201);
+    const { key, left } = await secrets.save(c.env, c.var.me, { name, host, header, scheme, value } as ConnectorKeyInput, proof(c, b));
+    return c.json({ ...key, note: didWith('Saved', key.name, false, left) }, 201);
   })
   // Connecting a service takes the passkey too (the same challenge as saving a key). The answer is the service's own
   // sign-in address for the browser to go to; the service sends the owner back to /s/connections/callback.
@@ -501,8 +503,9 @@ export const api = new Hono<SessionEnv>()
     c.json(await secrets.reconnect(c.env, c.var.me, c.req.param('name'), proof(c, c.req.valid('json')), await sessionOf(c))),
   )
   .delete('/secrets/:name', async (c) => {
-    await secrets.remove(c.env, c.var.me, c.req.param('name'));
-    return c.json({ ok: true });
+    const name = c.req.param('name');
+    const { connection, left } = await secrets.remove(c.env, c.var.me, name);
+    return c.json({ ok: true, note: didWith('Removed', name, connection, left) });
   })
 
   // An account that has no username yet picks one, once.

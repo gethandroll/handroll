@@ -1,7 +1,7 @@
 import { html as htmlSpec, parse, type DefaultTreeAdapterMap } from 'parse5';
 import { LIMITS, type Finding, type WrittenFile } from '../../contract';
 import { styles } from './css';
-import { missing, notServed, otherHost, resolve, type Found, type Libraries, type Rule } from './index';
+import { missing, notServed, otherHost, outsidePicture, resolve, type Found, type Libraries, type Rule } from './index';
 import { refusedLoad, refusedMedia, script } from './js';
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -103,6 +103,22 @@ function kindOf(el: Element): 'module' | 'script' | 'importmap' | null {
 function textOf(el: Element) {
   const node = el.childNodes[0];
   return node && 'value' in node ? node : undefined;
+}
+
+/** The addresses of a `srcset`, as a browser parts them: a comma ends one only at its end or after its size. */
+function candidates(srcset: string): string[] {
+  const found: string[] = [];
+  const address = /[\s,]*(\S+)/y;
+  const size = /[^,]*/y;
+  for (let m = address.exec(srcset); m; m = address.exec(srcset)) {
+    const whole = !m[1]!.endsWith(',');
+    found.push(whole ? m[1]! : m[1]!.slice(0, -1));
+    if (!whole) continue;
+    size.lastIndex = address.lastIndex;
+    size.exec(srcset);
+    address.lastIndex = size.lastIndex;
+  }
+  return found;
 }
 
 /** Every node of a page in its order, a template's content aside. An explicit stack: a page may nest deeper than the call stack allows. */
@@ -225,6 +241,31 @@ function element(
       "The page's policy refuses a `javascript:` address, so a press on this link runs nothing. Use a <button> and `addEventListener`.",
       true,
     );
+
+  // A <picture> takes the first source it can show, and the <img> in it stands for the rest: each is told on its own line.
+  if (tag === 'img' || tag === 'source') {
+    for (const name of tag === 'img' ? ['src', 'srcset'] : ['srcset']) {
+      const refs = name === 'src' ? [attr(name) ?? ''] : candidates(attr(name) ?? '');
+      const outside = refs.map(outsidePicture).find((message) => message !== null);
+      if (outside) {
+        add(where?.attrs?.[name]?.startLine ?? line, 'outside-picture', outside);
+        break;
+      }
+    }
+    return;
+  }
+
+  if (tag === 'iframe' || tag === 'object' || tag === 'embed') {
+    const name = tag === 'object' ? 'data' : 'src';
+    const framed = attr(name)?.trim();
+    if (framed && attr('srcdoc') === undefined && !/^about:/i.test(framed))
+      add(
+        where?.attrs?.[name]?.startLine ?? line,
+        'refused-load',
+        `The page's policy refuses this <${tag}>, so it stays blank: a page frames no address. Show a picture or an SVG with <img>, a PDF with the pdfjs library, and any other file by fetching it.`,
+      );
+    return;
+  }
 
   let ref: string | undefined;
   let what = 'script';

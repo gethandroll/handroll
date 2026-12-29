@@ -459,12 +459,12 @@ const FILE = /^\/api\/files\/[^/]+$/;
 const isFile = (url) => FILE.test(new URL(url).pathname);
 const FILES_CACHE_ENTRIES = 200;
 
-/** An upload's bytes as the server serves them: a type it does not keep is a download, `application/octet-stream`. */
+/** An upload's bytes as the server serves them (`GET /files/:id` in src/hosting/api.ts): sandboxed, and a type it does not keep is a download. */
 async function fileAnswer(request) {
   const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  return new Response(await request.clone().blob(), {
-    headers: { 'content-type': ATTACHMENT_TYPES.includes(type) ? type : 'application/octet-stream', 'x-content-type-options': 'nosniff' },
-  });
+  const headers = { 'content-type': type, 'content-security-policy': "default-src 'none'; sandbox", 'x-content-type-options': 'nosniff' };
+  if (!ATTACHMENT_TYPES.includes(type)) Object.assign(headers, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' });
+  return new Response(await request.clone().blob(), { headers });
 }
 
 /** Keeps a whole file under its path alone (an upload's `?kind=` is not part of it), newest last; past the cap the oldest goes. */

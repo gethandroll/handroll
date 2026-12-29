@@ -395,6 +395,9 @@ export const LIMITS = {
   // `version_files` paths, about 550 kB; a usual one is a few kB.
   user_pending_approvals: 100,
   user_pending_approval_bytes: 5_000_000, // what they ask for, all together, as stored
+  // An agent whose client follows no tasks hears nothing once its reply has ended (src/mcp/gated.ts).
+  approval_stay_ms: 180_000, // how long after a request its agent is told to stay for the answer: an owner who is there decides in a minute or so
+  approval_hold_ms: 24_000, // how long one get_approval waits for it: some clients give a call no more than 30 seconds
   // The kinds of one app. The largest example app has 6, in 3 kB.
   app_kinds: 50,
   app_kinds_bytes: 200_000, // their definitions together, as JSON
@@ -525,6 +528,25 @@ export const LIMITS = {
   findings_call_bytes: 4_000_000, // what one call parses in all, about two seconds of CPU; the files past it are noted as not checked
   file_note_bytes: 5_000_000, // a file larger than this is noted as too big to carry well on a phone
 } as const;
+
+/**
+ * The sites, besides its own address, that an app's page may load pictures from: exact hosts, https only, sorted. The page's
+ * policy names them (`appCsp` in src/hosting/policy.ts), and the guide's `browser` part does too. Any other picture is saved
+ * into the app with `import_pictures`. No owner is asked about a site, so each name here is one the maintainer answers for.
+ *
+ * A picture's address can carry a record out, to whoever reads the site's requests. So a site is listed only when:
+ * 1. The maintainer can name the organisation that runs it and has reason to trust it: it reads every address asked of it.
+ *    An app or an agent that asks for a site suggests it, and is never the evidence for it.
+ * 2. It serves files, not pages. commons.wikimedia.org serves pages, and publishes the titles of those asked for.
+ * 3. Outsiders cannot read which addresses were asked of it. Three are accepted exceptions, through which code
+ *    written for it could pass a short text: Wikimedia's two publish counts for each file, and TMDB's says when an address was
+ *    first asked for, to whoever guesses the address.
+ * 4. Its server does not fetch an address given inside a picture's address, as images.unsplash.com and picture proxies do.
+ * 5. Nobody can open an account there and read a log.
+ * 6. Its pictures answer without sending the browser to a host that is not listed.
+ * When a name is added, try every name on the list against 4 and 6 again.
+ */
+export const IMAGE_SITES: readonly string[] = ['i.ytimg.com', 'image.tmdb.org', 'thumb.wikimedia.org', 'upload.wikimedia.org'];
 
 /**
  * What an account that joined without an invite of the admin's may add to the database at first (src/core/newcomers.ts).
@@ -905,6 +927,16 @@ export type TokenReveal =
   | { ok: true; value: string; trade: { status: number | null } | null }
   | { ok: false; why: 'gone' | 'refused' | 'unreachable'; trade: { status: number | null } | null };
 
+/**
+ * Access a service may still accept after Handroll deleted its tokens: the service could not be asked, or did not say
+ * they are ended. `at` is the host the owner signed in at. `shared`: it was not asked, because another connection of the
+ * owner's is by the same client there and could end with it. Whether both are of one account there is not known.
+ */
+export interface LeftAccess {
+  at: string;
+  shared: boolean;
+}
+
 export interface SecretsCore {
   /** The owner's keys, by name. Session or agent (so an agent can write `hosts[].secret`); 403 for any other actor. */
   list(env: Env, actor: Actor): Promise<ConnectorKeyView[]>;
@@ -913,11 +945,16 @@ export interface SecretsCore {
    * so a stolen session cookie cannot plant or replace one: 401 `unauthenticated` when it does not verify, 403
    * `forbidden` for another owner's passkey, 422 `invalid` with `field` for a bad name, host, header, scheme or value.
    * Stored AES-GCM-256 under `env.SECRETS_KEY` with a fresh random 96-bit IV and "<owner>\n<name>\n<host>" as
-   * additional authenticated data.
+   * additional authenticated data. `left`: what is left of a connection this replaced, as `remove` answers it.
    */
-  save(env: Env, actor: Actor, input: ConnectorKeyInput, assertion: FreshAssertion): Promise<ConnectorKeyView>;
-  /** Session only; a key or a connection, with everything stored for it. 404 `not_found` when there is no such key. Grants that name it stay; their requests get 403 from `Egress`. */
-  remove(env: Env, actor: Actor, name: string): Promise<void>;
+  save(env: Env, actor: Actor, input: ConnectorKeyInput, assertion: FreshAssertion): Promise<{ key: ConnectorKeyView; left: LeftAccess | null }>;
+  /**
+   * Session only; a key or a connection, with everything stored for it. 404 `not_found` when there is no such key. Grants
+   * that name it stay; their requests get 403 from `Egress`. Once the row is gone, a connection's service is asked to end
+   * its tokens, for a few seconds at most; `left` says when it may still accept them, and is null for a key. It never
+   * fails the removal.
+   */
+  remove(env: Env, actor: Actor, name: string): Promise<{ connection: boolean; left: LeftAccess | null }>;
   /**
    * The header to add to a request to `host`, or null when the owner has no key of that name for exactly that host.
    * Sets `last_used`. Called by `Egress` and by nothing else: no route, tool or capability reaches it.
@@ -954,9 +991,16 @@ export interface SecretsCore {
    * The service sent the owner back. Session only. The flow is spent whatever follows. 400 `bad_request` when `state`
    * names no flow of this owner and session, or the flow ran out; 403 `forbidden` when the service sent no code;
    * 502 `upstream` when the code could not be exchanged. On success the connection is stored, replacing any key or
-   * connection of that name. No error here ever carries anything the service or the caller sent.
+   * connection of that name. No error here ever carries anything the service or the caller sent. `left`: what is left of
+   * the connection this replaced. By the same client at the same service it is never ended, as that could end the new one:
+   * it is `shared`, or null when it was reconnected after the service refused to renew it.
    */
-  finishConnection(env: Env, actor: Actor, session: string, answer: { state: unknown; code: unknown }): Promise<ConnectorKeyView>;
+  finishConnection(
+    env: Env,
+    actor: Actor,
+    session: string,
+    answer: { state: unknown; code: unknown },
+  ): Promise<{ key: ConnectorKeyView; left: LeftAccess | null }>;
 }
 
 /** One `egress_log` row, as the app page lists it: `GET /s/apps/:id/egress`, newest first, at most 100. */
@@ -2049,6 +2093,11 @@ export interface PlayResult {
   /** Hosts the page asked for that the session would not reach. */
   refused: string[];
   /**
+   * Hosts the page asked for a picture and got none, stopped by the page's own policy or by the session. The session stops
+   * those of `IMAGE_SITES` too, which load on a person's device.
+   */
+  pictures: string[];
+  /**
    * Why the page did not start; empty when it did. An uncaught `SyntaxError`, `ReferenceError` or `TypeError` that is the
    * page's own code and not a refusal of the network's or the platform's, then each `<script>` that did not load; before them, any library it asked for that Handroll has withdrawn. Null when
    * Handroll did not serve the page whole, so nobody can tell.
@@ -2733,8 +2782,8 @@ export interface CopiesCore {
   used(env: Env, session: AdminSession, code: string): Promise<string | null>;
   /** Makes the app in the session's account with `apps.install`, the link's spend in the same batch. */
   accept(env: Env, session: AdminSession, code: string): Promise<AppDetail>;
-  /** The giver's app's icon SVG for a code `peek` accepts, with the same 404 otherwise. */
-  icon(env: Env, code: string): Promise<string>;
+  /** The giver's app's icon SVG, and the accent it is drawn for, for a code `peek` accepts, with the same 404 otherwise. */
+  icon(env: Env, code: string): Promise<{ icon: string; accent: string }>;
 }
 
 /** A person in an app that is not theirs, by the name on their account. `left` once they left or were removed. */
@@ -2754,6 +2803,8 @@ export interface ShareLink {
 /** What a share link says before anyone joins: whose app it is, and what the app may do. */
 export interface ShareOffer {
   app_name: string;
+  /** What the app does, in its owner's line; empty for none. */
+  about: string;
   accent: string;
   owner_name: string;
   /** The app's own address, where joining leads. */
@@ -2823,8 +2874,8 @@ export interface SharingCore {
   remove(env: Env, session: AdminSession, appId: string, member: Owner): Promise<void>;
   /** What the link offers. An unknown, used, cancelled or expired code, one to a removed app and one of a suspended owner are one 404 `not_found` with one message. */
   peek(env: Env, code: string): Promise<ShareOffer>;
-  /** The app's icon SVG for a code `peek` accepts, with the same 404 otherwise. */
-  icon(env: Env, code: string): Promise<string>;
+  /** The app's icon SVG, and the accent it is drawn for, for a code `peek` accepts, with the same 404 otherwise. */
+  icon(env: Env, code: string): Promise<{ icon: string; accent: string }>;
   /**
    * Makes `person` a member, the link's spend in the same batch, and tells the owner. `url` is the app's address. The 404 of
    * `peek`; 409 `conflict`, spending nothing, for the app's owner, for someone already in and for an app with all the people its owner's plan allows.
@@ -2927,6 +2978,7 @@ export interface RemovalCore {
    * Spends that challenge, which must be signed by one of the owner's passkeys, and needs the owner's username typed.
    * Deletes every repo named for the owner's apps and every row the owner has, `usage` rows keyed `owner:<id>`
    * included, and keeps the `users` row with `removed` set, so the username stays taken until the admin releases it.
+   * The services the owner connected are then asked to end their tokens, which the answer does not wait for.
    */
   remove(env: Env, session: AdminSession, input: { assert_challenge_id: unknown; assertion: unknown; username: unknown; origin: string }): Promise<void>;
 }

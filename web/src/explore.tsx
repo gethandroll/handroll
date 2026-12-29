@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Device } from '../../src/contract';
 import { api, call, send, type Me } from './api';
 import { DeviceLine } from './device-line';
 import { Ask } from './ask';
 import { AskThere } from './ask-there';
 import { PITCH, SHELVES, type Idea, type Tag } from './ideas';
 import { androidApp, installLink } from './install';
-import { inApp } from './native';
+import { OUT, inApp } from './native';
 import { AgentsUnknown, Back, ConnectCard, Failed, Heading, Joined, Link, Loading, NotFound, Problem, useAction, useAgents, useLoad } from './ui';
 
 /** A static list, fetched once for every screen. A fetch that failed is tried again the next time a screen asks. */
@@ -44,31 +43,36 @@ const IdeaList = ({ list }: { list: Idea[] }) => (
   </ul>
 );
 
-/** The ideas that are examples, in Explore's order: each links to its page, where it is added as it is. */
-export function Examples({ title }: { title: string }) {
+/**
+ * The ideas that are examples, in Explore's order: each links to its page, where it is added as it is. `few` are the first
+ * that need no agent, as one with a routine does.
+ */
+export function Examples({ few }: { few: boolean }) {
   const { data, error } = useLoad(ideas);
   if (error) return <Failed error={error} />;
   if (!data) return <Loading />;
+  const examples = SHELVES.flatMap((s) => data.filter((i) => i.example && i.shelf === s.id));
   return (
     <section aria-labelledby="examples">
-      <h2 id="examples">{title}</h2>
-      <IdeaList list={SHELVES.flatMap((s) => data.filter((i) => i.example && i.shelf === s.id))} />
+      <h2 id="examples">Start with a ready-made app</h2>
+      <IdeaList list={few ? examples.filter((i) => !i.tags.includes('Routine')).slice(0, 5) : examples} />
     </section>
   );
 }
 
 /**
  * An idea's example, added as it is: made and published in the owner's account, then opened on its install page. Inside
- * the Android app the page cannot go there by itself (see installLink), so the card offers the install as a link.
+ * the Android app the page cannot go there by itself (see installLink), so the card offers the install as a link. Inside
+ * the iOS app nothing is added: the card leads to this page in the browser.
  */
-function AsItIs({ example, name, devices }: { example: string; name: string; devices: Device[] }) {
+function AsItIs({ slug, example, name, devices }: Idea) {
   const add = useAction();
   const [page, setPage] = useState<string | null>(null);
   const link = useRef<HTMLAnchorElement>(null);
   useEffect(() => link.current?.focus(), [page]);
   const install = () =>
     add.run(async () => {
-      const { install_url } = await send(api.examples[':name'].install.$post({ param: { name: example } }));
+      const { install_url } = await send(api.examples[':name'].install.$post({ param: { name: example! } }));
       if (androidApp()) setPage(install_url);
       else location.assign(install_url);
     });
@@ -86,9 +90,15 @@ function AsItIs({ example, name, devices }: { example: string; name: string; dev
         <>
           <p class="muted">It goes on your home screen in a minute, and you can ask for changes any time after.</p>
           <DeviceLine devices={devices} />
-          <button type="button" disabled={add.busy} onClick={install}>
-            Add it as it is
-          </button>
+          {inApp() ? (
+            <a class="button" href={`${OUT}/explore/${slug}%23add`}>
+              Get it in your browser
+            </a>
+          ) : (
+            <button type="button" disabled={add.busy} onClick={install}>
+              Add it as it is
+            </button>
+          )}
         </>
       )}
       <Problem>{add.error}</Problem>
@@ -236,7 +246,7 @@ export function IdeaPage({ slug, me }: { slug: string; me: Me | null }) {
           ))}
         </ul>
       </section>
-      {me && idea.example && !inApp() && <AsItIs example={idea.example} name={idea.name} devices={idea.devices} />}
+      {me && idea.example && <AsItIs {...idea} />}
       <Joined agent={joined} />
       {agents === null ? (
         <AgentsUnknown check={check} />

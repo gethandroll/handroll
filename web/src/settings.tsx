@@ -1,4 +1,4 @@
-import type { FunctionComponent } from 'preact';
+import type { FunctionComponent, InputHTMLAttributes } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { LIMITS, type ConnectionInput, type Gates } from '../../src/contract';
 import { scriptGrantsOf } from '../../src/headline';
@@ -57,41 +57,31 @@ function AskBefore() {
 }
 
 /**
- * Tips in a new person's first four weeks, under the device's switch, while `me.tips` says they are in them: whether to
- * show them on Home, and, only while those are on and this device's notifications are too, whether to send them as
- * notifications as well. Each box moves at once and moves back if it could not be saved; `me.tips` follows what was.
+ * This device's notifications, and under them tips in a new person's first four weeks, while `me.tips` says they are in
+ * them: whether to show them on Home, and, while those are on and this device can have notifications, whether to send them
+ * as notifications as well. That box turns this device's on too, in the same tap, so none is ticked that sends nothing
+ * here. Each box moves at once and moves back if it could not be saved; `me.tips` follows what was.
  */
-function TipsChoice({ me, deviceOn }: { me: Me; deviceOn: boolean }) {
-  const [shown, setShown] = useState(me.tips);
-  const act = useAction();
-  if (!shown) return null;
-  const save = async (next: { on: boolean; push: boolean }) => {
-    setShown(next);
-    if (await act.run(() => chooseTips(next.on, next.push ? timeZone() : null))) me.tips = next;
-    else setShown(shown);
-  };
-  return (
-    <>
-      <label class="check">
-        <input type="checkbox" checked={shown.on} disabled={act.busy} onChange={(e) => void save({ on: e.currentTarget.checked, push: false })} />
-        Show me tips in my first four weeks
-      </label>
-      {shown.on && deviceOn && (
-        <>
-          <label class="check">
-            <input type="checkbox" checked={shown.push} disabled={act.busy} onChange={(e) => void save({ on: true, push: e.currentTarget.checked })} />
-            {TIPS_PUSH}
-          </label>
-          <p class="muted">Between 10 in the morning and 6 in the evening, your time.</p>
-        </>
-      )}
-      <Problem>{act.error}</Problem>
-    </>
-  );
-}
-
 function Notifications({ me }: { me: Me }) {
   const { state, turnOn, turnOff, act } = usePush();
+  const [tips, setTips] = useState(me.tips);
+  const saving = useAction();
+  const on = state === 'on';
+  const can = on || state === 'off';
+  const busy = saving.busy || act.busy;
+  const save = async (next: { on: boolean; push: boolean }) => {
+    setTips(next);
+    const box = document.activeElement;
+    const post = () =>
+      saving.run(async () => {
+        await chooseTips(next.on, next.push ? timeZone() : null);
+        me.tips = next;
+      });
+    await (next.push && !on ? turnOn(post) : post());
+    setTips(me.tips);
+    // A box is disabled while busy, which drops its focus to the page.
+    if (box instanceof HTMLElement) requestAnimationFrame(() => document.activeElement === document.body && box.focus());
+  };
   return (
     <>
       {state === 'unsupported' && (
@@ -102,24 +92,34 @@ function Notifications({ me }: { me: Me }) {
         </p>
       )}
       {state === 'blocked' && <p>{inApp() ? BLOCKED_IOS : BLOCKED}</p>}
-      {(state === 'off' || state === 'on' || state === 'checking') && (
+      {(can || state === 'checking') && (
         <label class="check">
-          <input
-            type="checkbox"
-            checked={state === 'on'}
-            disabled={state === 'checking' || act.busy}
-            onChange={(e) => (e.currentTarget.checked ? turnOn() : turnOff())}
-          />
+          <input type="checkbox" checked={on} disabled={!can || act.busy} onChange={(e) => (e.currentTarget.checked ? turnOn() : turnOff())} />
           Tell me when an agent needs my approval
         </label>
       )}
-      {!act.busy && (state === 'off' || state === 'on') && (
+      {!act.busy && can && (
         <p class="muted" role="status">
-          {state === 'on' ? 'On for this device.' : 'Off for this device. Each of your devices has its own switch.'}
+          {on ? 'On for this device.' : 'Off for this device. Each of your devices has its own switch.'}
         </p>
       )}
       <Problem>{act.error}</Problem>
-      <TipsChoice me={me} deviceOn={state === 'on'} />
+      {tips && (
+        <label class="check">
+          <input type="checkbox" checked={tips.on} disabled={busy} onChange={(e) => save({ on: e.currentTarget.checked, push: false })} />
+          Show tips on the Apps screen in my first four weeks
+        </label>
+      )}
+      {tips?.on && can && (
+        <>
+          <label class="check">
+            <input type="checkbox" checked={tips.push && on} disabled={busy} onChange={(e) => save({ on: true, push: e.currentTarget.checked })} />
+            {TIPS_PUSH}
+          </label>
+          <p class="muted">Between 10 in the morning and 6 in the evening, your time.</p>
+        </>
+      )}
+      <Problem>{saving.error}</Problem>
     </>
   );
 }
@@ -437,6 +437,14 @@ async function visitTo(returnTo: string) {
   return { hosts: grants.hosts ?? [], appName, approval: true };
 }
 
+/** A field, under its label, for an address or a word that a service gives: kept as it is typed. */
+const Field = ({ label, ...input }: { id: string; label: string } & InputHTMLAttributes) => (
+  <>
+    <label for={input.id}>{label}</label>
+    <input type="text" autocomplete="off" autocapitalize="none" spellcheck={false} {...input} />
+  </>
+);
+
 /**
  * Keys for other services: what an app's script uses to reach a service for you. A key is typed in here and never
  * shown again, to anyone; saving one takes the passkey, so being signed in is not enough to plant or swap one.
@@ -564,7 +572,7 @@ function Keys({ onChange }: { onChange: () => void }) {
       onChange();
       form.reset();
       setKeyForm((f) => ({ ...f, name: '', host: '' }));
-      moment.current = { saved: saved.name };
+      moment.current = { did: saved.note, saved: true };
       reload();
     });
   };
@@ -587,11 +595,11 @@ function Keys({ onChange }: { onChange: () => void }) {
   };
   const remove = (key: SavedKey) =>
     run('list', async () => {
-      await send(api.secrets[':name'].$delete({ param: { name: encodeURIComponent(key.name) } }));
+      const { note } = await send(api.secrets[':name'].$delete({ param: { name: encodeURIComponent(key.name) } }));
       onChange();
       // Nothing in the list will say it was a connection.
       if (key.connection) setConnections((c) => [...c, key.name]);
-      moment.current = { removed: key.name, connection: !!key.connection };
+      moment.current = { did: note };
       reload();
     });
   return (
@@ -682,27 +690,13 @@ function Keys({ onChange }: { onChange: () => void }) {
             {...typed(keyForm, setKeyForm, 'name')}
           />
           {replaces && <p class="muted">You already have a key called {keyForm.name.trim()}. Saving replaces it.</p>}
-          <label for="key-host">The service’s address</label>
-          <input
-            id="key-host"
-            name="host"
-            type="text"
-            required
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck={false}
-            placeholder="api.example.com"
-            {...typed(keyForm, setKeyForm, 'host')}
-          />
-          <label for="key-value">The key</label>
-          <input id="key-value" name="value" type="password" required autocomplete="off" />
+          <Field id="key-host" label="The service’s address" name="host" required placeholder="api.example.com" {...typed(keyForm, setKeyForm, 'host')} />
+          <Field id="key-value" label="The key" name="value" type="password" required />
           <details>
             <summary>Advanced</summary>
             <p class="muted">How the key is sent. Leave these alone unless the service says otherwise.</p>
-            <label for="key-header">Header name</label>
-            <input id="key-header" name="header" type="text" autocomplete="off" autocapitalize="none" spellcheck={false} defaultValue="authorization" />
-            <label for="key-scheme">Word before the key (empty for none)</label>
-            <input id="key-scheme" name="scheme" type="text" autocomplete="off" spellcheck={false} defaultValue="Bearer" />
+            <Field id="key-header" label="Header name" name="header" defaultValue="authorization" />
+            <Field id="key-scheme" label="Word before the key (empty for none)" name="scheme" defaultValue="Bearer" />
           </details>
           {problem('save')}
           <button type="submit" class={vermilion('save') ? 'action' : 'plain'} disabled={act.busy}>
@@ -730,50 +724,28 @@ function Keys({ onChange }: { onChange: () => void }) {
             placeholder="Strava"
             {...typed(linkForm, setLinkForm, 'name')}
           />
-          <label for="link-host">Where your apps will reach it</label>
-          <input
+          <Field
             id="link-host"
+            label="Where your apps will reach it"
             name="host"
-            type="text"
             required
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck={false}
             placeholder="api.example.com"
             {...typed(linkForm, setLinkForm, 'host')}
           />
           <fieldset>
             <legend>Copy these from the service’s developer page</legend>
-            <label for="link-authorize">Authorization URL</label>
-            <input
+            <Field
               id="link-authorize"
+              label="Authorization URL"
               name="authorization_url"
-              type="text"
               inputmode="url"
               required
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck={false}
               placeholder="https://example.com/oauth/authorize"
             />
-            <label for="link-token">Token URL</label>
-            <input
-              id="link-token"
-              name="token_url"
-              type="text"
-              inputmode="url"
-              required
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck={false}
-              placeholder="https://example.com/oauth/token"
-            />
-            <label for="link-id">Client ID</label>
-            <input id="link-id" name="client_id" type="text" required autocomplete="off" autocapitalize="none" spellcheck={false} />
-            <label for="link-secret">Client secret (leave empty if the service gave none)</label>
-            <input id="link-secret" name="client_secret" type="password" autocomplete="off" />
-            <label for="link-scopes">Scopes: what to ask the service for, separated by spaces</label>
-            <input id="link-scopes" name="scopes" type="text" autocomplete="off" autocapitalize="none" spellcheck={false} />
+            <Field id="link-token" label="Token URL" name="token_url" inputmode="url" required placeholder="https://example.com/oauth/token" />
+            <Field id="link-id" label="Client ID" name="client_id" required />
+            <Field id="link-secret" label="Client secret (leave empty if the service gave none)" name="client_secret" type="password" />
+            <Field id="link-scopes" label="Scopes: what to ask the service for, separated by spaces" name="scopes" />
           </fieldset>
           <details>
             <summary>Advanced</summary>
@@ -794,8 +766,8 @@ function Keys({ onChange }: { onChange: () => void }) {
       {removing && (
         <Confirm title={`Remove the ${removing.name} ${noun(removing)}?`} yes="Remove" onYes={() => void remove(removing)} onNo={() => setRemoving(null)}>
           {removing.used_by.length
-            ? `${list(removing.used_by)} ${removing.used_by.length === 1 ? 'uses' : 'use'} it. Without it, what ${removing.used_by.length === 1 ? 'it asks' : 'they ask'} of ${removing.host} will be refused until you ${removing.connection ? 'connect a service' : 'save a key'} with this name again.`
-            : `No app uses it. Handroll forgets it for good.`}
+            ? `${list(removing.used_by)} ${removing.used_by.length > 1 ? 'use it. Without it, what they ask' : 'uses it. Without it, what it asks'} of ${removing.host} will be refused until you ${removing.connection ? 'connect a service' : 'save a key'} with this name again.`
+            : 'No app uses it. Handroll forgets it for good.'}
         </Confirm>
       )}
     </>

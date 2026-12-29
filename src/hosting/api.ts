@@ -250,7 +250,6 @@ apiRoutes.get('/files/:id', async (c) => {
     etag,
     'cache-control': 'private, max-age=31536000, immutable',
     'content-security-policy': "default-src 'none'; sandbox",
-    'x-content-type-options': 'nosniff',
   };
   if (!(ATTACHMENT_TYPES as readonly string[]).includes(file.content_type)) headers['content-disposition'] = 'attachment';
   if (notModified(c, file.id)) {

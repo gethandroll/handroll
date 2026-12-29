@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import type { Actor } from '../contract';
 import { copyLinks } from '../core/copies';
 import { iconHeaders } from '../icon';
+import { answerCoreError } from './errors';
+import { linkIcon } from './link-card';
 
 // Copy links. The giver's side is `POST` and `GET /s/apps/:id/copies` and `DELETE /s/apps/:id/copies/:link`; the
 // receiver's is `GET /s/copies/:code`, its `/icon.svg` and `POST /s/copies/:code/accept`.
@@ -31,10 +33,15 @@ copies.get('/copies/:code', async (c) => {
 // app's image policy refuses, so the code is what lets a receiver see it.
 copies.get(
   '/copies/:code/icon.svg',
-  async (c) => new Response(await copyLinks.icon(c.env, c.req.param('code')), { headers: iconHeaders('private, no-cache') }),
+  async (c) => new Response((await copyLinks.icon(c.env, c.req.param('code'))).icon, { headers: iconHeaders('private, no-cache') }),
 );
 
 copies.post('/copies/:code/accept', async (c) => {
   const app = await copyLinks.accept(c.env, c.var.me, c.req.param('code'));
   return c.json({ slug: app.slug });
 });
+
+// The link's own address, with no session: the picture a chat app shows of it (src/super/link-card.ts). The page there is the super app's.
+export const copyCard = new Hono<{ Bindings: Env }>();
+copyCard.onError(answerCoreError);
+copyCard.get('/copy/:code/icon.png', async (c) => linkIcon(c.executionCtx, await copyLinks.icon(c.env, c.req.param('code'))));

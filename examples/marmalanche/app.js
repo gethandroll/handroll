@@ -198,6 +198,7 @@ function showHome() {
 
   // Somebody new starts with the first street: a day has one try that counts, and every kind of stall.
   $('card').classList.toggle('new', !wins.size && !all.days.get(shown)?.has(store.me));
+  const at = [...document.querySelectorAll('.street')].indexOf(document.activeElement);
   $('streets').replaceChildren(
     ...STREETS.map((s, i) => {
       const won = wins.get(s.id);
@@ -209,6 +210,7 @@ function showHome() {
       return make('li', {}, button);
     }),
   );
+  document.querySelectorAll('.street')[at]?.focus({ preventScroll: true });
   $('open-book').textContent = `Recipe book, ${all.recipes.get(store.me)?.size ?? 0} of ${Object.keys(RECIPES).length}`;
   const count = store.waiting();
   $('waiting').hidden = !count || signedOut;

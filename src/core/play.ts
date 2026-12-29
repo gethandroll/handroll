@@ -262,6 +262,7 @@ interface Seen {
   lines: { level: string; text: string }[];
   total: number;
   refused: Set<string>;
+  pictures: Set<string>;
   /** The first uncaught error's message. */
   threw: string | null;
   /** The uncaught errors that say the page's own code is wrong. */
@@ -353,6 +354,7 @@ function watch(page: Page, origin: string): Seen {
     lines: [],
     total: 0,
     refused: new Set(),
+    pictures: new Set(),
     threw: null,
     faults: [],
     unserved: null,
@@ -379,10 +381,10 @@ function watch(page: Page, origin: string): Seen {
     if (s.cut && why.includes('ERR_INTERNET_DISCONNECTED')) return; // the browser's own line for the network the play cut
     record(s, 'error', `request failed: ${request.url()} (${why})`);
     if (request.url().startsWith(`${origin}/`) && !/BLOCKED|csp/i.test(why)) s.unserved ??= 'file';
-    if (why.includes('BLOCKED')) {
-      const host = hostOf(request.url());
-      if (host) s.refused.add(host);
-    }
+    const host = hostOf(request.url());
+    if (host && why.includes('BLOCKED')) s.refused.add(host);
+    // `csp` is what a request reads that the page's policy stopped.
+    if (host && /BLOCKED|csp/.test(why) && request.resourceType() === 'image') s.pictures.add(host);
   });
   page.on('response', (response) => {
     if (response.status() < 400) return;
@@ -395,6 +397,7 @@ function watch(page: Page, origin: string): Seen {
       record(s, 'error', `refused: ${response.url()}`);
       const host = hostOf(response.url());
       if (host) s.refused.add(host);
+      if (host && response.request().resourceType() === 'image') s.pictures.add(host);
     } else record(s, 'error', `${response.status()} ${response.url()}`);
   });
   return s;
@@ -716,6 +719,7 @@ export const player: {
       frames: taken.map((f) => f.at),
       frames_per_second: ratePerSecond(before, after),
       refused: [...s.refused],
+      pictures: [...s.pictures],
       broken: await brokenOf(page, s),
       sheet: await sheetOf(page, taken, Boolean(input.computer)),
     };

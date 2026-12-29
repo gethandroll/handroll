@@ -110,6 +110,36 @@ function box(el, x, y, w, h) {
   Object.assign(el.style, { left: `${x - left}px`, top: `${y - top}px`, width: `${w}px`, height: `${h}px` });
 }
 
+/**
+ * Whether text is so large that the window holds less of it across than the narrowest phone does at the usual size. The score
+ * and the two round buttons then have the header to themselves, and which cloth and the best are in the menu. A phone on its
+ * side has its header beside the cloth, and keeps it.
+ */
+const onItsSide = matchMedia('(orientation: landscape) and (max-height: 540px)');
+let large = false;
+function dressHeader() {
+  const now = !onItsSide.matches && root.clientWidth < 20 * parseFloat(getComputedStyle(root).fontSize);
+  if (now === large) return;
+  large = now;
+  root.toggleAttribute('data-large', large);
+  const modes = document.querySelector('.modes');
+  if (large) $('restart').before(modes, $('best-line'));
+  else {
+    $('menu-open').before(modes);
+    $('undo').before($('best-line'));
+  }
+}
+
+/** How tall an element is at a width, with `words` in it or its own. */
+function tall(el, width, words = null) {
+  const own = el.textContent;
+  if (words) el.textContent = words;
+  Object.assign(el.style, { width: `${width}px`, height: 'auto' });
+  const { offsetHeight } = el;
+  if (words) el.textContent = own;
+  return offsetHeight;
+}
+
 function layout() {
   putBack();
   effects.finish();
@@ -118,8 +148,12 @@ function layout() {
   const wide = width > height * 1.15;
   // Twelve pixels or so of cloth past the squares, for the hem.
   const hem = Math.min(12, width * 0.03);
-  const line = 24;
-  const [handW, handH] = wide ? [Math.min(170, width * 0.3), 0] : [0, Math.min(190, Math.max(96, height * 0.23))];
+  // Large text is given the lines it takes, and the cloth what is left. At the end the panel needs more than the hand did, and scrolls
+  // past two thirds of the room, so that some cloth is always left to look at.
+  const roomy = large && !wide;
+  const ended = roomy && !$('end').hidden;
+  const line = ended ? 0 : roomy ? tall($('line'), width, TAP_WORDS) : 24;
+  const [handW, handH] = wide ? [Math.min(170, width * 0.3), 0] : [0, ended ? Math.min(tall($('end'), width), (height * 2) / 3) : Math.min(190, Math.max(96, height * 0.23))];
   const room = Math.min(width - handW - hem * (wide ? 5 : 2), height - handH - (wide ? hem * 2 : hem * 2 + line), 600);
   const cell = Math.floor((room / SIZE) * scale) / scale;
   const side = cell * SIZE;
@@ -156,8 +190,10 @@ function layout() {
   $('tray').style.gridTemplate = wide ? 'repeat(3, 1fr) / 1fr' : '1fr / repeat(3, 1fr)';
   box($('empty'), at.left, at.top + side * 0.25, side, side * 0.5);
   if (wide) box($('line'), slot.x - hem, at.top - hem, slot.w + hem * 2, line * 2);
+  else if (roomy) box($('line'), left, at.top + side + hem, width, line);
   else box($('line'), at.left, at.top + side + hem, side, line);
   if (wide) box($('end'), slot.x - hem, at.top, slot.w + hem * 2, side);
+  else if (roomy) box($('end'), left, slot.y - line, width, slot.h + line);
   else box($('end'), at.left - hem, slot.y - line, side + hem * 2, slot.h + line);
   // Over a cloth with its hand beside it, the score is as wide as both.
   document.querySelector('header').style.maxWidth = wide && height > 480 ? `${side + handW + hem * 4}px` : '';
@@ -631,12 +667,14 @@ function show() {
   showButtons();
 }
 
+const TAP_WORDS = 'Tap it to sew it on, or tap the cloth';
+
 /** The one line under the cloth: what to do with a chosen piece, or how a run stands. */
 function showLine() {
   const left = RUN_PIECES - game.since;
   $('line').textContent = aim
     ? aim.ok
-      ? 'Tap it to sew it on, or tap the cloth'
+      ? TAP_WORDS
       : 'It does not fit there'
     : game.run && !over(game)
       ? `Next clear ×${times(game.run + 1)} · ${plural(left, 'piece', 'pieces')} left`
@@ -747,6 +785,7 @@ function showEnd() {
   $('again').textContent = mode === 'endless' ? 'New cloth' : game.day === today() ? 'Practise it again' : 'Start today’s cloth';
   $('end-undo').hidden = !canUndo();
   $('end').hidden = false;
+  if (large) layout();
   settle($('end')); // its buttons lie where the pieces did
   $('tray').hidden = true;
   // The pieces make way for the panel.
@@ -764,6 +803,7 @@ function begin(next) {
   shownScore = game.score;
   $('score').textContent = number.format(shownScore);
   $('end').hidden = true;
+  if (large) layout();
   $('tray').hidden = false;
   $('empty').hidden = !(game.placed === 0 && mode === 'endless' && !bests.endless && !load('played', false));
   save();
@@ -803,8 +843,11 @@ function turnTo(next) {
   keep('mode', mode);
   begin(open());
 }
-onPress($('mode-endless'), () => turnTo('endless'));
-onPress($('mode-day'), () => turnTo('day'));
+for (const [id, next] of [['mode-endless', 'endless'], ['mode-day', 'day']])
+  onPress($(id), () => {
+    menu.close(); // where they are when text is large
+    turnTo(next);
+  });
 
 // ---- bests, on this device and in the household ----
 
@@ -961,9 +1004,18 @@ document.addEventListener('visibilitychange', () => {
   else wake();
 });
 window.addEventListener('blur', () => held && putBack());
+// The header is dressed before the stage is measured, never while it is: it changes the stage's own height.
+window.addEventListener('resize', dressHeader);
 new ResizeObserver(layout).observe(stage);
+new ResizeObserver(() =>
+  requestAnimationFrame(() => {
+    dressHeader();
+    layout();
+  }),
+).observe($('text-size'));
 
 dress();
+dressHeader();
 layout();
 begin(game);
 void readScores();

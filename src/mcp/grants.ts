@@ -109,6 +109,9 @@ export async function registerGrant(env: Env, { chosen, ...props }: AgentProps, 
   return { ...props, agentId: id };
 }
 
+/** What an agent is told once it may no longer call. */
+export const DISCONNECTED = 'This agent was disconnected from Handroll. Connect again to continue.';
+
 /**
  * Whether this grant's agent may still call: null once it is disconnected, its owner is suspended, or the review code or
  * account that allowed it changed. A limit: that paused it, and it may do nothing until its owner lets it (src/core/reads.ts).

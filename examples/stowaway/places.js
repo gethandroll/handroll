@@ -188,6 +188,7 @@ export function boxPage(app, { id, mark }) {
     const packed = isPacked(tree, box);
     const big = h('p', { class: 'code fills', 'aria-label': `Code ${[...code].join(' ')}` }, code);
     measure(big);
+    parts.head.style.setProperty('--wide', big.style.getPropertyValue('--wide'));
     put(
       parts.head,
       big,

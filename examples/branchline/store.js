@@ -45,6 +45,7 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
   let who = local.get('branchline.who', 'owner'); // whose countries these are: two people may use one phone
   let known = []; // the records, as last read or written
   let mine = null; // the run being played: { run, id, version, was }
+  let seen; // that run as this window last knew it on the phone: another window may write there too
   let work = null;
   let again = false;
   let timer;
@@ -52,6 +53,8 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
   const key = (run) => `${HERE}${who}.${run}`;
   const entries = () => local.names(`${HERE}${who}.`).map((name) => local.get(name, null)).filter((e) => e?.run && e.data);
   const put = (entry) => local.set(key(entry.run), entry);
+  // The run played last on this phone. Records come in the order they were sent, which a refusal or a cut-off save changes.
+  const latest = () => `branchline.latest.${who}`;
   const by = (r) => (r.made_here ? who : (r.created_by ?? 'owner'));
   const own = (r) => by(r) === who;
   const learn = (record, data) => {
@@ -89,6 +92,7 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
     const next = { ...entry, run: crypto.randomUUID(), was: [...(entry.was ?? []), entry.run], id: null, version: 0, tried: 0 };
     next.data = { ...entry.data, run: next.run };
     put(next);
+    if (local.get(latest(), null) === entry.run) local.set(latest(), next.run);
     if (mine?.run === entry.run) Object.assign(mine, { run: next.run, was: next.was, id: null, version: 0 });
     return next;
   }
@@ -96,8 +100,11 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
   /** Saves one entry. True when something is left to do for it. */
   async function deliver(entry, waiting) {
     for (let tries = 0; tries < 4; tries++) {
+      // Read again after each wait: a window may have played on since, and what it wrote must not be written over.
+      entry = local.get(key(entry.run), null);
+      if (!entry) return false;
       const record = known.find((r) => r.id === entry.id) ?? known.find((r) => own(r) && r.data.run === entry.run);
-      const ours = record && record.data.device === device && record.data.steps <= entry.data.steps;
+      const ours = record && record.data.device === device && record.data.steps <= entry.data.steps && (!record.data.over || record.data.state === entry.data.state);
       if (ours && record.data.state === entry.data.state && record.data.run === entry.run) {
         if (record.pending) return false; // Handroll's own queue has it, and says when it lands or is refused
         done(entry, record);
@@ -124,7 +131,8 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
         learn({ ...res.record, pending: Boolean(res.queued) }, entry.data);
         // The version of a write that only waits is a guess, which another phone's save may come to have. It is not kept.
         const now = { ...local.get(key(entry.run), entry), id: res.record.id, version: res.queued ? base : res.record.version, queued: res.queued ? entry.data.state.length + entry.data.steps : 0 };
-        if (mine?.run === entry.run) Object.assign(mine, { id: now.id, version: now.version });
+        // What another window played of it is not what this one goes on from.
+        if (mine?.run === entry.run && now.data.state === seen) Object.assign(mine, { id: now.id, version: now.version });
         put(now);
         if (!res.queued) done(now, { ...res.record, data: entry.data });
         return now.data.state !== entry.data.state;
@@ -137,11 +145,12 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
         if (error.status === 404 || error.current?.deleted) {
           // Taken away on another phone while it was played here: it is kept as a country of its own.
           known = known.filter((r) => r.id !== entry.id);
-          entry = part(entry);
+          entry = part(local.get(key(entry.run), entry));
           continue;
         }
-        if (error.status === 403 || error.status === 422) {
-          put({ ...entry, tried: 0, refused: error.message });
+        // Any other refusal stands until the person asks again, but one for want of room is tried at each look: room may be made.
+        if (error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)) {
+          put({ ...local.get(key(entry.run), entry), tried: 0, refused: error.message, full: error.code === 'quota' });
           return false;
         }
         throw error;
@@ -167,15 +176,26 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
       do {
         again = false;
         let left = false;
+        let failed = null;
         const waiting = await handroll.queue.count();
         await list();
         await mend().catch(() => {}); // another day will do
-        for (const entry of entries()) if (entry.due && !entry.refused) left = (await deliver(entry, waiting)) || left;
+        // Oldest first, so that this person's other phones too go on with the one played last. One that Handroll does not
+        // take holds back no other.
+        const due = entries().filter((e) => e.due && (!e.refused || e.full));
+        for (const entry of due.sort((a, b) => a.at - b.at)) {
+          try {
+            left = (await deliver(entry, waiting)) || left;
+          } catch (error) {
+            failed = error;
+          }
+        }
         tidy();
         if (left) {
           clearTimeout(timer);
           timer = setTimeout(() => drain().catch(() => {}), wait);
         }
+        if (failed && !again) throw failed;
       } while (again);
     })().finally(() => {
       work = null;
@@ -219,6 +239,8 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
       // It may have been saved since `from` was read.
       const now = local.get(key(run), null);
       mine = { run, id: from.id ?? now?.id ?? null, version: Math.max(from.version ?? 0, now?.version ?? 0), was: from.was };
+      // One that Handroll has whole may be written over here. One that still waits may be another window's.
+      seen = now && !now.due ? now.data.state : from.data.state;
     },
     /** Lets go of the country being played. */
     rest() {
@@ -228,9 +250,16 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
     jot(game) {
       if (!mine) return;
       const { state } = game;
-      const old = local.get(key(mine.run), null);
+      let old = local.get(key(mine.run), null);
       const text = pack(state);
       if (old?.data.state === text) return;
+      if (old && old.data.state !== seen) {
+        // Another window went on with the same country: this one becomes a country of its own.
+        mine = { run: crypto.randomUUID(), id: null, version: 0 };
+        old = null;
+      }
+      seen = text;
+      local.set(latest(), mine.run);
       put({
         ...mine,
         tried: old?.tried ?? 0,
@@ -266,10 +295,13 @@ export function makeStore(handroll, changed = () => {}, wait = RETRY) {
     /** The country to go on with: the last one that was played and not finished, here or on another of this person's phones. */
     last() {
       const here = entries();
+      const played = local.get(latest(), null);
+      const newest = here.find((e) => e.due && e.run === played)?.at ?? known.find((r) => r.data.run === played)?.updated ?? Infinity;
+      const at = (c, time) => (c.data.device === device && c.data.run !== played ? Math.min(time, newest - 1) : time);
       const there = known.filter((r) => own(r) && !here.some((e) => e.due && (e.id === r.id || e.run === r.data.run)));
       return [
-        ...here.filter((e) => e.due || !known.some((r) => r.id === e.id)).map((e) => ({ at: e.at, data: e.data, run: e.run, was: e.was, id: e.id, version: e.version })),
-        ...there.map((r) => ({ at: r.updated ?? 0, data: r.data, run: r.data.run, id: r.id, version: r.version })),
+        ...here.filter((e) => e.due || !known.some((r) => r.id === e.id)).map((e) => ({ at: at(e, e.at), data: e.data, run: e.run, was: e.was, id: e.id, version: e.version })),
+        ...there.map((r) => ({ at: at(r, r.updated ?? 0), data: r.data, run: r.data.run, id: r.id, version: r.version })),
       ]
         .filter((c) => !c.data.over && sound(c.data.state))
         .sort((a, b) => b.at - a.at)[0];

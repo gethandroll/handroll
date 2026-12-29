@@ -220,10 +220,10 @@ const settled = (t, card) => {
 const LOOK = 60_000;
 
 /**
- * Ways to get on from here, the most useful first; an empty list means the game is stuck. To get on is to turn a card
- * face up or to play one from the stock or waste: neither can be taken back by play, and a game is won only by doing both
- * until there are none left. Each way gives its first move and, for one that needs more than that, `steps`. Null when the
- * search ran out before it could tell.
+ * Ways to get on from here, the most useful first; an empty list means the game cannot be won from here, though cards may
+ * still move. To get on is to turn a card face up or to play one from the stock or waste: neither can be taken back by
+ * play, and a game is won only by doing both until there are none left. Each way gives its first move and, for one that
+ * needs more than that, `steps`. Null when the search ran out before it could tell.
  */
 export function waysOn(t) {
   const talon = reachable(t);

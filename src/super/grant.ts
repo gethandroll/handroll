@@ -100,8 +100,8 @@ export const passkeyStep = (nonce: string, label: string, options: string, finis
 <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
 <script nonce="${nonce}">${raw(CONFIRM)}</script>`;
 
-/** A page of the Worker's own, outside the super app, under its own policy: this response's style and scripts, and images from here only. */
-export function respond(nonce: string, title: string, main: unknown, status: 200 | 400 | 403 | 404) {
+/** A page of the Worker's own, outside the super app, under its own policy: this response's style and scripts, and images from here only. `head` is what its head has besides. */
+export function respond(nonce: string, title: string, main: unknown, status: 200 | 400 | 403 | 404, head: unknown = '') {
   const body = html`<!doctype html>
 <html lang="en">
 <head>
@@ -109,6 +109,7 @@ export function respond(nonce: string, title: string, main: unknown, status: 200
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#c23a2b">
 <title>${title}</title>
+${head}
 <style nonce="${nonce}">${raw(STYLE)}</style>
 </head>
 <body><header class="bar"><div class="bar-in">${MARK}Handroll</div></header><main>${main}</main></body>

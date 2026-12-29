@@ -3,8 +3,9 @@
 // says you are offline, and the Apps screen as last seen. Pages themselves are never kept: `/` is the landing page or
 // the app depending on the session, and `/signin` must be the deployed one, so every page comes from the server.
 
-// A new name here drops everything the old worker kept.
-const STATIC = 'static-v1';
+// The build writes a hash of those files here (vite.config.ts). So a build that changes one is a new worker, which starts
+// an empty cache and drops the one before: `/brand/*` and `/offline` have no hash in their names, and old builds go.
+const STATIC = 'static-dev';
 // The Apps screen as last seen. Its name never changes, so the page can drop it on sign-out (see settings.tsx).
 const APPS = 'apps';
 const OFFLINE = ['/offline', '/offline.css', '/brand/mark.svg'];
@@ -30,7 +31,7 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-/** From the cache when it is there, else from the server, kept for next time. For files whose name says what is in them. */
+/** From the cache when it is there, else from the server, kept for next time. For files that are the same as long as `STATIC` is. */
 async function cacheFirst(request) {
   const cache = await caches.open(STATIC);
   // The server answers `Vary: Origin`, but a hashed file is the same whoever asks, script tag or fetch alike.

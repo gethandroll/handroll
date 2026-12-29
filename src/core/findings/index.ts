@@ -1,5 +1,6 @@
 import {
   HOST_SERVED_PATHS,
+  IMAGE_SITES,
   LIBRARY_PREFIX,
   LIMITS,
   PLATFORM_PATHS,
@@ -121,6 +122,21 @@ export function otherHost(ref: string): boolean {
   }
 }
 
+const SHOWN_CHARS = 100; // of an address in a message, which must keep room for what to do
+
+/**
+ * What to say of a picture that the page's policy refuses for the site it is on, or null for any other address. One of a
+ * listed site over plain http is let pass: whether it loads is up to the browser.
+ */
+export function outsidePicture(ref: string): string | null {
+  if (!otherHost(ref)) return null;
+  const address = asRead(ref);
+  const { hostname } = new URL(address, 'https://app.invalid');
+  if (IMAGE_SITES.includes(hostname)) return null;
+  const shown = address.length > SHOWN_CHARS ? `${address.slice(0, SHOWN_CHARS)}…` : address;
+  return `Save this picture: a record's with \`import_pictures\`, any other as a file of the app. It stays blank as it is, because the page's policy refuses its site: ${shown}. Pictures load only from the app and from ${IMAGE_SITES.join(', ')}.`;
+}
+
 /** The line, from 1, of an offset in a text. */
 export function linesOf(text: string): (offset: number) => number {
   let starts: number[] | undefined;
@@ -146,7 +162,7 @@ export const PARSED = /\.(?:html|css|m?js)$/i;
  * The rules whose finding is a note: the file works as it is, or something else in the app may make up for what the rule
  * saw, so it is a thing to check. A break is said only of what nothing else on the page can make work.
  */
-const NOTES = new Set<string>(['large-file', 'not-checked', 'refused-load', 'retiring-library', 'written-handler', 'written-style']);
+const NOTES = new Set<string>(['large-file', 'not-checked', 'outside-picture', 'refused-load', 'retiring-library', 'written-handler', 'written-style']);
 
 /** The rules whose break can stop a script of the page. */
 export const STOPS: ReadonlySet<string> = new Set(['js-syntax', 'html-syntax', 'missing-path', 'bare-import', 'other-host']);

@@ -1,5 +1,5 @@
 import { startAuthentication, startRegistration, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { SignupDoor } from '../../src/contract';
 import {
   CANNOT,
@@ -7,17 +7,23 @@ import {
   COPY_INVITE,
   COPY_OPEN,
   CREATE_BUTTON,
+  MADE_HEADING,
   MAKE_ACCOUNT_BUTTON,
+  NEW_HERE,
+  ON_WAITLIST,
+  OPEN_BUTTON,
   SETUP_LEAD,
   SIGN_IN_BUTTON,
   SIGN_IN_LEAD,
   USERNAME_RULE,
   usernameProblem,
   WAITLIST_BUTTON,
+  WELCOME,
 } from './account-words';
 import { api, ApiError, call, send, type Passkey } from './api';
 import { Heading, Link, Problem, useAction } from './ui';
 import { Mark } from './mark';
+import { inSheet } from './native';
 import { ReviewSignIn } from './signin-review';
 import { when } from './words';
 
@@ -191,12 +197,27 @@ export function UsernameField({ error }: { error: string }) {
 /** The frame of the screens that stand alone, signed out: the mark, which leads home, and what the screen says. */
 export const Screen = ({ children }: { children: preact.ComponentChildren }) => (
   <main class="center">
-    <a href="/" aria-label="Handroll home">
+    {/* No way out of the iOS app's sheet here, which has Cancel: a stray tap would close it on a recovery code not yet read. */}
+    {inSheet ? (
       <Mark big />
-    </a>
+    ) : (
+      <a href="/" aria-label="Handroll home">
+        <Mark big />
+      </a>
+    )}
     {children}
   </main>
 );
+
+/** Where the browser keeps the id of whoever was last signed in here: see `load` in app.tsx. The iOS app forgets it at sign-out. */
+export const OWNER = 'handroll:owner';
+const seenHere = () => {
+  try {
+    return localStorage.getItem(OWNER) !== null;
+  } catch {
+    return false;
+  }
+};
 
 /** How many taps on the heading show the reviewer's link. */
 const REVIEW_TAPS = 5;
@@ -204,12 +225,16 @@ const REVIEW_TAPS = 5;
 /**
  * `review`: this Handroll has the reviewer's sign-in, a username and a code. Its link is not on the screen until the
  * heading has been tapped `REVIEW_TAPS` times: only an app store's reviewer has a use for it, and their notes say how.
- * `signup`: unless it is `invite`, a stranger may make an account without one, so the screen links to `/join`, which has
- * the waitlist while all the spots are taken.
+ * `signup`: unless it is `invite`, a stranger may make an account without one, so a button beside Sign in leads to `/join`,
+ * which has the waitlist while all the spots are taken. While it is `open`, and nobody is known to have signed in here, that
+ * button comes first: new people press the first big one they see.
  * `copy`: the code of the copy link the page was opened at. The screen then says what the link is, and what a friend
  * with no account can do: make one in the same way, else join the waitlist.
  * `opens`: the name in the address of the app that sent the browser here, at /grant. Whoever arrives has a device that is
  * new to Handroll, so the screen says which app comes next.
+ * `made`: the iOS app's sheet has just closed on a new or recovered account. The passkey is asked for at once, and the
+ * button is there for when iOS shows no prompt.
+ * `listed`: that sheet has just closed on someone who joined the waitlist.
  */
 export function SignIn({
   firstRun,
@@ -217,6 +242,8 @@ export function SignIn({
   signup,
   copy,
   opens,
+  made: justMade,
+  listed,
   onDone,
 }: {
   firstRun: boolean;
@@ -224,27 +251,39 @@ export function SignIn({
   signup: SignupDoor;
   copy?: string | null;
   opens?: string | null | false;
+  made: boolean;
+  listed: boolean;
   onDone: () => void;
 }) {
   const { busy, error, fieldError, run } = usePasskey();
   const [show, setShow] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [taps, setTaps] = useState(0);
+  const [made] = useState(justMade);
+  const invite = signup !== 'open';
+  const signIn = () => ceremony('login', {}, (optionsJSON) => startAuthentication({ optionsJSON }));
   const submit = (e: Event) => {
     e.preventDefault();
     const data = new FormData(e.currentTarget as HTMLFormElement);
     void run(async () => {
-      await (firstRun
-        ? register('enroll', { setup_secret: (data.get('code') as string).trim(), username: data.get('username') as string })
-        : ceremony('login', {}, (optionsJSON) => startAuthentication({ optionsJSON })));
+      await (firstRun ? register('enroll', { setup_secret: (data.get('code') as string).trim(), username: data.get('username') as string }) : signIn());
       onDone();
     });
   };
-  const invite = signup !== 'open';
-  const title = opens ? `Sign in to open ${opens}` : 'Welcome back';
-  const door = copy && (
-    <Link to={signup === 'open' ? `/join?ref=copy&copy=${copy}` : '/join'} class={invite ? 'button plain' : 'button action'}>
-      {invite ? WAITLIST_BUTTON : MAKE_ACCOUNT_BUTTON}
+  useEffect(() => {
+    if (!made) return;
+    // Out of the address first, so a reload does not ask again.
+    history.replaceState(history.state, '', '/signin');
+    signIn().then(onDone, () => {}); // not asked for, so a prompt that was closed or never came is no error
+  }, []);
+  // Making an account comes first for whoever is new. A copy link says so of itself; else nobody was seen signed in here,
+  // and the address is not one that the iOS app opens for somebody signed in there (add-to-home, app.tsx).
+  const fromApp = ['#add', '#connect'].includes(location.hash);
+  const newcomer = !invite && !firstRun && !made && (!!copy || (!opens && !fromApp && !seenHere()));
+  const title = opens ? `Sign in to open ${opens}` : made ? MADE_HEADING : newcomer ? WELCOME : 'Welcome back';
+  const door = !firstRun && !made && (copy || signup !== 'invite') && (
+    <Link to={copy && !invite ? `/join?ref=copy&copy=${copy}` : joinPath()} class={newcomer ? 'button action' : 'button plain'}>
+      {invite ? WAITLIST_BUTTON : copy ? MAKE_ACCOUNT_BUTTON : OPEN_BUTTON}
     </Link>
   );
   // The reviewer's form takes the screen's place, so its fields are on the page only once it is asked for.
@@ -294,15 +333,16 @@ export function SignIn({
             <UsernameField error={fieldError} />
           </>
         ) : (
-          <p>{copy ? (invite ? COPY_INVITE : COPY_OPEN) : SIGN_IN_LEAD}</p>
+          <p>{copy ? (invite ? COPY_INVITE : COPY_OPEN) : newcomer ? NEW_HERE : SIGN_IN_LEAD}</p>
         )}
+        {listed && <p role="status">{ON_WAITLIST}</p>}
         <Problem>{error}</Problem>
-        <div class={copy ? 'row' : undefined}>
-          {!invite && door}
-          <button type="submit" class={copy && !invite ? 'plain' : 'action'} disabled={busy}>
+        <div class="doors">
+          {newcomer && door}
+          <button type="submit" class={newcomer ? 'plain' : 'action'} disabled={busy}>
             {firstRun ? CREATE_BUTTON : SIGN_IN_BUTTON}
           </button>
-          {invite && door}
+          {!newcomer && door}
         </div>
       </form>
       {!firstRun && (
@@ -312,11 +352,6 @@ export function SignIn({
             <Link to={`/recover${location.search}`}>Use a recovery code</Link>
           </p>
         </>
-      )}
-      {!firstRun && !copy && signup !== 'invite' && (
-        <p class="center-link">
-          <Link to={joinPath()}>{invite ? WAITLIST_BUTTON : 'Create an account'}</Link>
-        </p>
       )}
       {review && !firstRun && taps >= REVIEW_TAPS && (
         <p class="center-link">

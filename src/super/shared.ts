@@ -12,6 +12,7 @@ import { iconHeaders } from '../icon';
 import { signIn } from './auth';
 import { answerCoreError } from './errors';
 import { passkeyStep, problem, respond } from './grant';
+import { linkCard, linkIcon } from './link-card';
 
 // /shared/<code>: where a share link opens, signed in or not, for a person to join someone's app. Written by the Worker,
 // as /grant is, and no part of the super app's script. Joining always takes a passkey, so nobody joins by opening a
@@ -76,13 +77,17 @@ ${
 <p class="note">Then open this link again.</p>`
 }
 </div>`;
-    return respond(nonce, `Join ${app}`, main, 200);
+    const title = `Join ${app}`;
+    const description = offer.about || `${owner} wants to use ${app} with you.`;
+    return respond(nonce, title, main, 200, linkCard({ title, description, image: `${requestOrigin(c.req.raw)}/shared/${code}/icon.png` }));
   }),
 );
 
 sharedRoutes.get('/shared/:code/icon.svg', (c) =>
-  orDead(async () => new Response(await sharing.icon(c.env, c.req.param('code')), { headers: iconHeaders('no-store') })),
+  orDead(async () => new Response((await sharing.icon(c.env, c.req.param('code'))).icon, { headers: iconHeaders('no-store') })),
 );
+
+sharedRoutes.get('/shared/:code/icon.png', (c) => orDead(async () => linkIcon(c.executionCtx, await sharing.icon(c.env, c.req.param('code')))));
 
 sharedRoutes.post('/shared/:code/options', async (c) => {
   sameOrigin(c.req.raw);

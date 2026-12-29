@@ -93,7 +93,7 @@ const rate = () => {
   if (screen === 'title' || screen === 'bare') return screen === 'bare' && from === 'play' && paused ? 0 : 1;
   if (screen !== 'play' || paused || document.querySelector('dialog[open]')) return 0;
   // The country nearly holds its breath while a line is drawn.
-  return hands.drawing ? 0.12 : fast ? 2.5 : 1;
+  return hands.drawing ? 0.12 : fast ? 2 : 1;
 };
 
 /** Whether the game on the table is the player's own, also while they only look round it. */

@@ -10,8 +10,9 @@ import type { z } from 'zod';
 import { CoreError, type Actor } from '../contract';
 import { reachedAppBySlug } from '../core/apps';
 import { asCoreError } from '../core/errors';
+import { agentPaused } from '../core/reads';
 import { appNotFound } from '../core/reach';
-import type { AgentProps, CallProps } from './grants';
+import { DISCONNECTED, agentState, type AgentProps, type CallProps } from './grants';
 
 // What every tool is made of. A tool is a thin caller of core: it names itself for people (`title`), says what it
 // does to the world (`annotations`), takes strict input and answers with a value that fits its `output` schema.
@@ -90,6 +91,14 @@ export const throughChatGPT = () => (getMcpAuthContext()?.props as AgentProps | 
 export function agent(): Agent {
   const props = getMcpAuthContext()?.props as unknown as CallProps;
   return { type: 'agent', owner: props.owner, id: props.agentId!, name: props.agentName, reach: props.reach };
+}
+
+/** The same agent once its call has waited: refused where its next call would be, and with the apps it may reach by now. */
+export async function agentNow(env: Env, actor: Agent): Promise<Agent> {
+  const live = await agentState(env, getMcpAuthContext()?.props as unknown as CallProps);
+  if (!live) throw new CoreError(401, 'unauthenticated', DISCONNECTED);
+  if (live.state !== 'active') throw agentPaused(env, live.state);
+  return { ...actor, reach: live.reach };
 }
 
 /** A slug the agent named → the app, if it is this owner's and the agent may reach it. */

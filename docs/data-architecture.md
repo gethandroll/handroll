@@ -124,7 +124,7 @@ Every table of personal data carries an `owner` or hangs off a row that does; ev
 | Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, a sign-up's `ref` label, a device's platform, an agent's kind; `blob6`, `blob7`: the week-one answer, or tip and step. Nothing an app holds |
 | Worker secrets | `SETUP_SECRET`, the VAPID pair, `SECRETS_KEY`, and when used `TURNSTILE_SECRET` and `REVIEW_CODE` |
 
-**What leaves Handroll:** pushes to Google, Mozilla, Apple and Microsoft; a script's AI request to Workers AI; a script's `fetch` to hosts the owner approved; token requests to a connected service; reads of an agent's client metadata document and signing keys; Turnstile, with open sign-up on; a draft run in Browser Run; Stripe with `BILLING` on; git pushes with `ARTIFACTS` on. Nothing else.
+**What leaves Handroll:** pushes to Google, Mozilla, Apple and Microsoft; a script's AI request to Workers AI; a script's `fetch` to hosts the owner approved; token requests to a connected service; an agent's client metadata and signing keys; pictures `import_pictures` fetches; Turnstile, with open sign-up on; a draft run in Browser Run; Stripe with `BILLING` on; git pushes with `ARTIFACTS` on. Nothing else.
 
 ## Table reference
 

@@ -1,6 +1,6 @@
 // What an approval says in one line. Pure TypeScript, shared by the super app's consent screen and approvals list
 // and by the push notification that tells the owner one is waiting, so the two never word it differently.
-import { LIMITS, kindsGranted, type ApprovalPayload, type ApprovalView, type Gates, type HostGrant, type ScriptGrants } from './contract';
+import { LIMITS, kindsGranted, type ApprovalPayload, type ApprovalView, type Gates, type HostGrant, type LeftAccess, type ScriptGrants } from './contract';
 
 /**
  * What each approval rule holds back, as Settings lists the switches and the agent consent page lists what an
@@ -84,6 +84,15 @@ function reach(methods: string[] = ['GET']) {
 }
 // A key the owner called "Garmin key" reads "the Garmin key", not "the Garmin key key"; a connection likewise.
 export const called = (name: string, what = 'key') => `the ${name.replace(RegExp(` +${what}$`, 'i'), '')} ${what}`;
+/** What removing or saving a key or a connection did, and where to end access that a service may still accept. */
+export function didWith(did: 'Removed' | 'Saved', name: string, connection: boolean, left: LeftAccess | null) {
+  const done = `${did} ${called(name, connection ? 'connection' : 'key')}.`;
+  if (!left) return done;
+  const what = did === 'Removed' ? 'it' : 'the connection it replaced';
+  return left.shared
+    ? `${done} The service may still accept ${what}, and another connection may use the same sign-in: ending it in your account at ${left.at} can end both.`
+    : `${done} The service may still accept ${what}: end that in your account at ${left.at}.`;
+}
 const keyName = (name: string) => `${called(name)} you saved`;
 const using = (name: string, connections: readonly string[]) =>
   `, using ${connections.includes(name) ? `${called(name, 'connection')} you set up` : keyName(name)}`;

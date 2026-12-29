@@ -10,7 +10,7 @@ import { libraryFile } from '../libraries';
 import { demoPage, messagePage } from './pages';
 import { demoClient, demoScript, isPage, platformFile } from './platform';
 import { NO_GRANTS, demoCsp } from './policy';
-import { SECURITY, appPage, file, fileTarget, iconPng, libraryAnswer, nonceOf } from './serve';
+import { SECURITY, appPage, file, fileTarget, appIcon, libraryAnswer, nonceOf } from './serve';
 
 // A demo: an example that anyone may use with no account, on two hosts of its own, as publicHost() in src/host.ts spells
 // them. `--public` is the address people open and share: Handroll's page, with its tab. `--f` is the app itself, which
@@ -76,7 +76,7 @@ const outer = routes();
 
 // Safari's "Add to Home Screen" reads this and the name in the page. A demo has no manifest: it is not an app to install.
 outer.get('/apple-touch-icon.png', async (c) => {
-  const res = await iconPng(c, c.get('demo').app, '/apple-touch-icon.png');
+  const res = await appIcon(c, c.get('demo').app, '/apple-touch-icon.png');
   res.headers.set('x-robots-tag', 'noindex');
   return res;
 });

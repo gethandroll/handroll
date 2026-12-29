@@ -84,7 +84,11 @@ export const appShortcuts = z
     }),
   )
   .describe(`Up to ${LIMITS.shortcuts} shortcuts shown on a long-press of the installed app's icon.`);
-export const appIcon = z.string().describe('The app icon as SVG source, at most 20 kB. Square viewBox, no scripts or external references.');
+export const appIcon = z
+  .string()
+  .describe(
+    'SVG source with a square viewBox: at most 20 kB, 60 elements and one clipPath; no scripts, external references, filter, mask, pattern, marker, use or image.',
+  );
 export const appAccent = z.string().describe("The app's accent colour as #rrggbb.");
 
 const kindNames = (what: string) => z.array(z.string()).optional().describe(what);

@@ -20,6 +20,12 @@ export const JOIN_LEAD =
   "Pick a username. Your phone or computer then asks for your fingerprint, face or screen lock. Handroll never sees it, and there is no password. What it saves is called a passkey, and it is kept in your device's password manager.";
 export const SETUP_LEAD = `Enter the setup code you were given and pick a username. ${JOIN_LEAD.slice('Pick a username. '.length)}`;
 export const SIGN_IN_LEAD = 'Sign in with your fingerprint, face or screen lock.';
+/** The first screen for a browser in which nobody has signed in, while anyone may make an account. */
+export const WELCOME = 'Welcome to Handroll';
+export const NEW_HERE = 'New here? Create an account first.';
+export const OPEN_BUTTON = 'Create an account';
+/** In the iOS app, once an account was made or recovered in its sheet. */
+export const MADE_HEADING = 'Your account is ready';
 export const RECOVER_LEAD =
   'Enter your username and recovery code. Your phone or computer then asks for your fingerprint, face or screen lock and saves a new passkey.';
 export const INVITE_RECOVER_LEAD = 'Your phone or computer asks for your fingerprint, face or screen lock and saves a new passkey for your account.';
@@ -44,7 +50,9 @@ export const CONTINUE_BUTTON = 'Continue to your apps';
 // Joining without an invite: what the screen says while the door is full or closed.
 export const INVITE_ONLY_LEAD = 'Handroll is invite-only for now. Join the waitlist for your invite.';
 export const WAITLIST_BUTTON = 'Join the waitlist';
-// A copy link opened signed out. It names neither the app nor its owner: reading those takes an account.
+export const ON_WAITLIST = "You're on the list.";
+// A copy link opened signed out. The screen names neither the app nor its owner, as it reads those with an account. What a
+// chat app shows of the link does (src/super/about.ts).
 export const COPY_HEADING = 'Someone made you a copy of their app';
 export const COPY_OPEN = 'Make an account to add it to your phone. It takes a minute and needs no email or password.';
 export const COPY_INVITE = 'Handroll is by invite for now. If you have an account, sign in to add it. If not, join the waitlist.';

@@ -1,4 +1,7 @@
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { cloudflare } from '@cloudflare/vite-plugin';
@@ -46,6 +49,18 @@ const DEFAULT_VARS = {
 };
 // The domain nobody owns that a new copy's wrangler.jsonc starts with. While BASE_HOST says it, the deploy has no routes.
 const NO_DOMAIN = 'example.com';
+
+/** Names the cache of the built `sw.js` in `dir` after everything the worker keeps there, so a build that changes any of it is a new worker. */
+export function nameCache(dir: string) {
+  const hash = createHash('sha256');
+  const kept = ['assets', 'brand'].flatMap((folder) => readdirSync(join(dir, folder), { recursive: true, withFileTypes: true }));
+  const files = kept.filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name).slice(dir.length + 1));
+  for (const file of [...files, 'offline.html', 'offline.css'].sort()) hash.update(`${file}\0`).update(readFileSync(join(dir, file)));
+  const worker = readFileSync(join(dir, 'sw.js'), 'utf8');
+  const named = worker.replace("'static-dev'", `'static-${hash.digest('hex').slice(0, 16)}'`);
+  if (named === worker) throw new Error("web/public/sw.js no longer names its cache 'static-dev'");
+  writeFileSync(join(dir, 'sw.js'), named);
+}
 
 export default defineConfig({
   root: 'web',
@@ -99,6 +114,12 @@ export default defineConfig({
           if (chunk.type === 'chunk' && chunk.code.includes('__vite__mapDeps'))
             throw new Error(`${chunk.fileName} preloads files: remove the no-preloads plugin`);
       },
+    },
+    // The super app's service worker, by the files this build gives it to keep.
+    {
+      name: 'name-worker-cache',
+      applyToEnvironment: (environment) => environment.name === 'client',
+      writeBundle: ({ dir }) => nameCache(dir!),
     },
     // State shared with `pnpm migrate:local`, which runs wrangler from the repo root.
     // remoteBindings off: local runs never reach Cloudflare. The only remote binding is AI, which then throws

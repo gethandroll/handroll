@@ -542,9 +542,9 @@ function update() {
   $('stuck').hidden = Boolean(show || run || g.won) || ways?.length !== 0;
   $('stuck-undo').disabled = tables.length < 2;
   if (!$('stuck').hidden) {
-    const why = `Nothing left here turns a card over or uses one from the stock. ${solved ? 'This deal can be won from the start.' : 'Nobody knows if this deal can be won.'}`;
+    const why = `Whatever you move, you can't turn over another card in the columns or play one from the stock. ${solved ? 'This deal can be won from the start.' : 'Nobody knows if this deal can be won from the start.'}`;
     if ($('stuck-why').textContent !== why) $('stuck-why').textContent = why;
-    if ($('say').textContent !== 'No moves left.') $('say').textContent = 'No moves left.';
+    if ($('say').textContent !== 'No way to win.') $('say').textContent = 'No way to win.';
   } else {
     $('stuck-why').textContent = '';
     foldStuck(false);
@@ -796,7 +796,7 @@ on('daily', () => {
   openDays({ day: kept.day ?? dayOf(new Date()), begun: (day) => underWay(kept.days[day]), leave: other ? leaveDay : null, play: playDay });
 });
 
-/** Folds "No moves left" up into the rail, off the cards, or opens it again. */
+/** Folds "No way to win" up into the rail, off the cards, or opens it again. */
 function foldStuck(folded) {
   $('stuck').classList.toggle('folded', folded);
   $('stuck-fold').textContent = folded ? 'Show' : 'Hide';

@@ -27,6 +27,7 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 main { max-width: 40rem; margin: 0 auto; padding: 0 1rem; }
+#view-home { container-type: inline-size; }
 a { color: inherit; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 0 5px var(--ink); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -206,4 +207,13 @@ ui-toast, [data-slot='toast'] { background: var(--ink) !important; color: var(--
 @media (max-width: 360px) {
   .hero-num { font-size: 5.25rem; }
   .wordmark { font-size: 3rem; }
+}
+
+/* Large text on a narrow phone, where a rem is the size of text asked for: the score goes under the name, both as large as fits */
+@container (max-width: 17rem) {
+  .hero { grid-template-columns: minmax(0, 1fr); row-gap: 0.5rem; }
+  .hero-line { grid-column: 1; justify-self: start; }
+  .wordmark { font-size: min(3rem, 21cqi); }
+  .hero-num { font-size: min(5.25rem, 40cqi); }
+  .toolbar { flex-wrap: wrap; }
 }

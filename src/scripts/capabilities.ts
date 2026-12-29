@@ -26,8 +26,12 @@ export type Reply<T> = Done<T> | { error: { code: string; message: string; [deta
 // The shapes of the MCP record tools, without `app`.
 const kind = z.string().optional();
 const limit = z.number().int().min(1).max(200).optional();
+// Any other unknown argument is dropped. These would then answer a script that asked for some records with all of them.
+const noQuestion = z
+  .never('ctx.records.list takes no where, sort or total: page through the kind with cursor, and filter, sort or add up in the script')
+  .optional();
 const Input = {
-  list: z.object({ kind, cursor: z.string().optional(), limit }),
+  list: z.object({ kind, cursor: z.string().optional(), limit, where: noQuestion, sort: noQuestion, total: noQuestion }),
   search: z.object({ query: z.string(), kind, limit }),
   get: z.object({ id: z.string() }),
   put: z.object({

@@ -104,7 +104,7 @@ Some apps depend on work the agent keeps doing: filling records from mail, a wee
 
 ## What waits for the owner
 
-The owner hears of a waiting change three ways: the agent relays the link, their phone gets a push, and the super app shows a banner and a badge.
+The owner hears of a waiting change three ways: the agent's link, a push, and the super app's banner and badge.
 
 | Change | Tool | Waits? |
 |---|---|---|
@@ -125,10 +125,11 @@ Core leaves an approval in D1 and pushes the owner's phone without the call wait
 
 | The client | Gets | Learns the outcome |
 |---|---|---|
-| Follows tasks (`io.modelcontextprotocol/tasks`) | A task, `working`, with the approval link in its status. The agent goes on working | `tasks/get`; when decided, the task is `completed` with the tool's result |
-| Any other | `{"status": "pending", "approval": {id, url}, "message"}` | `get_approval` with the id |
+| Follows tasks (`io.modelcontextprotocol/tasks`) | A task, `working`, with the approval link in its status | `tasks/get`; when decided, the task is `completed` with the tool's result |
+| Any other | `{"status": "pending", "approval": {id, url}, "message"}` | `get_approval`, which waits a while when the request is new |
 
-- **The task is the approval.** Its id is `apr-<approval id>`; nothing else is stored. Cancelling a pending task withdraws the request.
-- **The client is never asked a question**, by elicitation or inside a task: the owner may be on their phone, not in front of the agent.
+- **The task is the approval.** Nothing else is stored. Cancelling a pending task withdraws the request.
+- **The client is never asked a question**, by elicitation or inside a task: the owner may be on their phone.
+- **Nothing wakes the second kind** after its reply, so the approved page gives the owner a message for it.
 - **Only the owner's passkey session can approve**, and the change applies the moment they do.
 - **A decided request** reads `applied` with the app as it is now, or `denied`. A denied request is not to be sent again unchanged.

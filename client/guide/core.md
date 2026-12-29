@@ -115,7 +115,7 @@ Then make something start it:
 - `get_app` lists each file with `blob` (the sha-256 of its bytes) and `size`: compare them to check an upload without downloading it.
 - **Addresses.** `/` serves `index.html`, `/about/` serves `about/index.html`. A path with no extension that no file has, like `/quests/42`, serves `quests/42.html` if there is one, else `index.html`, so an app that routes in the browser opens at any of its addresses, offline too. A missing path with an extension is a 404.
 - **The platform's paths**, which you cannot upload: `api/`, `auth/`, `_handroll/`, `install`, `share`, `sw.js`, `manifest.webmanifest`, `icon.svg` and the PNG icons drawn from it (`icon-*.png`, `apple-touch-icon.png`, `badge-96.png`). The name, `about`, icon and accent come from `create_app` and `change_app_identity`, not from files.
-- **Content security policy.** Scripts, styles and requests go to the app's own origin only; images may load from any `https:` address or `data:`. So: no CDNs (use the platform's files below); no `onclick="…"` or `style="…"` in HTML (attach handlers and set `el.style` from JavaScript); `fetch` reaches only the app's own `/api`. Inline `<script>` and `<style>` in uploaded files work; a script cannot add inline scripts, `style="…"` in markup or code from other hosts.
+- **Content security policy.** Scripts, styles and requests go to the app's own origin only; images also from `data:` and sites `browser` lists. So: no CDNs (use the platform's files below); no `onclick="…"` or `style="…"` in HTML (attach handlers and set `el.style` from JavaScript); `fetch` reaches only the app's own `/api`. Inline `<script>` and `<style>` in uploaded files work; a script cannot add inline scripts, `style="…"` in markup or code from other hosts.
 
 The platform adds to the `<head>` of every page the manifest link, the `--accent` colour and the data client, and, unless the page has its own, a `theme-color` (the accent) and the home-screen icons. Give every page a `<head>`.
 
@@ -164,7 +164,7 @@ A photo, a voice note or a PDF is a file beside the record that names it, never 
 Offline, `put` answers `{id, queued: true}`: use the id the same way.
 
 - **Limits:** 10 MB a file, 500 MB for all of an account's files.
-- **Types:** images (JPEG, PNG, WebP, GIF, AVIF), audio (WebM, Ogg, MP4, MP3, WAV) and PDF show in the page; any other type downloads.
+- **Types:** images (JPEG, PNG, WebP, GIF, AVIF), audio (WebM, Ogg, MP4, MP3, WAV) show in the page, a PDF with `pdfjs`; any other type downloads.
 - **When files go:** with the record when it is purged, not trashed. A file no record names within 8 days is removed.
 - **When it fails:** online, `put` throws. A queued upload refused later fires `write-failed`, as does the record write behind it.
 
@@ -178,7 +178,7 @@ Offline, `put` answers `{id, queued: true}`: use the id the same way.
 - **A live answer from the app's own host:** `fetch(path, {cache: 'no-store'})` skips the offline copy and fails offline. Never use it for the app's pages, scripts or styles.
 - **`change`** fires when data may have changed under you (queued writes delivered, the app back in front). Read again.
 - **`queue`** fires with `{count}` when the number waiting changes. Show it while above 0. Without a service worker it stays 0.
-- A publish installs in the background. Handroll itself shows "New version ready. Tap to reload." in the open app: draw no such control.
+- A publish installs in the background. Handroll itself shows "New version ready", and in a phone's browser "Add this app to your Home Screen": draw neither.
 
 ## Share target
 
@@ -238,7 +238,7 @@ The calls the server's instructions list under Approval, and `change_app_routine
 
 **A new field and pages that use it are two requests.** Build first, then send `change_app_kinds`. If it waits, its answer says whether `publish_app` waits too: if so, send it at once and say there are two taps, the kinds first; if not, publish only once they are approved. Until then the preview refuses the field: say it is untried.
 
-Follow a request with `get_approval`. A denied request changes nothing: ask the user before resending it.
+Follow a request with `get_approval`, as its answer says. A denied request changes nothing: ask the user before resending it.
 
 ## Good practice
 

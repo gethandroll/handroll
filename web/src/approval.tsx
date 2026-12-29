@@ -16,16 +16,14 @@ import { approvalHeadline, called, contacts, grantChanges, grantSentences, grant
 import { ApiError, api, send, get, type Me } from './api';
 import { devicesSaid } from './device-line';
 import { touch } from './signin';
-import { AppIcon, Back, BriefView, Heading, Link, Loading, NotFound, Problem, go, useAction, useLoad } from './ui';
+import { AppIcon, Back, BriefView, CopyBox, Heading, Link, Loading, NotFound, Problem, go, useAction, useLoad } from './ui';
 import { Unshown } from './unshown';
 import {
-  PICTURES,
   cap,
   changeSummary,
   fields,
   fileChange,
   list,
-  loadsPictures,
   connectionNames,
   lapsedConnections,
   missingKeys,
@@ -342,7 +340,6 @@ function Facts({
         {p.app.grants.share_target && <p>It will {SHARE_SHOWS}.</p>}
         <DeviceMoves after={p.app.grants} app={null} name={p.app.name} />
         {!!p.app.shortcuts?.length && <p>Long-press its icon for: {p.app.shortcuts.map((s) => s.name).join(', ')}</p>}
-        {loadsPictures(p.app.kinds) && <p>{PICTURES}</p>}
         {a.status === 'pending' && (
           <p>
             {p.app.script_grants?.hosts?.length ? (
@@ -381,7 +378,6 @@ function Facts({
         {titled('What is new', more)}
         {keeps(p.kinds)}
         {p.grants && <p>{youCan(p.kinds, p.grants.records, true)}</p>}
-        {loadsPictures(p.kinds) && <p>{PICTURES}</p>}
       </>
     );
   }
@@ -617,10 +613,20 @@ export function Approval({ id, me, pending, onPending }: { id: string; me: Me; p
       <>
         <Back to="/" name="Apps" />
         <Heading title={ok ? 'Approved' : 'Not allowed'} />
-        <p>{ok ? 'The change has been made.' : 'Nothing was changed.'}</p>
-        <p>
-          <strong>You can go back to your agent now.</strong>
-        </p>
+        {ok && !isPublish && result ? (
+          // Many agents hear nothing of a yes once their reply has ended, and the app they were to build would wait for good.
+          <>
+            <p>
+              <strong>If {view.agent_name} does not carry on by itself, tell it you approved.</strong>
+            </p>
+            <CopyBox value={`I approved your request for ${result.name}. Carry on.`} label="Message for your agent" />
+          </>
+        ) : (
+          <p>
+            {!ok && 'Nothing was changed. '}
+            <strong>You can go back to your agent now.</strong>
+          </p>
+        )}
         {isPublish && current?.live_version && (
           <p>If {result!.name} looks the same when you open it, tap “New version ready” in it, or close it and open it again.</p>
         )}

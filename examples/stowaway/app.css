@@ -168,7 +168,7 @@ button[aria-pressed]:not(.tile > *, .crate > *)::after { content: none; }
 .eyes i::after { content: ''; position: absolute; inset: 26% 14% 22% 34%; border-radius: 50%; background: var(--ink); }
 
 /* ---- one box ---- */
-.top { display: grid; gap: 0.75rem; }
+.top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
 .top > * { margin-inline: 1rem; }
 .top > .code { margin-inline: 0; }
 .top > .strip, .top > .panel { margin-inline: 0; }
@@ -329,17 +329,20 @@ dialog { color: var(--ink); }
   #bar button.main { order: -1; min-height: 8.5rem; }
   :root { --room: 38rem; }
   .sheet h2, .choices .to b { --room: 26rem; }
-  .top h1, .thing h1 { --room: 20rem; }
+  .thing h1 { --room: 20rem; }
+  /* The code stands beside the name, no larger than leaves the name 14rem, and the name is no larger than what is left. */
+  .top { --letters: clamp(2rem, (100vw - 25rem) / var(--wide), 15rem); }
+  .top h1 { --room: min(20rem, 100vw - 12rem - var(--letters) * var(--wide)); }
   .crate strong { --room: 11rem; }
   .tile.bare .name { --room: 9.5rem; }
-  .hero h1 { font-size: 13rem; padding-inline: 1rem; }
-  .top > .code { font-size: 15rem; padding-inline: 1rem 0; }
+  .hero h1 { font-size: min(13rem, (100vw - 10rem) / var(--wide, 4.35)); padding-inline: 1rem; }
+  .top > .code { font-size: var(--letters); padding-inline: 1rem 0; }
   .top { grid-template-columns: auto minmax(0, 1fr); column-gap: 1rem; }
   .top > * { grid-column: 2; }
   .top > .code { grid-column: 1; grid-row: 2 / span 6; padding-top: 0.1em; }
   .top > .tape { grid-column: 1 / -1; grid-row: 1; }
   .top > .strip, .top > .panel { border-inline-start: 3px solid var(--ink); }
-  .stack { grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr)); }
+  .stack { grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); }
   .wall { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
   .thing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .thing .photos { position: sticky; top: 3rem; border-inline-end: 3px solid var(--ink); }

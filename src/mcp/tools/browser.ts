@@ -68,10 +68,11 @@ tool({
     // The layers' checks are read here, never in core: core is handed the functions to run.
     if (checks) Object.assign(input, { checks: checksOf(layers) });
     // The schema stays short; core's player.check refuses a step that is not one of the five, in its own words.
-    // `broken` is for the check a publish makes: the console here has the same lines.
+    // `broken` is for the check a publish makes: the console here has the same lines. `pictures` is told in the message.
     const {
       sheet,
       broken: _broken,
+      pictures: _pictures,
       ...run
     } = await browser.run(env, actor, app.slug, { ...input, widths: true, ...(steps && { steps: steps as PlayStep[] }) });
     // Asked after the run, which may have started the scratch.

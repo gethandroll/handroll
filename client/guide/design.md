@@ -35,18 +35,18 @@ The app is opened on a phone, often one-handed, and on a computer. Numbers are s
 
 ## Designing the icon
 
-Your SVG is the glyph, not the tile. Handroll draws a rounded accent-coloured tile and puts your SVG on it at 60% of its width (56% on Android). The same SVG is the notification badge, every painted pixel white. So:
+Your SVG is the glyph, not the tile. Handroll draws a rounded accent tile and puts your SVG on it at 60% of its width (56% on Android). The same SVG is the notification badge, every painted pixel white. So:
 
 - **Transparent background** (a rectangle of your own shows as a smaller tile), **filling the square viewBox:** the platform leaves the margin.
 - **No `<text>`:** it draws nothing in the home-screen PNG. Make a letter a path.
 - **It must read at 48 pixels:** no fine lines.
 - **The badge is the silhouette, white.** Shading inside it vanishes; a shadow outside it turns white.
 
-What makes it look made, not generated:
+To look made, not generated:
 
 - **One subject, specific to this app,** not "a list": a reading log is an open book with a ribbon.
-- **Paper, lit from the top left:** flat crisp shapes; faces toward the light lighter, undersides darker, shadows down and right.
-- **Depth through colour, not outline:** three to five related tones, one small highlight, a `linearGradient` across the main shape, a faint dark ellipse under it. No blur filters.
+- **Paper, lit from the top left:** flat crisp shapes; lit faces lighter, undersides darker, shadows down and right.
+- **Depth through colour, not outline:** three to five related tones, one small highlight, a `linearGradient` across the main shape, a faint dark ellipse under it. Filters, masks, `<use>` and over 60 elements are refused.
 - **Stand off the accent:** near-white or cream on a saturated accent, a deep shade of it for shadows, one complementary colour for a detail. A subject in the accent vanishes.
 - **Do not look like a sibling.** `list_apps` shows the accents taken, `get_app` the icons: pick another accent and subject.
 

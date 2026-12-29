@@ -408,7 +408,7 @@ details p { margin-top: 8px; }
 .article h2 { margin-top: 24px; font-size: 24px; }
 .article h3 { margin-top: 12px; }
 .article :is(ul, ol) { padding-left: 24px; display: flex; flex-direction: column; gap: 8px; }
-.article pre { padding: 12px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.article pre { white-space: pre-wrap; padding: 12px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
 .article .table { overflow-x: auto; }
 .article table { border-collapse: collapse; overflow-wrap: normal; }
 .article :is(th, td) { padding: 8px 12px; border: 1px solid var(--line); vertical-align: top; }

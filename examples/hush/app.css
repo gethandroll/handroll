@@ -65,7 +65,7 @@ h1 { font-size: 1.5rem; letter-spacing: -0.02em; color: var(--paint); }
 .sticker::before {
   content: '';
   position: absolute;
-  inset: -12%;
+  inset: -12% max(-12%, -1rem); /* no further than the page's own margin, or the page is wider than its window */
   background: radial-gradient(closest-side, rgb(60 255 140 / 0.42), rgb(40 220 110 / 0.13) 55%, transparent);
   opacity: 0;
   pointer-events: none;

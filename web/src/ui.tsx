@@ -4,7 +4,7 @@ import type { AppBrief, AppDetail } from '../../src/contract';
 import { ApiError, get, type Agent } from './api';
 import { loadNewer } from './build';
 import type { CardProps } from './connect';
-import { inApp } from './native';
+import { OUT, inApp } from './native';
 
 // ---- routing: the path is the state --------------------------------------
 
@@ -584,7 +584,8 @@ export function Confirm({
 
 /**
  * How to connect an agent. What is in the card is loaded when it is first shown (connect.tsx, in the file newcomer.ts
- * makes); its heading is here, for the screens that send someone to it. Inside the iOS app nothing is connected: the card says where that is done.
+ * makes); its heading is here, for the screens that send someone to it. Inside the iOS app nothing is connected: the card
+ * leads to the browser.
  */
 export function ConnectCard(props: CardProps) {
   const app = inApp();
@@ -602,12 +603,15 @@ export function ConnectCard(props: CardProps) {
   return (
     <section class="card" id="connect" aria-labelledby="connect-title">
       <h2 id="connect-title" tabIndex={-1} class={joined && !app ? 'done' : undefined}>
-        {app ? 'Agents are connected in your browser' : joined ? `${joined.name} is connected` : title}
+        {app ? 'Connect the AI you already use' : joined ? `${joined.name} is connected` : title}
       </h2>
       {app ? (
-        <p>
-          Open <strong>{location.host}</strong> in your browser, sign in, and choose Settings. An agent you connect there is listed here.
-        </p>
+        <>
+          <p>Your agent, such as Claude or ChatGPT.</p>
+          <a class="button action" href={`${OUT}/settings%23connect`}>
+            Connect in your browser
+          </a>
+        </>
       ) : Inside ? (
         <Inside {...props} />
       ) : error ? (

@@ -72,6 +72,8 @@ export type Plan = {
   statements: Batchable<'owned'>[];
   grants?: { payload: ApprovalPayload; adds: boolean; sensitive?: boolean };
   publish?: ScriptReach;
+  /** An icon the change brings that the app, or the one it is a copy of, did not have. */
+  drawn?: string;
   after?: () => void;
 };
 
@@ -111,6 +113,12 @@ export type ApprovalRow = Omit<ApprovalView, 'payload' | 'schedule_words' | 'res
 };
 
 const MAX_ICON = 20_000;
+// What an icon costs to draw as a PNG of 512 pixels (src/icon-draw.ts), measured: the examples' icons, of 4 to 42
+// elements, take 25 to 75 ms. Within these limits the worst one made took 3 s and 75 MB, where a request has 30 s and
+// 128 MB; 2 kB of noise filters, of a clip in a clip or of a `<use>` of a `<use>` runs past them. So can a line of a
+// million dashes or one scaled a million times, which no count finds: the mark in `iconPng` holds those.
+const MAX_ICON_ELEMENTS = 60;
+const COSTLY_ELEMENTS = ['filter', 'mask', 'pattern', 'marker', 'use', 'image'];
 const KIND = /^[a-z][a-z0-9_]{0,30}$/;
 const FILE_PATH = /^[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*(\/[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*)*$/; // relative; no segment starts with a dot, so no ".."
 const PLATFORM_PATH =
@@ -701,18 +709,35 @@ export function checkShortcuts(value: unknown): AppShortcut[] {
 function checkAccent(accent: unknown): asserts accent is string {
   if (typeof accent !== 'string' || !/^#[0-9a-f]{6}$/i.test(accent)) throw invalid('accent', 'accent is a colour written as #rrggbb');
 }
-function checkIcon(icon: unknown): asserts icon is string {
-  if (typeof icon !== 'string' || bytes(icon) > MAX_ICON || !/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(icon))
-    throw invalid('icon', 'icon is SVG source of at most 20 kB');
-  // Read as an XML parser would: a character may be written as its number, and a name may carry a prefix.
-  const text = icon.replace(/&#(?:x([0-9a-f]+)|([0-9]+));/gi, (_, hex?: string, dec?: string) => {
+/** An SVG's source as an XML parser reads it: a character may be written as its number. A name may still carry a prefix. */
+const xmlText = (svg: string) =>
+  svg.replace(/&#(?:x([0-9a-f]+)|([0-9]+));/gi, (_, hex?: string, dec?: string) => {
     const code = hex ? parseInt(hex, 16) : Number(dec);
     return code <= 0x10ffff ? String.fromCodePoint(code) : '';
   });
-  if (/<(?:[^\s<>/]+:)?(?:script|foreignObject)|\bon[a-z]+\s*=|javascript:|www\.w3\.org\/1999\/xhtml/i.test(text))
+function checkIcon(icon: unknown): asserts icon is string {
+  if (typeof icon !== 'string' || bytes(icon) > MAX_ICON || !/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(icon))
+    throw invalid('icon', 'icon is SVG source of at most 20 kB');
+  if (/<(?:[^\s<>/]+:)?(?:script|foreignObject)|\bon[a-z]+\s*=|javascript:|www\.w3\.org\/1999\/xhtml/i.test(xmlText(icon)))
     throw invalid(
       'icon',
       'An icon is a drawing only: it cannot carry scripts, event handlers, foreignObject or HTML (the namespace http://www.w3.org/1999/xhtml)',
+    );
+}
+/**
+ * What an icon costs to draw, asked when somebody first gives it: not of one an app already has or its copy takes over,
+ * nor again when a request that waited is approved. A CDATA section is read as the text in it, and CSS allows a comment
+ * after a property's name.
+ */
+function checkNewIcon(icon: unknown) {
+  checkIcon(icon);
+  const text = xmlText(icon).replace(/<!\[CDATA\[|\]\]>/g, '');
+  const elements = [...text.matchAll(/<(?:[^\s<>/!?:]+:)?([^\s<>/!?:]+)/g)].map(([, name]) => name!.toLowerCase());
+  const clips = elements.filter((name) => name === 'clippath').length;
+  if (elements.length > MAX_ICON_ELEMENTS || clips > 1 || elements.some((name) => COSTLY_ELEMENTS.includes(name)) || /\bfilter\s*(?:[:=]|\/\*)/i.test(text))
+    throw invalid(
+      'icon',
+      `An icon has at most ${MAX_ICON_ELEMENTS} elements and one clipPath, and no ${COSTLY_ELEMENTS.slice(0, -1).join(', ')} or ${COSTLY_ELEMENTS.at(-1)}: those can cost more to draw than a request may. Join shapes of one colour into one path, and shade with a gradient or an opacity`,
     );
 }
 
@@ -820,6 +845,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   const note = copied && `Copy of ${copied.name}, version ${copied.version}`.slice(0, 200);
   return {
     appId: id,
+    ...(!from && { drawn: icon }),
     // An approval carries the routines and script grants as checked, not as sent: the owner reads what approving it stores.
     grants: {
       payload: {
@@ -1061,6 +1087,7 @@ async function planIdentity(env: Env, actor: Author, appId: string, input: AppId
   });
   return {
     appId: app.id,
+    ...(next.icon !== app.icon && { drawn: next.icon }),
     statements: [
       owned(env, actor.owner)
         .prepare('UPDATE apps SET name = ?, about = ?, shortcuts = ?, icon = ?, accent = ? WHERE id = ? AND owner = ?')
@@ -1436,6 +1463,7 @@ export async function publishWaits(env: Env, owner: Owner, appId: string): Promi
 async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: string | null, reason: string): Promise<Gated<AppDetail>> {
   assertAuthor(actor);
   const change = await plan(env, actor, payload, appId); // so the owner is never asked to approve something that would fail
+  if (change.drawn !== undefined) checkNewIcon(change.drawn);
   // Letting a script use a saved key takes a fresh touch of a passkey (`approvals.decide`), which nothing here has: an agent
   // asks for it and the owner approves. A session alone, which may be a stolen cookie, is refused.
   if (actor.type === 'session' && change.grants?.adds && scriptGrantsOf(change.grants.payload)?.hosts?.some((h) => h.secret !== undefined))
@@ -2262,6 +2290,7 @@ export const apps: AppsCore = {
     if (typeof from !== 'string') {
       const { app: of } = await exampleNamed(from.example);
       const { slug, name, icon = of.icon, accent = of.accent, about = of.about } = input;
+      if (icon !== of.icon) checkNewIcon(icon);
       return gated(
         env,
         actor,
@@ -2273,7 +2302,8 @@ export const apps: AppsCore = {
     const source = await loadApp(env, actor, from);
     if (source.live_version === null)
       throw new CoreError(409, 'conflict', `"${source.name}" has never been published, so there is no version to copy. Publish it first.`);
-    const { slug, name, icon, accent, about }: DuplicateInput = input;
+    const { slug, name, icon = source.icon, accent, about }: DuplicateInput = input;
+    if (icon !== source.icon) checkNewIcon(icon);
     const routines = await storedRoutines(env, source.owner, source.id);
     const sentence = about ?? source.about;
     const app: CreateAppInput = {
@@ -2282,7 +2312,7 @@ export const apps: AppsCore = {
       ...(sentence !== '' && { about: sentence }),
       ...(source.brief && { brief: JSON.parse(source.brief) as AppBrief }),
       ...(source.shortcuts !== '[]' && { shortcuts: JSON.parse(source.shortcuts) as AppShortcut[] }),
-      icon: icon ?? source.icon,
+      icon,
       accent: accent ?? source.accent,
       kinds: await loadKinds(env, source.owner, source.id),
       grants: appGrantsOf(source.grants),

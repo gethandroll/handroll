@@ -1,8 +1,8 @@
 import { DEVICES, type AppGrants } from '../contract';
 
 // Safari and Firefox ignore the Permissions-Policy header, so each page also refuses, in its own script, the calls its grants do
-// not cover. A frame the page makes, blank or of one of the app's files that is not a page, has its own functions, which
-// this does not reach; the header does, where the browser honours it.
+// not cover. A blank frame the page makes, or one of its own text (`srcdoc`), has its own functions, which this does not
+// reach; the header does, where the browser honours it.
 //
 // Each function is replaced on its prototype, not configurable, so the page's code can neither delete nor replace it. One
 // that the browser lacks (an insecure page, speech in Firefox) is left alone. Writing to one throws in a module, but for

@@ -3,7 +3,7 @@
 // and is handed one preview token, as a cookie on that host.
 import { waitUntil } from 'cloudflare:workers';
 import type { Page } from '@cloudflare/playwright';
-import { CoreError, LIMITS, type BrowserCore, type BrowserRun, type WidthCheck } from '../contract';
+import { CoreError, IMAGE_SITES, LIMITS, type BrowserCore, type BrowserRun, type WidthCheck } from '../contract';
 import { appHost } from '../host';
 import { RUN_COOKIE, clockAt, runCookie } from '../preview-run';
 import { reachedAppBySlug } from './apps';
@@ -184,6 +184,21 @@ function widthsSaid(widths: WidthCheck[]): string[] {
   ];
 }
 
+const SITES_NAMED = 10; // a page may ask any number of sites; the rest are counted
+
+const named = (hosts: string[]) =>
+  new Intl.ListFormat('en').format(hosts.length > SITES_NAMED ? [...hosts.slice(0, SITES_NAMED), `${hosts.length - SITES_NAMED} more`] : hosts);
+
+/** What became of the pictures a page asked other sites for, in sentences: `PlayResult.pictures`, sorted by whether a person will see them. */
+export function picturesSaid(pictures: string[]): string[] {
+  const listed = pictures.filter((host) => IMAGE_SITES.includes(host));
+  const blank = pictures.filter((host) => !IMAGE_SITES.includes(host));
+  return [
+    blank.length ? `Pictures from ${named(blank)} stay blank, for people too: save copies with import_pictures and show those.` : '',
+    listed.length ? `Pictures from ${named(listed)} were refused in this run, which opens only the draft; on a phone they load.` : '',
+  ].filter(Boolean);
+}
+
 /** The 429 for a day's count that is used up. The count starts again at the next UTC midnight. */
 function spentError(whose: 'owner' | 'all', now: number): CoreError {
   const seconds = Math.max(1, Math.ceil((DAY_MS - (now % DAY_MS)) / 1000));
@@ -356,6 +371,7 @@ export const browser: BrowserCore = {
         throw asUpstream(error);
       });
       const ms = Date.now() - started;
+      const refused = played.refused.filter((host) => !played.pictures.includes(host));
       return {
         ...played,
         webgl,
@@ -368,9 +384,8 @@ export const browser: BrowserCore = {
           ...widthsSaid(widths),
           webgl === 'lab' ? 'The page asked for WebGL, which the standard browser lacks, so it ran again in a browser that draws it.' : '',
           webgl === 'unavailable' ? WEBGL_UNAVAILABLE : '',
-          played.refused.length
-            ? `The page asked for ${played.refused.join(', ')}, which the browser would not reach: only the draft's own address is open to it.`
-            : '',
+          refused.length ? `The page asked for ${refused.join(', ')}, which the browser would not reach: only the draft's own address is open to it.` : '',
+          ...picturesSaid(played.pictures),
           at === undefined && timezone === undefined
             ? ''
             : `${input.at === undefined ? 'The page had the real time' : `The page's clock started at ${input.at} and moved on at real speed`}, in ${timezone ? `the time zone ${timezone}` : `the browser's own time zone${own ? ` (${own})` : ''}`}.`,

@@ -1,9 +1,9 @@
-import { CssSyntaxError, parse, type Declaration } from 'postcss';
+import { CssSyntaxError, parse, type AtRule, type Declaration } from 'postcss';
 import { refusedLoad } from './js';
-import { held, missing, otherHost, resolve, type Found, type Libraries, type Rule } from './index';
+import { held, missing, otherHost, outsidePicture, resolve, type Found, type Libraries, type Rule } from './index';
 
 // The app host serves a stylesheet under `style-src 'self'`, so an `@import` can only name a file of the app.
-// Other loads (`url()` for an image or a font) are checked only for a path the app does not hold.
+// Another `url()` is checked for a path the app does not hold, and, outside a font, for a site no picture loads from.
 
 const IMPORT_TARGET = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s)"']+))/i;
 const URL_CALL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)"']*))\s*\)/gi;
@@ -17,6 +17,8 @@ function tookRules(text: string, line: number): boolean {
   const depth = (s: string) => s.length - s.trimStart().length;
   return !opener.trimStart().startsWith('@') && after.some((s) => s.includes('{') && depth(s) <= depth(opener));
 }
+
+const isFont = ({ parent }: Declaration) => parent?.type === 'atrule' && /^font-face$/i.test((parent as AtRule).name);
 
 const newlines = (text: string) => text.split('\n').length - 1;
 
@@ -105,7 +107,10 @@ export function styles(text: string, path: string, line: number, paths: Readonly
     const before = newlines(decl.prop + (decl.raws.between ?? ''));
     for (const m of decl.value.matchAll(URL_CALL)) {
       const ref = m[1] ?? m[2] ?? m[3] ?? '';
-      loads(ref, first + before + newlines(decl.value.slice(0, m.index)), `url(${ref})`, true);
+      const line = first + before + newlines(decl.value.slice(0, m.index));
+      loads(ref, line, `url(${ref})`, true);
+      const outside = isFont(decl) ? null : outsidePicture(ref);
+      if (outside !== null) found.push({ file: path, line: above + line, rule: 'outside-picture', message: outside });
     }
   });
 

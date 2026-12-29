@@ -7,6 +7,7 @@ import { billing } from './billing';
 import { repos } from './git';
 import { crossing, directory, owned } from './db';
 import { key as fileKey } from './files';
+import { STORED, endStored, type Stored } from './secrets';
 
 // An owner removes their own account. It takes three steps, so that no repository of the owner's outlives the account
 // and a failure leaves the account as it was:
@@ -18,6 +19,8 @@ import { key as fileKey } from './files';
 //      install refuses a removed owner in its own batch, and any other write finds its app or token gone.
 //   3. The repositories are deleted again, for one a commit made between the first two steps. A commit that makes one
 //      after the second step finds its app gone and deletes it itself.
+// Then each service the owner connected is asked to end the tokens that went with the batch, after the answer: nobody is
+// signed in to be told how that went, so the page says beforehand where to end access too.
 // The `users` row stays so the username stays taken until the admin releases it.
 
 type Session = Extract<Actor, { type: 'session' }>;
@@ -29,7 +32,7 @@ const OWNER_APPS = 'SELECT id FROM apps WHERE owner = ?1';
 const APP_KEYED = ['records_fts', 'scratch_records_fts', 'app_files', 'runs_in_flight', 'usage'] as const;
 
 /**
- * Every table with an owner column but `users`, in an order the foreign keys allow: rows that point at an app or a
+ * Every table with an owner column but `users`, and `connector_keys`, whose delete the batch reads the rows of, in an order the foreign keys allow: rows that point at an app or a
  * version before the app and its versions. `app_versions` is keyed by app and goes after `app_files`, which points at it.
  */
 const OWNED = [
@@ -50,7 +53,6 @@ const OWNED = [
   'scripts',
   'script_runs',
   'app_errors',
-  'connector_keys',
   'egress_log',
   'oauth_flows',
   'app_repos',
@@ -70,6 +72,9 @@ const OWNED = [
   'kinds',
   'plans',
 ] as const;
+
+/** The services the removed owner's connections are ended at: longer than one is given while a person waits, and under the 30 s a `waitUntil` has. */
+const END_ALL_MS = 25_000;
 
 /** Tables that name a person in someone else's app. Its records stay, naming nobody: a name is looked up, never written there. */
 const BY_MEMBER = ['app_tokens', 'grant_codes', 'push_subscriptions', 'members'] as const;
@@ -175,12 +180,14 @@ export const removal: RemovalCore = {
       ...OWNED.map((t) => across.prepare(`DELETE FROM ${t} WHERE owner = ?`).bind(owner)),
       ...BY_MEMBER.map((t) => across.prepare(`DELETE FROM ${t} WHERE member = ?`).bind(owner)),
       across.prepare(`DELETE FROM app_versions WHERE app_id IN (${OWNER_APPS})`).bind(owner),
+      across.prepare(`DELETE FROM connector_keys WHERE owner = ? RETURNING ${STORED}`).bind(owner),
       across.prepare('DELETE FROM apps WHERE owner = ? RETURNING id').bind(owner),
     ];
     const done = await across.batch(statements).catch((error: unknown) => {
       if (String(error).includes('malformed JSON')) throw new CoreError(409, 'conflict', 'This account changed while it was being removed. Start again.');
       throw error;
     });
+    for (const row of done.at(-2)!.results as Stored[]) void endStored(env, owner, row, END_ALL_MS);
     // An app installed after the first step has its id here.
     for (const row of done.at(-1)!.results as { id: string }[]) appIds.add(row.id);
 

@@ -222,7 +222,8 @@ export const copyLinks: CopiesCore = {
   },
 
   async icon(env, code) {
-    return (await open(env, code)).icon;
+    const { icon, accent } = await open(env, code);
+    return { icon, accent };
   },
 
   async accept(env, session, code): Promise<AppDetail> {

@@ -4,7 +4,7 @@
 import { CoreError, LIMITS, type Actor, type Broken, type AppSummary, type FileEntry, type Finding } from '../contract';
 import { assertSynced, filesOf, writtenFile } from './apps';
 import { blobs } from './blobs';
-import { browser } from './browser';
+import { browser, picturesSaid } from './browser';
 import { clean, STOPS, type Libraries } from './findings';
 import { checkDraft } from './findings/draft';
 
@@ -32,6 +32,8 @@ export interface PublishCheck {
   causes: Finding[];
   /** Why nobody could tell whether it starts, for the answer; null when that is known. */
   unknown: string | null;
+  /** What became of the pictures the page asked other sites for, a sentence each. It stops no publish. */
+  pictures: string[];
 }
 
 /**
@@ -57,14 +59,15 @@ export async function publishCheck(
     );
     return checkDraft(env, read.flat(), entries, libraries, {});
   };
-  const found: PublishCheck = { files: Object.fromEntries(entries.map((f) => [f.path, f.blob])), failed: [], causes: [], unknown: null };
+  const found: PublishCheck = { files: Object.fromEntries(entries.map((f) => [f.path, f.blob])), failed: [], causes: [], unknown: null, pictures: [] };
 
   if (!paths.has('index.html')) found.failed.push('There is no index.html, the page the app opens at');
   found.failed.push(...(await findingsOf(entries.filter((f) => f.path === 'script.js'))).breaks.map(said));
   if (found.failed.length) return found;
 
   try {
-    const { broken, webgl } = await browser.run(env, actor, app.slug, { within: LIMITS.publish_check_ms });
+    const { broken, webgl, pictures } = await browser.run(env, actor, app.slug, { within: LIMITS.publish_check_ms });
+    found.pictures = picturesSaid(pictures);
     if (broken === null) found.unknown = 'Not known to start: Handroll did not serve all of it to the browser.';
     else if (broken.length && webgl === 'unavailable') found.unknown = "Not known to start: the platform's browser cannot draw WebGL at present.";
     else found.failed = [...new Set(broken.map((b) => why(b, paths)))].slice(0, LINES);

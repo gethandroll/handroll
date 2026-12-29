@@ -23,10 +23,11 @@ const keepAsked = () => {
 
 /**
  * Handroll asks for notifications by itself, once on each device where they are possible and not on. Apps draws it on
- * the first visit with an app and nothing else to ask. "Allow notifications" opens the phone's or browser's own
- * question in the same tap: a page cannot open that without one everywhere, and one refused for want of a reason is
- * refused for good. Any answer, and Escape, ends it here (`done`); the switch stays in Settings. With nothing to ask,
- * or an approval that came meanwhile (`waits`), it draws nothing and says so (`skip`).
+ * the first visit with an app or an agent, in the iPhone app the first of all, with nothing else to ask. "Allow
+ * notifications" opens the phone's or browser's own question in the same tap: a page cannot open that without one
+ * everywhere, and one refused for want of a reason is refused for good. Any answer, and Escape, ends it here (`done`);
+ * the switch stays in Settings. With nothing to ask, or an approval that came meanwhile (`waits`), it draws nothing and
+ * says so (`skip`).
  */
 export function NotifyAsk({ me, waits, skip, done }: { me: Me; waits: boolean; skip: () => void; done: () => void }) {
   const { state, turnOn, act } = usePush();
@@ -55,7 +56,7 @@ export function NotifyAsk({ me, waits, skip, done }: { me: Me; waits: boolean; s
   };
   return (
     <Dialog title="Know when Handroll needs you" closedby="closerequest" onClose={close}>
-      <p>Get a notification on this device when an agent needs your yes, or when a routine may have stopped.</p>
+      <p>Get a notification on this device when an AI you connect needs your yes, or when a routine may have stopped.</p>
       {me.tips?.on && (
         <label class="check">
           <input type="checkbox" checked={tips} onChange={(e) => setTips(e.currentTarget.checked)} />

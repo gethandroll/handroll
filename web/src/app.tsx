@@ -17,8 +17,8 @@ import { Mark } from './mark';
 import { Builders, Passkeys, Services, Settings } from './settings';
 import { Data, Feedback } from './settings-data';
 import { Preferences } from './settings-preferences';
-import { SignIn } from './signin';
-import { nativePush, pushAvailable } from './native';
+import { OWNER, SignIn } from './signin';
+import { inApp, inSheet, nativePush, pushAvailable } from './native';
 import { tellPush } from './push';
 import { Back, go, Heading, Link, listen, Loading, NotFound, openedFrom, Problem, turns, useBeside, useLoad, usePath } from './ui';
 
@@ -49,9 +49,6 @@ if (start.searchParams.get('source') === 'twa') {
 // A copy link's code: 128 random bits, as hex.
 const COPY_CODE = /^[0-9a-f]{32}$/;
 const codeOf = (text: string | null) => (text && COPY_CODE.test(text) ? text : null);
-
-// The owner last seen signed in on this browser: see `load`.
-const OWNER = 'handroll:owner';
 
 // The saved Apps screen (web/public/sw.js) goes.
 const forgetApps = () => self.caches?.delete('apps').catch(() => {});
@@ -195,15 +192,17 @@ export function App() {
   const copied = parts[0] === 'join' ? codeOf(params.get('copy')) : null;
   // A demo's "Make an account without one" leads here with the name of the app, whose page in Explore adds it.
   const asked = parts[0] === 'join' && /^[a-z0-9]+$/.exec(params.get('demo') ?? '')?.[0];
-  const arrive = () => void load(copied ? `/copy/${copied}` : asked ? `/explore/${asked}` : '/');
+  // In the iOS app's sheet the way on is back to the app, which has no session yet: a load of `/signin` closes the sheet.
+  const arrive = () => (inSheet ? location.replace('/signin?made') : void load(copied ? `/copy/${copied}` : asked ? `/explore/${asked}` : '/'));
   if (session.state === 'in' && !session.me.username) return <PickUsername onDone={arrive} />;
   // Joining and recovering stand alone, signed in or out: they stay up until the recovery code has been read.
   if (parts[0] === 'join' && n === 2) return <Join invite={parts[1]} policies={session.me.policies} onDone={arrive} />;
   if (parts[0] === 'join' && n === 1 && session.state === 'out')
     return <Join door={session.me.signup} siteKey={session.me.turnstile_site_key} policies={session.me.policies} onDone={arrive} />;
   if (parts[0] === 'recover' && n === 1) return <Recover invite={params.get('invite')} onDone={arrive} />;
-  // Explore also works signed out, so the Android app has something to try before signing in.
-  if (session.state === 'out' && !explore)
+  // Explore also works signed out, so the Android app has something to try before signing in. An idea opened from the iOS
+  // app has this fragment (AsItIs in explore.tsx): its owner has an account, and signing in here comes back to the idea.
+  if (session.state === 'out' && !(explore && location.hash !== '#add'))
     return (
       <SignIn
         firstRun={session.me.first_run}
@@ -211,6 +210,8 @@ export function App() {
         signup={session.me.signup}
         copy={parts[0] === 'copy' && n === 2 ? codeOf(parts[1]) : null}
         opens={pathname === '/grant' && params.get('slug')}
+        made={inApp() && pathname === '/signin' && params.has('made')}
+        listed={pathname === '/signin' && params.has('listed')}
         onDone={() => void load()}
       />
     );

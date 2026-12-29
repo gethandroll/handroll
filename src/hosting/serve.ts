@@ -3,11 +3,11 @@
 import type { Context } from 'hono';
 import { tryDecode } from 'hono/utils/url';
 import type { AppGrants } from '../contract';
-import { sha256Hex } from '../core/auth';
 import { blobs } from '../core/blobs';
+import type { IconVariant } from '../icon-frame';
+import { edgeCache, iconHash, iconPng } from '../icon-png';
 import type { libraryFile } from '../libraries';
 import { deviceGuard } from './device-guard';
-import type { IconVariant } from './icons';
 import { accentVars } from './pages';
 import { fileCsp, permissionsPolicy } from './policy';
 
@@ -21,7 +21,8 @@ export const SECURITY = { 'referrer-policy': 'no-referrer', 'x-content-type-opti
 /**
  * The sha-256 of each inline script in `html`, base64, as a CSP hash source. The browser hashes the text it parsed,
  * and its parser turns CRLF and lone CR into LF first, so the text is hashed that way too. A `<script src>` runs its
- * file, never its text, so it adds nothing.
+ * file, never its text, so it adds nothing. Nor does a text the browser could take as speculation rules, whatever its tag's
+ * type: the page's code could put it in a tag of its own, and the browser would then fetch any address the rules name.
  */
 async function inlineScriptHashes(html: string) {
   const texts: string[] = [];
@@ -39,7 +40,22 @@ async function inlineScriptHashes(html: string) {
     })
     .transform(new Response(html))
     .arrayBuffer();
-  return [...new Set(await Promise.all(texts.map(scriptHash)))];
+  return [...new Set(await Promise.all(texts.filter((text) => !mayBeRules(text)).map(scriptHash)))];
+}
+
+const IMPORT_MAP_KEYS = ['imports', 'scopes', 'integrity'];
+
+/**
+ * True for a text that opens as a JSON object with a key, unless it is an import map. No script opens so, and it is not left
+ * to `JSON.parse` to say what the browser reads: Chromium also takes `\v` in a string.
+ */
+function mayBeRules(text: string) {
+  if (!/^\s*\{\s*"(?:[^"\\]|\\.)*"\s*:/s.test(text)) return false;
+  try {
+    return Object.keys(JSON.parse(text) as object).some((key) => !IMPORT_MAP_KEYS.includes(key));
+  } catch {
+    return true;
+  }
 }
 
 async function scriptHash(text: string) {
@@ -64,13 +80,6 @@ export function file<E extends WithEnv>(c: Context<E>, f: { content: string; con
   return notModified(c, f.blob) ? c.body(null, 304, headers) : c.body(f.content, 200, headers);
 }
 
-// The Worker is typed with the DOM lib, which does not know the Workers default cache.
-export const edgeCache = (caches as unknown as { default: Cache }).default;
-
-// The icon as PNG, for what takes no SVG. The ETag is the hash of what it is drawn from, so a 304 and a cached copy
-// cost no rendering; only a miss loads the renderer. The cache key is that hash, on a host nothing routes to.
-// Exported for the test of a drawing that never finished.
-export const iconCacheKey = (blob: string) => `https://icons.invalid/${blob}`;
 /** Where an app's PNG icons are served, and how each is drawn. */
 export const ICONS: Record<string, [IconVariant, number]> = {
   '/icon-192.png': ['any', 192],
@@ -80,31 +89,15 @@ export const ICONS: Record<string, [IconVariant, number]> = {
   '/apple-touch-icon.png': ['apple', 180],
   '/badge-96.png': ['badge', 96],
 };
-export async function iconPng<E extends WithEnv>(c: Context<E>, { icon, accent }: { icon: string; accent: string }, path: string) {
+export async function appIcon<E extends WithEnv>(c: Context<E>, app: { icon: string; accent: string }, path: string) {
   const [variant, size] = ICONS[path];
-  const f = { content_type: 'image/png', blob: await sha256Hex(`${variant}\n${size}\n${accent}\n${icon}`) };
-  if (notModified(c, f.blob)) return c.body(null, 304, fileHeaders(f));
-  const key = iconCacheKey(f.blob);
-  const hit = await edgeCache.match(key);
-  if (hit?.body) return c.body(hit.body, 200, fileHeaders(f));
-  const { renderIcon } = await import('./icons');
-  // An SVG can be small and still cost more to draw than a request is allowed (a filter over a huge region), and
-  // these routes are public. So a drawing is marked before it starts and the mark comes off when it ends. A mark
-  // still there means a drawing is under way or died: this request gets the bare accent, uncached, and draws nothing.
-  const drawing = `${key}/drawing`;
-  if (await edgeCache.match(drawing)) {
-    const { etag: _, ...headers } = fileHeaders(f);
-    return c.body(await renderIcon('<svg xmlns="http://www.w3.org/2000/svg"/>', accent, variant, size), 200, { ...headers, 'cache-control': 'no-store' });
-  }
-  await edgeCache.put(drawing, new Response('', { headers: { 'cache-control': 'public, max-age=86400' } }));
-  const png = await renderIcon(icon, accent, variant, size);
-  c.executionCtx.waitUntil(
-    Promise.all([
-      edgeCache.put(key, new Response(png, { headers: { 'cache-control': 'public, max-age=31536000, immutable' } })),
-      edgeCache.delete(drawing),
-    ]).catch(() => {}),
-  );
-  return c.body(png, 200, fileHeaders(f));
+  const f = { content_type: 'image/png', blob: await iconHash(app.icon, app.accent, variant, size) };
+  const headers = fileHeaders(f);
+  if (notModified(c, f.blob)) return c.body(null, 304, headers);
+  const { png, stand_in } = await iconPng(c.executionCtx, app, variant, size);
+  if (!stand_in) return c.body(png, 200, headers);
+  const { etag: _, ...rest } = headers;
+  return c.body(png, 200, { ...rest, 'cache-control': 'no-store' });
 }
 
 /**

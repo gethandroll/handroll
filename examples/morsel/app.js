@@ -354,14 +354,23 @@ function tile(d, cls) {
   return t;
 }
 
+// A picture from most sites is not let in here, and none comes offline: the tile then stands in for it.
+function picture(d, cls, loading) {
+  const src = L.safeUrl(d.image, true);
+  if (!src) return tile(d, cls);
+  const img = el('img', { class: cls, alt: '', loading });
+  img.addEventListener('error', () => img.replaceWith(tile(d, cls)), { once: true });
+  img.src = src;
+  return img;
+}
+
 function card(r) {
   const d = r.data;
-  const img = L.safeUrl(d.image, true);
   const time = d.cook_time || d.prep_time;
   const meta = [time, stars(d.rating)].filter(Boolean).join(' · ');
   const planned = caps.plan ? plannedDates(r.id)[0] : null;
   return el('li', {}, el('a', { href: `#/r/${r.id}`, class: 'card' },
-    img ? el('img', { class: 'card-media', src: img, alt: '', loading: 'lazy' }) : tile(d, 'card-media'),
+    picture(d, 'card-media', 'lazy'),
     d.favorite ? el('span', { class: 'card-fav', 'aria-label': 'Favorite', role: 'img' }, '♥') : null,
     el('span', { class: 'card-body' },
       el('span', { class: 'card-title', text: d.title || 'Untitled' }),
@@ -474,7 +483,6 @@ async function showDetail(id) {
   const r = await getRecipe(id);
   const d = r.data;
   chrome({ title: d.title || 'Recipe', back: '#/', actions: [btn('Edit', () => go(`#/edit/${id}`), 'ghost')] });
-  const img = L.safeUrl(d.image, true);
   const link = L.safeUrl(d.url);
   const base = L.servingsNum(d.servings);
   const factor = ui.scale[id] || 1;
@@ -522,7 +530,7 @@ async function showDetail(id) {
   }, 'danger');
 
   view.replaceChildren(el('article', { class: 'detail' },
-    img ? el('img', { class: 'hero', src: img, alt: '' }) : tile(d, 'hero'),
+    picture(d, 'hero', 'eager'),
     el('h2', { class: 'detail-title', text: d.title || 'Untitled' }),
     (d.source || link) ? el('p', { class: 'source' }, link
       ? el('a', { href: link, target: '_blank', rel: 'noopener noreferrer', text: d.source || L.hostOf(link) })
@@ -755,7 +763,7 @@ async function showForm(id) {
     field('notes', 'Notes', d.notes, { multiline: true, rows: 4 }),
     field('source', 'Source', d.source, { hint: 'A book, a person or a site' }),
     field('url', 'Link', d.url, { type: 'url', inputmode: 'url' }),
-    field('image', 'Photo link', d.image, { type: 'url', inputmode: 'url', hint: 'An https address for a picture' }),
+    d.image ? field('image', 'Photo link', d.image, { type: 'url', inputmode: 'url', hint: 'Clear it to show the letter instead' }) : null,
     errorEl,
     el('div', { class: 'actions' },
       el('button', { type: 'submit', class: 'primary', text: 'Save' }),

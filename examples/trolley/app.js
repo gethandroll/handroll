@@ -1139,11 +1139,13 @@ handroll.on('change', () => {
 });
 handroll.on('auth-required', () => ($('auth').hidden = false));
 handroll.on('shared', ({ title, text: shared }) => openPaste(shared || title));
-for (const type of ['online', 'offline']) addEventListener(type, () => render());
+addEventListener('offline', () => render());
+addEventListener('online', () => load());
 // The phone's queue sends no more than the server takes in a minute, and then waits for an occasion. This is one: the
-// client looks again when the browser says that the network is back.
+// client looks again when the browser says that the network is back. So is a list that Handroll did not answer for, or "No signal"
+// would stay when a weak signal is strong again, which the browser says nothing of.
 setInterval(() => signed || meet(), 5000);
-setInterval(() => store.waiting() > 0 && navigator.onLine && document.visibilityState === 'visible' && dispatchEvent(new Event('online')), 20_000);
+setInterval(() => (store.waiting() > 0 || !live) && navigator.onLine && document.visibilityState === 'visible' && dispatchEvent(new Event('online')), 20_000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   render({ settle: true });

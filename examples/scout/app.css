@@ -50,6 +50,7 @@ html, body {
 
 .app-shell {
   max-width: 1120px;
+  container-type: inline-size;
   margin: 0 auto;
   padding: env(safe-area-inset-top, 12px) 14px calc(32px + env(safe-area-inset-bottom, 0px));
 }
@@ -404,4 +405,9 @@ ui-toast-region { bottom: 16px; }
   .tile:hover .tile-img { transform: scale(1.03); }
   .btn:hover { background: var(--surface-alt); }
   .btn-primary:hover { filter: brightness(0.95); background: var(--accent); }
+}
+
+/* Large text on a narrow phone, where a rem is the size of text asked for: the buttons go under the name. */
+@container (max-width: 17rem) {
+  .topbar, .topbar-actions { flex-wrap: wrap; }
 }

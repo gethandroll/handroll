@@ -68,6 +68,7 @@ export interface OpenShare extends ShareInvite {
   owner_name: string;
   slug: string;
   name: string;
+  about: string;
   icon: string;
   accent: string;
   grants: string;
@@ -88,9 +89,9 @@ export async function openShare(env: Env, code: unknown): Promise<OpenShare> {
     .first<{ id: string; owner: Owner; app_id: string; expires: number; owner_name: string }>();
   if (!link) throw noLink();
   const app = await owned(env, link.owner)
-    .prepare('SELECT slug, name, icon, accent, grants FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL AND live_version IS NOT NULL')
+    .prepare('SELECT slug, name, about, icon, accent, grants FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL AND live_version IS NOT NULL')
     .bind(link.app_id, link.owner)
-    .first<{ slug: string; name: string; icon: string; accent: string; grants: string }>();
+    .first<{ slug: string; name: string; about: string; icon: string; accent: string; grants: string }>();
   if (!app) throw noLink();
   return { ...link, ...app };
 }
@@ -307,6 +308,7 @@ export const sharing: SharingCore = {
     const grants = appGrantsOf(link.grants);
     return {
       app_name: link.name,
+      about: link.about,
       accent: link.accent,
       owner_name: link.owner_name,
       url: appOrigin(env, link.slug, link.owner_name),
@@ -319,7 +321,8 @@ export const sharing: SharingCore = {
   },
 
   async icon(env, code) {
-    return (await openShare(env, code)).icon;
+    const { icon, accent } = await openShare(env, code);
+    return { icon, accent };
   },
 
   async accept(env, person, code) {

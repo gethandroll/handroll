@@ -65,6 +65,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .app-shell {
   width: 100%;
   max-width: 28.5rem;
+  container-type: inline-size;
   margin: 0 auto;
   height: 100%;
   display: flex;
@@ -562,4 +563,14 @@ dialog::backdrop { background: rgba(8, 9, 11, 0.76); backdrop-filter: blur(2px);
 @media (hover: hover) {
   .timer-btn:hover, .icon-btn:hover, .tool-btn:hover { background: var(--surface-2); color: var(--text); }
   .level-option:hover, .strip-btn:hover { border-color: var(--accent); }
+}
+
+/* Large text on a narrow phone, where a rem is the size of text asked for: rows become two, and the page scrolls. */
+@container (max-width: 17rem) {
+  .topbar, .topbar-actions { flex-wrap: wrap; }
+  .app-shell > * { flex: none; }
+  .cell { font-size: min(1.35rem, 12.5cqi); }
+  .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .numpad { gap: 4px; }
+  .strip-btn { padding-inline: 0; }
 }

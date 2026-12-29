@@ -513,6 +513,8 @@ function facts() {
   $('score').textContent = `${Math.min(rules.answered(round) + (mode !== 'ask' || rules.current(round).back ? 0 : 1), rules.total(round))}/${rules.total(round)}`;
   $('score').setAttribute('aria-label', `${rules.answered(round)} of ${rules.total(round)} answered`);
   $('time').textContent = clock((round.ms + (since ? performance.now() - since : 0)) / 1000);
+  const last = `${rules.total(round)}/${rules.total(round)}`; // the longest the count gets, so that no answer changes the size
+  $('score').parentElement.style.setProperty('--n', last.length + $('time').textContent.length);
 }
 addEventListener('visibilitychange', () => {
   if (document.hidden) {

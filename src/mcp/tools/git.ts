@@ -5,7 +5,7 @@ import { appNotFound } from '../../core/reach';
 import { examples } from '../../examples';
 import { gated } from '../gated';
 import { gitCommands } from '../instructions';
-import { MB, appAbout, appAccent, appShort, appShortView, appIcon, appName, gated as gatedOutput, reason, slug } from '../schemas';
+import { MB, appAccent, appShort, appShortView, appName, gated as gatedOutput, reason, slug } from '../schemas';
 import { ADDS, CHANGES, appOf, ok, tool } from '../tool';
 import { findingsOf, findingsOutput } from './apps';
 
@@ -84,14 +84,10 @@ tool({
   description: `Make a new app that starts as a copy of another, or of an example: the files of the source's live version become the new app's first draft, and its kinds and grants are copied. Not copied: the records (the copy starts empty), what its script may do (a copied script.js runs nothing until the user approves its own grants), the devices it is installed on, and the version history. The source must have been published at least once. Needs the user's approval like create_app: until they approve, the result is "pending" and nothing exists. ${GIT_OFF}`,
   input: z.strictObject({
     app: z.string().describe("The slug of the app to copy, or an example's name from get_example."),
-    slug: z
-      .string()
-      .describe(
-        "The new app's slug: lowercase letters and digits only, with no hyphens, starting with a letter, 2 to 31 characters. It becomes the copy's hostname and cannot change later.",
-      ),
+    slug: z.string().describe("The new app's slug, written as create_app's: it becomes the copy's hostname and cannot change later."),
     name: appName,
-    about: appAbout.optional().describe(`${appAbout.description} Leave it out to keep the source app's.`),
-    icon: appIcon.optional().describe("The copy's icon as SVG source. Leave it out to keep the source app's icon."),
+    about: z.string().optional().describe("What the copy does, written as create_app's about. Leave it out to keep the source app's."),
+    icon: z.string().optional().describe("The copy's icon, within create_app's limits. Leave it out to keep the source app's."),
     accent: appAccent.optional().describe("The copy's accent colour as #rrggbb. Leave it out to keep the source app's."),
     reason,
   }),

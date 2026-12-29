@@ -4,7 +4,8 @@
 // keeps sealed on the key's row and sends in its place. All SQL on `connector_keys` and `oauth_flows` lives here, but
 // for the one read of names and hosts in `checkScriptGrants` (src/core/apps.ts). A value leaves this file only through
 // `reveal` and `token`, which `Egress` calls and nothing else does.
-import { CoreError, type Actor, type ConnectorKeyView, type Owner, type SecretsCore } from '../contract';
+import { waitUntil } from 'cloudflare:workers';
+import { CoreError, type Actor, type ConnectorKeyView, type LeftAccess, type Owner, type SecretsCore } from '../contract';
 import { isOutsideHost, isTokenPath } from '../host';
 import { freshTouch, sha256Hex } from './auth';
 import { randomText } from './base64';
@@ -17,6 +18,8 @@ import {
   outsideUrl,
   redirectUrl,
   requestTokens,
+  revocationUrl,
+  revokeTokens,
   scopeList,
   tradeKey,
   type OAuthSettings,
@@ -127,6 +130,7 @@ const FLOW_TTL_MS = 10 * 60_000; // long enough to sign in to the service, short
 const SKEW_MS = 60_000; // a token this close to running out is renewed first
 const LEASE_MS = 30_000; // well past the token endpoint's 10 s: a live renewal never loses its lease
 const WAIT_MS = 12_000;
+const END_MS = 3_000; // the longest a person waits while the service is asked to end a connection's tokens
 const FAILED_TRADE_MS = 60_000; // a trade that failed is not tried again for this long, so a script that keeps asking does not send the key each time
 
 type Session = Extract<Actor, { type: 'session' }>;
@@ -165,6 +169,68 @@ type TokenRow = {
 type At = { owner: Owner; name: string; host: string };
 const WHERE = 'owner = ? AND name = ? AND host = ?';
 const at = ({ owner, name, host }: At) => [owner, name, host] as const;
+
+/** The columns of a connection's row that `endStored` reads. */
+export const STORED = 'name, host, iv, ciphertext, oauth, client_secret, refresh_token, broken';
+export type Stored = Omit<At, 'owner'> & Pick<TokenRow, 'iv' | 'ciphertext' | 'client_secret' | 'refresh_token' | 'broken'> & { oauth: string | null };
+
+/** What ends a connection: its client secret and its tokens, open. */
+type Held = { clientSecret: string | null; tokens: Pick<Tokens, 'access_token' | 'refresh_token'> };
+
+/**
+ * Whether two connections are by one client at one service, which may have a host to sign in at and another for tokens,
+ * and more than one of either: one that is the same is enough.
+ */
+const sameClient = (a: OAuthSettings, b: OAuthSettings) =>
+  a.client_id === b.client_id && (['token_url', 'authorization_url'] as const).some((url) => new URL(a[url]).host === new URL(b[url]).host);
+
+/**
+ * Ask a service to end tokens Handroll no longer keeps, and say what is left of the access: null when it is ended.
+ * Called once the row is gone, so nothing here can hold up or undo a removal, and kept alive with `waitUntil` should the
+ * person leave. Never asked while another connection of the owner's is by the same client at the same service: many
+ * services keep one permission for each person and client, so ending these tokens would end that connection's too.
+ */
+function endAccess(env: Env, owner: Owner, settings: OAuthSettings, opened: Held | Promise<Held | null>, ms = END_MS) {
+  const ending = (async (): Promise<LeftAccess | null> => {
+    const at = new URL(settings.authorization_url).hostname;
+    try {
+      const shared = async () => {
+        const all = await owned(env, owner)
+          .prepare('SELECT oauth FROM connector_keys WHERE owner = ? AND oauth IS NOT NULL')
+          .bind(owner)
+          .all<{ oauth: string }>();
+        return all.results.some((other) => sameClient(JSON.parse(other.oauth) as OAuthSettings, settings));
+      };
+      if (await shared()) return { at, shared: true };
+      const held = await opened;
+      if (!held) return { at, shared: false }; // what does not decrypt cannot be sent, so it cannot be ended
+      const signal = AbortSignal.timeout(ms);
+      const url = await revocationUrl(env, settings, signal);
+      if (!url) return { at, shared: false };
+      if (await shared()) return { at, shared: true }; // one made while the service was looked up
+      return (await revokeTokens(env, url, settings, held.clientSecret, held.tokens, signal)) ? null : { at, shared: false };
+    } catch (e) {
+      console.error('a connection could not be ended at its service', e instanceof Error ? e.name : 'error');
+      return { at, shared: false };
+    }
+  })();
+  waitUntil(ending);
+  return ending;
+}
+
+/** `endAccess` for a row that was deleted or replaced. Null for a key, which has no sign-in to end. */
+export async function endStored(env: Env, owner: Owner, row: Stored | undefined, ms?: number): Promise<LeftAccess | null> {
+  if (!row || row.oauth === null) return null;
+  const to = { owner, name: row.name, host: row.host };
+  const opened = async () => {
+    const access_token = await open(env, { ...to, field: 'access_token' }, row.iv, row.ciphertext);
+    const refresh_token = row.refresh_token === null ? null : await openText(env, { ...to, field: 'refresh_token' }, row.refresh_token);
+    const clientSecret = row.client_secret === null ? null : await openText(env, { ...to, field: 'client_secret' }, row.client_secret);
+    if (access_token === null || (row.refresh_token !== null && refresh_token === null) || (row.client_secret !== null && clientSecret === null)) return null;
+    return { clientSecret, tokens: { access_token, refresh_token } };
+  };
+  return endAccess(env, owner, JSON.parse(row.oauth) as OAuthSettings, opened(), ms);
+}
 
 /**
  * The service will not renew it: mark it, once, and tell the owner, once. Only the holder of the lease marks, and only
@@ -224,7 +290,10 @@ async function renew(env: Env, to: At, row: TokenRow, lease: number): Promise<st
     )
     .bind(access.iv, access.ciphertext, next, expires, now, now, ...at(to), lease)
     .run();
-  return stored.meta.changes ? access_token : null;
+  if (stored.meta.changes) return access_token;
+  // Removed or replaced while the service was answering: these tokens are kept nowhere, so they are ended too.
+  void endAccess(env, to.owner, JSON.parse(row.oauth) as OAuthSettings, { clientSecret, tokens: { access_token, refresh_token } });
+  return null;
 }
 
 /** A connection's access token, renewed first when it has run out or is about to. Null when there is none to give. */
@@ -304,23 +373,27 @@ export const secrets: SecretsCore = {
     // A key is sealed and kept in base64.
     await newcomers.charge(env, actor.owner, 500 + 1.4 * value.length);
     const sealed = await seal(env, { owner: actor.owner, name, host }, value);
-    const row = await owned(env, actor.owner)
-      .prepare(
-        `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
-      )
-      .bind(actor.owner, name, host, header, scheme, sealed.iv, sealed.ciphertext, Date.now())
-      .first<ViewRow>();
-    return view(row!);
+    return replace(
+      env,
+      { owner: actor.owner, name, host },
+      owned(env, actor.owner)
+        .prepare(
+          `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
+        )
+        .bind(actor.owner, name, host, header, scheme, sealed.iv, sealed.ciphertext, Date.now()),
+    );
   },
 
   async remove(env, actor, name) {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner, signed in with a passkey, can remove a connector key');
     const db = crossing(env, 'secrets.remove');
-    const [done] = await db.batch([
-      db.prepare('DELETE FROM connector_keys WHERE owner = ? AND name = ?').bind(actor.owner, String(name)),
+    const [done] = await db.batch<Stored>([
+      db.prepare(`DELETE FROM connector_keys WHERE owner = ? AND name = ? RETURNING ${STORED}`).bind(actor.owner, String(name)),
       db.prepare('DELETE FROM oauth_flows WHERE owner = ? AND name = ?').bind(actor.owner, String(name)),
     ]);
-    if (!done.meta.changes) throw new CoreError(404, 'not_found', 'No such key');
+    const [row] = done.results;
+    if (!row) throw new CoreError(404, 'not_found', 'No such key');
+    return { connection: row.oauth !== null, left: await endStored(env, actor.owner, row) };
   },
 
   async reveal(env, owner, name, host) {
@@ -459,21 +532,56 @@ export const secrets: SecretsCore = {
       code_verifier: flow.verifier,
     });
     if (!exchanged.ok) throw failed;
-    return view((await store(env, to, flow.oauth, flow.client_secret, exchanged.tokens))!);
+    try {
+      return await store(env, to, flow.oauth, flow.client_secret, exchanged.tokens);
+    } catch (error) {
+      void endAccess(env, actor.owner, settings, { clientSecret, tokens: exchanged.tokens }); // kept nowhere: the account was removed meanwhile, say
+      throw error;
+    }
   },
 };
 
-/** A connection as a whole new row, in place of any key or connection of that name. */
+/**
+ * Put a whole new row in place of any key or connection of that name, and end the access of a connection it replaced.
+ * Signing in again to the same service as the same client (`settings`) leaves the old tokens to run out: ending them
+ * could end the new ones. It may have been as another account there, which Handroll cannot see, so what still worked
+ * is told as left. What the service had refused to renew is not, when it has now let in the very client secret that it
+ * refused then (sealed anew by every save but `reconnect`): so it was the old sign-in that it refused, not the client.
+ */
+async function replace(
+  env: Env,
+  to: At,
+  insert: ReturnType<ReturnType<typeof owned>['prepare']>,
+  settings?: OAuthSettings,
+  clientSecret: string | null = null,
+) {
+  const [before, now] = await owned(env, to.owner).batch([
+    owned(env, to.owner).prepare(`SELECT ${STORED} FROM connector_keys WHERE owner = ? AND name = ?`).bind(to.owner, to.name),
+    insert,
+  ]);
+  const old = before.results[0] as Stored | undefined;
+  const was = old?.oauth ? (JSON.parse(old.oauth) as OAuthSettings) : null;
+  const left =
+    settings && was && sameClient(was, settings)
+      ? old!.broken !== null && old!.client_secret === clientSecret
+        ? null
+        : { at: new URL(was.authorization_url).hostname, shared: true }
+      : await endStored(env, to.owner, old);
+  return { key: view(now.results[0] as ViewRow), left };
+}
+
+/** A connection as a whole new row. */
 async function store(env: Env, to: At, oauth: string, clientSecret: string | null, tokens: Tokens) {
   const access = await seal(env, { ...to, field: 'access_token' }, tokens.access_token);
   const refresh = tokens.refresh_token === null ? null : await sealText(env, { ...to, field: 'refresh_token' }, tokens.refresh_token);
   const now = Date.now();
+  // In here, so that a new account's refusal ends the tokens at the service, as any failure to keep them does.
   await newcomers.charge(env, to.owner, 500 + jsonBytes(oauth) + access.ciphertext.length + (clientSecret?.length ?? 0) + (refresh?.length ?? 0));
-  return owned(env, to.owner)
+  const insert = owned(env, to.owner)
     .prepare(
       `INSERT OR REPLACE INTO connector_keys (owner, name, host, header, scheme, iv, ciphertext, created, oauth, client_secret, refresh_token, expires, refreshed)
      VALUES (?, ?, ?, 'authorization', 'Bearer', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${VIEW}`,
     )
-    .bind(...at(to), access.iv, access.ciphertext, now, oauth, clientSecret, refresh, tokens.expires, now)
-    .first<ViewRow>();
+    .bind(...at(to), access.iv, access.ciphertext, now, oauth, clientSecret, refresh, tokens.expires, now);
+  return replace(env, to, insert, JSON.parse(oauth) as OAuthSettings, clientSecret);
 }
