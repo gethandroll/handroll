@@ -37,6 +37,14 @@ export const recordGrants = z
   .record(z.string(), z.enum(['read', 'write']))
   .describe('Access to records by kind name: "read", or "write" (which includes reading). A kind left out gets no access.');
 
+// Null is taken because get_app returns the whole set, which an agent changes and sends back.
+const widget = z
+  .unknown()
+  .refine((v) => v === undefined || v === null, 'Home screen widgets are not available yet. Leave widget out')
+  .transform(() => null)
+  .optional()
+  .describe('Not available yet: leave it out.');
+
 export const shareTarget = z.boolean().describe("Whether the installed app appears in the device's share sheet, receiving shared links and text at /share.");
 
 /** What the installed app may do, as create_app and change_app_grants take it and get_app returns it. */
@@ -49,6 +57,7 @@ export const appGrants = z
     camera: z.boolean().optional().describe('Whether the app may ask for the camera. The browser asks too. False when left out.'),
     microphone: z.boolean().optional().describe('The same for the microphone, speech recognition included.'),
     location: z.boolean().optional().describe('The same for the location.'),
+    widget,
   })
   .describe("What the installed app (the app's own pages, on any device the user opens it on) may do. Always the whole set: what you leave out is removed.");
 
@@ -218,6 +227,7 @@ const appGrantsOut = z
     camera: z.boolean(),
     microphone: z.boolean(),
     location: z.boolean(),
+    widget: z.looseObject({}).nullable(),
   })
   .describe('What the installed app may do, in the shape change_app_grants takes.');
 

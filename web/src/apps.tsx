@@ -13,8 +13,9 @@ import { appsChanged, inApp } from './native';
 import { NotifyAsk, wasAsked } from './notify-ask';
 import { RecoveryNotice } from './recovery-notice';
 import { touch } from './signin';
-import type { TipCard } from './tips';
+import type { PlayCard, TipCard } from './tips';
 import { WeekOne } from './week-one';
+import { AddWidget } from './widget';
 import {
   AgentsUnknown,
   AppIcon,
@@ -242,6 +243,7 @@ function Shared({ apps, reload }: { apps: JoinedApp[]; reload: () => void }) {
             <a class="button plain" href={installLink(`${a.url}/install`)} aria-label={`Install ${a.name}`}>
               Install
             </a>
+            {a.widget && <AddWidget app={a} />}
             <button type="button" class="plain" disabled={act.busy} aria-label={`Leave ${a.name}`} onClick={() => setLeaving(a)}>
               Leave
             </button>
@@ -330,18 +332,20 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
   // The tip due now, asked for in its turn (asking records it as told) and drawn where the week-one question stands.
   // undefined while the answer is awaited, and then the question is not drawn; null when there is none or it could not be
   // had, and Home is as it is without tips. A tip put away leaves undefined, so nothing takes its place either. Its code
-  // is loaded only for someone in their first four weeks.
-  const [tip, setTip] = useState<{ Card: typeof TipCard; view: TipView } | null | undefined>(me.tips?.on ? undefined : null);
+  // is loaded only for someone in their first four weeks. With no tip and no question, once an agent is connected and
+  // nothing waits, an Android phone is offered Handroll's own app.
+  const [tip, setTip] = useState<{ Card: typeof TipCard; Play: typeof PlayCard; view: TipView | null } | null | undefined>(me.tips?.on ? undefined : null);
   useEffect(() => {
     if (turn === 'lead' && tip === undefined)
       void (async () => {
         const tips = await newcomerCode();
         const { tip: view } = await send(api.tip.$post());
-        return view && { Card: tips.TipCard, view };
+        return { Card: tips.TipCard, Play: tips.PlayCard, view };
       })()
         .catch(() => null)
         .then(setTip);
   }, [turn]);
+  const [question] = useState(me.week_one); // as Home opened: nothing takes the place of one just answered
   // The iOS app keeps both lists as one, so it is told once both are in; outside it this does nothing.
   useEffect(() => {
     if (apps && joinedApps.data) appsChanged([...apps, ...sharedApps]);
@@ -368,7 +372,17 @@ export function Apps({ me, pending, ask }: { me: Me; pending: ApprovalView[] | n
     // The button that had focus goes with the card.
     document.querySelector('h1')?.focus({ preventScroll: true });
   };
-  const lead = turn === 'lead' && (tip === null ? <WeekOne me={me} /> : tip && <tip.Card tip={tip.view} done={tipGone} />);
+  const calm = pending?.length === 0 && apps.every((a) => !a.attention.length);
+  const lead =
+    turn === 'lead' &&
+    tip !== undefined &&
+    (tip?.view ? (
+      <tip.Card tip={tip.view} done={tipGone} />
+    ) : tip && !question && hasAgent && calm ? (
+      <tip.Play href={me.phone_apps?.android} done={tipGone} />
+    ) : (
+      <WeekOne me={me} />
+    ));
   const shared = <Shared apps={sharedApps} reload={joinedApps.reload} />;
   return (
     <>
@@ -750,6 +764,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
             <a class="button plain" href={installLink(`${app.url}/install`)}>
               Install
             </a>
+            {app.grants.widget && <AddWidget app={app} />}
           </div>
         ) : (
           <p class="muted apphead-links">Not live yet</p>

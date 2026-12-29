@@ -12,6 +12,7 @@ import type { Demo } from '../examples';
 import { LIBRARY_INDEX } from '../libraries';
 import { deviceGuard } from './device-guard';
 import { appCsp, fileCsp } from './policy';
+import { PAGE_TAGS } from './serve';
 import { ATTACHMENT_TYPES, DEVICES, type AppGrants, type AppShortcut, type Owner } from '../contract';
 
 const JS = 'text/javascript; charset=utf-8';
@@ -66,9 +67,9 @@ export const isPage = (path: string) => /\.html$/i.test(path);
  * The service worker for an app's live version, or for its draft when `draft` is set: its files and the platform's, each
  * with its hash. Not `script.js`: it runs on the server and is never served. The service worker keeps a file with the
  * headers it came with, and code runs under the policy among them: a page's, or a script's own when it is started as a
- * worker. So their revisions have the policy's hash beside the file's, and a page's hash covers its guard script too: when
- * either changes, an installed app fetches them again, and code that stayed as it was is not held to the old one. A page's
- * revision ends with its device grants, a letter each or a dash, because
+ * worker. So their revisions have the policy's hash beside the file's, and a page's hash covers its guard script and
+ * `PAGE_TAGS` too: when one changes, an installed app fetches them again, and code that stayed as it was is not held to the
+ * old one. A page's revision ends with its device grants, a letter each or a dash, because
  * the page carries them in its `Permissions-Policy` and its guard script. `ATTACHMENT_TYPES` is given here rather than
  * bundled into the worker, because the bundle's minified names shift with any change to `src/contract.ts`. So the
  * bytes change only with what the app serves: its files, the platform's files, the policies, and the worker's own code.
@@ -76,7 +77,7 @@ export const isPage = (path: string) => /\.html$/i.test(path);
 export async function serviceWorker(env: Env, app: { owner: Owner; id: string; grants: AppGrants }, draft = false) {
   const [hashes, page, script] = await Promise.all([
     platformHashes(),
-    sha256Hex(appCsp('', []) + deviceGuard(app.grants)),
+    sha256Hex(PAGE_TAGS + appCsp('', []) + deviceGuard(app.grants)),
     sha256Hex(fileCsp('text/javascript')),
   ]);
   const devices = DEVICES.map((device) => (app.grants[device] ? device[0] : '-')).join('');

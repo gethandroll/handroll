@@ -3,8 +3,15 @@
 // library is a folder under client/lib named by its id, `<name>@<exact version>`:
 //
 //   library.json   { "package": "<key in package.json>", "copy": { "<file>": "<package>/<path>" },
+//                    "needs": { "<package>": "<served id>" },
 //                    "licences": { "<package with no licence file>": "<a file beside this one that holds its terms>" } }
 //   index.js       what an app imports: the package's exports, with any setup the page's policy needs already done
+//   make.mjs       optional: files made from the packages in another way. Its default export takes the path of
+//                  node_modules and gives `{ "<file>": <text> }`
+//
+// `needs` leaves a package out of the bundle and imports it from the path its id is served at. A page's own import of
+// that path is then the same module, so the page holds one copy of the package. A name in `licences` that is no package
+// among the files is code that a package carries inside it: its terms are added at the end of LICENSES.txt.
 //
 // A library.json with no `package` makes a first-party module: `index.js` is the platform's own code and imports
 // nothing, and its LICENSES.txt is client/LICENSE under the id's name and version. The folder holds no licence file,
@@ -16,6 +23,7 @@
 // the files were made from.
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { firstPartyLicences, firstPartyProblem, licenceFiles, packageLists, packageOf, parseId, servedFileProblem } from './library-lock.mjs';
 
@@ -77,8 +85,13 @@ function treeOf(dirs) {
   return [...names.values()];
 }
 
-/** One minified ES module from a file, with the folder of each package in it. */
-async function bundle(root, entry) {
+/** One minified ES module from a file, with the folder of each package in it but those in `needs`, a package to its served id. */
+async function bundle(root, entry, needs) {
+  const served = {
+    name: 'served',
+    setup: ({ onResolve }) =>
+      onResolve({ filter: /^[^./]/ }, ({ path }) => (needs[path] ? { path: `/_handroll/lib/${needs[path]}/index.js`, external: true } : undefined)),
+  };
   const result = await build({
     entryPoints: [entry],
     absWorkingDir: root,
@@ -90,6 +103,7 @@ async function bundle(root, entry) {
     logLevel: 'warning',
     metafile: true,
     write: false,
+    plugins: [served],
   });
   // Every package esbuild read is in the bundle, so each one's licence goes with it.
   // A module that a package's `browser` field switches off is listed as "(disabled):<path>": it is not a file, and
@@ -131,7 +145,7 @@ export async function bundleLibrary(root, id) {
   };
   // The library's own package comes first in the licences, whatever order the bundle read its packages in.
   if (library.package) serve(join(modules, library.package));
-  const { bytes, dirs, inputs } = await bundle(root, join(dir, 'index.js'));
+  const { bytes, dirs, inputs } = await bundle(root, join(dir, 'index.js'), library.needs ?? {});
   put('index.js', bytes);
   if (!library.package) {
     const problem = firstPartyProblem(id, inputs);
@@ -143,6 +157,12 @@ export async function bundleLibrary(root, id) {
     put(path, readFileSync(join(modules, from)));
     serve(join(modules, packageOf(from)));
   }
+  if (existsSync(join(dir, 'make.mjs'))) {
+    const { default: make } = await import(pathToFileURL(join(dir, 'make.mjs')).href);
+    for (const [path, text] of Object.entries(await make(modules))) put(path, text);
+  }
+  for (const [name, file] of Object.entries(library.licences ?? {}))
+    if (!licences.has(name)) licences.set(name, `${name}, inside ${library.package}\n\n${readFileSync(join(dir, file), 'utf8').trim()}`);
   put('LICENSES.txt', Buffer.from(licencesText(licences)));
   return { files, packages: packageLists([...packages].map(nameOf), treeOf([...packages])) };
 }

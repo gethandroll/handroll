@@ -33,7 +33,7 @@ As every layer returns it (`RecordView`):
 | `created`, `updated` | Unix milliseconds |
 | `deleted` | `null`, or when it went to the trash |
 
-Lists are ordered by `updated` descending, then `id`. A list cursor is that pair, so paging is not a snapshot: a record changed mid-pass moves to the front, never listed twice.
+Lists order by `updated` descending, then `id`: a cursor's pair. A page ends at `limit` or 4 MB. No snapshot: a record changed mid-pass moves first, never listed twice.
 
 ## Kinds
 
@@ -54,7 +54,7 @@ Every write is one D1 batch, one transaction. The offline queue and retries: [ar
 | Step | Detail |
 |---|---|
 | Scope | Decided in core from the actor. See "Who can touch what" |
-| Validate | Each record against its kind. A batch of up to 100 is all or nothing |
+| Validate | Each record against its kind. A batch (100 records, 4 MB; 2 MB keyed) is all or nothing |
 | Version | An edit or delete names the version it read. A guard after the `UPDATE` rolls the batch back unless exactly one row changed: 409 `stale` with the current record. No merge |
 | Search | The record's `records_fts` row is replaced. A trashed or wordless record has none |
 | Event | One `events` row per record, with the whole record before and after |
@@ -120,7 +120,7 @@ Every table of personal data carries an `owner` or hangs off a row that does; ev
 | Workers KV (`OAUTH_KV`) | OAuth clients, grants and tokens |
 | Cache API | App files, drawn icons, an app's row (10 seconds) |
 | Cloudflare Artifacts (`REPOS`) | With `ARTIFACTS` on: one git repo per app, each version a commit on `main`, retried by the cron. A mirror; `app_files` and R2 stay what is served. Off in a deploy from the template |
-| The device | Per app origin: the app's files, cached reads, the last 200 record files read, queued writes and uploads (IndexedDB, up to 7 days), dropped writes not yet shown, who is there, a pending share, the installed-app token (cookie, 400 days) |
+| The device | Per app origin: the app's files, cached reads, kinds read whole, the last 200 record files read, queued writes and uploads (IndexedDB, up to 7 days), dropped writes not yet shown, who is there, a pending share, the installed-app token (cookie, 400 days) |
 | Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, a sign-up's `ref` label, a device's platform, an agent's kind; `blob6`, `blob7`: the week-one answer, or tip and step. Nothing an app holds |
 | Worker secrets | `SETUP_SECRET`, the VAPID pair, `SECRETS_KEY`, and when used `TURNSTILE_SECRET` and `REVIEW_CODE` |
 
@@ -225,7 +225,7 @@ The `record_files` row is the truth about what exists; the R2 object at `att/<ow
 
 - **One database** for every owner; bindings are fixed at deploy.
 - **Search rows** are deleted by their words: one whose words are only signs costs a scan.
-- **No links between records**, no cross-app reads, no live sync.
+- **No links between records**, no live sync.
 - **Files are not deduplicated**: a photo on two records is kept and counted twice. A script cannot read or upload a file.
 - **History is bounded per day and by age, not in total**: about 9 GB per account.
 - **Migrations only add**, and change rows only once the previous Worker no longer needs the old form: a deploy migrates first, and a failed release rolls back to that Worker on the new schema.

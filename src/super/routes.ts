@@ -18,6 +18,8 @@ import { landingPage, landingRequest, landingRoutes } from './landing';
 import { llmsRoutes } from './llms';
 import { reachRoutes } from './reach';
 import { sharedRoutes } from './shared';
+import { widgetRoutes } from './widget';
+import { widgetClaims } from './widget-links';
 import { superHost } from '../host';
 
 // The super host (SUPER_HOST): super app API and the built super app's static files.
@@ -45,6 +47,8 @@ superRoutes.route('/', demoRoutes);
 superRoutes.route('/', landingRoutes);
 superRoutes.route('/', llmsRoutes);
 superRoutes.route('/', associationRoutes);
+superRoutes.route('/', widgetRoutes);
+superRoutes.route('/', widgetClaims);
 // An unknown API path is a 404, never the app's page.
 const noPage = (c: Context) => c.json({ error: { code: 'not_found', message: 'No such page' } }, 404);
 // Every /auth route is a POST, so any other method there is a 405, never the app's page.
@@ -52,6 +56,7 @@ superRoutes.all('/auth/*', (c) =>
   c.req.method === 'POST' ? noPage(c) : c.json({ error: { code: 'method_not_allowed', message: 'Use POST' } }, 405, { Allow: 'POST' }),
 );
 superRoutes.all('/s/*', noPage);
+superRoutes.all('/widget/*', noPage);
 
 // The link to a demo that Handroll gives out: it opens the demo at the address it has in this environment, with the
 // label of the link the visitor came by, which is counted there.
@@ -94,13 +99,17 @@ superRoutes.get('/.well-known/openai-apps-challenge', (c) => {
   return new Response(token, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 });
 
-// The built manifest, plus the Play listing once there is an Android app, so a browser can offer it instead.
+// The built manifest, plus the Play listing once there is an Android app, so a browser can offer it instead. The web app
+// is named beside it, so Chrome also tells the page when that is what is installed (web/src/install.ts).
 superRoutes.get('/manifest.webmanifest', async (c) => {
   // A plain GET for the file, whatever was asked: a HEAD or a conditional request would bring back no body to read.
   const manifest = await (await c.env.ASSETS.fetch(new Request(c.req.url))).json<Record<string, unknown>>();
   const pkg = c.env.TWA_PACKAGE;
   if (pkg) {
-    manifest.related_applications = [{ platform: 'play', url: `https://play.google.com/store/apps/details?id=${pkg}`, id: pkg }];
+    manifest.related_applications = [
+      { platform: 'play', url: `https://play.google.com/store/apps/details?id=${pkg}`, id: pkg },
+      { platform: 'webapp', url: new URL('/manifest.webmanifest', c.req.url).href },
+    ];
     if (c.env.TWA_PREFER_PLAY === 'true') manifest.prefer_related_applications = true;
   }
   return new Response(JSON.stringify(manifest), {
@@ -151,8 +160,8 @@ superRoutes.all('*', async (c) => {
   } else if (path === '/sw.js') {
     // The service worker: scope `/` comes from its path, and a changed one must reach every browser at once.
     out.headers.set('Cache-Control', 'no-cache');
-    // connect-src lets it fetch and cache our own files; nothing else.
-    out.headers.set('Content-Security-Policy', "default-src 'none'; connect-src 'self'");
+    // connect-src lets it fetch and cache our own files, and img-src lets a notification load its icon; nothing else.
+    out.headers.set('Content-Security-Policy', "default-src 'none'; connect-src 'self'; img-src 'self'");
   } else if (path.startsWith('/assets/')) {
     out.headers.set('Cache-Control', 'public, max-age=31536000, immutable'); // file names carry a content hash
   }

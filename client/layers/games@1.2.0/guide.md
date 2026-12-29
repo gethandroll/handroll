@@ -57,7 +57,7 @@ sound.start({ bpm: 110, lead: 'C4 E4 G4 -', bass: 'C2 . G2 .', drums: 'k h s h' 
 
 ## What a game here cannot be
 
-**Not possible:** live play between phones, a table with strangers. **Possible:** a leaderboard in a shared app (read `shared`), passing one phone round, a daily puzzle.
+**Not possible:** live play between phones, a table with strangers. **Possible:** a leaderboard or turns in a shared app (read `shared`), passing one phone round, a daily puzzle.
 
 **On an iPhone** there is no vibration, orientation lock or full screen.
 
@@ -100,7 +100,7 @@ loop.start();
 
 ## Records
 
-- Save at the end of a run, level or turn, never in the loop (120 writes a minute).
+- Save at the end of a run, level or turn, never in the loop: past 120 writes a minute, they wait on the device.
 - One `run` record a finished run gives history and bests. A long game keeps one `save` record. Device choices: `localStorage`, inside `try`.
 - Show the result before the save ends.
 

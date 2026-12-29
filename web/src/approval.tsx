@@ -18,6 +18,7 @@ import { devicesSaid } from './device-line';
 import { touch } from './signin';
 import { AppIcon, Back, BriefView, CopyBox, Heading, Link, Loading, NotFound, Problem, go, useAction, useLoad } from './ui';
 import { Unshown } from './unshown';
+import { WidgetWords } from './widget-words';
 import {
   cap,
   changeSummary,
@@ -339,6 +340,7 @@ function Facts({
         <p>{youCan(p.app.kinds, p.app.grants.records, true)}</p>
         {p.app.grants.share_target && <p>It will {SHARE_SHOWS}.</p>}
         <DeviceMoves after={p.app.grants} app={null} name={p.app.name} />
+        <WidgetWords after={p.app.grants.widget ?? null} app={null} name={p.app.name} />
         {!!p.app.shortcuts?.length && <p>Long-press its icon for: {p.app.shortcuts.map((s) => s.name).join(', ')}</p>}
         {a.status === 'pending' && (
           <p>
@@ -393,6 +395,7 @@ function Facts({
           app?.grants.share_target && a.status === 'pending' && <p>{name} will no longer show up when you share a page, a photo or a file.</p>
         )}
         <DeviceMoves after={p.grants} app={a.status === 'pending' ? app : null} name={name} />
+        <WidgetWords after={p.grants.widget ?? null} app={a.status === 'pending' ? app : null} name={name} />
       </>
     );
   }

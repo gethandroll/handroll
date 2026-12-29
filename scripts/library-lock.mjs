@@ -88,6 +88,16 @@ export function listProblems({ libraries, withdrawn, retiring, installed, ignore
     if (!(id in libraries)) found.push(`client/guide/browser.md names ${id}, which is not served: name ${newest.get(name) ?? 'a served id'}`);
     else if (newest.get(name) !== id) found.push(`client/guide/browser.md names ${id}, and ${newest.get(name)} is newer: the guide names only the newest`);
   }
+  // A page would hold two copies of a library its app and another library import at different ids.
+  for (const id of ids)
+    for (const needed of Object.values(libraries[id].needs ?? {})) {
+      const needs = `client/lib/${id}/library.json needs ${needed}`;
+      const latest = newest.get(parseId(needed)?.name);
+      if (needed in withdrawn) found.push(`${needs}, which is withdrawn: withdraw ${id} too`);
+      else if (!(needed in libraries)) found.push(`${needs}, which is not served`);
+      else if (newest.get(parseId(id).name) === id && latest !== needed) found.push(`${needs}, and ${latest} is newer: add a new id made for ${latest}`);
+      if (needed in retiring && !(id in retiring)) found.push(`${needs}, which is retiring: name ${id} in client/lib/retiring.json too`);
+    }
   for (const id of ids) if (packaged(id) && !cases.ids.includes(id)) found.push(`${cases.path} has no case for ${id}: every served id runs in a browser`);
   for (const [path, text] of Object.entries(texts))
     for (const id of new Set(idsIn(text))) if (id in withdrawn) found.push(`${path} names ${id}, which is withdrawn: name ${withdrawn[id]} in its place`);

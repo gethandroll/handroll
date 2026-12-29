@@ -266,14 +266,14 @@ export const handroll = {
   me: () => call('GET', '/api/me'),
 
   records: {
-    /** Newest first. `{records, cursor}`; pass `cursor` back for the next page. */
+    /** Newest first. `{records, cursor}`; pass `cursor` back for the next page: a page may hold fewer than `limit`, and only a null `cursor` is the end. */
     list({ kind, cursor, limit } = {}) {
       return read(`/api/records${query({ kind, cursor, limit })}`, { kind, cursor });
     },
-    /** Full-text search. `{records}`. */
-    async search(text, { kind, limit } = {}) {
-      const res = await read(`/api/records${query({ q: text, kind, limit })}`, { kind, cursor: 'search' });
-      return { records: res.records };
+    /** Full-text search, best match first, in pages as `list`'s. */
+    async search(text, { kind, cursor, limit } = {}) {
+      const res = await read(`/api/records${query({ q: text, kind, cursor, limit })}`, { kind, cursor: 'search' });
+      return { records: res.records, cursor: res.cursor };
     },
     get: readOne,
     /** `{record, event_id}`, or `{record, queued: true}` offline (the record carries `pending: true` and `made_here: true`). */

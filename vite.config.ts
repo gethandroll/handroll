@@ -37,6 +37,8 @@ const DEFAULT_VARS = {
   POLICIES: '',
   TERMS_START: 'open',
   ABUSE_EMAIL: '',
+  PLAY_LINK: '',
+  TESTFLIGHT_LINK: '',
   REVIEW_OWNER: '',
   TURNSTILE_SITE_KEY: '',
   CLAUDE_LISTING: '',

@@ -55,8 +55,20 @@ export function installLink(page: string) {
     : page;
 }
 
+/** The phone or tablet this browser runs on, where Handroll has an app in a store; null elsewhere and where Handroll is an app already. */
+export function phoneHere() {
+  const { userAgent, maxTouchPoints } = navigator;
+  if (installed || inStoreApp()) return null;
+  // An iPad says it is a Mac, and no Mac has a touch screen.
+  return (/Android|iPhone|iPad/.exec(userAgent)?.[0] ?? (/Macintosh/.test(userAgent) && maxTouchPoints > 1 ? 'iPad' : null)) as
+    | 'Android'
+    | 'iPhone'
+    | 'iPad'
+    | null;
+}
+
 let installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://') || inside() || inApp();
-// The manifest names the Android app, so Chrome can say whether it is on this phone already.
+// The manifest names the Android app and itself, so Chrome can say whether either is on this phone already.
 (navigator as any).getInstalledRelatedApps?.().then(
   (apps: unknown[]) => apps.length && ((installed = true), changed()),
   () => {},

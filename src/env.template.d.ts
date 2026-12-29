@@ -34,6 +34,8 @@ interface Env {
   POLICIES: string;
   TERMS_START: string;
   ABUSE_EMAIL: string;
+  PLAY_LINK: string;
+  TESTFLIGHT_LINK: string;
   REVIEW_OWNER: string;
   STORE_CHECK: string;
   BILLING: string;
@@ -77,6 +79,8 @@ declare namespace Cloudflare {
     POLICIES: string;
     TERMS_START: string;
     ABUSE_EMAIL: string;
+    PLAY_LINK: string;
+    TESTFLIGHT_LINK: string;
     REVIEW_OWNER: string;
     STORE_CHECK: string;
     BILLING: string;

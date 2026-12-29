@@ -96,6 +96,8 @@
         "IOS_APP_IDS": "",
         "POLICIES": "",
         "ABUSE_EMAIL": "",
+        "PLAY_LINK": "",
+        "TESTFLIGHT_LINK": "",
         "REVIEW_OWNER": "",
         "TURNSTILE_SITE_KEY": "",
         "CLAUDE_LISTING": "",

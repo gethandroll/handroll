@@ -58,6 +58,7 @@ import { connectable, WORDS } from './connect';
 import { copies } from './copies';
 import { data } from './data';
 import { devices } from './devices';
+import { widgetLinks } from './widget-links';
 import { native } from './native';
 import { people } from './people';
 import { examples } from './examples';
@@ -153,6 +154,8 @@ export const api = new Hono<SessionEnv>()
       week_one,
       // A change to the terms this account has not been told of, in the words to show, or null.
       terms_notice,
+      // Where this Handroll's own phone apps are; an address is '' where there is none.
+      phone_apps: { android: c.env.PLAY_LINK, ios: c.env.TESTFLIGHT_LINK },
       // Whether the owner is in their first four weeks, and then whether they show tips and ask for them as notifications; null after day 28.
       tips: choice,
       // The account's plan, what it allows and what is used; null where billing is off, and Settings then shows none.
@@ -195,6 +198,7 @@ export const api = new Hono<SessionEnv>()
   .route('/', data)
   .route('/', account)
   .route('/', devices)
+  .route('/', widgetLinks)
   .route('/', native)
   .route('/', people)
 

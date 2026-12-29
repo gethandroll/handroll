@@ -19,6 +19,7 @@ import { appUsage } from './app-usage';
 import { approvals } from './approvals';
 import { crossing, directory, owned, type Handle, type Store } from './db';
 import { key } from './files';
+import { pageOf, pageSql, rowBytes } from './pages';
 import { preferences } from './preferences';
 import { scriptState } from './scripts';
 import { secrets } from './secrets';
@@ -140,16 +141,20 @@ type RecordRow = Omit<RecordView, 'data' | 'created_by' | 'updated_by'> & { owne
 async function* recordsOf(env: Env, owner: string, appId: string) {
   let after = null as [number, string] | null;
   for (;;) {
-    const { results }: { results: RecordRow[] } = await owned(env, owner)
+    const { results }: { results: (RecordRow & { found: number })[] } = await owned(env, owner)
       .prepare(
-        `SELECT * FROM records WHERE app_id = ?1 AND owner = ?2 AND (?3 IS NULL OR updated < ?3 OR (updated = ?3 AND id < ?4)) ORDER BY updated DESC, id DESC LIMIT ?5`,
+        pageSql(
+          'records',
+          `SELECT rowid AS at, ${rowBytes('data')} FROM records WHERE app_id = ?1 AND owner = ?2 AND (?3 IS NULL OR updated < ?3 OR (updated = ?3 AND id < ?4)) ORDER BY updated DESC, id DESC LIMIT ?5`,
+        ),
       )
-      .bind(appId, owner, after?.[0] ?? null, after?.[1] ?? '', PAGE)
-      .all<RecordRow>();
-    for (const { owner: _owner, created_by, updated_by, ...r } of results)
+      .bind(appId, owner, after?.[0] ?? null, after?.[1] ?? '', PAGE + 1, PAGE)
+      .all<RecordRow & { found: number }>();
+    const { rows, more } = pageOf(results);
+    for (const { owner: _owner, created_by, updated_by, ...r } of rows)
       yield { ...r, ...(created_by && { created_by }), ...(updated_by && { updated_by }), data: JSON.parse(r.data) } as RecordView;
-    if (results.length < PAGE) return;
-    const last = results[results.length - 1]!;
+    if (!more) return;
+    const last = rows[rows.length - 1]!;
     after = [last.updated, last.id];
   }
 }
@@ -161,12 +166,15 @@ async function* eventsOf(env: Env, owner: string, appId: string) {
   let before = Number.MAX_SAFE_INTEGER;
   for (;;) {
     const { results } = await owned(env, owner)
-      .prepare('SELECT * FROM events WHERE owner = ? AND app_id = ? AND id < ? ORDER BY id DESC LIMIT ?')
-      .bind(owner, appId, before, PAGE)
-      .all<EventRow>();
-    for (const { owner: _owner, ...e } of results) yield { ...e, before: e.before && JSON.parse(e.before), after: e.after && JSON.parse(e.after) } as EventView;
-    if (results.length < PAGE) return;
-    before = results[results.length - 1]!.id;
+      .prepare(
+        pageSql('events', `SELECT id AS at, ${rowBytes('before', 'after')} FROM events WHERE owner = ? AND app_id = ? AND id < ? ORDER BY id DESC LIMIT ?`),
+      )
+      .bind(owner, appId, before, PAGE + 1, PAGE)
+      .all<EventRow & { found: number }>();
+    const { rows, more } = pageOf(results);
+    for (const { owner: _owner, ...e } of rows) yield { ...e, before: e.before && JSON.parse(e.before), after: e.after && JSON.parse(e.after) } as EventView;
+    if (!more) return;
+    before = rows[rows.length - 1]!.id;
   }
 }
 

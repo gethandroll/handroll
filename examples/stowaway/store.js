@@ -476,13 +476,15 @@ export function createStore({ keep, net, changed = () => {}, did = () => {}, per
     const until = async (stop) => {
       let cursor;
       let first = null;
+      let read = 0;
       do {
         const page = await net.list(cursor);
+        read++;
         first ??= page.records[0]?.updated ?? 0;
         for (const r of page.records) if (!(found.get(r.id)?.version > r.version)) found.set(r.id, r);
         cursor = page.records.at(-1)?.updated < stop ? null : page.cursor;
       } while (cursor);
-      return { first, long: found.size > 200 };
+      return { first, long: read > 1 };
     };
     const { first, long } = await until(whole ? 0 : (facts.seenTo ?? 0));
     if (whole && long) await until(first);

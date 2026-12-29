@@ -1,0 +1,16 @@
+{
+  "package": "three",
+  "needs": { "three": "three@0.187.0" },
+  "copy": {
+    "draco_decoder.wasm": "three/examples/jsm/libs/draco/gltf/draco_decoder.wasm",
+    "basis_transcoder.wasm": "three/examples/jsm/libs/basis/basis_transcoder.wasm"
+  },
+  "licences": {
+    "Draco": "licences/draco.txt",
+    "Basis Universal": "licences/basis-universal.txt",
+    "meshoptimizer": "licences/meshoptimizer.txt",
+    "zstddec": "licences/zstddec.txt",
+    "ktx-parse": "licences/ktx-parse.txt",
+    "Zstandard": "licences/zstandard.txt"
+  }
+}

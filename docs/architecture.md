@@ -43,7 +43,7 @@ Stores, tables and the write path: [data-architecture](data-architecture.md). Be
 - **One D1 database** for everyone, every row told apart by owner.
 - **R2** holds app files once each under their sha-256 (`blobs/<hash>`), deleted by the cron 31 days after no version of any app names them, and files on records one object each under `att/<owner>/<id>`, never shared, so deleting a file deletes its bytes.
 - **Agent OAuth grants** live in Workers KV, where the OAuth library keeps them; a revoked agent may keep working for about a minute while KV catches up. App tokens and sessions are in D1 and revoke at once.
-- **Few D1 calls per request.** D1 runs one statement at a time and charges each call a fixed overhead. An app host reads the app, the token and the app's access in one batch, and keeps a published app's row (or that an address has none) for 10 seconds in each Cloudflare location, so most requests read only the token and the access (never kept). A record write is one batch with its guards. Quotas read `record_totals`, a running total kept by triggers. A test fails if a hot route gains a call, or a statement that grows with the owner's records.
+- **Few D1 calls per request.** D1 runs one statement at a time and charges each call a fixed overhead. An app host reads the app, the token and the app's access in one batch, and keeps a published app's row (or that an address has none) for 10 seconds in each Cloudflare location, so most requests read only the token and the access. A record write is one batch with its guards. Quotas read `record_totals`, a running total kept by triggers. A test fails if a hot route gains a call, or a statement that grows with the owner's records.
 - **Paid plans** set accounts' limits where `BILLING` is on.
 - **Product counters** go to Workers Analytics Engine (`src/core/counters.ts`), never awaited, so counting cannot fail a request.
 
@@ -58,12 +58,11 @@ Each app calls `/api` on its own host. The checks and the one-batch write are in
 | 409 | The edit named a stale version; the answer carries the current record. No merge screen |
 | 429 | A rate limit or the daily history cap; the device keeps the write queued |
 
-- **Delete** is soft and can be undone; permanent removal is the owner's alone, from the super app's trash.
-- **Idempotency.** Each write carries a key made on the device, so a retry never writes twice.
-- **Search** is full-text within one app (FTS5).
-- **Schema changes are additive only**, so a write queued under an older schema stays valid.
+- **Deleting, idempotency, search and schema changes:** [data-architecture](data-architecture.md#the-write-path).
 
 **Offline.** The service worker queues writes and replays them in order, keeping each until the server answers. A network failure, 5xx, 401, 408 or 429 is retried and holds back the writes behind it. A 401 also tells the app `auth-required`. Any other 4xx, or a write over 7 days old (`expired`), is dropped and reported. The queue flushes on Background Sync and whenever the app opens, comes online or becomes visible, because Chrome waits 300 seconds before retrying a failed sync. While someone else is signed in, a write known to be another person's is neither sent nor shown.
+
+**Whole kinds.** Not in the data client yet. The worker keeps a kind asked for, and asks `GET /api/changed` what changed since its mark, which names person, app, kind and last event. When that no longer fits (a restored database, over 1,000 changes) the kind comes afresh. A 401 drops all. Pages stay text: 20 MB opens in 0.9 s, IndexedDB rows in 3 s.
 
 ### Files on records
 
@@ -99,20 +98,21 @@ A slug is 2 to 31 lowercase letters and digits starting with a letter, never a h
 ### Service worker and updates
 
 - Each app's service worker lists its live files and the platform's with their hashes, so its bytes change only when what it serves changes. Served `no-cache`.
-- A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy and guard (`src/hosting/platform.ts`), so changing them makes every installed app fetch it again.
+- A file is kept with the headers it came with. The precache revision of a page or a script is its hash and that of its policy, guard and tags (`src/hosting/platform.ts`), so changing them makes installed apps fetch it again.
 - The precache ignores query strings. A request with `cache: 'no-store'` always goes to the network, for a live answer.
 - A new worker waits; Handroll shows "New version ready", and only a tap reloads. No worker claims a lone `/install` tab, which would hold later ones back. An open app checks once visible. Queued writes and cached records survive it.
+- Kept answers are their person's alone: offline, the last named, until a 401 or an unnamed sign-in, then nobody's until an answer.
 
 ### Served libraries
 
 - **Where the bytes live.** An app imports a library from its own host, as static files, since the Worker's code would outgrow its limit; one copy serves every host. The Worker answers only listed paths (`src/libraries.ts`).
 - **The path and its promise.** `/_handroll/lib/<name>@<exact version>/index.js` needs no cookie. An id's bytes never change, so it is `immutable` for 30 days, its sha-256 the ETag.
-- **Kept, not rebuilt.** `pnpm build:libraries --lock` bundles an id once into `client/lib/<id>/served/`, which every build copies: no package update can change or stop it. The files' sha-256 is in `lock.json`: the build stops when one differs, CI when a lock changes.
-- **Modules.** A first-party module names no package, imports nothing, and is under `client/LICENSE`.
+- **Kept, not rebuilt.** `pnpm build:libraries --lock` bundles an id once into `client/lib/<id>/served/`, which every build copies: package updates change nothing. The files' sha-256 is in `lock.json`: the build stops when one differs, CI when a lock changes.
+- **Modules.** A first-party module names no package, imports nothing, and is under `client/LICENSE`. `three-addons` imports its version's served `three`: a page holds one copy.
 - **Withdrawal.** One in `client/lib/withdrawn.json` answers 410 naming its replacement.
 - **Installed apps.** The service worker keeps each library, listed in `/_handroll/libraries.json`, that the app's `.html`, `.js` and `.mjs` files name; a stopped run finishes next open; an unnamed library is dropped.
 - **Who uses what.** The cron reads each stored file of those kinds once for the ids it names (`src/core/libraries.ts`), so `get_app` can say an app is behind, and an admin sees counts.
-- **A known problem.** An id in `client/lib/retiring.json` is still served. Apps live on it need a safety update (`attention`), their owners get a notice, and one more after a week, agents read what to move to, and an admin sees which apps.
+- **A known problem.** An id in `client/lib/retiring.json` is still served. Apps live on it need a safety update (`attention`): owners get a notice, another after a week, agents what to move to, an admin which apps.
 
 ### Layers
 
@@ -233,7 +233,7 @@ Accepted risks:
 - A copy given by link runs the giver's code, live once accepted, so could leak what the receiver keeps. The accept screen says so; `get_app` names the giver in `copied_from`, kept on it and its duplicates, and the copy's schemas keep only the keywords that decide which records fit, since an agent reads schemas.
 - Script code may use its approved grants in full: any request they allow, with the key and the app's records.
 - A service that writes a connector key back changed in a way `Egress` does not look for (`src/scripts/scrub.ts`), or a piece at a time, shows it to the script.
-- On a browser two people share, once a released username's new holder makes an app with a slug the first holder used, answers the first app's worker cached can be shown at the address, and a write it queued unnamed, sent there.
+- On a shared browser, a write queued unnamed can reach the next app at an address whose username was released.
 
 ## Super app
 
@@ -244,8 +244,6 @@ A Preact single-page app on `example.com`. Its screens, typed API, script budget
 | Layer | Choice |
 |---|---|
 | Language and layout | TypeScript, one package, one Worker: `src/` server, `web/` super app, `migrations/` |
-| Package manager | pnpm |
-| HTTP routing | Hono |
 | Database | D1 with plain SQL and Wrangler migrations, no ORM |
 | App files | R2, content-addressed, served through the Cache API |
 | Versions in git | Cloudflare Artifacts, one repo per app; a version is a pack streamed to the repo, so no file is held whole (`src/core/git-pack.ts`); off unless the var `ARTIFACTS` is "on" with a `REPOS` binding |

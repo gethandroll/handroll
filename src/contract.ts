@@ -102,7 +102,9 @@ export type Crossing =
   | 'usage.prune'
   | 'users.join'
   | 'users.list'
-  | 'users.suspend';
+  | 'users.suspend'
+  | 'widget-keys.holder'
+  | 'widget-keys.link';
 
 /** The apps an agent may reach: null for every app, else their ids (src/core/reach.ts). */
 export type Reach = readonly string[] | null;
@@ -163,6 +165,27 @@ export interface AppGrants {
   camera: boolean;
   microphone: boolean;
   location: boolean;
+  /** What a home screen widget of the app shows and changes; null for an app without one. */
+  widget: WidgetGrant | null;
+}
+
+/**
+ * A home screen widget: the records of one kind in one state, a line each, and the one change a tap makes. The phone
+ * never sees it: the server picks the lines and makes the change (src/core/widgets.ts).
+ */
+export interface WidgetGrant {
+  kind: string;
+  /** One field and the value a record must have in it to be shown. `false` also matches a record without the field. */
+  where: Record<string, string | boolean>;
+  /** The field a line shows. */
+  title: string;
+  /** A second field shown beside it, or null. */
+  detail: string | null;
+  /**
+   * The button on each line and the fields it sets, or null for a widget that only shows. `set` must change the field in
+   * `where`, so a record that was tapped leaves the widget, and a second tap finds nothing to do.
+   */
+  tap: { label: string; set: Record<string, string | boolean> } | null;
 }
 
 /** The grants that let an app use a part of the phone that can watch, hear or place its owner. */
@@ -246,6 +269,8 @@ export interface AppListItem extends AppSummary {
   attention: AttentionReason[];
   /** Whether the app takes shares from the share sheet (its `share_target` grant). */
   shares: boolean;
+  /** Whether the app is live and has a home screen widget (its `widget` grant). */
+  widget: boolean;
 }
 
 /**
@@ -405,12 +430,21 @@ export const LIMITS = {
   user_feedback_per_day: 50, // notes to the people who run Handroll: the owner's, and as many again from their agents
   user_asks_per_day: 200, // asks for an app or a change to one
   user_links_per_day: 100, // links that give a copy, and as many again that share an app
+  // One call's records (src/core/records.ts), and one page of a list, a search, the feed or an export's reads (src/core/pages.ts).
+  put_bytes: 4_000_000, // the data of all the records of one put, as JSON
+  put_keyed_bytes: 2_000_000, // with an idempotency key, the row its answer is kept in: the most D1 stores in one
+  page_bytes: 4_000_000, // a page ends before the row that would pass it, and its cursor goes on from there
   // sharing an app's records (src/core/sharing.ts)
   app_members: 5, // people in one app beside its owner, where no plan applies
   share_accounts: 5, // accounts one owner's share links may ever make; none, for an owner whose own account came by one
   share_link_days: 7, // how long a share link works
   changes_poll_seconds: 15, // how often a shared app on screen asks for changes
   changes_ids: 50, // with this many changes since, the answer no longer names them
+  // a whole kind kept on a device (`changed` in src/core/records.ts)
+  kept_page_records: 1_000, // records in one answer: a full account is 20 answers, not the 100 of a list
+  kept_page_bytes: 4_000_000, // of their data, as stored
+  kept_changes: 1_000, // with more changes in the app since, the device reads the kind again from the start
+  kept_days: 80, // a copy last brought up to date longer ago is read again: `history_days` takes the changes at 90
   user_attachment_bytes: 500_000_000, // records' files, of every app the owner has had (removed ones too) and of trashed records
   // What writes add to the change history in one UTC day: the bytes of each event's before and after, as stored, by
   // every actor, and of each request for approval (src/core/history.ts). Twice `user_record_bytes`, so importing a full account and then
@@ -459,6 +493,11 @@ export const LIMITS = {
   import_ms: 15_000, // one address, all its hops and the reading
   import_call_ms: 45_000, // one call; the addresses it did not get to are answered `timeout`
   user_imports_per_day: 200, // addresses the owner's agents may name in a UTC day between them, failed ones too (`usage` counter `imports`)
+  // home screen widgets (src/core/widgets.ts, src/core/widget-keys.ts)
+  widget_lines: 20, // lines one widget is given; it says how many more there are
+  widget_label_chars: 20, // the words on a line's button
+  widget_link_minutes: 10, // how long a one-time code can be exchanged for a key
+  widget_days: 90, // how long a key lasts without being used
   record_file_ids: 20, // file ids one record may name across its file fields
   kind_file_fields: 8, // file fields one kind may have
   user_ai_per_day: 100, // AI requests per UTC day; the per-app `ai_per_day` still applies
@@ -532,7 +571,8 @@ export const LIMITS = {
 /**
  * The sites, besides its own address, that an app's page may load pictures from: exact hosts, https only, sorted. The page's
  * policy names them (`appCsp` in src/hosting/policy.ts), and the guide's `browser` part does too. Any other picture is saved
- * into the app with `import_pictures`. No owner is asked about a site, so each name here is one the maintainer answers for.
+ * into the app with `import_pictures`. No owner is asked about a site, since most would approve without weighing it, so each name
+ * here is one the maintainer answers for.
  *
  * A picture's address can carry a record out, to whoever reads the site's requests. So a site is listed only when:
  * 1. The maintainer can name the organisation that runs it and has reason to trust it: it reads every address asked of it.
@@ -544,7 +584,9 @@ export const LIMITS = {
  * 4. Its server does not fetch an address given inside a picture's address, as images.unsplash.com and picture proxies do.
  * 5. Nobody can open an account there and read a log.
  * 6. Its pictures answer without sending the browser to a host that is not listed.
- * When a name is added, try every name on the list against 4 and 6 again.
+ * When a name is added, try every name on the list against 4 and 6 again. On Dec 27, 2026 each was sent 56 addresses that name a
+ * picture on a host of ours, as parameters and in paths, and that host's log showed none fetched. Not settled: 9 paths at
+ * upload.wikimedia.org, which answered 429 under its robot policy, so do not probe Wikimedia again without its leave.
  */
 export const IMAGE_SITES: readonly string[] = ['i.ytimg.com', 'image.tmdb.org', 'thumb.wikimedia.org', 'upload.wikimedia.org'];
 
@@ -583,7 +625,7 @@ export const HOST_SERVED_PATHS = [
  * The paths an app's host serves under `/api/`, `:id` standing for one segment, and answers 404 for any other: the routes
  * of src/hosting/api.ts, kept here for the same reason.
  */
-export const API_PATHS = ['me', 'records', 'records/:id', 'changes', 'undo', 'errors', 'opened', 'reports', 'usage', 'push', 'files/:id'] as const;
+export const API_PATHS = ['me', 'records', 'records/:id', 'changes', 'changed', 'undo', 'errors', 'opened', 'reports', 'usage', 'push', 'files/:id'] as const;
 
 /** The files the platform serves to every app under `_handroll/`, beside the libraries (`LIBRARY_PREFIX`): what `platformFile` in src/hosting/platform.ts answers, kept here for the same reason. */
 export const PLATFORM_PATHS = ['_handroll/client.js', '_handroll/base.css', '_handroll/ui.js', '_handroll/report.js', '_handroll/libraries.json'] as const;
@@ -1513,8 +1555,8 @@ export type ApprovalPayload =
   | { type: 'create_app'; app: CreateAppInput; from?: CopyOf }
   // Full new definition of each changed or added kind; `grants.records` is the installed app's access to the kinds this change adds.
   | { type: 'change_kinds'; kinds: KindDef[]; grants?: { records: RecordGrants } }
-  // The full new grant set, not a delta.
-  | { type: 'change_grants'; grants: AppGrants }
+  // The full new grant set, not a delta. `widget` is left out when there is none.
+  | { type: 'change_grants'; grants: Omit<AppGrants, 'widget'> & Partial<Pick<AppGrants, 'widget'>> }
   | ({ type: 'change_identity' } & AppIdentity)
   // A stored request also carries what it was asked for: `files` is path → blob of the version then (what would be served),
   // and `commit` its git commit then, or null. Approving refuses a version whose files differ, or whose commit is another one.
@@ -1586,7 +1628,7 @@ export class CoreError extends Error {
       | 'plan' // 403: the owner's plan does not cover this: the app is locked
       | 'invalid' // 422: `detail.field`, `detail.schema`
       | 'length_required' // 411: an upload without `content-length`
-      | 'too_large' // 413: an upload over `LIMITS.attachment_bytes`
+      | 'too_large' // 413: an upload over `LIMITS.attachment_bytes`, or a put over `LIMITS.put_bytes` or `put_keyed_bytes`; `detail.limit`
       | 'scratch_full' // 413: a scratch has taken `LIMITS.scratch_written_bytes` of writes; start it again
       | 'range' // 416: a `Range` that starts at or past the end of the file
       | 'rate_limited' // 429: too many requests in a minute, or the day's history bytes or new app files used up; `detail.retry_after` is the seconds to wait
@@ -1651,18 +1693,47 @@ export interface PutRecord {
   version?: number;
 }
 
+/** One answer of `RecordsCore.changed`. */
+export interface ChangedPage {
+  /** What the caller held is out of date and to be forgotten: this is the first page of the whole kind. */
+  fresh: boolean;
+  records: RecordView[];
+  /** Records that are in the trash or deleted for good. */
+  gone: string[];
+  /** Ask again with `after: mark` before using what is held: until then it is of no one moment. */
+  more: boolean;
+  mark: string;
+  /** The newest event the pages up to here hold. A write with a later `event_id` is not in them. */
+  last: number;
+  /** When this was read, by the server's clock. */
+  synced: number;
+}
+
 export interface RecordsCore {
+  /** A page ends at `limit` or at `LIMITS.page_bytes`, so fewer than `limit` does not mean the last: a null `cursor` does. */
   list(
     env: Env,
     actor: Actor,
     appId: string,
     q: { kind?: string; cursor?: string; limit?: number; deleted?: boolean },
   ): Promise<{ records: RecordView[]; cursor: string | null }>;
-  search(env: Env, actor: Actor, appId: string, q: { query: string; kind?: string; limit?: number }): Promise<{ records: RecordView[] }>;
+  /** Best match first, in pages as `list`'s. The cursor counts the matches passed: a write between two pages may shift them by one. */
+  search(
+    env: Env,
+    actor: Actor,
+    appId: string,
+    q: { query: string; kind?: string; cursor?: string; limit?: number },
+  ): Promise<{ records: RecordView[]; cursor: string | null }>;
   get(env: Env, actor: Actor, appId: string, id: string): Promise<RecordView>;
   /**
+   * Every record of a kind outside the trash, for a device that keeps them, then what changed in it. Without `after`, the
+   * first page of the whole kind; with the `mark` of an earlier answer, what comes next. A mark that no longer leads to
+   * the records of now is answered with the first page again, `fresh`.
+   */
+  changed(env: Env, actor: Actor, appId: string, q: { kind: string; after?: string }): Promise<ChangedPage>;
+  /**
    * Atomic: every record is written with its event in one D1 batch, or none is.
-   * At most 100 records. With `idempotencyKey`, a repeat returns the first result and writes nothing. A key is
+   * At most 100 records and `LIMITS.put_bytes`, or `LIMITS.put_keyed_bytes` with a key. With `idempotencyKey`, a repeat returns the first result and writes nothing. A key is
    * remembered for good, per actor and operation; a script's actor is its app on every run, so its keys outlive the run.
    * `run_id` is what `undoRun` takes, for an agent's put of more than one record.
    */
@@ -1673,6 +1744,18 @@ export interface RecordsCore {
     records: PutRecord[],
     idempotencyKey?: string,
   ): Promise<{ records: RecordView[]; event_ids: number[]; run_id?: string }>;
+  /**
+   * Sets the fields in `set` on a live record of `kind` that has the values in `where`, and leaves its other fields as
+   * they are. It is a `put` of the record as it stands, read again when another write lands between. Null, with nothing
+   * written, when the record is missing, in the trash, erased meanwhile, of another kind or no longer matches.
+   */
+  patch(
+    env: Env,
+    actor: Actor,
+    appId: string,
+    id: string,
+    change: { kind: string; where: Record<string, unknown>; set: Record<string, unknown> },
+  ): Promise<RecordView | null>;
   /** Soft delete. `version` must match. */
   remove(env: Env, actor: Actor, appId: string, id: string, version: number, idempotencyKey?: string): Promise<{ record: RecordView; event_id: number }>;
   /** Reverse a record event. 409 `conflict` if the record changed since, or the event is already undone. */
@@ -1886,6 +1969,7 @@ export interface TipsCore {
 // ---- src/core/events.ts --------------------------------------------------
 
 export interface EventsCore {
+  /** Pages as `RecordsCore.list`'s: only a null `cursor` is the end. */
   list(env: Env, actor: Actor, q: { appId?: string; cursor?: number; limit?: number }): Promise<{ events: EventView[]; cursor: number | null }>;
 }
 
@@ -2234,9 +2318,10 @@ export interface AuthCore {
   endDevice(env: Env, session: Extract<Actor, { type: 'session' }>, appId: string, deviceId: string): Promise<void>;
 }
 
-/** One device signed in to an app. */
+/** One device signed in to an app, or one widget of it on a home screen. */
 export interface DeviceView {
   id: string;
+  kind: 'browser' | 'widget';
   name: string;
   created: number;
   last_used: number | null;
@@ -2247,6 +2332,53 @@ export interface DeviceView {
  * written at most once a day, so a written use sets the end a day later than this, to cover a use in that day.
  */
 export const INSTALLED_TTL_MS = 7_776_000_000;
+
+// ---- src/core/widgets.ts, src/core/widget-keys.ts ----------------------------------
+
+/** What a widget draws. A phone keeps the module it was installed with, so a field is only ever added. */
+export interface WidgetView {
+  app: { name: string; url: string; accent: string };
+  /** At most `LIMITS.widget_lines`, the record changed longest ago first, then by id. */
+  lines: { id: string; title: string; detail: string }[];
+  /** How many more records match. */
+  more: number;
+  /** The words on each line's button, or null for a widget that only shows. */
+  tap: string | null;
+  /** When this was read, by the server's clock. */
+  at: number;
+}
+
+/** What a widget may do with its key. Each call reads the app's grant and its owner's plan again. */
+export interface WidgetsCore {
+  view(env: Env, key: string): Promise<WidgetView>;
+  /** Makes the widget's one change to a record it shows, and answers the lines after it. Any other record changes nothing and answers the same. */
+  tap(env: Env, key: string, recordId: string): Promise<WidgetView>;
+}
+
+/** The key of a widget and the one-time code it is made from. `phone` is the hash of the cookie of the browser that asked. */
+export interface WidgetKeysCore {
+  /** Stores a key or a code by its hash, and answers it, once. `member` is the person when that is not the owner; `passkeyId` is the passkey their session was opened with. */
+  keep(
+    env: Env,
+    t: { type: 'widget' | 'widget_link'; owner: Owner; appId: string; member: Owner | null; passkeyId: string | null; phone: string; ttlMs: number },
+  ): Promise<string>;
+  /** Whose key this is, as the app. 401 for one that is ended, late or unknown, for a code, and when its app or its person is out. */
+  holder(env: Env, key: string): Promise<Extract<Actor, { type: 'app' }>>;
+  /** A one-time code for a widget of an app the person owns or is in; 404 for any other app and for one with no widget. */
+  link(
+    env: Env,
+    session: Extract<Actor, { type: 'session' }>,
+    appId: string,
+    passkeyId: string | null,
+    phone: string,
+  ): Promise<{ code: string; expires: number }>;
+  /** Turns the code's own row into a key's, so that whatever ends the one ends the other. 401 for a code that is used, ended, late or unknown. */
+  claim(env: Env, code: string): Promise<{ key: string }>;
+  /** Ends a key. One that is not live changes nothing. */
+  end(env: Env, key: string): Promise<void>;
+  /** Ends every key and unused code of that browser, but those of the person `but`. */
+  endPhone(env: Env, phone: string, but: Owner | null): Promise<void>;
+}
 
 // ---- src/core/review.ts --------------------------------------------------
 
@@ -2832,8 +2964,9 @@ export interface JoinedApp {
   icon_url: string;
   accent: string;
   owner_name: string;
-  /** Whether the app takes shares, as `AppListItem` says it. */
+  /** Whether the app takes shares, and whether it has a widget, as `AppListItem` says it. */
   shares: boolean;
+  widget: boolean;
   /** Where to report the app to whoever runs this Handroll, and an email to there that names it. Null where ABUSE_EMAIL is not set. */
   report: { to: string; link: string } | null;
 }

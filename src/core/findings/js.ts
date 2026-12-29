@@ -121,12 +121,13 @@ export function newestId(name: string, libraries: Libraries): string | null {
 }
 
 /**
- * The served library a bare specifier names (`three`, `three/addons/x.js`), as the path to import it by: its newest
- * version, which a new app should start on.
+ * The served library a bare specifier names (`three`), as the path to import it by: its newest version, which a new app
+ * should start on. A file of three.js's addons (`three/addons/x.js`) is in a library of its own.
  */
 function libraryPath(specifier: string, libraries: Libraries): string | null {
   const parts = specifier.split('/');
-  const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
+  const addon = /^three\/(addons|examples\/jsm)\//.test(specifier);
+  const name = addon ? 'three-addons' : specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
   const id = newestId(name, libraries) ?? newestId(name.replace(/\.js$/, ''), libraries);
   return id && `${LIBRARY_PREFIX}${id}/index.js`;
 }

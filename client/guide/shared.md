@@ -1,6 +1,6 @@
 # Shared apps
 
-Only the owner shares an app, from its page in Handroll, with at most 5 people, fewer on some plans: no tool does it, so ask them. Those who join use the owner's records within its grants, and nothing else. The first link turns its agent switch off, unless they turn it on. Then your calls on its records and script are refused as 403: tell the owner, who may not know, why you need it and that "Use it together" on its page turns it on. Do not work around it.
+Only the owner shares an app, from its page in Handroll, with up to 5 people, fewer on some plans. No tool does. Those who join use its records within its grants, nothing else. The first link turns its agent switch off, unless they turn it on. Then your calls on its records and script are refused as 403: tell the owner why you need it and that "Use it together" on its page allows it. Do not work around it.
 
 ## Who did it
 
@@ -16,7 +16,9 @@ const nameOf = (id) => people.find((p) => p.id === id)?.name ?? 'Someone who lef
 
 ## What others change
 
-`handroll.on('change', ({ why }) => …)` fires with `why: 'shared'` when another person may have changed something, within about 15 seconds. Read again, keeping what is typed. The `'shared'` event is the share sheet's, not this.
+`handroll.on('change', ({ why }) => …)` fires with `why: 'shared'` within about 15 seconds of another person's change. Read again, keeping what is typed.
+
+**Turns.** To show moves in about a second, ask for the game's one record: `handroll.records.get(id)` a second after each answer or error, on one timer, only while this player waits for a move and `!document.hidden`, for at most five minutes. Start when the game opens, after each move and at each `change`; draw when it changed.
 
 ## A leaderboard
 
@@ -32,12 +34,11 @@ const table = (rounds, day) => {
 };
 ```
 
-- Find your own rounds with `by`.
 - Say in the app what counts and whose date the day is. With one in `people`, show no table.
 - Friends can send any score, and edit or delete yours.
 
 ## Two people, one record
 
-Keep one record for each item, never a list in one record: two people then rarely edit the same one. When they do, the later write is refused as `stale`: join it field by field, as the core guide says, and when both changed one field, show theirs and let the person choose. A write that waited offline comes to `write-failed`, with `error.current` but not which fields were changed: show both.
+Keep one record for each item, never a list in one record. Of two edits to one, the later is refused as `stale`: join them as in the core guide; where both changed a field, show theirs and let the person choose. A write that waited offline comes to `write-failed` with `error.current`, not which fields changed: show both.
 
-People may undo only their own changes. Purging is the owner's. On a device two people use, changes are named for whoever signed in there last. The queue keeps each person's waiting writes for them. Do the same in `localStorage`: name the key with `me.id`, `null` for the owner.
+People may undo only their own changes. On a device two people use, the queue keeps each person's writes apart. In `localStorage`, put `me.id` (`null` for the owner) in the key.

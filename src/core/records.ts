@@ -23,6 +23,7 @@ import {
   LIMITS,
   NEW_ACCOUNT,
   type Actor,
+  type ChangedPage,
   type EventAction,
   type KindDef,
   type RecordAccess,
@@ -40,6 +41,7 @@ import { asCoreError } from './errors';
 import { key as fileKey } from './files';
 import { historyGuard, historyRefused, jsonBytes } from './history';
 import { newcomerGuard } from './newcomers';
+import { pageOf, pageSql, rowBytes } from './pages';
 import { quota } from './quota';
 import { countWrite } from './ratelimit';
 import { appNotFound, reaches } from './reach';
@@ -50,6 +52,9 @@ import { recordValidator } from './validate';
 const GUARD = "SELECT CASE changes() WHEN 1 THEN 1 ELSE json('write guard ' || changes()) END";
 const MAX_PUT = 100;
 const MAX_RECORD = 256_000; // bytes of a record's JSON
+/** What the row of an idempotency key holds beside its key and the records: the ids and times, and for each record its event's id. */
+const KEPT_ROW = 200;
+const KEPT_EVENT = 17;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface AppCtx {
@@ -279,11 +284,19 @@ function forgetStmts(env: Env, s: Store, owner: string, appId: string, id: strin
  * copy as read before the batch, which finds its search row. A preview may change it before the batch runs: the copy is
  * deleted at any version, and its search row is then looked for by id.
  */
-function uncopyStmts(env: Env, owner: string, ctx: AppCtx, id: string, copy: RecordView | undefined): Batchable<'owned'>[] {
+function uncopyStmts(env: Env, actor: Actor, ctx: AppCtx, id: string, copy: RecordView | undefined): Batchable<'owned'>[] {
   const s = SCRATCH;
+  const { owner } = actor;
   const db = owned(env, owner);
   const kind = copy && (ctx.kinds.get(copy.kind) ?? { name: copy.kind, schema: {} });
   return [
+    // A preview that keeps the kind learns from this event that the copy is gone. There is one only while there is a copy.
+    db
+      .prepare(
+        `INSERT INTO ${s.events} (owner, app_id, actor_type, actor_id, actor_name, action, record_id, kind, created)
+         SELECT owner, app_id, ?4, ?5, ?6, 'record.purge', id, kind, ?7 FROM ${s.records} WHERE app_id = ?1 AND owner = ?2 AND id = ?3`,
+      )
+      .bind(ctx.id, owner, id, actor.type, actor.id, actor.name, Date.now()),
     ...(kind && !copy.deleted ? unindexStmts(env, s, owner, ctx.id, id, kind, searchText(kind, copy.data)) : []),
     db
       .prepare(scanSql(s, `(SELECT version FROM ${s.records} WHERE app_id = ? AND owner = ? AND id = ?) IS ?`))
@@ -454,6 +467,10 @@ async function stored<T>(env: Env, s: Store, owner: string, appId: string, key: 
   return row && JSON.parse(row.response);
 }
 
+/** A put with more bytes than one call takes. */
+const tooMuch = (limit: number, why: string, how: string) =>
+  new CoreError(413, 'too_large', `${why}. Nothing was written. Split them into several calls${how}.`, { limit });
+
 const taken = (id: string) => new CoreError(409, 'conflict', `the id ${id} is already taken; leave id out to get a fresh one`);
 
 /**
@@ -569,6 +586,131 @@ async function open(env: Env, s: Store, actor: Actor, appId: string): Promise<Ap
   return ctx;
 }
 
+/** Where a device's copy of a kind stands: what `changed` hands out as `mark`, and reads back. */
+interface Mark {
+  /** The app, the person and the kind the copy is of. */
+  of: [string, string, string];
+  /** When the scratch it was read from was started; 0 in the live store. */
+  edition: number;
+  /** The newest event the copy holds, 0 for none, and when that was written. */
+  last: number;
+  written: number;
+  /** When the copy was last whole; 0 while it is being read. */
+  synced: number;
+  /** While the whole kind is read: the last record of the page before. */
+  cursor: [number, string] | null;
+}
+
+function readMark(text: string | undefined): Mark | null {
+  try {
+    const m = JSON.parse(atob(text ?? '')) as Mark;
+    const numbers = [m.edition, m.last, m.written, m.synced, ...(m.cursor ? [m.cursor[0]] : [])];
+    return numbers.every(Number.isSafeInteger) && (!m.cursor || typeof m.cursor[1] === 'string') ? m : null;
+  } catch {
+    return null;
+  }
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * One page of a kind for a device that keeps it. The whole kind first, newest first, with the app's newest event noted
+ * in the batch that reads the first page: what changes while the pages are read has a later event, so the changes after
+ * it finish the copy. From then on only the changes. Each batch is one moment, so a copy that is whole is exactly the
+ * kind as its `last` event left it.
+ *
+ * A mark stands while its event is there and was written when the mark says. A database taken back in time uses the ids
+ * of the events it lost again, so there the event is missing, or another. An event past `LIMITS.history_days` may be
+ * missing: the cron took it. A scratch started again has another `edition`, since both can be without events.
+ */
+async function changedPage(env: Env, s: Store, actor: Actor, ctx: AppCtx, kind: string, after: string | undefined): Promise<ChangedPage> {
+  const db = owned(env, actor.owner);
+  const now = Date.now();
+  const of: Mark['of'] = [ctx.id, memberOf(actor) ?? actor.owner, kind];
+  const editionStmt = s.scratch
+    ? db.prepare('SELECT created AS edition FROM scratches WHERE app_id = ? AND owner = ?').bind(ctx.id, actor.owner)
+    : db.prepare('SELECT 0 AS edition');
+  const editionOf = (r: { results: unknown[] }) => (r.results[0] as { edition: number } | undefined)?.edition ?? 0;
+  const answer = (mark: Omit<Mark, 'of' | 'synced'>, page: Pick<ChangedPage, 'fresh' | 'records' | 'gone' | 'more'>): ChangedPage => ({
+    ...page,
+    mark: btoa(JSON.stringify({ of, ...mark, synced: page.more ? 0 : now })),
+    last: mark.last,
+    synced: now,
+  });
+
+  let from = readMark(after);
+  if (from && (JSON.stringify(from.of) !== JSON.stringify(of) || (from.synced && from.synced < now - LIMITS.kept_days * DAY_MS))) from = null;
+
+  if (from && !from.cursor) {
+    const since = `SELECT id, record_id, kind, created FROM ${s.events} WHERE app_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3`;
+    const window = LIMITS.kept_changes + 1;
+    const [edition, noted, all, changes] = await db.batch<unknown>([
+      editionStmt,
+      db.prepare(`SELECT created FROM ${s.events} WHERE id = ? AND app_id = ?`).bind(from.last, ctx.id),
+      // With one max(), SQLite takes the other columns from the row that has it.
+      db.prepare(`SELECT count(*) AS n, max(id) AS last, created FROM (${since})`).bind(ctx.id, from.last, window),
+      // Each record once, at its newest event, as it is now. The id of one deleted for good can be another kind's since,
+      // perhaps one the caller may not read: here it is gone. The page ends after `kept_page_records` or `kept_page_bytes`.
+      db
+        .prepare(
+          `WITH since AS (${since}), newest AS (
+             SELECT record_id, max(id) AS event, created AS written FROM since WHERE kind = ?4 AND record_id IS NOT NULL
+             GROUP BY record_id ORDER BY event LIMIT ?5 + 1
+           )
+           SELECT * FROM (
+             SELECT r.*, n.record_id, n.event, n.written, count(*) OVER () AS found, row_number() OVER (ORDER BY n.event) AS nth,
+                    sum(CASE WHEN r.deleted IS NULL THEN coalesce(octet_length(r.data), 0) ELSE 0 END) OVER (ORDER BY n.event) AS bytes
+             FROM newest n LEFT JOIN ${s.records} r ON r.id = n.record_id AND r.app_id = ?1 AND r.owner = ?6 AND r.kind = ?4
+           ) WHERE nth <= ?5 AND bytes <= ?7 ORDER BY event`,
+        )
+        .bind(ctx.id, from.last, window, kind, LIMITS.kept_page_records, actor.owner, LIMITS.kept_page_bytes),
+    ]);
+    const event = noted!.results[0] as { created: number } | undefined;
+    const stands =
+      editionOf(edition!) === from.edition && (from.last === 0 || (event ? event.created === from.written : from.written < now - LIMITS.history_days * DAY_MS));
+    const { n, last, created } = all!.results[0] as { n: number; last: number | null; created: number | null };
+    const full = n === window; // there may be more events past the window
+    if (stands && !(full && from.synced)) {
+      const rows = changes!.results as (Row & { record_id: string; event: number; written: number; found: number })[];
+      const cut = rows.length < (rows[0]?.found ?? 0);
+      const at = cut
+        ? { last: rows[rows.length - 1]!.event, written: rows[rows.length - 1]!.written }
+        : { last: last ?? from.last, written: created ?? from.written };
+      const live = rows.filter((r) => r.id !== null && r.deleted === null);
+      return answer(
+        { edition: from.edition, ...at, cursor: null },
+        { fresh: false, records: live.map(view), gone: rows.filter((r) => !live.includes(r)).map((r) => r.record_id), more: cut || full },
+      );
+    }
+    from = null;
+  }
+
+  const past = from?.cursor ? ' AND updated <= ?6 AND (updated < ?6 OR id < ?7)' : '';
+  const [edition, newest, page] = await db.batch<unknown>([
+    editionStmt,
+    db.prepare(`SELECT id, created FROM ${s.events} WHERE app_id = ? ORDER BY id DESC LIMIT 1`).bind(ctx.id),
+    db
+      .prepare(
+        `SELECT * FROM (
+           SELECT *, count(*) OVER () AS found, row_number() OVER newest AS nth, sum(octet_length(data)) OVER newest AS bytes FROM (
+             SELECT * FROM ${s.records} WHERE app_id = ?1 AND owner = ?2 AND deleted IS NULL AND kind = ?3${past} ORDER BY updated DESC, id DESC LIMIT ?4 + 1
+           ) WINDOW newest AS (ORDER BY updated DESC, id DESC)
+         ) WHERE nth <= ?4 AND bytes <= ?5 ORDER BY updated DESC, id DESC`,
+      )
+      .bind(ctx.id, actor.owner, kind, LIMITS.kept_page_records, LIMITS.kept_page_bytes, ...(from?.cursor ?? [])),
+  ]);
+  const top = newest!.results[0] as { id: number; created: number } | undefined;
+  const start = from ?? { edition: editionOf(edition!), last: top?.id ?? 0, written: top?.created ?? 0 };
+  const rows = page!.results as (Row & { found: number })[];
+  const end = rows[rows.length - 1];
+  const cut = rows.length < (rows[0]?.found ?? 0);
+  return answer(
+    { edition: start.edition, last: start.last, written: start.written, cursor: cut && end ? [end.updated, end.id] : null },
+    // Read in several pages, it is finished by what changed meanwhile.
+    { fresh: !from, records: rows.map(view), gone: [], more: cut || !!from },
+  );
+}
+
 function build(s: Store): RecordsCore {
   return {
     async list(env, actor, appId, q) {
@@ -589,28 +731,24 @@ function build(s: Store): RecordsCore {
       }
       const db = owned(env, actor.owner);
       const newest = 'ORDER BY updated DESC, id DESC LIMIT ?';
+      const page = (picked: string) => db.prepare(pageSql(s.records, picked));
       const names = kinds ?? [...ctx.kinds.keys()];
       const some = q.deleted ? kinds : names;
       // The index holds each kind's live records newest first, and none holds a whole app's. So a page of several kinds is
       // made of the first of each, and reads no more than a page of any. A kind is never removed, so `names` are all there are.
       const statement =
         q.deleted || names.length === 1
-          ? db
-              .prepare(
-                `SELECT * FROM ${s.records} WHERE app_id = ? AND owner = ? AND deleted IS ${q.deleted ? 'NOT NULL' : 'NULL'}${inList('kind', some)}${after} ${newest}`,
-              )
-              .bind(appId, actor.owner, ...(some ?? []), ...from, limit + 1)
-          : db
-              .prepare(
-                `SELECT r.* FROM json_each(?) k CROSS JOIN ${s.records} r ON r.rowid IN (
+          ? page(
+              `SELECT rowid AS at, ${rowBytes('data')} FROM ${s.records} WHERE app_id = ? AND owner = ? AND deleted IS ${q.deleted ? 'NOT NULL' : 'NULL'}${inList('kind', some)}${after} ${newest}`,
+            ).bind(appId, actor.owner, ...(some ?? []), ...from, limit + 1, limit)
+          : page(
+              `SELECT r.rowid AS at, ${rowBytes('r.data')} FROM json_each(?) k CROSS JOIN ${s.records} r ON r.rowid IN (
                    SELECT rowid FROM ${s.records} WHERE app_id = ? AND owner = ? AND deleted IS NULL AND kind = k.value${after} ${newest}
                  ) ORDER BY r.updated DESC, r.id DESC LIMIT ?`,
-              )
-              .bind(JSON.stringify(names), appId, actor.owner, ...from, limit + 1, limit + 1);
-      const { results } = await statement.all<Row>();
-      const page = results.slice(0, limit).map(view);
-      const last = page[page.length - 1];
-      return { records: page, cursor: results.length > limit ? btoa(JSON.stringify([last.updated, last.id])) : null };
+            ).bind(JSON.stringify(names), appId, actor.owner, ...from, limit + 1, limit + 1, limit);
+      const { rows, more } = pageOf((await statement.all<Row & { found: number }>()).results);
+      const last = rows[rows.length - 1];
+      return { records: rows.map(view), cursor: more ? btoa(JSON.stringify([last.updated, last.id])) : null };
     },
 
     async search(env, actor, appId, q) {
@@ -618,15 +756,23 @@ function build(s: Store): RecordsCore {
       const kinds = kindFilter(actor, ctx, q.kind);
       if (typeof q.query !== 'string') throw new CoreError(400, 'bad_request', 'query must be text');
       const terms = quoted(q.query);
-      if (!terms.length) return { records: [] };
+      if (q.cursor && !/^\d{1,9}$/.test(q.cursor)) throw new CoreError(400, 'bad_request', 'bad cursor');
+      const passed = Number(q.cursor || 0);
+      const limit = toLimit(q.limit);
+      if (!terms.length) return { records: [], cursor: null };
       const match = `${terms.join(' ')}*`; // the last matches as a prefix
       const { results } = await owned(env, actor.owner)
         .prepare(
-          `SELECT r.* FROM ${s.fts} f JOIN ${s.records} r ON r.id = f.record_id AND r.app_id = f.app_id WHERE f.${s.fts} MATCH ? AND f.app_id = ? AND r.owner = ? AND r.deleted IS NULL${inList('f.kind', kinds)} ORDER BY f.rank LIMIT ?`,
+          // By rank alone, which the search table sorts by itself; with a second term every match would be read.
+          pageSql(
+            s.records,
+            `SELECT r.rowid AS at, ${rowBytes('r.data')} FROM ${s.fts} f JOIN ${s.records} r ON r.id = f.record_id AND r.app_id = f.app_id WHERE f.${s.fts} MATCH ? AND f.app_id = ? AND r.owner = ? AND r.deleted IS NULL${inList('f.kind', kinds)} ORDER BY f.rank LIMIT ? OFFSET ?`,
+          ),
         )
-        .bind(match, appId, actor.owner, ...(kinds ?? []), toLimit(q.limit))
-        .all<Row>();
-      return { records: results.map(view) };
+        .bind(match, appId, actor.owner, ...(kinds ?? []), limit + 1, passed, limit)
+        .all<Row & { found: number }>();
+      const { rows, more } = pageOf(results);
+      return { records: rows.map(view), cursor: more ? String(passed + rows.length) : null };
     },
 
     async get(env, actor, appId, id) {
@@ -637,21 +783,32 @@ function build(s: Store): RecordsCore {
       return r;
     },
 
+    async changed(env, actor, appId, q) {
+      const ctx = await open(env, s, actor, appId);
+      kindOf(actor, ctx, q.kind);
+      need(actor, ctx, q.kind, 'read');
+      return changedPage(env, s, actor, ctx, q.kind, q.after);
+    },
+
     async put(env, actor, appId, input, idempotencyKey) {
       const ctx = await open(env, s, actor, appId);
       if (!input.length || input.length > MAX_PUT) throw new CoreError(400, 'bad_request', `put takes 1 to ${MAX_PUT} records`);
+      const sizes = input.map((p) => jsonBytes(JSON.stringify(p.data) ?? ''));
+      const size = sizes.reduce((a, b) => a + b, 0);
+      // A record too large by itself is refused below, for what it is: no split of the call would make it fit.
+      if (size > LIMITS.put_bytes && sizes.every((n) => n <= MAX_RECORD))
+        throw tooMuch(LIMITS.put_bytes, `One put takes at most ${LIMITS.put_bytes / 1e6} MB of data; these records hold ${size} bytes`, '');
       await countWrite(env, actor, input.length);
       const ids = input.flatMap((p) => (p.id === undefined ? [] : [p.id]));
       if (ids.some((id) => typeof id !== 'string' || !UUID.test(id)))
         throw new CoreError(400, 'bad_request', 'id must be a uuid; leave it out to get a fresh one');
       if (new Set(ids).size !== ids.length) throw new CoreError(400, 'bad_request', 'the same id appears twice');
       const validate = recordValidator();
-      input.forEach((p) => {
+      input.forEach((p, i) => {
         const kind = kindOf(actor, ctx, p.kind);
         need(actor, ctx, kind.name, 'write');
-        const size = new TextEncoder().encode(JSON.stringify(p.data) ?? '').length;
-        if (size > MAX_RECORD)
-          throw new CoreError(422, 'invalid', `${kind.name}: a record is at most 256 kB of JSON; this one is ${size} bytes`, {
+        if (sizes[i]! > MAX_RECORD)
+          throw new CoreError(422, 'invalid', `${kind.name}: a record is at most 256 kB of JSON; this one is ${sizes[i]} bytes`, {
             field: '',
             schema: kind.schema,
           });
@@ -737,12 +894,22 @@ function build(s: Store): RecordsCore {
       // A scratch claims no file: its records name files, but a file belongs to one record of the owner's, and this one is a copy.
       if (!s.scratch) for (const r of out) if (claims.has(r.id)) stmts.push(...claimStmts(env, actor.owner, ctx, r, claims.get(r.id)!));
       if (key) {
+        const answer = JSON.stringify({ records: out, ...call });
+        const kept = jsonBytes(answer) + jsonBytes(key) + KEPT_ROW + input.length * KEPT_EVENT;
+        if (kept > LIMITS.put_keyed_bytes)
+          return refused(
+            tooMuch(
+              LIMITS.put_keyed_bytes,
+              `With an idempotency key the answer is kept, records and all, and is at most ${LIMITS.put_keyed_bytes / 1e6} MB; this one is ${kept} bytes`,
+              ', each with a key of its own',
+            ),
+          );
         stmts.push(
           owned(env, actor.owner)
             .prepare(
               `INSERT INTO ${s.idempotency} (owner, app_id, key, status, response, created) VALUES (?, ?, ?, 200, json_set(?, '$.event_ids', json((SELECT json_group_array(id) FROM (SELECT id FROM ${s.events} WHERE id > last_insert_rowid() - ? ORDER BY id)))), ?)`,
             )
-            .bind(actor.owner, appId, key, JSON.stringify({ records: out, ...call }), input.length, now),
+            .bind(actor.owner, appId, key, answer, input.length, now),
         );
       }
       stmts.push(...(await guards(env, s, actor, appId, changes, written, now)));
@@ -815,6 +982,9 @@ function build(s: Store): RecordsCore {
         throw err;
       }
     },
+
+    // Not built yet.
+    patch: () => Promise.reject(new Error('records.patch is not built')),
 
     async undo(env, actor, appId, eventId) {
       const ctx = await open(env, s, actor, appId);
@@ -951,7 +1121,7 @@ function build(s: Store): RecordsCore {
                   .prepare('INSERT OR REPLACE INTO file_removals (key, at) SELECT ?1 || id, ?2 FROM record_files WHERE owner = ?3 AND record_id = ?4')
                   .bind(fileKey(actor.owner, ''), Date.now(), actor.owner, id),
                 db.prepare('DELETE FROM record_files WHERE owner = ? AND record_id = ?').bind(actor.owner, id),
-                ...uncopyStmts(env, actor.owner, ctx, id, copy),
+                ...uncopyStmts(env, actor, ctx, id, copy),
               ]),
           ...forgetStmts(env, s, actor.owner, ctx.id, id),
           db

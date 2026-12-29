@@ -60,6 +60,7 @@ import { quota } from './quota';
 import { appNotFound, idsOfSql, joinReach, reaches, reachParam } from './reach';
 import { checkRoutines, diff, insertRoutine, planRoutineChange, removeRoutines, routineViews, routineWords, storedRoutines } from './routines';
 import { users } from './users';
+import { addsWidget, checkWidget } from './widget-grant';
 import { searchTextSql } from './search-text';
 import { scratch } from './scratch';
 
@@ -70,7 +71,8 @@ export type Author = Extract<Actor, { type: 'session' | 'agent' }>;
 export type Plan = {
   appId: string;
   statements: Batchable<'owned'>[];
-  grants?: { payload: ApprovalPayload; adds: boolean; sensitive?: boolean };
+  /** `widget` when it adds a home screen widget, or changes one. */
+  grants?: { payload: ApprovalPayload; adds: boolean; sensitive?: boolean; widget?: boolean };
   publish?: ScriptReach;
   /** An icon the change brings that the app, or the one it is a copy of, did not have. */
   drawn?: string;
@@ -565,20 +567,30 @@ function checkRecords(value: unknown, kinds: string[], field: string): RecordGra
   return Object.fromEntries(Object.entries(value as RecordGrants).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-const APP_GRANT_KEYS = ['records', 'share_target', ...DEVICES];
+const APP_GRANT_KEYS = ['records', 'share_target', ...DEVICES, 'widget'];
 
 /** An app's grants as stored. One stored before a grant existed does not have it. */
 export const appGrantsOf = (stored: string): AppGrants => ({
   camera: false,
   microphone: false,
   location: false,
+  widget: null,
   ...(JSON.parse(stored) as Pick<AppGrants, 'records' | 'share_target'> & Partial<AppGrants>),
 });
 
+/**
+ * Grants as they are written down, in an app or in a request that waits: without `widget` when there is none. A version of
+ * Handroll from before it refuses a grant it does not know, so after a rollback no request with one could be approved.
+ */
+const storedGrants = <T extends { widget?: AppGrants['widget'] }>({ widget, ...grants }: T) => (widget ? { ...grants, widget } : grants);
+
 /** The installed app's grants in one form. */
-function checkAppGrants(input: unknown, kinds: string[]): AppGrants {
+function checkAppGrants(input: unknown, kinds: Pick<KindDef, 'name' | 'schema'>[]): AppGrants {
   if (!isObject(input))
-    throw invalid('grants', 'grants is {"records": {"<kind>": "read" or "write"}, "share_target"?, "camera"?, "microphone"?, "location"?: true or false}');
+    throw invalid(
+      'grants',
+      'grants is {"records": {"<kind>": "read" or "write"}, "share_target"?, "camera"?, "microphone"?, "location"?: true or false, "widget"?: an object or null}',
+    );
   for (const key of Object.keys(input)) {
     if (!APP_GRANT_KEYS.includes(key))
       throw invalid(`grants.${key}`, `"${key}" is not a grant of an installed app. The grants are ${new Intl.ListFormat('en-GB').format(APP_GRANT_KEYS)}.`);
@@ -588,12 +600,18 @@ function checkAppGrants(input: unknown, kinds: string[]): AppGrants {
     if (typeof value !== 'boolean') throw invalid(`grants.${key}`, `${key} must be true or false`);
     return value;
   };
+  const records = checkRecords(
+    input.records,
+    kinds.map((k) => k.name),
+    'grants.records',
+  );
   return {
-    records: checkRecords(input.records, kinds, 'grants.records'),
+    records,
     share_target: flag('share_target'),
     camera: flag('camera'),
     microphone: flag('microphone'),
     location: flag('location'),
+    widget: checkWidget(input.widget, kinds, records),
   };
 }
 
@@ -603,7 +621,10 @@ const addsRecords = (before: RecordGrants = {}, after: RecordGrants = {}) =>
 
 /** Would `after` let the installed app do anything `before` did not? That is what the owner must approve. */
 export const addsAppGrants = (before: AppGrants, after: AppGrants) =>
-  addsRecords(before.records, after.records) || (after.share_target && !before.share_target) || addsDevice(before, after);
+  addsRecords(before.records, after.records) ||
+  (after.share_target && !before.share_target) ||
+  addsDevice(before, after) ||
+  addsWidget(before.widget, after.widget);
 
 /** Would `after` let the app ask for a camera, a microphone or a place it could not ask for before? A new app has no `before`. */
 const addsDevice = (before: AppGrants | null, after: AppGrants) => DEVICES.some((device) => after[device] && !before?.[device]);
@@ -792,10 +813,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
   const kinds = checkKinds(input.kinds);
   const layers = checkLayers(input.layers);
   const starter = checkStarter(input.starter, layers, from);
-  const grants = checkAppGrants(
-    input.grants,
-    kinds.map((k) => k.name),
-  );
+  const grants = checkAppGrants(input.grants, kinds);
   // An agent declaring routines holds them, and writes their instructions. A copy's routines are its source's, so
   // they have no holder, whoever asked for the copy, and come as they are.
   const declared = actor.type === 'agent' && !from;
@@ -852,6 +870,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
         type: 'create_app',
         app: {
           ...input,
+          grants: storedGrants(input.grants),
           brief: brief ?? undefined,
           ...(input.routines !== undefined && { routines }),
           script_grants,
@@ -862,6 +881,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
       },
       adds: true,
       sensitive: addsDevice(null, grants) || !!script_grants,
+      widget: addsWidget(null, grants.widget),
     },
     statements: [
       // A duplicate of a copy still runs the giver's code, so it keeps who that was.
@@ -879,7 +899,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
           JSON.stringify(shortcuts),
           icon,
           accent.toLowerCase(),
-          JSON.stringify(grants),
+          JSON.stringify(storedGrants(grants)),
           JSON.stringify(layers),
           now,
           now,
@@ -1029,20 +1049,24 @@ async function planKinds(env: Env, actor: Author, appId: string, input: KindDef[
   return { appId: app.id, statements };
 }
 
-async function planGrants(env: Env, actor: Author, appId: string, input: AppGrants): Promise<Plan> {
+async function planGrants(env: Env, actor: Author, appId: string, input: CreateAppInput['grants']): Promise<Plan> {
   const app = await loadApp(env, actor, appId);
-  const grants = checkAppGrants(
-    input,
-    (await loadKinds(env, actor.owner, app.id)).map((k) => k.name),
-  );
+  const grants = checkAppGrants(input, await loadKinds(env, actor.owner, app.id));
   const before = appGrantsOf(app.grants);
   return {
     appId: app.id,
-    grants: { payload: { type: 'change_grants', grants }, adds: addsAppGrants(before, grants), sensitive: addsDevice(before, grants) },
+    grants: {
+      payload: { type: 'change_grants', grants: storedGrants(grants) },
+      adds: addsAppGrants(before, grants),
+      sensitive: addsDevice(before, grants),
+      widget: addsWidget(before.widget, grants.widget),
+    },
     statements: [
       // Checked against the grants this was compared with: a change committed meanwhile makes this one a 409, so a removal never turns into an unapproved addition.
       guard(owned(env, actor.owner), '(SELECT grants FROM apps WHERE id = ?) IS ?', app.id, app.grants),
-      owned(env, actor.owner).prepare('UPDATE apps SET grants = ? WHERE id = ? AND owner = ?').bind(JSON.stringify(grants), app.id, actor.owner),
+      owned(env, actor.owner)
+        .prepare('UPDATE apps SET grants = ? WHERE id = ? AND owner = ?')
+        .bind(JSON.stringify(storedGrants(grants)), app.id, actor.owner),
       ...event(env, actor, app.id, 'grants.change', { before, after: grants }),
     ],
   };
@@ -1481,7 +1505,9 @@ async function gated(env: Env, actor: Actor, payload: ApprovalPayload, appId: st
   // records, and the page that approved it showed no code. So the yes is given to each new script.js, on the page that shows it.
   // A limited agent's script permissions wait too: a script can send an app's records elsewhere, which is more than its
   // owner let the agent do by letting it into the app.
+  // And a widget waits: it puts records where anyone who sees the phone can read them, and gives a phone a key of its own.
   const held =
+    !!change.grants?.widget ||
     (payload.type === 'publish' && !!payload.failed) ||
     !!change.publish?.sites.length ||
     !!change.publish?.agentsOff ||
@@ -2054,10 +2080,7 @@ async function install(
   // An install's files are its own; a starter is for an app made empty.
   if (input.starter !== undefined) throw invalid('starter', 'An install brings its own files, not a starter');
   const layers = checkLayers(input.layers);
-  const grants = checkAppGrants(
-    input.grants,
-    kinds.map((k) => k.name),
-  );
+  const grants = checkAppGrants(input.grants, kinds);
   // What an agent keeps doing for the app it came from, with no holder: an agent takes each on and writes what it lacks.
   const routines = checkRoutines(
     input.routines,
@@ -2084,7 +2107,7 @@ async function install(
         JSON.stringify(shortcuts),
         icon,
         accent.toLowerCase(),
-        JSON.stringify(grants),
+        JSON.stringify(storedGrants(grants)),
         JSON.stringify(layers),
         now,
         now,
@@ -2159,6 +2182,7 @@ export const apps: AppsCore = {
         ...(await summary(env, row, row.username ?? '')),
         attention: needs.get(row.id) ?? [],
         shares: appGrantsOf(row.grants).share_target,
+        widget: row.live_version !== null && appGrantsOf(row.grants).widget !== null,
       })),
     );
   },
@@ -2353,11 +2377,14 @@ export const apps: AppsCore = {
     if (actor.type !== 'session') throw new CoreError(403, 'forbidden', 'Only the owner can remove an app');
     const app = await loadApp(env, actor, appId);
     const db = owned(env, actor.owner);
-    // `push_subscriptions` is a directory table beside the owner's, so the batch is a crossing.
+    // `push_subscriptions` and `app_tokens` are directory tables beside the owner's, so the batch is a crossing.
     await commit(crossing(env, 'apps.remove'), [
       db.prepare('UPDATE apps SET deleted = ? WHERE id = ? AND owner = ?').bind(Date.now(), app.id, actor.owner),
       ...event(env, actor, app.id, 'app.remove', { before: { slug: app.slug, name: app.name } }),
       directory(env).prepare('DELETE FROM push_subscriptions WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // a removed app has nobody to notify
+      directory(env)
+        .prepare("UPDATE app_tokens SET revoked = ? WHERE app_id = ? AND owner = ? AND type IN ('widget', 'widget_link') AND revoked IS NULL")
+        .bind(Date.now(), app.id, actor.owner), // and no widget to fill, nor a code that would become a key
       db.prepare('DELETE FROM scripts WHERE app_id = ? AND owner = ?').bind(app.id, actor.owner), // and no script left to run
       removeRoutines(env, app.id, actor.owner), // and nothing for an agent to keep doing
       db

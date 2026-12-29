@@ -113,7 +113,7 @@ const routes = {
       .sort((a, b) => b.updated - a.updated || (a.id < b.id ? 1 : -1));
     const from = Number(query.get('cursor') ?? 0);
     const to = from + Math.min(Math.max(Math.trunc(Number(query.get('limit'))) || 50, 1), 200);
-    return { records: found.slice(from, to), cursor: !words && found.length > to ? String(to) : null };
+    return { records: found.slice(from, to), cursor: found.length > to ? String(to) : null };
   },
 
   'GET records/:id': (state, { id }) => find(state, id),

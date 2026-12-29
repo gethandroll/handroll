@@ -81,7 +81,7 @@ export const GUIDE_BUDGET: Record<'core' | GuideSection, number> = {
   connectors: 8_000,
   git: 5_000,
   browser: 7_000,
-  existing: 4_000,
+  existing: 5_700,
   shared: 3_000,
 };
 export const GUIDE_SECTIONS = Object.keys(PARTS) as [GuideSection, ...GuideSection[]];

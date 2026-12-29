@@ -39,7 +39,7 @@ Import these tested modules from `/_handroll/lib/<id>/index.js`. Use them; write
 
 **On an iPhone** there is no vibration, no orientation lock and no full screen.
 
-**Godot and Unity:** an export (about 40 MB) does not fit. Build in JavaScript, or say it is the wrong home.
+**Godot and Unity:** an export fits only without threads, at most 25 MB a file and 50 MB in all. Godot 3 does; Godot 4 as exported does not (35 MB).
 
 ## The loop
 

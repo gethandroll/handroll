@@ -79,6 +79,7 @@ self.addEventListener('push', (event) => {
   // A push must show something, so a payload we cannot read still says that something happened.
   const shown = self.registration.showNotification(String(note.title || 'Handroll'), {
     body: String(note.body || ''),
+    // The worker's own policy must let these load (img-src, src/super/routes.ts), or Android draws a grey letter instead.
     icon: '/brand/app-icon-192.png',
     badge: '/brand/badge-96.png',
     // A second push for the same page replaces the first rather than stacking up.

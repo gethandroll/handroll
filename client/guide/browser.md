@@ -1,6 +1,6 @@
 # Libraries and browser features
 
-For an app that needs more than HTML and the data client: a chart, a map, a scanner, sound, video, 3D, a model on the phone. Read it before you promise one.
+For an app that needs more than HTML and the data client: a chart, a map, a scanner, sound, video, 3D. Read it before promising one.
 
 ## How to choose
 
@@ -15,7 +15,8 @@ For an app that needs more than HTML and the data client: a chart, a map, a scan
 | Maps of your own shapes | `maplibre@6.21.0` (1.7 MB) | Stylesheet `/_handroll/lib/maplibre@6.21.0/maplibre.css`. Outside map tiles are blocked |
 | 2D games | none; `littlejs@1.31.4` (0.7 MB), `kaplay@3001.0.19` (0.2 MB), `phaser@4.3.0` (1.6 MB) | Phaser: `loader: { imageLoadType: 'HTMLImageElement' }` |
 | Very many sprites | `pixi@8.23.0` (1.0 MB) | |
-| 3D | `three@0.187.0` (0.7 MB); Babylon.js (1.6 MB) | No Draco models; pictures as separate files, not inside a `.glb` |
+| 3D | `three@0.187.0` (0.7 MB) | |
+| 3D models, glow | `three-addons@0.187.0` (1.1 MB) | With `three` of its version. `GLTFLoader` reads Draco, Meshopt; KTX2: `.setKTX2Loader(new KTX2Loader().detectSupport(renderer))` |
 | 2D physics | `planck@1.4.3` (0.2 MB), matter-js (0.1 MB) | |
 | 3D physics | `rapier3d@0.21.0` (4.3 MB); Rapier 2D (3.4 MB) | |
 | Sound and music | `sound@1.0.0`; Howler (0.04 MB), Tone.js (0.2 MB) | |
@@ -26,7 +27,7 @@ For an app that needs more than HTML and the data client: a chart, a map, a scan
 | SQL over a large file | SQLite (0.2 MB and 0.9 MB) | In memory: keep data in records |
 | Solid shapes for 3D printing | Manifold (0.6 MB) | |
 
-**Does not work:** anything that loads from a CDN. **Too large:** ONNX Runtime, MediaPipe and Transformers.js (15 MB before a model), ffmpeg, stock Godot.
+**Does not work:** anything that loads from a CDN. **Too large:** ONNX Runtime, MediaPipe and Transformers.js (15 MB before a model), ffmpeg. **A Godot or Unity 6 game** fits: see `existing`.
 
 ## What the page's policy refuses
 
@@ -45,8 +46,8 @@ Limits: 25 MB a file, 50 MB a version. In a chat each file stays under what one 
 - Use it when the code exists only there, or plain JavaScript measured too slow.
 - **Only from a code sandbox that installs the tools.** Run `npm install typescript assemblyscript@=0.28.21` there first. Only if it succeeds, check your files there (`node --check`, `tsc`), compile AssemblyScript with `asc` and send the `.wasm` as `{ base64, sha256 }`. If it fails, or you have no sandbox, do not offer WebAssembly.
 - Load it with `loadWasm('x.wasm', imports)` from `/_handroll/lib/wasm@1.0.0/index.js`.
-- Run long work in a worker started from a file, so the page keeps answering.
-- An iPhone closes a page that takes too much memory, without an error: keep one large module, free what you finish with, try it on the phone.
+- Run long work in a worker, so the page keeps answering.
+- An iPhone closes a page that takes too much memory, without an error: free what you finish with, try it on the phone.
 
 ## WebGPU
 
@@ -84,10 +85,10 @@ An app may use each only if its `grants` hold `camera`, `microphone` or `locatio
 | Microphone | `navigator.mediaDevices.getUserMedia({ audio: true })` |
 | Location | `navigator.geolocation.getCurrentPosition(ok, fail)` |
 
-- Without the grant, `getUserMedia` rejects with `NotAllowedError` and a position call fails with error code 1. The message names the grant. The same errors come when the person says no, because the browser asks as well.
+- Without the grant, `getUserMedia` rejects with `NotAllowedError` and a position call fails with error code 1. The same errors come when the person says no: the browser asks too.
 - On either error, show your own message ("Allow the camera to scan") and keep the rest of the app working.
 - The Handroll iPhone app does not have these yet.
 - Safari and Firefox ignore the header that holds a grant back, so a guard script refuses instead; a frame the page makes escapes it. A window the page opens, a `blob:` page in its own tab and a page written into the offline cache escape everywhere. These are limits, not a licence.
 - Removing a grant does not take back the browser's permission: once allowed, it may not ask again. Tell the person to clear it in the browser's settings.
 
-Only the photo input is sure everywhere: try the rest on the user's phone first. Keep what they make with `handroll.files`, not in browser storage.
+Try all but the photo input on the user's phone first. Keep what they make with `handroll.files`, not in browser storage.

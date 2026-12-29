@@ -32,7 +32,7 @@ const noQuestion = z
   .optional();
 const Input = {
   list: z.object({ kind, cursor: z.string().optional(), limit, where: noQuestion, sort: noQuestion, total: noQuestion }),
-  search: z.object({ query: z.string(), kind, limit }),
+  search: z.object({ query: z.string(), kind, cursor: z.string().optional(), limit }),
   get: z.object({ id: z.string() }),
   put: z.object({
     records: z
@@ -103,7 +103,7 @@ export class Capabilities extends WorkerEntrypoint<Env, CapabilityProps> {
       const can = readable(grants);
       if (q.kind !== undefined && !can.has(q.kind)) throw refuse(`read ${q.kind}`);
       const found = await storeOf(dryRun).search(this.env, actor, actor.appId, q);
-      return { value: { records: found.records.filter((r) => can.has(r.kind)) } };
+      return { value: { records: found.records.filter((r) => can.has(r.kind)), cursor: found.cursor } };
     });
   }
 

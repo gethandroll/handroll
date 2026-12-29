@@ -3,6 +3,7 @@
 // reads nothing of an app whose agent switch is off: an event holds the whole record.
 import { CoreError, type EventView, type EventsCore } from '../contract';
 import { owned } from './db';
+import { pageOf, pageSql, rowBytes } from './pages';
 import { reachParam } from './reach';
 import { loadApp, reachRecords, readableKinds } from './records';
 
@@ -20,7 +21,7 @@ export const events: EventsCore = {
     if (app) reachRecords(actor, app);
     const kinds = app ? readableKinds(actor, app) : null;
     const limit = Math.min(Math.max(Math.trunc(q.limit ?? 50) || 50, 1), 200);
-    let sql = 'SELECT * FROM events WHERE owner = ?';
+    let sql = `SELECT id AS at, ${rowBytes('before', 'after')} FROM events WHERE owner = ?`;
     const args: unknown[] = [actor.owner];
     if (appId) {
       sql += ' AND app_id = ?';
@@ -44,10 +45,11 @@ export const events: EventsCore = {
       args.push(q.cursor);
     }
     const { results } = await owned(env, actor.owner)
-      .prepare(`${sql} ORDER BY id DESC LIMIT ?`)
-      .bind(...args, limit + 1)
-      .all<Row>();
-    const page = results.slice(0, limit).map((r) => ({ ...r, before: r.before && JSON.parse(r.before), after: r.after && JSON.parse(r.after) }));
-    return { events: page, cursor: results.length > limit ? page[page.length - 1].id : null };
+      .prepare(pageSql('events', `${sql} ORDER BY id DESC LIMIT ?`))
+      .bind(...args, limit + 1, limit)
+      .all<Row & { found: number }>();
+    const { rows, more } = pageOf(results);
+    const page = rows.map((r) => ({ ...r, before: r.before && JSON.parse(r.before), after: r.after && JSON.parse(r.after) }));
+    return { events: page, cursor: more ? page[page.length - 1].id : null };
   },
 };

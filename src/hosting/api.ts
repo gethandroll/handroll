@@ -43,8 +43,11 @@ apiRoutes.use('*', async (c, next) => {
     c.header('handroll-person', person);
     return c.json(new CoreError(409, 'conflict', 'Somebody else is signed in on this device now').toJSON(), 409);
   }
+  const began = Date.now();
   await next();
   c.header('handroll-person', person);
+  // When this was read, for the service worker: it keeps answers, and tells the later of two by no clock but this one.
+  c.header('handroll-at', `${began}-${Date.now()}`);
   // A file sets its own: its id is its content, so a browser keeps it.
   if (!c.res.headers.has('cache-control')) c.header('cache-control', 'no-store');
   // Someone besides the owner is in the app now, as read with the token: the data client then asks for changes.
@@ -102,8 +105,8 @@ apiRoutes.get('/records', async (c) => {
   const { kind, q, cursor, limit } = c.req.query();
   const appId = c.get('app').id;
   if (q !== undefined) {
-    const found = await store(c).search(c.env, c.get('actor'), appId, { query: q, kind: kind || undefined, limit: num(limit) });
-    if (found.records.length === 0) later(c, appUsage.emptySearch(c.env, c.get('actor'), appId, kind || undefined));
+    const found = await store(c).search(c.env, c.get('actor'), appId, { query: q, kind: kind || undefined, cursor: cursor || undefined, limit: num(limit) });
+    if (found.records.length === 0 && !cursor) later(c, appUsage.emptySearch(c.env, c.get('actor'), appId, kind || undefined));
     return c.json(found);
   }
   return c.json(await store(c).list(c.env, c.get('actor'), appId, { kind: kind || undefined, cursor: cursor || undefined, limit: num(limit) }));
@@ -151,6 +154,13 @@ apiRoutes.get('/changes', async (c) => {
   if (!Number.isSafeInteger(after) || after < 0) throw new CoreError(422, 'invalid', 'after is the number an earlier answer gave', { field: 'after' });
   const ids = await changesSince(c.env, c.get('actor'), c.get('app').id, after, LIMITS.changes_ids);
   return c.json({ last: ids[0] ?? after, ...(ids.length < LIMITS.changes_ids && { ids }) });
+});
+
+// A whole kind, a page at a time, then what changed in it: for the service worker, which keeps it on the device, and for
+// a page with none.
+apiRoutes.get('/changed', async (c) => {
+  const { kind = '', after } = c.req.query();
+  return c.json(await store(c).changed(c.env, c.get('actor'), c.get('app').id, { kind, after }));
 });
 
 apiRoutes.post('/undo', async (c) => {

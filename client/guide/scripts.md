@@ -23,14 +23,14 @@ Every method takes **one object** and returns a promise, shaped as the MCP tools
 | Call | Returns |
 |---|---|
 | `ctx.records.list({kind?, cursor?, limit?})` | as `list_app_records`, without the trash. Without `kind`, every kind the script may read |
-| `ctx.records.search({query, kind?, limit?})` | as `search_app_records`, without the trash |
+| `ctx.records.search({query, kind?, cursor?, limit?})` | as `search_app_records` |
 | `ctx.records.get({id})` | the record, also from the trash (`deleted` is then a time) |
-| `ctx.records.put({records, idempotency_key?})` | as `put_app_records`: `{records, event_ids}` |
+| `ctx.records.put({records, idempotency_key?})` | as `put_app_records`: `{records, event_ids}`. At most 4 MB, 2 with a key |
 | `ctx.records.remove({id, version, idempotency_key?})` | `{record, event_id}`: the record, now in the trash |
-| `ctx.notify({title, body, url?, ttl?, urgency?, badge?})` | as `send_notification`: `{devices, sent, failed, removed}`, counts. `devices: 0` is no error: nothing is sent or counted |
+| `ctx.notify({title, body, url?, ttl?, urgency?, badge?})` | as `send_notification`: `{devices, sent, failed, removed}`. `devices: 0` is no error: nothing is sent or counted |
 | `ctx.ai.decide({state, questions})` | `{answers}`: yes or no, a pick or a score, never text. See the part `ai` |
 | `ctx.log(...parts)` | one log line, as `console.log`; at most 100 lines of 500 characters a run |
-| `ctx.now` | the run's start time, fixed for the run |
+| `ctx.now` | the run's start time, fixed |
 | `ctx.trigger` | `{type: 'scheduled', at}` (`at`: when it was due) or `{type: 'records', events}` |
 
 A record is `{id, kind, data, version, created, updated, deleted}`; times, `ctx.now` included, are unix milliseconds.

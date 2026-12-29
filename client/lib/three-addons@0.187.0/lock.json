@@ -1,0 +1,8 @@
+{
+  "index.js": "9e82c9a0efba5f5cbd72cdda2cb377cda6849024f185aaf22f0c29e6a7714633",
+  "draco_decoder.wasm": "a680d927bed9cb864ddbd63521868891af2bfbe755092761b4837487618df8ac",
+  "basis_transcoder.wasm": "6cf17dc889352c42e9acf8897107978d127005fe3386c36a0e3845e27967630a",
+  "draco-worker.js": "974ed27aa39c531015c66e860d66b1b9de4d98e6e9928c0100a1922dfedc4766",
+  "basis-worker.js": "bd2d34150c4064fa30eef0105c1d8f0f01c9f5352b3fe811768ff5d246afb0d1",
+  "LICENSES.txt": "fe171d06f9975a1e1a89c09ad108d68a3a47068f9f9c55066eb45cb9a8324ae3"
+}

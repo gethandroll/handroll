@@ -126,8 +126,8 @@ The platform adds to the `<head>` of every page the manifest link, the `--accent
 | Call | Returns |
 |---|---|
 | `handroll.me()` | `{name, slug, accent, kinds: [{name, schema, access}]}`; `access` is `"read"` or `"write"`; also `me`, `people` |
-| `handroll.records.list({kind, cursor, limit})` | `{records, cursor}`, most recently changed first, without the trash; pass `cursor` back for the next page (`null` at the end) |
-| `handroll.records.search(text, {kind, limit})` | `{records}`, full-text over the kind's search fields |
+| `handroll.records.list({kind, cursor, limit})` | `{records, cursor}`, last changed first, no trash. Pass `cursor` back for the next: a page ends at `limit` or 4 MB; `null`: no more |
+| `handroll.records.search(text, {kind, cursor, limit})` | the same by search fields, best first |
 | `handroll.records.get(id)` | the record |
 | `handroll.records.create(kind, data)` | `{record, event_id}` |
 | `handroll.records.update(id, data, version)` | `{record, event_id}`; `data` replaces the whole data |

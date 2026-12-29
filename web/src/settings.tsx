@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { LIMITS, type ConnectionInput, type Gates } from '../../src/contract';
 import { scriptGrantsOf } from '../../src/headline';
 import { api, call, get, send, type Agent, type Me, type Passkey, type SavedKey } from './api';
-import { useInstall } from './install';
+import { phoneHere, useInstall } from './install';
 import { BLOCKED, BLOCKED_IOS, TIPS_PUSH, chooseTips, timeZone, usePush } from './push';
 import { inApp, nativePush, pushAvailable } from './native';
 import { PlanSection } from './settings-plan';
@@ -127,8 +127,25 @@ function Notifications({ me }: { me: Me }) {
 // Hidden when Handroll is already an app here, or the browser has not offered to install it. A computer's browser
 // offers it too, so it names this device, not a phone or a home screen. Once the browser's dialog is answered, either
 // way, the section goes with the Install that had focus, so focus goes on to the next section's heading.
-function InstallHere() {
+// On a phone whose store has Handroll's own app the store takes its place, so nobody ends up with two of them.
+function InstallHere({ android, ios }: Me['phone_apps']) {
   const install = useInstall();
+  const phone = phoneHere();
+  const store = phone === 'Android' ? android : phone && ios;
+  if (store)
+    return (
+      <section aria-labelledby="s-install">
+        <h2 id="s-install">{phone === 'Android' ? 'Get the Android app' : `Try the ${phone} beta`}</h2>
+        <p>
+          {phone === 'Android'
+            ? 'Open Handroll from your home screen, like your other apps.'
+            : 'See your apps and approve what your AI asks for. It’s a test version, so some things may not work yet. Apple’s TestFlight app installs it.'}
+        </p>
+        <a class="button" href={store}>
+          Open {phone === 'Android' ? 'Google Play' : 'TestFlight'}
+        </a>
+      </section>
+    );
   if (!install) return null;
   const ask = () =>
     void install().then(() => requestAnimationFrame(() => document.activeElement === document.body && document.getElementById('s-notify')?.focus()));
@@ -139,6 +156,19 @@ function InstallHere() {
       <button type="button" onClick={ask}>
         Install
       </button>
+      {(android || ios) && (
+        <p>
+          On your phone: {android && <a href={android}>Google Play</a>}
+          {android && ' for Android'}
+          {android && ios && ', or '}
+          {ios && (
+            <>
+              the <a href={ios}>iPhone beta</a>
+            </>
+          )}
+          .
+        </p>
+      )}
     </section>
   );
 }
@@ -878,7 +908,7 @@ export function Settings({ me, onSignOut, onPlan }: { me: Me; onSignOut: () => v
         <h2 id="s-agents">Who builds your apps</h2>
         <Agents />
       </section>
-      <InstallHere />
+      <InstallHere {...me.phone_apps} />
       <section aria-labelledby="s-notify">
         <h2 id="s-notify" tabIndex={-1}>
           Notifications

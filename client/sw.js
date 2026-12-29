@@ -6,8 +6,9 @@
 // `const ATTACHMENT_TYPES = [...]` comes before it too (src/contract.ts). Nothing from src/ is bundled (client/build.mjs
 // refuses it): a change there would shift the minified names, and so every app's worker, with nothing it serves changed.
 //
-// Eight stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
-// (last answers to GET /api/*), the `files` cache (records' files read online), the `shared` cache (a share from the
+// Ten stores, kept apart so an update never touches data: Workbox's precache (code), the `api` cache
+// (last answers to GET /api/*), the `apart` cache (those of a person whose place there another's took), the `kinds` cache
+// (each kind the app reads whole), the `files` cache (records' files read online), the `shared` cache (a share from the
 // share sheet that the app has not taken yet), the `libraries` cache (every file of each library the app's own files
 // name), the `refused` cache (the answer to each record's last refused write, while others wait), the `who` cache
 // (who is signed in here) and Workbox's `writes` queue (IndexedDB).
@@ -119,8 +120,8 @@ async function keep() {
 // device never loses one to what the worker does not know.
 
 /**
- * `{person, since, alone}`: who the last answer named, or null, when somebody last signed in here, and whether the server said
- * then that nobody else has ever been in the app. In memory once read.
+ * `{person, since, alone, out}`: who the last answer named, or null, when somebody last signed in here, whether the server said
+ * then that nobody else has ever been in the app, and whether it has said since that nobody is signed in. In memory once read.
  */
 let known;
 const who = () =>
@@ -131,16 +132,32 @@ const who = () =>
 const keepWho = async (now) => (await caches.open('who')).put('/_who', Response.json(now)).catch(() => caches.delete('who').catch(() => {}));
 
 let signIns = 0; // since this worker started: a request on its way ends with the worker
+let outs = 0; // answers that nobody is signed in, since then too
 
 /** A request to /api, whose answer says who is signed in. One asked before a sign-in says nothing of who is here after it. */
 async function api(request, init) {
   const now = await who();
-  const asked = signIns;
+  const [asked, before] = [signIns, outs];
   const res = await fetch(request, init);
   const person = res.headers.get('handroll-person');
-  if (person && signIns === asked && now.person !== person) {
-    now.person = person;
+  // A name asked for before a sign-in, or before the server said that nobody is here, says nothing now.
+  const other = person && signIns === asked && now.person !== person;
+  const back = person && signIns === asked && res.status !== 401 && now.out && outs === before;
+  const learned = other && !now.person; // nobody was known: not another person's turn
+  // Both before anything is awaited: in between, the person before would be back.
+  if (other) now.person = person;
+  if (back) now.out = false;
+  // The sign-in ended, or its person is no longer in the app: what they read whole goes, and the rest is shown to nobody.
+  if (res.status === 401 && signIns === asked) {
+    outs++;
+    now.out = true;
     await keepWho(now);
+    await dropOthers();
+  }
+  if (other || back) await keepWho(now);
+  if (other) {
+    await dropOthers();
+    if (learned) await nameKept().catch(() => {});
     // What this person left here before: the page asks for the refusals, and shows what still waits.
     await tell({ type: 'rejected' });
     if (await queue.size()) await tell({ type: 'queue', count: (await mine()).length });
@@ -158,7 +175,7 @@ async function signIn(request) {
   if (res.type === 'opaqueredirect') {
     const turn = ++signIns;
     const now = await who();
-    Object.assign(now, { person: null, since: Date.now(), alone: false });
+    Object.assign(now, { person: null, since: Date.now(), alone: false, out: false });
     await keepWho(now); // before the server is asked: the browser can stop the worker while it waits
     const api = await caches.open('api').catch(() => null);
     await api?.delete('/api/me').catch(() => {}); // it says who was here before
@@ -170,43 +187,177 @@ async function signIn(request) {
       now.person = me?.headers.get('handroll-person') ?? null;
       now.alone = people?.length === 1;
       await keepWho(now);
+      if (now.person) await dropOthers();
+      await nameKept().catch(() => {});
       if (fresh) await api?.put('/api/me', fresh).catch(() => {}); // for an app opened offline before it has asked
     }
   }
   return res;
 }
 
+// ---- whose the kept answers and files are ----
+// What is kept is shown only to the person it was answered for, whom its `handroll-person` names. The worker before this one
+// kept a file it had sent from the queue with no name, and a server from before the names gave none: such a copy is shown to
+// nobody, but where the record of who is here leaves only one person it can be of (`nameKept`).
+
+/** Those a kept answer or file is for: `''` with no name. */
+const namesOf = (res) => (res.headers.get('handroll-person') ?? '').split(',');
+
+/**
+ * Names the copies kept with no name as the person's who is here, if they are the only one it can be: no sign-in was seen
+ * since there is a record of who is here, or the server said at the last one that nobody else has ever been in the app, and
+ * no copy names another. Else they stay as they are. It is written on the copy, once, since a later sign-in ends the proof.
+ */
+async function nameKept() {
+  const { person, since, alone } = await who();
+  if (!person || (since && !alone)) return;
+  const unnamed = [];
+  for (const name of ['api', 'apart', 'files']) {
+    const cache = await caches.open(name);
+    for (const key of await cache.keys()) {
+      const res = await cache.match(key);
+      const names = res ? namesOf(res) : [person];
+      if (names.some((other) => other && other !== person)) return;
+      if (!names[0]) unnamed.push([cache, key, res]);
+    }
+  }
+  for (const [cache, key, res] of unnamed) {
+    const headers = new Headers(res.headers);
+    headers.set('handroll-person', person);
+    await cache.put(key, new Response(res.body, { headers })).catch(() => {}); // a full disk: it stays unnamed
+  }
+}
+
+/** Every answer kept, whoever it was for. */
+const keptAnswers = async () => (await Promise.all(['api', 'apart'].map(async (name) => (await caches.open(name)).matchAll()))).flat();
+
+/**
+ * Whose kept answers may be shown now, or null. A phone that is offline takes whoever it last knew to be here still to be,
+ * unless the server has said since that nobody is: so its owner, opening an app with no signal, has what is theirs.
+ * After a sign-in whose person the worker could not learn, it is nobody until the server answers: it may be somebody new,
+ * even in an app only one person has used. With no sign-in seen and no name, as when the browser took the record of who
+ * is here, it is the one person any kept answer or file names, or `''`, for the copies with no name, when none does.
+ */
+async function reader() {
+  const now = await who();
+  if (now.out) return null;
+  if (now.person) return now.person;
+  if (now.since) return null;
+  const kept = [...(await keptAnswers()), ...(await (await caches.open('files')).matchAll())];
+  const names = new Set(kept.flatMap(namesOf).filter(Boolean));
+  if (names.size > 1) return null;
+  const [name = ''] = names;
+  return name;
+}
+
+/** Every answer kept for `person`, or none for null. */
+async function answersOf(person) {
+  return person === null ? [] : (await keptAnswers()).filter((res) => namesOf(res).includes(person));
+}
+
+const apart = (person, request) => {
+  const { pathname, search } = new URL(request.url);
+  return `/_apart/${person}${pathname}${search}`;
+};
+
+/**
+ * Before `res` takes the place of the answer kept for a request: one of another person moves to the `apart` cache, where
+ * they find it when they are back, and what was there of this person is out of date. The `api` cache keeps its name and
+ * its keys, which the worker from before the `apart` cache reads after a rollback.
+ */
+async function makeRoom(request, res) {
+  const kept = await (await caches.open('api')).match(request);
+  const person = res.headers.get('handroll-person');
+  const [before] = kept ? namesOf(kept) : [];
+  const others = await caches.open('apart');
+  if (before && before !== person) await others.put(apart(before, request), kept);
+  await others.delete(apart(person, request));
+}
+
 // ---- reads: network first, the last answer when offline or the server fails ----
 
 const offline = () => Response.json({ error: { code: 'offline', message: 'Offline, and this was never loaded before' } }, { status: 503 });
 
-/** Every record in the answers kept in the `api` cache, once for each answer that holds it. */
-async function answered() {
+/**
+ * When the server read what it answers, `{asked, answered}`: no sooner than the one, no later than the other. By the server's
+ * clock alone: a device's can be hours off, and be set right between two answers. A server from before `handroll-at` says in
+ * `date` the second it answered, within the 5 seconds a read waits. With neither, nothing is known.
+ */
+function times(res) {
+  const at = /^(\d+)-(\d+)$/.exec(res.headers.get('handroll-at') ?? '');
+  if (at) return { asked: Number(at[1]), answered: Number(at[2]) };
+  const date = Date.parse(res.headers.get('date') ?? '');
+  return Number.isNaN(date) ? { asked: 0, answered: Number.MAX_SAFE_INTEGER } : { asked: date - 5000, answered: date + 999 };
+}
+
+/**
+ * Whether the server told of `b` after `a`, each `{record, asked, answered}`. A version alone does not say: a record deleted
+ * for good and made again, or one in a database taken back in time, is at a lower version than before. It does for two
+ * whose times overlap.
+ */
+const after = (a, b) => b.asked > a.answered || (a.asked <= b.answered && b.record.version > a.record.version);
+
+/**
+ * When the server took a write, `{asked, answered}`: from the time its record carries, for as long as a write takes. Not the
+ * time of the answer: one sent again gets the first answer again, from before what another device has saved since.
+ */
+function writeTimes(res, { updated }) {
+  return { asked: updated, answered: Math.min(times(res).answered, updated + 5000) };
+}
+
+/** Every record in some kept answers, once for each answer that holds it, with its times. */
+async function answers(all) {
   const held = [];
-  for (const res of await (await caches.open('api')).matchAll()) {
+  for (const res of all) {
     const body = await res.json().catch(() => null);
-    held.push(...(body?.records ?? [body]).filter((r) => r?.id && r.version));
+    for (const record of body?.records ?? [body]) if (record?.id && record.version) held.push({ record, ...times(res) });
   }
   return held;
 }
 
 /**
- * The answer kept for a request, with each record as the latest kept answer has it. `list`, `search` and `get` are kept
- * apart, so one can hold a record older than another does. An edit made from the older one names a version the server
+ * What this device was last told of each record, by its id: `{record, asked, answered}`, and `loose` when one of
+ * the kept answers `all` said it and no kept kind. One that a kept kind has lost since is left out: it is in the trash or gone.
+ */
+async function lastTold(all) {
+  const kinds = await copies();
+  const loose = (await answers(all))
+    .filter(({ record, answered }) => {
+      const kind = kinds.find((k) => k.kind === record.kind);
+      return !kind || kind.asked <= answered || kind.told.has(record.id);
+    })
+    .map((said) => ({ ...said, loose: true }));
+  const last = new Map();
+  for (const said of [...kinds.flatMap((kind) => [...kind.told.values()]), ...loose].sort((a, b) => a.answered - b.answered)) {
+    const before = last.get(said.record.id);
+    if (!before || after(before, said)) last.set(said.record.id, said);
+  }
+  return last;
+}
+
+/**
+ * The answer kept for a request, with each record as the server last told this device of it. `list`, `search` and `get` are
+ * kept apart, so one can hold a record older than another does. An edit made from the older one names a version the server
  * has passed, and an edit made from that edit would name the version the server is at, and replace what was saved there.
  */
 async function kept(request) {
-  const res = await (await caches.open('api')).match(request);
+  const person = await reader();
+  if (person === null) return offline();
+  let res = await (await caches.open('api')).match(request);
+  if (!res || !namesOf(res).includes(person)) res = await (await caches.open('apart')).match(apart(person, request));
   if (!res) return offline();
   const body = await res
     .clone()
     .json()
     .catch(() => null);
-  const newest = new Map();
-  for (const r of await answered()) if (!(newest.get(r.id)?.version >= r.version)) newest.set(r.id, r);
-  const latest = (r) => newest.get(r.id) ?? r;
-  if (body?.records) return Response.json({ ...body, records: body.records.filter((r) => r.deleted || !latest(r).deleted).map(latest) });
-  return body?.id ? Response.json(latest(body)) : res;
+  if (!body?.records && !body?.id) return res;
+  const last = await lastTold(await answersOf(person));
+  if (body.records) {
+    const records = body.records.filter((r) => last.has(r.id) && (r.deleted || !last.get(r.id).record.deleted));
+    return Response.json({ ...body, records: records.map((r) => last.get(r.id).record) });
+  }
+  if (last.has(body.id)) return Response.json(last.get(body.id).record);
+  return Response.json({ error: { code: 'not_found', message: `no record ${body.id}` } }, { status: 404 });
 }
 
 async function read(request) {
@@ -214,11 +365,264 @@ async function read(request) {
   try {
     const res = await api(request, { signal: AbortSignal.timeout(5000) });
     if (res.status >= 500) throw new Error(`server ${res.status}`);
+    if (res.ok) await makeRoom(request, res).catch(() => {}); // a full disk: the other person's is replaced
     if (res.ok) await cache.put(request, res.clone());
     return res;
   } catch {
     return kept(request);
   }
+}
+
+// ---- whole kinds: every record of a kind the app reads with records.all, kept here and brought up to date by its changes ----
+// A copy is one JSON entry of the `kinds` cache under its person and kind, and its `pages`, each an answer of the server
+// kept as the text it came as. So opening a large kind costs this worker nothing: it hands the texts on, and the page
+// reads them. (Measured in Chromium with 20 MB: 8 ms here, against 200 ms for one value in IndexedDB and 1.8 s for a row
+// each.) What changed since is in `tail`, a small page of its own, and what this device wrote since is in `own`.
+//
+// The server says when a copy is of no use any more, by an answer that is `fresh`: the copy's `mark` names its app,
+// person and kind and the last event in it. So nothing here knows of a purge, a restored database or another person,
+// but for one rule: a copy is only ever shown to the person it is of.
+
+const FOLD_BYTES = 1_000_000;
+const copyName = (person, kind) => `/_kinds/${person}/${kind}`;
+const kindsCache = () => caches.open('kinds');
+/** One at a time for each kind: a read brings the copy up to date, and a write the server took joins it after. */
+const onKind = (kind, run) => navigator.locks.request(`kind ${kind}`, run);
+
+/** The copy as it is kept: `{kind, mark, last, synced, asked, answered, names, tail: {records, gone}, own}`, or null. `own` has
+ * `{event_id, record, asked, answered}` for each write; `asked` and `answered` are as in `writeTimes`. */
+const copyAt = async (name) => (await (await kindsCache()).match(name))?.json();
+
+/** The copy with its pages as Blobs in `parts`; null when there is none, or not all of it, or nobody is known to be here. */
+async function copyOf(kind) {
+  const { person, out } = await who();
+  if (!person || out) return null;
+  try {
+    const cache = await kindsCache();
+    const copy = await copyAt(copyName(person, kind));
+    return copy ? { ...copy, person, parts: await Promise.all(copy.names.map(async (name) => (await cache.match(name)).blob())) } : null;
+  } catch {
+    return null; // the browser took a part of it, or keeps nothing here
+  }
+}
+
+/** What goes over the copy's pages: what changed since they were kept, then this device's own writes. */
+const over = ({ tail, own }) => [tail, ...own.map(({ record }) => (record.deleted ? { records: [], gone: [record.id] } : { records: [record], gone: [] }))];
+
+/** Every kind kept for whoever is here: `{kind, asked, told}`, where `told` has each record it holds as `lastTold` gives it. */
+async function copies() {
+  const { person } = await who();
+  const cache = await kindsCache().catch(() => null);
+  const kinds = ((await cache?.keys()) ?? []).map(({ url }) => new URL(url).pathname.split('/')).filter((at) => at[2] === person && at.length === 4);
+  const all = await Promise.all(kinds.map((at) => copyOf(at[3])));
+  return Promise.all(
+    all.filter(Boolean).map(async ({ kind, asked, answered, parts, tail, own }) => {
+      const told = new Map();
+      for (const page of [...(await Promise.all(parts.map(async (part) => JSON.parse(await part.text())))), tail]) {
+        for (const id of page.gone) told.delete(id);
+        for (const record of page.records) told.set(record.id, { record, asked, answered });
+      }
+      for (const { record, ...times } of own) told.set(record.id, { record, ...times });
+      return { kind, asked, told };
+    }),
+  );
+}
+
+/**
+ * Keeps a copy whose `parts` are its pages: a Blob is kept already, under the name in the same place of `names`, and
+ * a text is new. The entry that names the pages is put last, so a worker stopped midway, or a full disk, leaves the
+ * copy as it was before, which is whole. Then what no copy names goes.
+ */
+async function keepCopy({ person, parts, ...copy }) {
+  const cache = await kindsCache();
+  const entry = copyName(person, copy.kind);
+  try {
+    const names = [];
+    for (const [i, part] of parts.entries()) {
+      const kept = typeof part !== 'string';
+      names.push(kept ? copy.names[i] : `${entry}/${crypto.randomUUID()}`);
+      if (!kept) await cache.put(names[i], new Response(part));
+    }
+    await cache.put(entry, Response.json({ ...copy, names }));
+  } finally {
+    const names = (await copyAt(entry))?.names ?? [];
+    await drop((name) => name.startsWith(`${entry}/`) && !names.includes(name));
+  }
+  await dropOthers(); // somebody else may have signed in meanwhile
+}
+
+/** Forgets each entry and page whose name `goes`. */
+async function drop(goes) {
+  try {
+    const cache = await kindsCache();
+    for (const { url } of await cache.keys()) if (goes(new URL(url).pathname)) await cache.delete(url);
+  } catch {} // a browser that keeps nothing here
+}
+
+/** Forgets every copy that is not of the person who is here, and each of them once nobody is signed in. */
+async function dropOthers() {
+  const { person, out } = await who();
+  await drop((name) => out || !name.startsWith(copyName(person, '')));
+}
+
+/**
+ * Before this worker takes over: a worker from before the kept kinds, in charge after a release was taken back, brought no copy
+ * up to date and let none go when a sign-in ended. It does not answer this message, and then every copy goes.
+ */
+async function dropUnkept() {
+  if (!(await (await kindsCache()).keys()).length) return;
+  const { port1, port2 } = new MessageChannel();
+  const answer = new Promise((resolve) => {
+    port1.onmessage = () => resolve(true);
+    setTimeout(resolve, 2000);
+  });
+  self.registration.active?.postMessage({ type: 'KEEPS_KINDS' }, [port2]);
+  if (!(await answer)) await drop(() => true);
+}
+self.addEventListener('install', (event) => event.waitUntil(dropUnkept().catch(() => {})));
+
+/** One answer of the server, `{res, text}`: 5 seconds for it to begin, as for any read, and 30 more for its up to 4 MB. */
+async function changedSince(kind, mark) {
+  const abort = new AbortController();
+  let timer = setTimeout(() => abort.abort(), 5000);
+  try {
+    const res = await api(`/api/changed?${new URLSearchParams({ kind, ...(mark && { after: mark }) })}`, { signal: abort.signal });
+    clearTimeout(timer);
+    timer = setTimeout(() => abort.abort(), 30_000);
+    if (res.status >= 500) throw new Error(`server ${res.status}`);
+    return { res, text: res.ok && (await res.text()) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The copy brought up to date by the server, and whether that `changed` it, or its refusal as `{refused}`. Throws when the server cannot be asked. */
+async function syncCopy(kind) {
+  let copy = await copyOf(kind);
+  let began = false; // the kind is being read from the start
+  let changed = false;
+  for (let more = true; more;) {
+    const { res, text } = await changedSince(kind, copy?.mark);
+    if (!res.ok) return { refused: res };
+    const page = JSON.parse(text);
+    more = page.more;
+    changed ||= page.fresh || page.records.length > 0 || page.gone.length > 0;
+    if (page.fresh) {
+      began = true;
+      copy = { kind, person: res.headers.get('handroll-person'), names: [], parts: [], tail: { records: [], gone: [] } };
+    }
+    // What this device wrote was in the server's records before it asked for them, so the copy needs it no more.
+    copy = { ...copy, mark: page.mark, last: page.last, synced: page.synced, ...times(res), own: [] };
+    if (began) copy.parts.push(text);
+    else copy.tail = laid(copy.tail, page);
+  }
+  return { copy, changed };
+}
+
+/** One page that says what `page` and then `next` say. */
+const laid = (page, next) => {
+  const said = new Set([...next.records.map((r) => r.id), ...next.gone]);
+  return {
+    records: [...page.records.filter((r) => !said.has(r.id)), ...next.records],
+    gone: [...new Set([...page.gone.filter((id) => !said.has(id)), ...next.gone])],
+  };
+};
+
+/**
+ * Answers a page's `GET /api/changed?kind=`: every page of the kind at once, `{pages, synced}`, up to date when the server
+ * can be asked and as last kept when not. Then `newer` has the records of the kind that `get` or `list` was told of
+ * since: an edit must be made from the last this device was told (`kept`).
+ */
+async function readKind(kind) {
+  return onKind(kind, async () => {
+    let copy;
+    let newer = [];
+    try {
+      const read = await syncCopy(kind);
+      if (read.refused) {
+        // The app may no longer read it, so it is not read offline either.
+        if (read.refused.status === 403) await drop((name) => name.split('/')[3] === kind);
+        return read.refused;
+      }
+      copy = read.copy;
+      // A full disk, or a browser that keeps nothing, still gets the answer. The copy from before stays only if nothing has
+      // changed since: it would bring back what the page has just shown deleted.
+      await keepCopy(copy).catch(() => read.changed && drop((name) => name.split('/')[3] === kind));
+    } catch {
+      copy = await copyOf(kind);
+      if (!copy) return offline();
+      const theirs = () => reader().then(answersOf);
+      if ((await answers(await theirs()).catch(() => [])).some(({ record }) => record.kind === kind))
+        newer = [...(await lastTold(await theirs())).values()].filter((said) => said.loose && said.record.kind === kind).map((said) => said.record);
+    }
+    const pages = [...copy.parts, ...over(copy).map((page) => JSON.stringify(page))];
+    const body = new Blob([
+      '{"pages":[',
+      ...pages.flatMap((page, i) => (i ? [',', page] : [page])),
+      `],"newer":${JSON.stringify(newer)},"synced":${copy.synced}}`,
+    ]);
+    return new Response(body, { headers: { 'content-type': 'application/json' } });
+  });
+}
+
+/**
+ * After an answer: takes what changed out of the pages kept before it, once that is much, or once a record is gone, whose
+ * words are then on this device no more.
+ */
+async function foldKind(kind) {
+  await onKind(kind, async () => {
+    const copy = await copyOf(kind);
+    const big = copy && JSON.stringify(copy.tail).length > FOLD_BYTES;
+    if (!big && !copy?.tail.gone.length) return;
+    const said = new Set([...copy.tail.records.map((r) => r.id), ...copy.tail.gone]);
+    const parts = [];
+    const names = [];
+    for (const [i, part] of copy.parts.entries()) {
+      const page = JSON.parse(await part.text());
+      const records = page.records.filter((r) => !said.has(r.id));
+      if (records.length === page.records.length) parts.push(part);
+      else parts.push(JSON.stringify({ records, gone: page.gone }));
+      names.push(copy.names[i]);
+    }
+    if (big) parts.push(JSON.stringify({ records: copy.tail.records, gone: [] }));
+    await keepCopy({ ...copy, parts, names, tail: { records: big ? [] : copy.tail.records, gone: [] } });
+  });
+}
+
+/**
+ * A write or an undo the server took joins the copy of its kind at once, so a read with no signal just after has it. The
+ * copy has it already when it goes as far as the write's event. Resolves once it is the next thing to happen to the
+ * copy, before the page has the answer, to `{done}`, which settles when it is kept. A copy it cannot be kept in would be
+ * wrong from now on, so that one goes.
+ */
+async function taken(res) {
+  const { record, event_id } =
+    (res.ok &&
+      (await res
+        .clone()
+        .json()
+        .catch(() => null))) ||
+    {};
+  const person = res.headers.get('handroll-person');
+  if (!record?.kind || !person) return {};
+  const name = copyName(person, record.kind);
+  const done = onKind(record.kind, async () => {
+    const cache = await kindsCache();
+    const copy = await copyAt(name);
+    if (!copy || event_id <= copy.last) return;
+    // Two tabs' answers can come in another order than their writes.
+    if (copy.own.some((o) => o.record.id === record.id && o.event_id > event_id)) return;
+    copy.own = [...copy.own.filter((o) => o.record.id !== record.id), { event_id, record, ...writeTimes(res, record) }];
+    await cache.put(name, Response.json(copy)).catch(() => cache.delete(name));
+    await dropOthers(); // somebody else may have signed in meanwhile
+  }).catch(() => {});
+  return { done };
+}
+
+async function undo(event) {
+  const res = await api(event.request);
+  event.waitUntil((await taken(res)).done);
+  return res;
 }
 
 // ---- writes: Workbox's Queue for storage and Background Sync, with our own replay ----
@@ -285,7 +689,10 @@ async function followsQueued(request) {
   if (!write?.version) return false;
   const queued = await Promise.all((await mine()).map((entry) => recordWrite(entry.request)));
   if (!queued.some((w) => w?.id === write.id && w.version + 1 === write.version)) return false;
-  return !(await answered()).some((r) => r.id === write.id && r.version >= write.version);
+  // Only what this person was told: a version another person read here is not one this write can have been made from. While the
+  // worker knows no name that is as `reader` has it, and with nobody at all a write follows: refused, the person hears of it.
+  const told = await answersOf((await who()).person ?? (await reader()));
+  return !((await lastTold(told)).get(write.id)?.record.version >= write.version);
 }
 
 // The answer to the last refused write of a record, in the `refused` cache while other writes wait, so a flush cut short
@@ -393,6 +800,7 @@ async function flush(why) {
         if (res.status >= 400) await refuse(head, res.status, await res.json().catch(() => null), saved);
         else {
           if (write) saved.set(write.id, write.version + 1);
+          if (write) await (await taken(res)).done; // before it leaves the queue, so a read has it from one or the other
           const url = new URL(head.request.url);
           // Delivered: keep it, so the file still shows offline once it has left the queue. A full cache is no reason to send it again.
           if (res.ok && isFile(url)) await keepFile(url, await fileAnswer(head.request)).catch(() => {});
@@ -421,6 +829,7 @@ async function write(event) {
     person = res.headers.get('handroll-person') ?? person; // who it was sent as, which the worker may not have known
     // Not a refusal of the write itself: queue it, so it is sent once the sign-in or the pause is over.
     if (later(res.status)) throw new Error(`server ${res.status}`);
+    if (!isFile(event.request.url)) event.waitUntil((await taken(res)).done);
     return res;
   } catch {
     let at;
@@ -467,12 +876,21 @@ async function fileAnswer(request) {
   return new Response(await request.clone().blob(), { headers });
 }
 
-/** Keeps a whole file under its path alone (an upload's `?kind=` is not part of it), newest last; past the cap the oldest goes. */
+/**
+ * Keeps a whole file under its path alone (an upload's `?kind=` is not part of it), newest last; past the cap the oldest goes.
+ * The bytes under an id never change, so one copy serves everyone it was answered for, and names them all. An upload
+ * this device sent went as the person who is here.
+ */
 async function keepFile(url, res) {
   const cache = await caches.open('files');
   const key = new URL(url).pathname;
+  const now = await who();
+  const before = await cache.match(key);
+  const names = new Set([...(before ? namesOf(before) : []), res.headers.get('handroll-person') ?? now.person].filter(Boolean));
+  const headers = new Headers(res.headers);
+  if (names.size) headers.set('handroll-person', [...names].join());
   await cache.delete(key); // so a file kept again counts as the newest
-  await cache.put(key, res);
+  await cache.put(key, new Response(res.body, { headers }));
   const keys = await cache.keys(); // in the order they were put
   for (const old of keys.slice(0, Math.max(0, keys.length - FILES_CACHE_ENTRIES))) await cache.delete(old);
 }
@@ -512,10 +930,16 @@ async function readFile(request) {
     // The whole file whatever the Range, so it can be kept. The timeout covers the wait for an answer, not the bytes.
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 5000);
-    res = await fetch(url.href, { signal: abort.signal }).finally(() => clearTimeout(timer));
+    // The browser keeps a file for a year in a cache of its own, by its address: so each person asks at one of their own,
+    // and with nobody known the server itself is, which says who is here: an app can ask for all else past this worker.
+    const { person, out } = await who();
+    const { signal } = abort;
+    const asked = person && !out ? fetch(`${url.pathname}?for=${person}`, { signal }) : api(url.pathname, { cache: 'no-cache', signal });
+    res = await asked.finally(() => clearTimeout(timer));
     if (res.status >= 500) throw new Error(`server ${res.status}`);
   } catch {
-    return ranged(request, (await (await caches.open('files')).match(url.pathname)) ?? offline());
+    const kept = await (await caches.open('files')).match(url.pathname);
+    return ranged(request, kept && namesOf(kept).includes(await reader()) ? kept : offline());
   }
   if (res.status === 200) await keepFile(url, res.clone()).catch(() => {}); // a full disk still gets the answer
   return ranged(request, res);
@@ -631,6 +1055,15 @@ self.addEventListener('fetch', (event) => {
     if (event.request.method === 'GET') return event.respondWith(read(event.request));
     return event.respondWith(write(event));
   }
+  if (url.pathname === '/api/undo') return event.respondWith(undo(event));
+  // One that names a mark was begun with the server, by a page this worker was not yet in charge of: it goes on there.
+  if (url.pathname === '/api/changed' && url.searchParams.has('after')) return;
+  if (url.pathname === '/api/changed') {
+    const kind = url.searchParams.get('kind');
+    const answer = readKind(kind);
+    event.respondWith(answer);
+    return event.waitUntil(answer.then(() => foldKind(kind)).catch(() => {}));
+  }
   if (url.pathname.startsWith('/api/') && event.request.method === 'GET') return event.respondWith(read(event.request));
 });
 
@@ -649,6 +1082,8 @@ async function claim() {
 self.addEventListener('activate', (event) => {
   known = undefined; // read while the worker before this one was in charge, which may have seen a sign-in since
   event.waitUntil(claim());
+  event.waitUntil(dropOthers());
+  event.waitUntil(nameKept().catch(() => {}));
   keepLibraries();
 });
 
@@ -665,6 +1100,7 @@ self.addEventListener('message', (event) => {
   if (type === 'REPORTED') event.waitUntil(noticing(() => markReported(event.data.id)));
   if (type === 'HANDED') event.waitUntil(noticing(() => markHanded(event.data.id, event.source.id)).then(() => event.ports[0].postMessage(null)));
   if (type === 'TOLD') event.waitUntil(noticing(async () => (await rejected()).delete(event.data.id)));
+  if (type === 'KEEPS_KINDS') event.ports[0].postMessage(true);
   if (type === 'COUNT') event.waitUntil(shown().then((list) => event.ports[0].postMessage(list.length)));
   if (type === 'SHARED') event.waitUntil(waitingShare().then((share) => event.ports[0].postMessage(share)));
   if (type === 'SHARED_TAKEN') event.waitUntil(caches.delete('shared'));

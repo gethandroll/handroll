@@ -2,7 +2,7 @@
 import { IMAGE_SITES, type AppGrants } from '../contract';
 
 /** The grants of a page that has none: a stranger's, and a demo's. */
-export const NO_GRANTS: AppGrants = { records: {}, share_target: false, camera: false, microphone: false, location: false };
+export const NO_GRANTS: AppGrants = { records: {}, share_target: false, camera: false, microphone: false, location: false, widget: null };
 
 const PICTURE_SITES = IMAGE_SITES.map((site) => ` https://${site}`).join('');
 

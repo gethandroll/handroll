@@ -502,7 +502,10 @@ async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>
     .bind(appId, session.owner, Date.now())
     .all<{ token_hash: string; name: string; created: number; last_used: number | null }>();
   return Promise.all(
-    results.map(async ({ token_hash, ...device }) => ({ hash: token_hash, view: { id: await sha256Hex(token_hash), ...device } satisfies DeviceView })),
+    results.map(async ({ token_hash, ...device }) => ({
+      hash: token_hash,
+      view: { id: await sha256Hex(token_hash), kind: 'browser' as const, ...device } satisfies DeviceView,
+    })),
   );
 }
 

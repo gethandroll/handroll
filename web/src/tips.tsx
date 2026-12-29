@@ -1,6 +1,6 @@
 import type { Tip, TipAnswer, TipView } from '../../src/contract';
 import { api, send } from './api';
-import { installLink } from './install';
+import { installLink, phoneHere, useInstall } from './install';
 import { Link, Problem, useAction } from './ui';
 
 // The card for a tip in a new person's first four weeks, and its words. Loaded only for someone in those weeks or with
@@ -59,6 +59,41 @@ const CARDS: Record<Tip, (app: TipView['app'], agent: boolean) => Words> = {
     `/apps/${a!.slug}?tip=review`,
   ],
 };
+
+// Whether this phone has had the card below. A phone has the app or not, whoever is signed in, so the phone remembers.
+const PLAY = 'handroll.play-offer';
+const offered = () => {
+  try {
+    return localStorage.getItem(PLAY) === '1';
+  } catch {
+    return true; // nothing could remember "Not now"
+  }
+};
+const keepOffered = () => {
+  try {
+    localStorage.setItem(PLAY, '1');
+  } catch {}
+};
+
+/** Handroll's own Android app, offered once on a phone that does not have it, when Home has no tip to show. */
+export function PlayCard({ href, done }: { href: string; done: () => void }) {
+  useInstall(); // redraws once Chrome says that Handroll is installed
+  if (!href || offered() || phoneHere() !== 'Android') return null;
+  return (
+    <section class="card" aria-labelledby="play">
+      <h2 id="play">Put Handroll on your phone</h2>
+      <p>Your apps, and anything waiting for your yes, one tap from your home screen.</p>
+      <div class="row">
+        <a class="button" href={href} onClick={keepOffered}>
+          Open Google Play
+        </a>
+        <button type="button" class="link" onClick={() => (keepOffered(), done())}>
+          Not now
+        </button>
+      </div>
+    </section>
+  );
+}
 
 const answerTip = (tip: Tip, answer: TipAnswer, init?: RequestInit) => send(api.tip.answer.$post({ json: { tip, answer } }, { init }));
 

@@ -19,28 +19,33 @@ export const nonceOf = () => btoa(String.fromCharCode(...crypto.getRandomValues(
 export const SECURITY = { 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'cross-origin-opener-policy': 'same-origin' };
 
 /**
- * The sha-256 of each inline script in `html`, base64, as a CSP hash source. The browser hashes the text it parsed,
+ * What `appPage` must know of `html` before it writes: which of `selectors` match an element of its head, and
+ * the sha-256 of each inline script, base64, as a CSP hash source. The browser hashes the text it parsed,
  * and its parser turns CRLF and lone CR into LF first, so the text is hashed that way too. A `<script src>` runs its
  * file, never its text, so it adds nothing. Nor does a text the browser could take as speculation rules, whatever its tag's
  * type: the page's code could put it in a tag of its own, and the browser would then fetch any address the rules name.
  */
-async function inlineScriptHashes(html: string) {
+async function readPage(html: string, selectors: string[]) {
+  const present = new Set<string>();
   const texts: string[] = [];
+  let headless = true; // so far: neither a <head> nor a <body> tag
   let inline = false;
-  await new HTMLRewriter()
-    .on('script', {
-      element(e) {
-        inline = !e.hasAttribute('src');
-        if (inline) texts.push('');
-        e.onEndTag(() => void (inline = false));
-      },
-      text(t) {
-        if (inline) texts[texts.length - 1] += t.text;
-      },
-    })
-    .transform(new Response(html))
-    .arrayBuffer();
-  return [...new Set(await Promise.all(texts.filter((text) => !mayBeRules(text)).map(scriptHash)))];
+  let rewriter = new HTMLRewriter().on('head, body', { element: () => void (headless = false) }).on('script', {
+    element(e) {
+      inline = !e.hasAttribute('src');
+      if (inline) texts.push('');
+      e.onEndTag(() => void (inline = false));
+    },
+    text(t) {
+      if (inline) texts[texts.length - 1] += t.text;
+    },
+  });
+  for (const selector of selectors)
+    rewriter = rewriter
+      .on(`head ${selector}`, { element: () => void present.add(selector) })
+      .on(selector, { element: () => void (headless && present.add(selector)) });
+  await rewriter.transform(new Response(html)).arrayBuffer();
+  return { present, scriptHashes: [...new Set(await Promise.all(texts.filter((text) => !mayBeRules(text)).map(scriptHash)))] };
 }
 
 const IMPORT_MAP_KEYS = ['imports', 'scopes', 'integrity'];
@@ -170,6 +175,12 @@ const styleNonceShim = (nonce: string) =>
   `{const n="${nonce}",d=Document.prototype,c=d.createElement,s=d.createElementNS,f=(e)=>(e instanceof HTMLStyleElement&&(e.nonce=n),e);d.createElement=function(){return f(c.apply(this,arguments))};d.createElementNS=function(){return f(s.apply(this,arguments))}}`;
 
 /**
+ * Raised when `appPage` puts other tags on a page, or puts them elsewhere: it is part of each page's revision in the service
+ * worker, so an installed app then fetches its pages again. Without that it would keep them with the old tags.
+ */
+export const PAGE_TAGS = 1;
+
+/**
  * An app's page: its own HTML with the platform's script, styles and tags, under a policy made for this response.
  * `head` is added at the start of the page's head, and each of `defaults` at its end unless the page has its own. `shim`
  * is more code for the platform's script: it sits in a <script>, so it holds no `<`, and its hash is in the policy.
@@ -198,53 +209,49 @@ export async function appPage({
   const nonce = nonceOf();
   const shim = styleNonceShim(nonce) + deviceGuard(grants) + (more && `;${more}`);
   const first = `<script>${shim}</script>`;
+  // The theme colour and the icons are defaults: each is added only if the app's head has none.
+  const fallbacks: Record<string, string> = {
+    'meta[name="theme-color"]': `<meta name="theme-color" content="${accent}">`,
+    'link[rel~="icon"]': '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
+    ...defaults,
+  };
+  const { present, scriptHashes } = await readPage(source, Object.keys(fallbacks));
+  const missing = Object.keys(fallbacks)
+    .filter((selector) => !present.has(selector))
+    .map((selector) => fallbacks[selector])
+    .join('');
   // The accent sits in a layer of its own, above the base stylesheet's default and below every rule of the app's,
   // layered or not: an app that sets its own --accent inside an @layer still wins.
   const added = `<meta property="csp-nonce"><style nonce="${nonce}">@layer ui-sdk,handroll,handroll-accent;@layer handroll-accent{:root{${accentVars(accent)}}}</style>${head}<script type="module" src="/_handroll/client.js"></script>`;
   const res = new Response(source, {
     headers: {
       'content-type': contentType,
-      'content-security-policy': csp(nonce, [await scriptHash(shim), ...(await inlineScriptHashes(source))]),
+      'content-security-policy': csp(nonce, [await scriptHash(shim), ...scriptHashes]),
       'permissions-policy': permissionsPolicy(grants),
       'cache-control': 'no-cache',
       ...SECURITY,
       ...headers,
     },
   });
-  // The theme colour and the icons are defaults: each is added at the end of <head> only if the app's head has none.
-  const missing: Record<string, string> = {
-    'meta[name="theme-color"]': `<meta name="theme-color" content="${accent}">`,
-    'link[rel~="icon"]': '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
-    ...defaults,
-  };
-  const present = new Set<string>();
   // The platform's script goes before the first element, so it runs before any script of the page's, whether or not the
-  // page has a <head> or an <html> tag. A page with no element gets it at its end. Nothing precedes a <!doctype>.
+  // page has a <head> or an <html> tag. The rest goes in the <head> tag, the defaults at its end. A page with none gets it
+  // all before the first element that is not <html>, where the browser starts the head it makes itself, unless text comes
+  // first. A page with no element gets it at its end. Nothing precedes a <!doctype>.
+  let started = false;
   let placed = false;
-  let rewriter = new HTMLRewriter()
-    .onDocument({ end: (end) => void (placed || end.append(first, { html: true })) })
+  const rewriter = new HTMLRewriter()
+    .onDocument({ end: (end) => void end.append((started ? '' : first) + (placed ? '' : added + missing), { html: true }) })
     .on('*', {
       element: (e) => {
-        if (!placed) e.before(first, { html: true });
+        if (!started) e.before(first, { html: true });
+        started = true;
+        if (placed || e.tagName === 'html') return;
         placed = true;
-      },
-    })
-    .on('head', {
-      element: (e) => {
+        if (e.tagName !== 'head') return void e.before(added + missing, { html: true });
         e.prepend(added, { html: true });
-        e.onEndTag(
-          (end) =>
-            void end.before(
-              Object.entries(missing)
-                .filter(([s]) => !present.has(s))
-                .map(([, tag]) => tag)
-                .join(''),
-              { html: true },
-            ),
-        );
+        e.onEndTag((end) => void end.before(missing, { html: true }));
       },
     });
-  for (const selector of Object.keys(missing)) rewriter = rewriter.on(`head ${selector}`, { element: () => void present.add(selector) });
   // The app's own <style> tags get the nonce, so a hand-written page works without knowing it. Its scripts carry none:
   // a file on the app's origin runs by 'self', an inline one by its hash, and one from any other host does not run.
   return rewriter

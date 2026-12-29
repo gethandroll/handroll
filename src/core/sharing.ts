@@ -372,6 +372,7 @@ export const sharing: SharingCore = {
           accent: row.accent,
           owner_name: name,
           shares: appGrantsOf(row.grants).share_target,
+          widget: appGrantsOf(row.grants).widget !== null,
           report: reportOf(env.ABUSE_EMAIL, row.name, url),
         });
       }

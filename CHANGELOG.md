@@ -2,6 +2,24 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## What a device keeps is kept for each person, and more for 3D
+
+When two people use one browser, the second no longer sees offline what the first had opened in an app: records and files kept on the device are shown only to the person known to have received them. One whose reader is not known is shown only where it can be just one person's. After a sign-in whose name the device could not learn, an app shows nothing kept until it has heard from the server once.
+
+A page written without a `<head>` tag, as finished games often are, now works offline, can save with Handroll, and gets the app's colour and icon. Every installed app gets one update for this.
+
+`three-addons@0.187.0` is a new library beside `three`. It reads models compressed with Draco or Meshopt and models with their pictures inside, draws KTX2 pictures, and adds glow, soft shadows, light for metal and orbit controls.
+
+A game made with Godot 4 or Unity 6 now fits: the guide has steps for each. A Godot game's engine file is over the 25 MB a file may hold, so it is packed, and a few lines in the page unpack it.
+
+One `put` takes at most 4 MB of records, or 2 MB with an idempotency key, and a larger one is refused with a 413. A page of records, a search, the feed and an export's reads end at 4 MB, so a page may hold fewer records than its limit: only a `cursor` of `null` is the end. A search has a `cursor` too. If a script or agent of yours takes a short page for the last one, change it before you deploy.
+
+The server can hand an app a whole kind of records and then only what changed, at `/api/changed`, and the offline worker keeps it. Nothing in the data client uses it yet.
+
+A notification shows Handroll's icon where Android showed a grey letter. Stowaway no longer misses records when a page ends early; copies already added change only when they are updated.
+
+If you deployed before this: the migration `0023_widget_keys.sql` adds a column for home screen widgets, which nothing uses yet, and there is no new secret. The version before works on the new database. Two vars are new and empty by default, `PLAY_LINK` and `TESTFLIGHT_LINK`: with your own phone apps, Settings links to them, and Home offers somebody new the Android one, once. Going back to the version before stops serving `three-addons`, so an app that loads it may not start, also where it is installed. It also shows one person's kept records to another on a shared browser again.
+
 ## Pictures from four sites only, and easier installs and sign-up
 
 An app's page shows a picture from another site only when it comes from `i.ytimg.com`, `image.tmdb.org`, `thumb.wikimedia.org` or `upload.wikimedia.org`; the list is `IMAGE_SITES` in `src/contract.ts`. A picture's address can carry a record out, and any site was allowed before. Pictures from other sites that nobody saved into the app go blank, and so do street maps made of another site's tiles. A page also shows no file in a frame, an `object` or an `embed`, its own files included: use the pdfjs library for a PDF. `write_app_files` and `git_sync` tell an agent of each such picture and frame, and `import_pictures` saves pictures into an app's records.

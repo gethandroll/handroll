@@ -27,6 +27,37 @@ Object.defineProperty(P, k, d.set ? { set: now } : { value: now });
 6. **Saves** may stay in `localStorage`, on one device; old ones stay behind. To follow the player, use a `save` record, one a person in a shared app.
 7. **Play it upright on a phone's screen**: all in view, quiet when hidden. If it only has keys or a mouse, add touch in plain listeners that do what its keys do.
 
+## A game made in Godot
+
+It needs a shell that reaches Handroll: git sends its files. Of the 7 points above, 3 and 4 do not come up.
+
+1. **Export for Web without threads**, as `index.html`: Thread Support (Godot 4.3 or newer), Extensions Support and Progressive Web App off; in Godot 3, export type Regular. Use the Compatibility renderer. At most 50 MB in all.
+2. **Pack each file over 25 MB, after every export.** Godot 4's `index.wasm` always is; Godot 3's is not. `gzip -9f index.wasm` leaves only `index.wasm.gz`, as small as it gets. Put this first in the `<head>` of `index.html`, with every packed file in `packed`:
+
+```html
+<script>{
+const packed = ['index.wasm'], get = window.fetch;
+window.fetch = async (file, init) => {
+  const { href, pathname } = new URL(file.url ?? file, location.href);
+  if (!packed.some((name) => pathname.endsWith('/' + name))) return get(file, init);
+  const res = await get(href + '.gz', init);
+  if (!res.ok) return res;
+  return new Response(res.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/wasm' } });
+};
+}</script>
+```
+
+3. **`JavaScriptBridge.eval` is refused**; `JavaScriptBridge.get_interface` works.
+4. **Play it in the preview past its first screen**, by touch.
+
+### Unity 6
+
+As for Godot, except:
+
+1. **Set Compression Format to Disabled** in the Web player's Publishing Settings. A compressed build does not start here, and may not say so.
+2. The large files are `.wasm` and `.data`, under `Build/`.
+3. **"trying to suspend without WebAssembly.promising" at a touch** is a fault of Unity 6000.7.0f1 in Chrome. Put `<script>delete WebAssembly.promising;</script>` first in the `<head>`.
+
 ## An app with a server
 
 1. **Read the code**; note a total to compare later.
@@ -50,8 +81,8 @@ Handroll runs no build. **With a shell that reaches Handroll**, build there and 
 
 ## Bring the entries
 
-1. Read the database or an export; only the user can export what a browser keeps.
-2. **Before the first publish**, write them with `put_app_records`: 100 a call, each with its own `idempotency_key`, at most 120 records a minute. The script's `onRecord` does not run for these: call `run_script` once after publishing.
+1. Read the database or an export; only the user can export a browser's.
+2. **Before the first publish**, write them with `put_app_records`: at most 100 or 2 MB a call, each with its own `idempotency_key`, at most 120 records a minute. The script's `onRecord` does not run for these: then call `run_script` once.
 3. Compare the totals. Pictures on the web: `import_pictures`. Others: as `git` says.
 
 A preview opened before the import starts again with `records: 'copy'`: it copies the newest 2,000.
