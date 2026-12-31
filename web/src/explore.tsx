@@ -91,7 +91,7 @@ function AsItIs({ slug, example, name, devices }: Idea) {
           <p class="muted">It goes on your home screen in a minute, and you can ask for changes any time after.</p>
           <DeviceLine devices={devices} />
           {inApp() ? (
-            <a class="button" href={`${OUT}/explore/${slug}%23add`}>
+            <a class="button" href={`${OUT}to=/explore/${slug}%23add`}>
               Get it in your browser
             </a>
           ) : (

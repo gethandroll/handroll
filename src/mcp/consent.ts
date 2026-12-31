@@ -403,7 +403,7 @@ interface Entrance {
   reviewing: boolean;
 }
 
-type Asked = ReturnType<typeof askedFor>;
+type Asked = Awaited<ReturnType<typeof askedFor>>;
 
 /**
  * The page for someone signed out. While sign-up is open, making an account comes first and signing in second, since a
@@ -602,7 +602,7 @@ consentRoutes.get('/oauth/authorize', async (c) => {
   const request = await api.parseAuthRequest(c.req.raw);
   const details = await api.describeConsent(request);
   const session = await auth.session(c.env, c.req.raw);
-  const asked = askedFor(getCookie(c, ASKED_COOKIE));
+  const asked = await askedFor(c.env, getCookie(c, ASKED_COOKIE));
   if (!session) {
     const state = await signup.state(c.env);
     const entrance = { door: doorOf(state), site_key: c.env.TURNSTILE_SITE_KEY, policies: c.env.POLICIES === 'true', reviewing: review.enabled(c.env) };
@@ -687,7 +687,7 @@ consentRoutes.post('/oauth/authorize', async (c) => {
     redirectUri: approved.request.redirectUri,
     shared: isSharedClient(approved.request.clientId),
   };
-  const asked = askedFor(form.get('demo')); // nothing when the box was unticked
+  const asked = await askedFor(c.env, form.get('demo')); // nothing when the box was unticked
   const chosen = form.get('reach') === 'all' ? null : form.get('reach') === 'some' ? form.getAll('app').map(String) : await auth.replacedReach(c.env, client);
   // The agents row, and with it `agentId` in the props, is created when the client redeems the code (routes.ts).
   const { redirectTo } = await api.completeAuthorization({
@@ -721,7 +721,7 @@ async function missed(c: C, session: Extract<Actor, { type: 'session' }>, { demo
   } catch (error) {
     const known = asCoreError(error);
     if (!known) console.error('a demo was not added', error);
-    return `${demo.app.name} was not added. ${known?.message ?? 'Something went wrong.'} You can add it later from Explore in Handroll.`;
+    return `${demo.app.name} was not added. ${known?.message ?? 'Something went wrong.'} You can add it later from ${demo.explore ? 'Explore in Handroll' : 'the page you tried it on'}.`;
   }
 }
 

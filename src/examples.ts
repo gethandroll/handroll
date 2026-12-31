@@ -35,15 +35,19 @@ for (const [source, text] of Object.entries(sources)) {
 }
 
 /** An example with samples to start from, which anyone may use with no account: a demo (src/hosting/public.ts). */
-export type Demo = Example & { samples: Sample[] };
+export type Demo = Example & {
+  samples: Sample[];
+  /** Whether Explore has the app too. */
+  explore: boolean;
+};
 
 /** The username demos are under, one nobody can take (src/core/reserved-names.ts). */
 export const DEMO_USER = 'handroll';
 
-/** The demo of the example called `name`, or null. */
+/** The demo of the example called `name`, or null. `demoAt` in src/core/try-pages.ts knows the try pages too. */
 export function demoOf(name: string): Demo | null {
   const example = Object.hasOwn(examples, name) ? examples[name] : undefined;
-  return example?.samples ? { ...example, samples: example.samples } : null;
+  return example?.samples ? { ...example, samples: example.samples, explore: true } : null;
 }
 
 /** The host of the demo called `name`: the page people open, or with `frame` the app inside it. */

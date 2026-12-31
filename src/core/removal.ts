@@ -61,6 +61,7 @@ const OWNED = [
   'grant_codes',
   'copies',
   'exported_apps',
+  'try_pages',
   'tester_feedback',
   'routines',
   'record_files',
@@ -166,7 +167,7 @@ export const removal: RemovalCore = {
       // A checkout that finished after the cancel left a subscription nobody cancelled: start again, and it is.
       guard(across, 'NOT EXISTS (SELECT 1 FROM plans WHERE owner = ?1 AND subscription IS NOT NULL AND subscription IS NOT ?2)', owner, cancelled),
       across.prepare('DELETE FROM challenges WHERE id = ?').bind(challengeId),
-      across.prepare('UPDATE users SET removed = ?, recovery_hash = NULL WHERE id = ?').bind(now, owner),
+      across.prepare('UPDATE users SET removed = ?, recovery_hash = NULL, try_pages = 0 WHERE id = ?').bind(now, owner),
       // A link another owner gave stays spent, pointing at no app; a join invite the owner used stays used, by nobody.
       across.prepare(`UPDATE copies SET used_by_app = NULL WHERE used_by_app IN (${OWNER_APPS})`).bind(owner),
       across.prepare('UPDATE invites SET used_by = NULL WHERE used_by = ?').bind(owner),

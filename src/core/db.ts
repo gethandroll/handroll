@@ -28,6 +28,9 @@ const DIRECTORY = [
   'push_subscriptions',
   'native_push_devices',
   'signup',
+  // Found by its name before anyone knows whose it is (src/core/try-pages.ts).
+  'try_pages',
+  'try_names',
 ] as const;
 const OWNED = [
   // The apps a limited agent may reach (src/core/reach.ts).

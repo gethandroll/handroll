@@ -903,6 +903,14 @@ dialog h2 {
   gap: 8px;
   margin: 0;
 }
+/* "Add to Home Screen", in the iOS app, leaves the name no room beside it. */
+.links-under,
+.links-under .apphead-links {
+  flex-flow: row wrap;
+}
+.links-under .apphead-links {
+  flex-basis: 100%;
+}
 
 .plainlist {
   padding-left: 1.2rem;

@@ -132,7 +132,7 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 
 | Table | One row per | Notable columns |
 |---|---|---|
-| `users` | Owner | `username` (unique; the `<user>` in app hosts), `admin`, `suspended`, `invited_by`, `recovery_hash`, `terms` (accepted or told of), `joined_via`, `removed` (row stays, name taken), `week_one_asked` |
+| `users` | Owner | `username` (unique; the `<user>` in app hosts), `admin`, `suspended`, `invited_by`, `recovery_hash`, `terms` (accepted or told of), `joined_via`, `removed` (row stays, name taken), `week_one_asked`, `try_pages` |
 | `passkeys` | Passkey | `public_key`, `counter`, `name` |
 | `challenges` | WebAuthn challenge | `purpose`, `expires` |
 | `sessions` | Super app session | `token_hash`, `passkey_id` (removing it ends the session), `expires` |
@@ -140,7 +140,7 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `members` | Person in another's app | `app_id`, `owner` (the app's), `member`, `joined`, `ended`. `member` on a token, code or subscription: who holds it, null for the owner |
 | `signup` | The one open sign-up row | `open`, `spots`. Starts closed |
 | `grant_codes` | One-time app sign-in code | `app_id`, `actor_id`, `state_hash`, `path`, `expires` (60 s) |
-| `settings` | Owner | `gates` (`create_app`, `change_kinds`, `change_grants`, `sensitive_grants`, `publish`), `preferences` (1,500 characters), `tips` (`{}` from day 32) |
+| `settings` | Owner | `gates` (`create_app`, `change_kinds`, `change_grants`, `sensitive_grants`, `publish`), `preferences`, `tips` (`{}` from day 32) |
 | `agents` | Connected agent | `name`, `client_id`, `grant_id` (grant in KV), `redirect_uri`, `revoked`, `limited` |
 | `agent_apps` | App a limited agent reaches | `agent_id`, `app_id` |
 | `app_tokens` | Installed-app, preview or repo token, widget's key or its one-time code | `type`, `app_id`, `actor_id`, `expires`, `revoked`, `opened`, `phone` (hash of a widget's browser cookie). First open revokes a preview token and mints the browser its own |
@@ -150,12 +150,14 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 
 | Table | One row per | Notable columns |
 |---|---|---|
-| `apps` | App | `slug` (unique among the owner's live apps; never changes), `name`, `about` (max 160 characters), `brief` (`AppBrief` JSON or null, hidden from its pages), `icon` (SVG), `accent`, `shortcuts` (up to four), `grants` (`AppGrants`), `live_version`, `draft_version`, `review_mode`, `agent_records`, `agents_kept_out`, `deleted` (soft; frees the slug) |
+| `apps` | App | `slug` (unique among the owner's live apps; never changes), `name`, `about`, `brief` (`AppBrief` JSON or null, hidden from its pages), `icon` (SVG), `accent`, `shortcuts` (up to four), `grants` (`AppGrants`), `live_version`, `draft_version`, `review_mode`, `agent_records`, `agents_kept_out`, `deleted` (soft; frees the slug) |
 | `app_versions` | Version | `version`, `note`, `created_by`, `published`, `commit` |
 | `app_files` | File of a version | `path`, `blob` (sha-256 in R2), `size`, `content_type`, `git` |
 | `routines` | Routine | `name` (unique in the app), `does`, `cadence` (`{cron, tz}` or null), `reads`, `writes`, `needs`, `instructions`, `agent_id` (no foreign key), `seen`, `since`, `behind` (last visit, recount, sweep's mark) |
 | `copies` | Single-use "give a copy" link | `app_id`, `version`, `expires`, `used`, `revoked`. Copies files and kinds, never records |
 | `exported_apps` | App with an Android app | `package`, `upload_cert`, `store_certs`, `version`, `made`, `ended`. Never its key |
+| `try_pages` | Try page | `page`, `live`, `ended` |
+| `try_names` | Its name | `held_by`: an app |
 | `app_repos` | App with a git repo | `name`, `error`, `failed`, `attempts`, `retry_at` |
 
 **Versions.** A version is a row in `app_versions` and a manifest in `app_files`; bytes go to R2 before the batch that names them, after the file quota is checked on their declared sizes. `draft_version` and `live_version` are pointers: publishing and rollback move `live_version`, copying no file. A publish approval is pinned to its manifest and, with git on, its commit. A git commit that fails never blocks its version.
@@ -170,8 +172,8 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `record_files` | File on a record | `id`, `app_id`, `kind`, `record_id` (null until claimed), `size`, `content_type`, `sha256` and `stored` (null until in R2) |
 | `file_removals` | R2 object to delete | `key`, `at`. No owner column, so it outlasts the account |
 | `blob_marks` | App-file blob that may be named by no file | `blob`, `at`, `claimed`, `size`, `found`. No owner column: several owners can share a blob |
-| `blob_libraries` | Page or script blob | `ids` of the libraries it names (null until the cron has read it), `tried`. Made by a trigger, deleted with the blob. No owner column |
-| `blob_sweep` | The sweep's one row | `cursor` and `passes` of its pass over the bucket, restarted at its end; `paused` = 1 stops it and every delete |
+| `blob_libraries` | Page or script blob | `ids` of the libraries it names (null until read), `tried`. Made by a trigger, deleted with the blob. No owner column |
+| `blob_sweep` | The sweep's one row | `cursor`, `passes`; `paused` = 1 stops it and every delete |
 | `records_fts` | Searchable record (FTS5) | `record_id`, `app_id`, `kind`, `text` |
 | `idempotency` | Keyed write | `key`, `response`. Not exported |
 | `events` | Change | See Events |

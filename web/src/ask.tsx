@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { LINKED_AGENTS, askPointer, askPrompt, askUrl } from '../../src/agents';
 import { api, send as request, type Agent } from './api';
 import { Link, Problem, copyText, listen } from './ui';
@@ -270,8 +270,9 @@ export function Ask({
   const seeded = useRef(words);
 
   // Words the page puts in the box swap in place of its earlier ones, around whatever the person typed (see `initial`).
-  // The first run finds the box as it started, and leaves it so.
-  useEffect(() => {
+  // The first run finds the box as it started, and leaves it so. A layout effect, so that the words are in the box
+  // before the person can type: words typed first would be kept as their own, with the page's below them.
+  useLayoutEffect(() => {
     const before = seeded.current;
     seeded.current = words;
     setNote('');

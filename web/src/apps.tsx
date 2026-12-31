@@ -35,6 +35,7 @@ import {
   NotFound,
   appTab,
   go,
+  installWords,
   listen,
   newcomerCode,
   useAction,
@@ -113,7 +114,7 @@ const MAKE = 'Make your own app';
  * No apps yet. Before an agent is connected: the way to make an app of one's own comes first, as what Handroll is for,
  * and apps to add as they are follow. The list of those is long, and the card was missed below it. Once one is
  * connected: the three steps and the first ask, with the examples after. The iOS app is the other way round, with a few
- * examples first: an agent is connected in the browser, and somebody who uses none has only those. What waits for the
+ * examples first: connecting an agent leaves the app, and somebody who uses none has only those. What waits for the
  * owner comes under the heading, as on the list of apps, so it is read next once the heading has focus (go()).
  */
 function FirstRun({
@@ -134,8 +135,8 @@ function FirstRun({
   const ready = <Examples few={app} />;
   return (
     <>
-      <Heading class="hero" title="Software made just for you">
-        Software made <span class="red">just for you</span>.
+      <Heading class="hero" title="Your apps, made to order">
+        Your apps, <span class="red">made to order</span>.
       </Heading>
       <p class="lede">
         {connected
@@ -240,8 +241,8 @@ function Shared({ apps, reload }: { apps: JoinedApp[]; reload: () => void }) {
                 </button>
               )}
             </div>
-            <a class="button plain" href={installLink(`${a.url}/install`)} aria-label={`Install ${a.name}`}>
-              Install
+            <a class="button plain" href={installLink(`${a.url}/install`)} aria-label={installWords(a.name)}>
+              {installWords()}
             </a>
             {a.widget && <AddWidget app={a} />}
             <button type="button" class="plain" disabled={act.busy} aria-label={`Leave ${a.name}`} onClick={() => setLeaving(a)}>
@@ -752,7 +753,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
   return (
     <>
       <Back to="/" name="Apps" />
-      <div class="apphead">
+      <div class={inApp() ? 'apphead links-under' : 'apphead'}>
         <AppIcon src={app.icon_url} accent={app.accent} size={64} />
         <Heading title={app.name} />
         {live ? (
@@ -761,7 +762,7 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
               Open
             </a>
             <a class="button plain" href={installLink(`${app.url}/install`)}>
-              Install
+              {installWords()}
             </a>
             {app.grants.widget && <AddWidget app={app} />}
           </div>

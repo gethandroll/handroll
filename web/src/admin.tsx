@@ -110,6 +110,9 @@ function Overview() {
       <Peek read={invites} title="Open invites" at="invites" />
       <ul class="rows">
         <Row to="/admin/libraries" label="Libraries" hint="How many live apps use each version" />
+        <li>
+          <a href="/try-pages">Try pages</a>
+        </li>
       </ul>
     </>
   );

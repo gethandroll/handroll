@@ -33,6 +33,7 @@ const OWNED_BY_APP = [
   'grant_codes',
   'copies',
   'exported_apps',
+  'try_pages',
   'invites',
   'members',
   'feedback',

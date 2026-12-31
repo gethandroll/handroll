@@ -116,7 +116,7 @@ const FEATURES = 'accelerometer; gyroscope; magnetometer; autoplay; clipboard-wr
 export const demoPage = (
   nonce: string,
   app: App,
-  { about, name, frame, path, home, invite }: Record<'about' | 'name' | 'frame' | 'path' | 'home', string> & { invite: boolean },
+  { about, name, frame, path, home, ref, invite }: Record<'about' | 'name' | 'frame' | 'path' | 'home' | 'ref', string> & { invite: boolean },
 ) => html`<!doctype html>
 <html lang="en">
 <head>
@@ -134,7 +134,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
 </style>
 <script type="module" src="/_handroll/demo.js"></script>
 </head>
-<body data-app="${app.name}" data-name="${name}" data-home="${home}" data-frame="${frame}"${raw(invite ? ' data-invite' : '')}>
+<body data-app="${app.name}" data-name="${name}" data-home="${home}" data-frame="${frame}" data-ref="${ref}"${raw(invite ? ' data-invite' : '')}>
 <handroll-tab></handroll-tab>
 <iframe src="${frame}${path}" title="${app.name}" sandbox="${SANDBOX}" allow="${FEATURES}"></iframe>
 </body>

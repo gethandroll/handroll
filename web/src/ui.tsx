@@ -4,7 +4,7 @@ import type { AppBrief, AppDetail } from '../../src/contract';
 import { ApiError, get, type Agent } from './api';
 import { loadNewer } from './build';
 import type { CardProps } from './connect';
-import { OUT, inApp } from './native';
+import { inApp } from './native';
 
 // ---- routing: the path is the state --------------------------------------
 
@@ -584,13 +584,12 @@ export function Confirm({
 
 /**
  * How to connect an agent. What is in the card is loaded when it is first shown (connect.tsx, in the file newcomer.ts
- * makes); its heading is here, for the screens that send someone to it. Inside the iOS app nothing is connected: the card
- * leads to the browser.
+ * makes); its heading is here, for the screens that send someone to it. Inside the iOS app the steps are the same, and each
+ * agent opens in the browser.
  */
 export function ConnectCard(props: CardProps) {
-  const app = inApp();
   const { joined, title = 'Connect an agent' } = props;
-  const { data: Inside, error, reload } = useLoad(async () => (app ? null : (await newcomerCode()).card()));
+  const { data: Inside, error, reload } = useLoad(async () => (await newcomerCode()).card());
   // The news is unfolded, and comes into view with focus on it unless the person is busy elsewhere on the page.
   useEffect(() => {
     const title = document.getElementById('connect-title')!;
@@ -602,17 +601,10 @@ export function ConnectCard(props: CardProps) {
   }, [joined]);
   return (
     <section class="card" id="connect" aria-labelledby="connect-title">
-      <h2 id="connect-title" tabIndex={-1} class={joined && !app ? 'done' : undefined}>
-        {app ? 'Connect the AI you already use' : joined ? `${joined.name} is connected` : title}
+      <h2 id="connect-title" tabIndex={-1} class={joined ? 'done' : undefined}>
+        {joined ? `${joined.name} is connected` : inApp() ? 'Connect the AI you already use' : title}
       </h2>
-      {app ? (
-        <>
-          <p>Your agent, such as Claude or ChatGPT.</p>
-          <a class="button action" href={`${OUT}/settings%23connect`}>
-            Connect in your browser
-          </a>
-        </>
-      ) : Inside ? (
+      {Inside ? (
         <Inside {...props} />
       ) : error ? (
         <Problem>
@@ -627,6 +619,9 @@ export function ConnectCard(props: CardProps) {
     </section>
   );
 }
+
+/** The words of a link to an app's install page. In the iOS app it opens the browser, which has the steps for the Home Screen. */
+export const installWords = (name = '') => (inApp() ? `Add to Home Screen${name && `: ${name}`}` : `Install${name && ` ${name}`}`);
 
 /** An icon from its address `src` (an app's `icon_url`, or the one an approval proposes) on the app's accent. */
 export function AppIcon({ accent, size = 48, src }: { accent: string; size?: number; src: string }) {

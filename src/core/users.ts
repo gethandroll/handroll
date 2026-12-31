@@ -29,6 +29,7 @@ import {
 } from './auth';
 import { guard } from './apps';
 import { platformOf, refSource, signedUp } from './counters';
+import { endRole } from './try-role';
 import { crossing, directory, type Handle } from './db';
 import { PAGE, asked, page, sizeWords } from './find';
 import { billingOn } from './plan-sql';
@@ -514,6 +515,9 @@ export const users: UsersCore = {
           : db.prepare('UPDATE routines SET since = ? WHERE owner = ?').bind(now, owner),
         // Every device of their apps, and theirs in apps they joined, is signed out, so it hears nothing after the suspension is lifted either.
         ...(on ? [dropUnsigned(db, '((owner = ?1 AND app_id IS NOT NULL) OR member = ?1)', owner)] : []),
+        // Nor are its try pages back then, or its leave to ask for one: an admin gives both again. Lifting ends them too, for a
+        // suspension by a version from before they were here.
+        ...endRole(db, owner, now),
       ]);
       if (!done!.meta.changes) throw new CoreError(404, 'not_found', 'No such person');
       // A repo checks its tokens itself, so theirs are ended there too.

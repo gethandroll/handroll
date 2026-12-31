@@ -100,6 +100,8 @@ export type Crossing =
   | 'sharing.offer'
   | 'tips.facts'
   | 'tips.state'
+  | 'try-pages.change'
+  | 'try-pages.open'
   | 'usage.prune'
   | 'users.join'
   | 'users.list'
@@ -501,6 +503,10 @@ export const LIMITS = {
   widget_value_chars: 60, // a value a widget looks for or sets, which its owner reads in one line before approving it
   widget_link_minutes: 10, // how long a one-time code can be exchanged for a key
   exported_app_certs: 4, // certificates of a store that one app's address vouches for, beside the one its owner signs with
+  try_page_bytes: 1_000_000, // all one try page serves, as JSON (src/core/try-pages.ts); a D1 row holds 2 MB
+  try_look_minutes: 10, // how long the address an admin looks at a waiting page on answers
+  try_page_samples: 200, // records its sample.json may hold
+  try_pages: 50, // an account's try pages, live and waiting
   widget_days: 90, // how long a key lasts without being used
   record_file_ids: 20, // file ids one record may name across its file fields
   kind_file_fields: 8, // file fields one kind may have
@@ -2919,6 +2925,59 @@ export interface AccountExport {
   feedback: TesterFeedback[];
   /** Every note the owner's agents sent. */
   agent_feedback: AgentFeedback[];
+}
+
+/** What an account may do with try pages. 0: nothing. 1: ask for one, which an admin lets through. 2: its pages go live without asking. */
+export type TryPageRole = 0 | 1 | 2;
+
+/** A try page as its account sees it: never where an admin looks at one that waits. */
+export interface TryPageView {
+  name: string;
+  /** The app's name when it was asked for. */
+  app: string;
+  version: number;
+  state: 'waiting' | 'live';
+}
+
+/**
+ * src/core/try-pages.ts exports `tryPages`: an app of an account with the role, at /try/<name> for anyone. Anyone without
+ * the role, or for the admin's part anyone who is no admin, gets 404 `not_found`.
+ */
+export interface TryPagesCore {
+  /** The account's role now: 0 for a suspended or removed one. */
+  roleOf(env: Env, owner: Owner): Promise<number>;
+  /**
+   * Copies the app's live version, with the samples in its sample.json, to be the page `name`. 422 `invalid` says what
+   * the app has that a try page may not, or lacks; 409 `conflict` that the name is taken. The page there now stays until
+   * this one is let through.
+   */
+  ask(env: Env, session: AdminSession, input: { app: unknown; name: unknown }): Promise<Pick<TryPageView, 'name' | 'state'>>;
+  mine(env: Env, session: AdminSession): Promise<TryPageView[]>;
+  /** Every page that has not ended, whether it `stands` (its account and app are in order), and each name an app holds with no page there. */
+  all(
+    env: Env,
+    admin: AdminSession,
+  ): Promise<{
+    pages: (TryPageView & { id: string; asked: number; username: string; stands: boolean })[];
+    names: string[];
+    accounts: { username: string; role: TryPageRole }[];
+  }>;
+  /**
+   * An address for the admin to look at a waiting page on, made for this look: it answers for `LIMITS.try_look_minutes`.
+   * The page's own code can read the address and may send it out, so none lasts.
+   */
+  look(env: Env, admin: AdminSession, id: string): Promise<string>;
+  /** Lets this very copy through, in place of the one that is live. Takes a fresh touch (`freshTouch`) of the admin's. */
+  approve(env: Env, admin: AdminSession, id: string, assertion: FreshAssertion | undefined): Promise<void>;
+  /**
+   * Refuses a page that waits, or takes down what is at the address of one that is live or has been replaced. The account's
+   * next pages wait for an admin again. The name stays the app's.
+   */
+  end(env: Env, admin: AdminSession, id: string): Promise<void>;
+  /** Lets another app have a name. 409 `conflict` while a page is live or waiting there. */
+  free(env: Env, admin: AdminSession, name: string): Promise<void>;
+  /** 1 and 2 take a fresh touch. 0 ends every page of the account. */
+  setRole(env: Env, admin: AdminSession, input: { username: unknown; role: unknown }, assertion: FreshAssertion | undefined): Promise<void>;
 }
 
 /** src/core/copies.ts exports `copyLinks`: a single-use link that gives another person a copy of one version of an app, files only. */

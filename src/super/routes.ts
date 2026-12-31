@@ -5,8 +5,8 @@ import { html } from 'hono/html';
 import { SESSION_COOKIE, originOf } from '../core/auth';
 import { billing } from '../core/billing';
 import { fromIosApp, refSource } from '../core/counters';
-import { demoHost, demoOf } from '../examples';
-import { api } from './api';
+import { demoHost } from '../examples';
+import { api, connectableHere } from './api';
 import { associationRoutes } from './association';
 import { copyCard } from './copies';
 import { authRoutes } from './auth';
@@ -18,6 +18,8 @@ import { describedPage } from './about';
 import { landingPage, landingRequest, landingRoutes } from './landing';
 import { llmsRoutes } from './llms';
 import { reachRoutes } from './reach';
+import { tryPageRoutes } from './try-pages';
+import { demoAt } from '../core/try-pages';
 import { sharedRoutes } from './shared';
 import { widgetRoutes } from './widget';
 import { widgetClaims } from './widget-links';
@@ -44,6 +46,7 @@ superRoutes.route('/', grantRoutes);
 superRoutes.route('/', sharedRoutes);
 superRoutes.route('/', copyCard);
 superRoutes.route('/', reachRoutes);
+superRoutes.route('/', tryPageRoutes);
 superRoutes.route('/', demoRoutes);
 superRoutes.route('/', landingRoutes);
 superRoutes.route('/', llmsRoutes);
@@ -61,8 +64,8 @@ superRoutes.all('/widget/*', noPage);
 
 // The link to a demo that Handroll gives out: it opens the demo at the address it has in this environment, with the
 // label of the link the visitor came by, which is counted there.
-superRoutes.get('/try/:name', (c) => {
-  const demo = demoOf(c.req.param('name'));
+superRoutes.get('/try/:name', async (c) => {
+  const demo = await demoAt(c.env, c.req.param('name'));
   if (!demo) return noPage(c);
   const ref = c.req.query('ref');
   return c.redirect(`${originOf(demoHost(c.env, demo.name))}/${ref ? `?ref=${refSource(ref)}` : ''}`, 302);
@@ -134,17 +137,22 @@ const POLICY: Record<string, string> = { '/phone-app': PHONE_APP, '/phone-app/si
 // The landing page uses none of these, so it asks for none of them.
 const LANDING_PERMISSIONS = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
 
-// The way out of the iOS app: it hands this path to the person's browser, which goes on to the screen in `to`. Only the
-// screens the app sends people to, so the link leads nowhere else.
+// The way out of the iOS app: it hands this path to the person's browser, which goes on to the idea in `to`, or to the
+// page of `agent` where it is connected (src/super/connect.ts). Only those, so the link leads nowhere else.
 //
 // A page that moves on, never a redirect: iOS opens the app for a redirect to an address the app claims, such as
 // /settings, when the tab has shown nothing yet, and the person would be back where they tapped. Once this page is
-// shown, the next one is on the same host, and stays in the browser.
+// shown, an idea is on the same host, and stays in the browser.
 superRoutes.get('/add-to-home', async (c, next) => {
-  const to = c.req.query('to');
-  if (!to || !/^\/(settings#connect|explore\/[a-z0-9-]+#add)$/.test(to)) return next();
+  const { to: idea = '', agent } = c.req.query();
+  const to = agent
+    ? connectableHere(c.env)
+        .find(({ id }) => id === agent)
+        ?.steps.find(({ open }) => open)?.open!.url
+    : /^\/explore\/[a-z0-9-]+#add$/.test(idea) && idea;
+  if (!to) return next();
   // Build 0.1 of the app loads this path in its own view, and hands over only this address (outHost).
-  if (fromIosApp(c.req.raw)) return c.redirect(`${originOf(outHost(c.env))}/install?to=${encodeURIComponent(to)}`, 302);
+  if (fromIosApp(c.req.raw)) return c.redirect(`${originOf(outHost(c.env))}/install${new URL(c.req.url).search}`, 302);
   return c.html(
     html`<!doctype html>
       <html lang="en">
@@ -158,7 +166,7 @@ superRoutes.get('/add-to-home', async (c, next) => {
         </head>
         <body>
           <main>
-            <h1>Opening Handroll</h1>
+            <h1>One moment</h1>
             <a class="button" href="${to}">Go on</a>
           </main>
         </body>

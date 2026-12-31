@@ -1,6 +1,6 @@
 # Handroll: the super app
 
-The super app on `example.com`: screens, the ask box, updates, working offline, and the Android and iOS wrappers. The rest is in [architecture](architecture.md).
+The super app on `example.com`: screens, the ask box, updates, working offline, and the wrappers. The rest: [architecture](architecture.md).
 
 ## Screens
 
@@ -73,4 +73,4 @@ The app cold-starts at `/signin?source=twa`, which the page remembers for the vi
 
 ## iOS app
 
-`IOS_APP_IDS` lists the app IDs `/.well-known/apple-app-site-association` names for passkeys and universal links, and the paths left in the browser. Empty, the default: a 404.
+There, Install reads "Add to Home Screen". `IOS_APP_IDS` lists the app IDs `/.well-known/apple-app-site-association` names for passkeys and universal links, and the paths left in the browser. Empty: a 404.

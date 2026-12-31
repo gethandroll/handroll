@@ -90,6 +90,8 @@ const number = (v: string | undefined) => (v === undefined || v === '' ? undefin
 const sessionOf = async (c: Context<SessionEnv>) => (await sessionHash(c.env, c.req.raw)) ?? '';
 
 const mcpUrl = (env: Env) => `${originOf(superHost(env))}/mcp`;
+/** The agents a person can connect to this Handroll, each with its steps. */
+export const connectableHere = (env: Env, starter = '') => connectable(mcpUrl(env), listingsOf(env), env.MUSE_CLIENT_ID, starter);
 
 const STATUSES = ['pending', 'approved', 'denied'] as const;
 
@@ -450,7 +452,7 @@ export const api = new Hono<SessionEnv>()
   // What the "Connect an agent" card shows: the agents to pick from with their steps, and a first message.
   .get('/connect', (c) => {
     const starter = starterPrompt();
-    return c.json({ starter, words: WORDS, agents: connectable(mcpUrl(c.env), listingsOf(c.env), c.env.MUSE_CLIENT_ID, starter) });
+    return c.json({ starter, words: WORDS, agents: connectableHere(c.env, starter) });
   })
   .delete('/agents/:id', async (c) => {
     await q.agentExists(c.env, c.var.me.owner, c.req.param('id'));

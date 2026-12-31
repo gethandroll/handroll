@@ -24,7 +24,7 @@ export const appCsp = (nonce: string, scriptHashes: string[]) =>
   `default-src 'self'; img-src 'self' data: blob:${PICTURE_SITES}; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'${scriptHashes.map((h) => ` 'sha256-${h}'`).join('')}; style-src 'self' 'nonce-${nonce}'; connect-src 'self' blob:; worker-src 'self'; frame-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 /**
- * A demo's page, which strangers use: as `appCsp`, but its code, which is ours, sends nothing anywhere. It may not connect, send a form, start a
+ * A demo's page, which strangers use: as `appCsp`, but its code, which is ours or a try page's (src/core/try-pages.ts), sends nothing anywhere. It may not connect, send a form, start a
  * worker (which would come with a policy of its own) or load a picture from another host, so what a visitor adds stays in
  * their browser even if the app has a mistake. It sits only in the page at `holder`.
  */

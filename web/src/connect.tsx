@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ConnectStep } from '../../src/super/connect';
 import { api, send, type Agent } from './api';
+import { OUT, inApp } from './native';
 import { CopyBox, useCopy } from './ui';
 
 // The inside of the "Connect an agent" card (ConnectCard in ui.tsx), loaded when the card is first shown. The agents and
@@ -55,11 +56,17 @@ export async function card() {
 /** Words with the parts between `**` in bold. */
 const Says = ({ text }: { text: string }) => <>{text.split('**').map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part))}</>;
 
-const Out = ({ url, label }: { url: string; label: string }) => (
-  <a class="button action" href={url} target="_blank" rel="noopener">
-    {label}
-  </a>
-);
+// The iOS app opens other sites in a sheet with no sign-ins, so there an agent opens by the way out to the browser.
+const Out = ({ url, label }: { url: string; label: string }) =>
+  inApp() ? (
+    <a class="button action" href={`${OUT}agent=${picked}`}>
+      {label}
+    </a>
+  ) : (
+    <a class="button action" href={url} target="_blank" rel="noopener">
+      {label}
+    </a>
+  );
 
 /** A button that copies, and says under itself how that went. `beside` stands before it in its row. */
 function CopyButton({ value, label, done, beside }: { value: string; label: string; done?: string; beside?: Guide['steps'][number]['open'] }) {
@@ -141,9 +148,12 @@ function Picker({ agents, words }: Answer) {
               </p>
             </>
           )}
-          <p class="muted">
-            Stuck? <a href={guide.help}>See the help page</a>.
-          </p>
+          {/* The help pages name prices, which the iOS app's own view may not. */}
+          {!inApp() && (
+            <p class="muted">
+              Stuck? <a href={guide.help}>See the help page</a>.
+            </p>
+          )}
         </section>
       )}
     </>
@@ -154,12 +164,15 @@ function Connected({ guide, starter, again }: { guide: Guide; starter: string; a
   return (
     <>
       <p>{guide.next}</p>
-      <CopyButton
-        value={starter}
-        label="Copy a first message"
-        done="Copied. Paste it in a new chat."
-        beside={guide.start ? { url: guide.start, label: `Start in ${guide.name}` } : undefined}
-      />
+      {/* No app is asked for inside the iOS app. */}
+      {!inApp() && (
+        <CopyButton
+          value={starter}
+          label="Copy a first message"
+          done="Copied. Paste it in a new chat."
+          beside={guide.start ? { url: guide.start, label: `Start in ${guide.name}` } : undefined}
+        />
+      )}
       <button type="button" class="link" onClick={again}>
         Connect another agent
       </button>

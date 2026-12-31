@@ -5,6 +5,18 @@
 const STORE = '_handroll:records';
 const UNDO_KEPT = 50;
 
+/** A sample with each day it counts from today put in, as this visitor's calendar has it: `{today}`, `{today-3}` (src/core/sample-days.ts). */
+function dated(data) {
+  if (Array.isArray(data)) return data.map(dated);
+  if (data && typeof data === 'object') return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, dated(value)]));
+  const found = typeof data === 'string' && /^\{today([+-]\d{1,4})?\}$/.exec(data);
+  if (!found) return data;
+  const now = new Date();
+  // Noon, which every day has, also one on which the clocks change.
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + Number(found[1] ?? 0), 12);
+  return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+}
+
 /** `{records, events, next}` as this visitor left it, or the app's samples. In memory in a browser that stores nothing. */
 let memory = null;
 function load() {
@@ -18,7 +30,7 @@ function load() {
   const records = APP.samples.map(({ kind, data }, i) => ({
     id: crypto.randomUUID(),
     kind,
-    data,
+    data: dated(data),
     version: 1,
     created: now - i,
     updated: now - i,

@@ -1,18 +1,19 @@
 // An example added to an account, as it is: by its owner in Explore, or by someone who asked for it in a demo
 // (src/super/demo.ts). Nothing a visitor typed in the demo is part of it.
 import { CoreError, LIMITS, type Actor, type AppDetail } from '../contract';
-import { demoOf, type Demo, type Example } from '../examples';
+import type { Demo, Example } from '../examples';
 import { apps } from './apps';
 import { owned } from './db';
+import { demoAt } from './try-pages';
 
 /** `<name>.<id>`: the demo asked for, and the id its app will have, so that it is added once. */
 export const ASKED_COOKIE = '__Host-demo';
 export const ASKED_OPTIONS = { httpOnly: true, secure: true, sameSite: 'Lax', path: '/' } as const;
 
 /** What the text of the cookie, or of the connect page's form, asks for, or null. */
-export function askedFor(text: unknown): { demo: Demo; id: string; text: string } | null {
+export async function askedFor(env: Env, text: unknown): Promise<{ demo: Demo; id: string; text: string } | null> {
   const m = typeof text === 'string' && /^([a-z0-9]+)\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(text);
-  const demo = m && demoOf(m[1]);
+  const demo = m && (await demoAt(env, m[1]));
   return demo ? { demo, id: m[2], text: m[0] } : null;
 }
 

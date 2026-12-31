@@ -2,11 +2,29 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## The iPhone app shows how to connect an agent
+
+The iPhone app now shows the steps for connecting each agent, with the address to copy. Only opening the agent and approving it are in the browser. "Install" says "Add to Home Screen" there, which is what it leads to.
+
+If you deployed before this: there is no migration and no new secret.
+
 ## The iPhone app's buttons open the browser
 
 "Connect in your browser" and "Get it in your browser" in the iPhone app led back to the screen they were on. They now open the browser, in the app people already have: it needs no new version.
 
 If you deployed before this: there is no migration and no new secret. `open.<your apps' domain>` is now Handroll's own; no app ever had it.
+
+## Your apps, made to order
+
+Handroll's headline is now "Your apps, made to order." Somebody with no app yet reads it on their first screen, and the README and the front page's footer say it too. It was "Software made just for you."
+
+If you deployed before this: there is no migration and no new secret.
+
+## Try pages: an app anyone can open with no account
+
+An admin can let an account ask for try pages: one of its apps at `/try/<name>`, for anyone to use with no account, with sample records from its `sample.json`. Each page waits for the admin's passkey at `/try-pages`, unless the admin chooses not to be asked for that account, and comes down with one press. No account may ask until you say so.
+
+If you deployed before this: the migration `0025_try_pages.sql` adds two tables and a column, and there is no new var or secret. The version before works on the new database, and serves no try page. Before going back to it, end the role at `/try-pages`, or its pages are live again when you go forward.
 
 ## An app as an Android app of your own
 

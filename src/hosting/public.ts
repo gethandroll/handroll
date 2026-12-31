@@ -4,7 +4,8 @@ import { contentTypeOf } from '../core/apps';
 import { originOf, sha256Hex } from '../core/auth';
 import { demoOpened, platformOf, refSource } from '../core/counters';
 import { inviteOnly } from '../core/signup';
-import { DEMO_USER, demoHost, demoOf, type Demo } from '../examples';
+import { demoAt, lookedAt } from '../core/try-pages';
+import { DEMO_USER, demoHost, type Demo } from '../examples';
 import { parseHost, superHost } from '../host';
 import { libraryFile } from '../libraries';
 import { demoPage, messagePage } from './pages';
@@ -12,16 +13,16 @@ import { demoClient, demoScript, isPage, platformFile } from './platform';
 import { NO_GRANTS, demoCsp } from './policy';
 import { SECURITY, appPage, file, fileTarget, appIcon, libraryAnswer, nonceOf } from './serve';
 
-// A demo: an example that anyone may use with no account, on two hosts of its own, as publicHost() in src/host.ts spells
+// A demo: an example, or a try page (src/core/try-pages.ts), that anyone may use with no account, on two hosts of its own, as publicHost() in src/host.ts spells
 // them. `--public` is the address people open and share: Handroll's page, with its tab. `--f` is the app itself, which
 // that page holds in a sandboxed frame. They are two origins, so the app's code cannot read or change what the tab says,
-// move the page elsewhere or open another. Everything served is in the Worker's own text, but for whether sign-up is open:
-// no route here takes a write, reads another table or knows an account. What the visitor adds is kept by their browser (client/visitor.js).
+// move the page elsewhere or open another. An example is served from the Worker's own text, a try page
+// from the copy an admin let through or, for a few minutes, is looking at. Beside that and whether sign-up is open, no route here reads a table, and none takes a write or knows an account. What the visitor adds is kept by their browser (client/visitor.js).
 
 /** A demo's address in this environment, without a path. */
 const originFor = (env: Env, { name }: Demo, frame = false) => originOf(demoHost(env, name, frame));
 
-type DemoEnv = { Bindings: Env; Variables: { demo: Demo } };
+type DemoEnv = { Bindings: Env; Variables: { demo: Demo; waiting: boolean } };
 type C = Context<DemoEnv>;
 
 // The front door finds demos by name, so a search engine is told to list neither address.
@@ -51,9 +52,12 @@ function routes() {
     // The only service worker an app has is the platform's, and a demo has none.
     if (!['GET', 'HEAD'].includes(c.req.method) || c.req.header('service-worker')) return notFound(c);
     const host = parseHost(new URL(c.req.url).host, c.env);
-    const demo = host.kind === 'public' && host.user === DEMO_USER ? demoOf(host.slug) : null;
+    const slug = host.kind === 'public' && host.user === DEMO_USER ? host.slug : '';
+    const live = await demoAt(c.env, slug);
+    const demo = live ?? (await lookedAt(c.env, slug));
     if (demo) {
       c.set('demo', demo);
+      c.set('waiting', !live);
       return next();
     }
     if (!isPageTarget(new URL(c.req.url).pathname)) return notFound(c);
@@ -94,14 +98,14 @@ outer.get('*', async (c) => {
   const { pathname, searchParams } = new URL(c.req.url);
   if (!isPageTarget(pathname)) return notFound(c);
   const demo = c.get('demo');
-  const ref = searchParams.get('ref');
-  if (c.req.method === 'GET') demoOpened(c.env, demo.name, ref ? refSource(ref) : '', platformOf(c.req.raw));
+  const ref = searchParams.get('ref') && refSource(searchParams.get('ref')!);
+  if (c.req.method === 'GET' && !c.get('waiting')) demoOpened(c.env, demo.name, ref ?? '', platformOf(c.req.raw));
   const frame = originFor(c.env, demo, true);
   const invite = await saysInvite(c.env);
   // The path only: a query could fill in the app's own forms with a stranger's words.
   return page(
     c,
-    (n) => demoPage(n, demo.app, { about: demo.about, name: demo.name, frame, path: pathname, home: originOf(superHost(c.env)), invite }),
+    (n) => demoPage(n, demo.app, { about: demo.about, name: demo.name, frame, path: pathname, home: originOf(superHost(c.env)), ref: ref ?? '', invite }),
     200,
     `frame-src ${frame}; frame-ancestors 'none'`,
   );

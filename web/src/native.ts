@@ -9,8 +9,11 @@ type Bridge = {
 /** Whether this page runs inside the iOS app, whose web view names it. On Android the same name comes with Android. */
 export const inApp = () => /^(?!.*Android).*HandrollApp/.test(navigator.userAgent);
 
-/** Before the path of a screen (`#` as `%23`), a link that takes it out of the iOS app to the person's browser: src/super/routes.ts. */
-export const OUT = '/add-to-home?to=';
+/**
+ * A link that takes the iOS app's user out to their browser: `to=` and the path of a screen (`#` as `%23`), or `agent=` and
+ * the id of an agent to open. See src/super/routes.ts.
+ */
+export const OUT = '/add-to-home?';
 
 /**
  * Whether this page was opened in the iOS app's sheet for making or recovering an account (`/join?app=ios`). The sheet

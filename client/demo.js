@@ -4,7 +4,7 @@
 import { PICKS } from '../src/agents.ts';
 import { h, pullTab, styles } from './report/tab.js';
 
-const { app, name, home, frame: FRAME, invite } = document.body.dataset;
+const { app, name, home, frame: FRAME, ref, invite } = document.body.dataset;
 const frame = document.querySelector('iframe');
 const root = document.querySelector('handroll-tab').attachShadow({ mode: 'open' });
 root.adoptedStyleSheets = [
@@ -23,7 +23,7 @@ h2{margin-bottom:6px;font-size:18px}
 const tab = pullTab({ root, name: `about this demo of ${app}`, place: 'handroll-demo-tab', onpull: () => out('menu') });
 
 // What a button here leads to is the super host's: it remembers which app was asked for, and sends the person on (src/super/demo.ts).
-const to = (how) => `${home}/demo/${name}/${how}`;
+const to = (how) => `${home}/demo/${name}/${how}${ref ? `?ref=${ref}` : ''}`;
 const go = (words = 'Make it yours') => h('button', { type: 'button', className: 'go', onclick: () => out('menu') }, words);
 const PANELS = {
   first: () => ({

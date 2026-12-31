@@ -132,7 +132,7 @@ const DATA = new Set([
  * comments, defaults, examples or keywords of the giver's own. The giver wrote it, and an agent reads a schema in
  * `get_app` and in every refusal it gets, so text in it could pass for an instruction to the receiver's agent.
  */
-function plainSchema(node: unknown): unknown {
+export function plainSchema(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(plainSchema);
   if (!node || typeof node !== 'object') return node;
   const kept = Object.entries(node).flatMap(([key, value]): [string, unknown][] => {

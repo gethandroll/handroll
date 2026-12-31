@@ -1,7 +1,7 @@
 # Handroll
 
-**Software made just for you.**<br>
-Your AI makes the app. Handroll puts it on your phone, and keeps your apps and data yours.<br>
+**Your apps, made to order.**<br>
+Ask for an app or a game from the agent you already pay for. Handroll puts it on your phone, and your apps and data stay yours.<br>
 Works with: Claude, ChatGPT, Gemini
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gethandroll/handroll)
