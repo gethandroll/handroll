@@ -66,6 +66,7 @@ export type Crossing =
   | 'copies.offer'
   | 'copies.open'
   | 'export.agent-feedback'
+  | 'exported-apps.links'
   | 'feedback.agent'
   | 'feedback.send'
   | 'files.sweep'
@@ -296,7 +297,7 @@ export interface AppDetail extends AppSummary {
   brief: AppBrief | null;
   /** As on `AppListItem`. */
   attention: AttentionReason[];
-  /** Whether the owner has the app in Review mode, where it offers them to send a report. Only they turn it on, and every app starts with it off. */
+  /** Whether the owner has the app in Review mode, where it offers them to send a report. Only they turn it on or off, and an app an agent makes starts with it on, unless it is a duplicate. */
   review_mode: boolean;
   icon: string;
   /** `rules_not_applied` names what `schema` leaves out: rules with a pattern stored before patterns ran in linear time, by path. */
@@ -495,8 +496,11 @@ export const LIMITS = {
   user_imports_per_day: 200, // addresses the owner's agents may name in a UTC day between them, failed ones too (`usage` counter `imports`)
   // home screen widgets (src/core/widgets.ts, src/core/widget-keys.ts)
   widget_lines: 20, // lines one widget is given; it says how many more there are
+  widget_text_chars: 200, // of a line's title or its detail, more than a widget has room for
   widget_label_chars: 20, // the words on a line's button
+  widget_value_chars: 60, // a value a widget looks for or sets, which its owner reads in one line before approving it
   widget_link_minutes: 10, // how long a one-time code can be exchanged for a key
+  exported_app_certs: 4, // certificates of a store that one app's address vouches for, beside the one its owner signs with
   widget_days: 90, // how long a key lasts without being used
   record_file_ids: 20, // file ids one record may name across its file fields
   kind_file_fields: 8, // file fields one kind may have
@@ -625,7 +629,21 @@ export const HOST_SERVED_PATHS = [
  * The paths an app's host serves under `/api/`, `:id` standing for one segment, and answers 404 for any other: the routes
  * of src/hosting/api.ts, kept here for the same reason.
  */
-export const API_PATHS = ['me', 'records', 'records/:id', 'changes', 'changed', 'undo', 'errors', 'opened', 'reports', 'usage', 'push', 'files/:id'] as const;
+export const API_PATHS = [
+  'me',
+  'records',
+  'records/:id',
+  'changes',
+  'changed',
+  'undo',
+  'errors',
+  'opened',
+  'reports',
+  'review-mode',
+  'usage',
+  'push',
+  'files/:id',
+] as const;
 
 /** The files the platform serves to every app under `_handroll/`, beside the libraries (`LIBRARY_PREFIX`): what `platformFile` in src/hosting/platform.ts answers, kept here for the same reason. */
 export const PLATFORM_PATHS = ['_handroll/client.js', '_handroll/base.css', '_handroll/ui.js', '_handroll/report.js', '_handroll/libraries.json'] as const;
@@ -1336,8 +1354,8 @@ export interface BlobsCore {
    * minutes when a sweep is deleting the same bytes.
    */
   put(env: Env, bytes: Uint8Array, named?: string): Promise<{ blob: string; size: number }>;
-  /** The bytes of a blob, or null. Callers decide who may read; a blob name is not a capability by itself. */
-  get(env: Env, blob: string): Promise<ReadableStream<Uint8Array> | null>;
+  /** The bytes of a blob, or those of a `range` that lies inside it, or null. Callers decide who may read; a blob name is not a capability by itself. */
+  get(env: Env, blob: string, range?: { offset: number; length: number }): Promise<ReadableStream<Uint8Array> | null>;
   /** The cron's part: deletes the bytes of marked blobs no `app_files` row names, once their mark is older than `BLOB_GRACE_MS` before `now`. A bounded batch a tick. Never rejects. */
   sweep(env: Env, now: number): Promise<void>;
 }
@@ -1636,7 +1654,7 @@ export class CoreError extends Error {
       | 'turnstile' // 403: an open sign-up whose Turnstile token is missing or did not pass
       | 'turnstile_off' // 409: the door cannot open without this deployment's Turnstile keys
       | 'review_off' // 409: a report from an app that is not in Review mode
-      | 'signup_full' // 409: all the spots for accounts without an invite are taken
+      | 'signup_full' // 409: all the spots for accounts made without an invite, by a share link too, are taken
       | 'upstream', // 502: a service Handroll called failed: the AI model, for a script; Artifacts, for `apps.gitAccess` and `apps.syncPush`; or Stripe, with `detail.checkout` when that one was paid and has no plan yet
     message: string,
     public detail: Record<string, unknown> = {},
@@ -1824,8 +1842,10 @@ export interface AppsCore {
     brief?: AppBrief,
     checked?: { files: Record<string, string>; failed?: string[] },
   ): Promise<Gated<AppDetail>>;
-  /** Turn an app's Review mode on or off. Session only; 404 for an app that is not the owner's. */
+  /** Turn an app's Review mode on or off; one an agent makes starts with it on. Session only; 404 for an app that is not the owner's. */
   setReviewMode(env: Env, session: Actor, appId: string, on: boolean): Promise<void>;
+  /** Turn Review mode off from inside the app. The owner's installed app only: 403 for anyone else, a member and a preview too; 404 for another app or a removed one. */
+  endReviewMode(env: Env, actor: Actor, appId: string): Promise<void>;
   /** Soft-remove an app. Session only. With Artifacts on, its repo is deleted too (`repos.remove`), after the batch and without failing the removal. */
   remove(env: Env, actor: Actor, appId: string): Promise<void>;
   /**
@@ -1931,7 +1951,7 @@ export interface PreferencesCore {
 // ---- src/core/tips.ts ----------------------------------------------------
 
 /** In the order they win. */
-export type Tip = 'install' | 'agent' | 'unused' | 'change' | 'note' | 'routine' | 'friend' | 'review';
+export type Tip = 'install' | 'agent' | 'unused' | 'change' | 'note' | 'routine' | 'friend';
 export type TipAnswer = 'tapped' | 'not_now';
 /** What `settings.tips` holds, for an owner's first four weeks. */
 export interface TipState {
@@ -1950,8 +1970,8 @@ export interface TipView {
  * A few tips in an owner's first 28 days, each once, at most 6, only what is true of them, at least 64 hours apart,
  * and none while the week-one question waits on days 4 to 7. Every change of the state is one compare-and-swap on
  * `settings.tips`, and only the call whose update changed a row counts it or sends the push, so Home and the cron never
- * tell a tip twice. They read the apps, the `opened` days, the agents, the requests, whether Review mode was used, the
- * routines, the copy links and whether the note is empty, never what an app, a report or the note holds.
+ * tell a tip twice. They read the apps, the `opened` days, the agents, the requests, the routines,
+ * the copy links and whether the note is empty, never what an app or the note holds.
  */
 export interface TipsCore {
   /** null outside days 1 to 28; `push` is whether a zone is stored. */
@@ -1994,6 +2014,7 @@ export interface PushPayload {
   title: string;
   body: string;
   url: string;
+  icon?: string; // the super app's alone: the picture to show in place of Handroll's, a path like `url`
   badge?: number; // as NotificationInput's: the service worker sets the app's badge to it, or clears it at 0
 }
 
@@ -2077,6 +2098,8 @@ export interface PushCore {
   notify(env: Env, actor: Actor, appId: string, input: NotificationInput): Promise<PushResult>;
   /** Tell the owner's super-app devices that an approval waits. Never rejects. */
   notifyApproval(env: Env, owner: Owner, approval: ApprovalView): Promise<void>;
+  /** Tell the owner's super-app devices that an app an agent published is live for the first time, with its icon. Never rejects. */
+  notifyLive(env: Env, owner: Owner, app: { id: string; slug: string; name: string }): Promise<void>;
 }
 
 // ---- src/core/apns.ts ---------------------------------------------------------
@@ -2310,9 +2333,9 @@ export interface AuthCore {
    * then on no token made for them is kept or handed over. Never rejects: what is left runs out within the hour.
    */
   endGitTokens(env: Env, owner: Owner, agentId?: string, kept?: readonly string[]): Promise<void>;
-  /** Deletes app tokens that expired or were revoked more than 7 days before `now`, and preview and repo tokens past their hour. Returns how many. */
+  /** Deletes app tokens that expired or were revoked more than 7 days before `now`, and those that end sooner once past it: preview and repo tokens, and a widget's one-time codes. Returns how many. */
   purgeTokens(env: Env, now: number): Promise<number>;
-  /** The owner's devices signed in to one of their apps: its installed tokens that still work, but those of people they let in. */
+  /** The owner's devices signed in to one of their apps, and its widgets on their home screens: what still works, but not that of people they let in. */
   devices(env: Env, session: Extract<Actor, { type: 'session' }>, appId: string): Promise<DeviceView[]>;
   /** Signs one device out of the app. 404 for a device or an app that is not the session owner's. */
   endDevice(env: Env, session: Extract<Actor, { type: 'session' }>, appId: string, deviceId: string): Promise<void>;
@@ -2338,7 +2361,7 @@ export const INSTALLED_TTL_MS = 7_776_000_000;
 /** What a widget draws. A phone keeps the module it was installed with, so a field is only ever added. */
 export interface WidgetView {
   app: { name: string; url: string; accent: string };
-  /** At most `LIMITS.widget_lines`, the record changed longest ago first, then by id. */
+  /** At most `LIMITS.widget_lines`, the record changed longest ago first, then by id. Each text is cut at `LIMITS.widget_text_chars`. */
   lines: { id: string; title: string; detail: string }[];
   /** How many more records match. */
   more: number;
@@ -2405,7 +2428,7 @@ export interface ReviewCore {
 // ---- accounts ------------------------------------------------------------------------------------------------
 
 /** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
-export const TERMS_VERSION = '2026-12-27';
+export const TERMS_VERSION = '2026-12-31';
 
 /** How long an invite lasts unless the admin sets another expiry. */
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
@@ -2546,7 +2569,7 @@ export interface UsersCore {
   claimUsername(env: Env, session: AdminSession, username: unknown): Promise<void>;
   /**
    * Registration options for a new account. Checks the invite and the username, spends nothing. `code` is an invite's, or a
-   * share link's, which is 409 `conflict` while it can make no account (`ShareOffer.new_accounts`). With no `code` it is an
+   * share link's, which is 409 while it can make no account (`ShareOffer.new_accounts`): `signup_full` with all spots taken, else `conflict`. With no `code` it is an
    * open sign-up: while the door is closed, the same 404 `not_found` as an unknown invite; a `turnstile` token that is
    * missing or does not pass is 403 `turnstile`; with all spots taken, 409 `signup_full`. Its challenge's purpose is
    * `open:<owner>:<username>`, an invite's `join:<owner>:<invite id>:<username>`. `ip` is the browser's address, sent to Turnstile
@@ -2656,13 +2679,13 @@ export interface GrantCore {
 /**
  * The plans and what each allows. Product decisions that change with a release, not per deployment. The keys
  * are also what is stored and what STRIPE_PRICES names; the names people read are in web/src/words.ts. `app_members` is the people
- * one app may have beside its owner. With billing off (`BILLING` not "on") no plan applies and every account has
+ * one app may have beside its owner, and `exported_apps` whether an app may be made into an Android app. With billing off (`BILLING` not "on") no plan applies and every account has
  * `LIMITS.user_apps`, `LIMITS.app_members` and `LIMITS.user_file_bytes`. AI is no plan's: every app may have it, within `LIMITS`.
  */
 export const PLANS = {
-  free: { apps: 2, app_members: 1, file_bytes: 100_000_000 },
-  hobby: { apps: 10, app_members: 3, file_bytes: 250_000_000 },
-  pro: { apps: 30, app_members: 5, file_bytes: 250_000_000 },
+  free: { apps: 2, app_members: 1, file_bytes: 100_000_000, exported_apps: false },
+  hobby: { apps: 10, app_members: 3, file_bytes: 250_000_000, exported_apps: false },
+  pro: { apps: 30, app_members: 5, file_bytes: 250_000_000, exported_apps: true },
 } as const;
 export type PlanKey = keyof typeof PLANS;
 export type PaidPlan = Exclude<PlanKey, 'free'>;
@@ -2703,7 +2726,7 @@ export interface PlansCore {
   effective(env: Env, owner: Owner): Promise<PlanKey | null>;
   view(env: Env, owner: Owner): Promise<PlanView | null>;
   /** What `owner` may have now, by the `plan` in force; `plan` null, and the limits those of `LIMITS`, with billing off. `apps` is not held against an admin. */
-  limits(env: Env, owner: Owner): Promise<{ plan: PlanKey | null; apps: number; app_members: number; file_bytes: number }>;
+  limits(env: Env, owner: Owner): Promise<{ plan: PlanKey | null; apps: number; app_members: number; file_bytes: number; exported_apps: boolean }>;
   /** Whether this app is locked: the owner has more apps than their plan allows and it is not one of the most recently opened. False with billing off. */
   locked(env: Env, owner: Owner, appId: string): Promise<boolean>;
   /** The admin gives an account a plan until a date, with no payment; `free` removes a grant. 409 for an account with a subscription at Stripe. Answers what the account has then. */
@@ -2916,6 +2939,56 @@ export interface CopiesCore {
   accept(env: Env, session: AdminSession, code: string): Promise<AppDetail>;
   /** The giver's app's icon SVG, and the accent it is drawn for, for a code `peek` accepts, with the same 404 otherwise. */
   icon(env: Env, code: string): Promise<{ icon: string; accent: string }>;
+}
+
+/** The Android app an owner made of an app. The two digests are SHA-256 in 64 lower-case hex digits. */
+export interface ExportedApp {
+  /** Its ID, which never changes. */
+  package: string;
+  /** The certificate its owner signs with. */
+  upload_cert: string;
+  /** Those a store signs it with, as the owner pasted them. */
+  store_certs: string[];
+  /** Of the last one made: 1, and one more each time. */
+  version: number;
+  made: number;
+  /** When its owner ended it, or null. */
+  ended: number | null;
+}
+
+/** What the page that makes one needs. `allowed`: the owner's plan includes it. `suggested` is an ID made from the app's address. */
+export interface ExportedAppOffer {
+  app: { id: string; name: string; accent: string; host: string; published: boolean };
+  suggested: string;
+  allowed: boolean;
+  exported_app: ExportedApp | null;
+}
+
+/**
+ * src/core/exported-apps.ts exports `exportedApps`: an app as an Android app of its owner's, made and signed in their
+ * browser. Handroll keeps its ID, version and certificates, and never the key. Session only; 404 `not_found` for an app
+ * that is not the session's, or is in the trash.
+ */
+export interface ExportedAppsCore {
+  get(env: Env, session: AdminSession, appId: string): Promise<ExportedAppOffer>;
+  /**
+   * Counts one more version, which the owner's browser then makes. 422 `invalid` for a malformed ID or certificate, 403
+   * `plan` where the plan has none, 409 `conflict` for an app with no live version, for another ID than the first and,
+   * without `new_key`, for another certificate than the last. Then a fresh touch (`freshTouch`).
+   */
+  make(
+    env: Env,
+    session: AdminSession,
+    appId: string,
+    input: { package?: unknown; upload_cert?: unknown; new_key?: unknown },
+    assertion: FreshAssertion | undefined,
+  ): Promise<ExportedApp>;
+  /** Replaces the store's certificates, written as Play Console shows them or not. 409 `conflict` before the first `make`. Then a fresh touch. */
+  setStoreCerts(env: Env, session: AdminSession, appId: string, certs: unknown, assertion: FreshAssertion | undefined): Promise<ExportedApp>;
+  /** The address stops vouching for it. `make` starts it again, with its ID, certificates and count kept. */
+  end(env: Env, session: AdminSession, appId: string): Promise<ExportedApp>;
+  /** What the app at this address vouches for, or null for whatever reason there is nothing. */
+  links(env: Env, slug: string, username: string): Promise<{ package: string; certs: string[] } | null>;
 }
 
 /** A person in an app that is not theirs, by the name on their account. `left` once they left or were removed. */

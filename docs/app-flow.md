@@ -111,7 +111,7 @@ The owner hears of a waiting change three ways: the agent's link, a push, and th
 | Create or copy an app (a copy needs git on) | `create_app`, `duplicate_app` | Yes, unless the `create_app` gate is off |
 | Name, icon or accent | `change_app_identity` | Under the `create_app` gate. The slug never changes |
 | Add a kind or a field | `change_app_kinds` | Unless the `change_kinds` gate is off. Grants for a kind added in the same call are part of the one approval |
-| Installed app's grants | `change_app_grants` | When adding, unless the `change_grants` gate is off. The camera, the microphone and the location wait as well while `sensitive_grants` is on. Removing applies at once |
+| Installed app's grants | `change_app_grants` | When adding, unless the `change_grants` gate is off. Camera, microphone and location also wait while `sensitive_grants` is on; a widget always. Removing applies at once |
 | Script grants | `change_script_grants`, or `script_grants` on `create_app` | When adding, unless the `sensitive_grants` gate is off, and with it `change_grants` (or `create_app`, for a new app). Removing applies at once |
 | Add a routine, or change what the owner reads of one | `change_app_routines` | Under the `create_app` gate. Rewording instructions or removing applies at once; `claim_routine` never waits |
 | Publish or roll back | `publish_app` | By default, but not a first version. Always as section 6 says |

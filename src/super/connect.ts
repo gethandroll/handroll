@@ -47,7 +47,18 @@ const terminal = (name: string, lines: string): Guide => ({
   next: `Start ${name} and ask for the app you want.`,
 });
 
-function guides(mcpUrl: string, listing: string, museClientId: string, starter: string): Record<string, Guide> {
+/** This Handroll's pages in its agents' own directories (the vars CLAUDE_LISTING and CHATGPT_LISTING), each empty without one. */
+export interface Listings {
+  claude: string;
+  chatgpt: string;
+}
+
+export const listingsOf = (env: { CLAUDE_LISTING: string; CHATGPT_LISTING: string }): Listings => ({
+  claude: env.CLAUDE_LISTING,
+  chatgpt: env.CHATGPT_LISTING,
+});
+
+function guides(mcpUrl: string, listings: Listings, museClientId: string, starter: string): Record<string, Guide> {
   const address = { kind: 'address', value: mcpUrl, button: 'Copy address' } as const;
   const message = (value: string) => ({ kind: 'message', value, button: 'Copy message' }) as const;
   const toGrokBot = `Add an MCP server named Handroll at ${mcpUrl}`;
@@ -56,22 +67,34 @@ function guides(mcpUrl: string, listing: string, museClientId: string, starter: 
     claude: {
       needs: 'Works on any plan. On Team or Enterprise, an owner adds Handroll first.',
       steps: [
-        { says: 'Open Claude, where Handroll is ready to add.', open: opens('Claude', claudeConnect(mcpUrl, listing).url) },
-        { says: `${listing ? 'Choose **Connect to Claude** or **Add**, whichever it shows.' : 'Choose **Add**, then **Connect**.'} ${PASSKEY}` },
+        { says: 'Open Claude, where Handroll is ready to add.', open: opens('Claude', claudeConnect(mcpUrl, listings.claude).url) },
+        { says: `${listings.claude ? 'Choose **Connect to Claude** or **Add**, whichever it shows.' : 'Choose **Add**, then **Connect**.'} ${PASSKEY}` },
         { says: 'In a chat, open the **+** menu and turn Handroll on.' },
       ],
       next: 'In a Claude chat, open the + menu and turn Handroll on.',
       start: start('claude'),
     },
     chatgpt: {
-      needs: 'It works on Plus. On Business, Enterprise or Edu, an admin adds it first. Set it up on a computer.',
-      steps: [
-        { says: 'Open ChatGPT’s plugins. Choose **+**, then **Add custom MCP server**.', open: opens('ChatGPT', 'https://chatgpt.com/plugins') },
-        { says: 'Name it Handroll. Under **Connection**, paste this address.', copy: address },
-        { says: 'To sign in, choose **OAuth**. Tick the box under the warning, then choose **Create as a plugin**.' },
-        { says: `Install it. ${PASSKEY}` },
-        { says: 'In a new chat, type **@** and pick Handroll.' },
-      ],
+      ...(listings.chatgpt
+        ? {
+            needs:
+              'It works on Plus. On another plan, or in some countries, ChatGPT may not offer it. On Business, Enterprise or Edu, an admin may have to allow Handroll first.',
+            steps: [
+              { says: 'Open Handroll’s page in ChatGPT.', open: opens('ChatGPT', listings.chatgpt) },
+              { says: `Choose **Install plugin** or **Connect**. If it then shows **Connect**, choose that too. ${PASSKEY}` },
+              { says: 'In a new chat, type **@** and pick Handroll.' },
+            ],
+          }
+        : {
+            needs: 'It works on Plus. On Business, Enterprise or Edu, an admin adds it first. Set it up on a computer.',
+            steps: [
+              { says: 'Open ChatGPT’s plugins. Choose **Add**, then **Add custom MCP server**.', open: opens('ChatGPT', 'https://chatgpt.com/plugins') },
+              { says: 'Name it Handroll. Under **Connection**, paste this address.', copy: address },
+              { says: 'To sign in, choose **OAuth**. Tick the box under the warning, then choose **Create as a plugin**.' },
+              { says: `Install it. ${PASSKEY}` },
+              { says: 'In a new chat, type **@** and pick Handroll.' },
+            ],
+          }),
       next: at('ChatGPT'),
       start: start('chatgpt'),
     },
@@ -158,8 +181,8 @@ export const WORDS = {
 };
 
 /** Every agent there is a tile for, in order, each with its steps. `starter` is the first message, for once one is connected. */
-export function connectable(mcpUrl: string, listing: string, museClientId: string, starter: string) {
-  const how = guides(mcpUrl, listing, museClientId, starter);
+export function connectable(mcpUrl: string, listings: Listings, museClientId: string, starter: string) {
+  const how = guides(mcpUrl, listings, museClientId, starter);
   const other = PICKS.at(-1)!;
   return [...PICKS.slice(0, -1), ...MORE_PICKS, other].map(({ steps: help, ...pick }) => ({ ...pick, help: `/help/connect#${help}`, ...how[pick.id]! }));
 }

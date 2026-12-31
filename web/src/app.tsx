@@ -17,7 +17,7 @@ import { Mark } from './mark';
 import { Builders, Passkeys, Services, Settings } from './settings';
 import { Data, Feedback } from './settings-data';
 import { Preferences } from './settings-preferences';
-import { OWNER, SignIn } from './signin';
+import { OWNER, SignIn, wanted } from './signin';
 import { inApp, inSheet, nativePush, pushAvailable } from './native';
 import { tellPush } from './push';
 import { Back, go, Heading, Link, listen, Loading, NotFound, openedFrom, Problem, turns, useBeside, useLoad, usePath } from './ui';
@@ -46,9 +46,11 @@ if (start.searchParams.get('source') === 'twa') {
   history.replaceState(null, '', start.pathname + start.search + start.hash);
 }
 
-// A copy link's code: 128 random bits, as hex.
-const COPY_CODE = /^[0-9a-f]{32}$/;
-const codeOf = (text: string | null) => (text && COPY_CODE.test(text) ? text : null);
+// In the iOS app's sheet the way on is back to the app, which has no session yet: a load of `/signin` closes the sheet.
+const leaveSheet = () => {
+  const to = wanted();
+  location.replace(`/signin?made${to && `&to=${encodeURIComponent(to)}`}`);
+};
 
 // The saved Apps screen (web/public/sw.js) goes.
 const forgetApps = () => self.caches?.delete('apps').catch(() => {});
@@ -98,15 +100,18 @@ export function App() {
         // Signing in opens the screen as go() opens any, with focus on its heading. The first load leaves focus where
         // the browser puts it (this is the first render's `load`, so its session is still loading).
         const signingIn = me.signed_in && (arrive !== null || session.state === 'out' || session.state === 'failed');
-        // `/signin` is where the landing page sends you; once in, the super app's home is `/`. A share waits at
+        // `/signin` is where the landing page sends you; once in, the super app's home is `/`, unless the address says
+        // what the person came for. `/join` has nothing for somebody with an account. A share waits at
         // `/share` through sign-in, then its words go to the ask box.
         if (arrive) go(arrive, true, signingIn);
         else if (me.signed_in && location.pathname === '/share') {
           const p = new URLSearchParams(location.search);
           setShared([...new Set([p.get('title'), p.get('text'), p.get('url')])].filter(Boolean).join('\n'));
           go('/', true, signingIn, true); // in the page: a load would drop the shared words
-        } else if (me.signed_in && location.pathname === '/signin') go('/', true, signingIn);
-        else if (signingIn) go(location.pathname + location.search + location.hash, true);
+        } else if (me.signed_in && ['/signin', '/join'].includes(location.pathname)) {
+          if (inSheet) leaveSheet();
+          else go(wanted() || '/', true, signingIn);
+        } else if (signingIn) go(location.pathname + location.search + location.hash, true);
         // The service worker keeps the Apps screen as last seen (web/public/sw.js). However the session ended, the
         // next person to sign in on this device must not be shown it.
         if (!me.signed_in) void forgetApps();
@@ -189,11 +194,7 @@ export function App() {
         </button>
       </main>
     );
-  const copied = parts[0] === 'join' ? codeOf(params.get('copy')) : null;
-  // A demo's "Make an account without one" leads here with the name of the app, whose page in Explore adds it.
-  const asked = parts[0] === 'join' && /^[a-z0-9]+$/.exec(params.get('demo') ?? '')?.[0];
-  // In the iOS app's sheet the way on is back to the app, which has no session yet: a load of `/signin` closes the sheet.
-  const arrive = () => (inSheet ? location.replace('/signin?made') : void load(copied ? `/copy/${copied}` : asked ? `/explore/${asked}` : '/'));
+  const arrive = () => (inSheet ? leaveSheet() : void load(wanted() || '/'));
   if (session.state === 'in' && !session.me.username) return <PickUsername onDone={arrive} />;
   // Joining and recovering stand alone, signed in or out: they stay up until the recovery code has been read.
   if (parts[0] === 'join' && n === 2) return <Join invite={parts[1]} policies={session.me.policies} onDone={arrive} />;
@@ -208,7 +209,6 @@ export function App() {
         firstRun={session.me.first_run}
         review={session.me.review}
         signup={session.me.signup}
-        copy={parts[0] === 'copy' && n === 2 ? codeOf(parts[1]) : null}
         opens={pathname === '/grant' && params.get('slug')}
         made={inApp() && pathname === '/signin' && params.has('made')}
         listed={pathname === '/signin' && params.has('listed')}
@@ -229,7 +229,7 @@ export function App() {
   // left behind while the next one loads.
   const screen = explore ? (
     n === 1 ? (
-      <Explore me={me || null} />
+      <Explore me={me || null} hosted={session.me.policies} />
     ) : n === 2 ? (
       <IdeaPage slug={parts[1]} me={me || null} />
     ) : (
@@ -273,7 +273,7 @@ export function App() {
     <Services onChange={recount} />
   ) : parts[0] === 'settings' && n === 1 ? (
     <Settings me={me} onSignOut={() => void load()} onPlan={() => load()} />
-  ) : n === 0 ? (
+  ) : n === 0 || parts[0] === 'join' ? (
     <Apps me={me} pending={pending} ask={shared} />
   ) : (
     <NotFound />

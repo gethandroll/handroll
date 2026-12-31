@@ -1,14 +1,13 @@
-// Tips in a new person's first four weeks: which of eight is true of them now, told as a card on Home or, for five of
+// Tips in a new person's first four weeks: which of seven is true of them now, told as a card on Home or, for four of
 // them and only to someone who asked, as a notification in their daytime. At most 6 in 28 days, at
 // least 64 hours apart, and notifications at least 7 days apart, in the order of `Tip` when more than one is true.
 //
 // Days are UTC days as src/core/week-one.ts counts them: the day the account was made is day 1. Everything a tip
 // needs is read from rows that exist already (apps, the `opened` days in `usage`, agents, requests, routines, copy
-// links, approvals), from whether Review mode is on or a report was sent, and from whether the note "How I like my apps"
-// is empty: SQL says only that, and neither a report nor the note is ever selected. The facts of any number of owners
-// are one statement, as src/core/attention.ts reads its reasons, and a plain function of those facts, the stored state
-// and the time decides. Home (`next`) and the cron (`sweep`) both call it, so a card and a notification can never
-// disagree.
+// links, approvals), and from whether the note "How I like my apps" is empty: SQL says only that, and the note is never
+// selected. The facts of any number of owners are one statement, as src/core/attention.ts reads its reasons, and a plain
+// function of those facts, the stored state and the time decides. Home (`next`) and the cron (`sweep`) both call it, so
+// a card and a notification can never disagree.
 //
 // The state is one JSON text, `settings.tips`. Every change of it is one write that holds only while the text is still
 // what was read, and only the call whose write changed a row counts the step and sends the push: two sweeps, or a sweep
@@ -46,12 +45,12 @@ const MOST_SENT = 50;
 /** A lost race is read again this many times. */
 const ATTEMPTS = 5;
 
-const TIPS: readonly Tip[] = ['install', 'agent', 'unused', 'change', 'note', 'routine', 'friend', 'review'];
+const TIPS: readonly Tip[] = ['install', 'agent', 'unused', 'change', 'note', 'routine', 'friend'];
 const ANSWERS: readonly TipAnswer[] = ['tapped', 'not_now'];
 /** While the week-one question is open, only these are told, and only on days 2 and 3. */
 const FIRST: readonly Tip[] = ['install', 'agent'];
 /** Those that can be a notification. The cron passes over the others, which stay due and are told on Home. */
-const PUSHED: readonly Tip[] = ['install', 'agent', 'change', 'routine', 'review'];
+const PUSHED: readonly Tip[] = ['install', 'agent', 'change', 'routine'];
 
 /** Those whose button opens the ask box with the words, which the iOS app does not have. */
 const ASKS: readonly Tip[] = ['change', 'routine'];
@@ -61,7 +60,6 @@ const WORDS = {
   agent: { title: 'Make your app your own', body: 'Connect Claude, ChatGPT or another AI, then ask for any change.' },
   change: { title: 'Anything you’d change?', body: 'Tell your agent in your own words, and it changes your app.' },
   routine: { title: 'Let your agent look after your app', body: 'Ask it to look in once a week and tell you what stands out.' },
-  review: { title: 'Show your agent what you mean', body: 'Turn on Review mode for your app and leave feedback with a picture of the screen.' },
 };
 
 type Told = NonNullable<TipState['told']>[number];
@@ -95,7 +93,6 @@ interface Facts {
   agents_ever: 0 | 1;
   any_app: 0 | 1;
   pending: 0 | 1;
-  reviewed: 0 | 1;
   routines: 0 | 1;
   copies: 0 | 1;
   note_empty: 0 | 1;
@@ -115,15 +112,13 @@ const dayNumber = (created: number, now: number) => dayOf(now) - dayOf(created) 
 // ---- the facts ---------------------------------------------------------------------------------------------------
 
 // What was done within 72 hours of an entry's `at`. A day of `usage` counts when it overlaps the 72 hours; a row with a
-// time counts when the time is inside them; the note and Review mode, which have no time, count only while the 72 hours
-// last. `e` is the entry and `u` the owner.
+// time counts when the time is inside them; the note, which has no time, counts only while the 72 hours last. `e` is the entry and `u` the owner.
 const AT = "(e.value ->> 'at')";
 const inside = (time: string) => `${time} >= ${AT} AND ${time} < ${AT} + ${WINDOW}`;
 const opened = `EXISTS (SELECT 1 FROM apps a CROSS JOIN usage x ON x.app_id = a.id WHERE a.owner = u.id AND x.counter = 'opened'
     AND x.day >= date(${AT} / 1000, 'unixepoch') AND x.day <= date((${AT} + ${WINDOW} - 1) / 1000, 'unixepoch'))`;
 const published = `EXISTS (SELECT 1 FROM app_versions v WHERE v.app_id = e.value ->> 'app_id' AND ${inside('v.published')})`;
 const requested = `EXISTS (SELECT 1 FROM requests r WHERE r.app_id = e.value ->> 'app_id' AND r.owner = u.id AND ${inside('r.created')})`;
-const reviewMode = 'EXISTS (SELECT 1 FROM apps a WHERE a.owner = u.id AND a.deleted IS NULL AND a.review_mode = 1)';
 const DID = `CASE e.value ->> 'tip'
   WHEN 'install' THEN ${opened}
   WHEN 'agent' THEN EXISTS (SELECT 1 FROM agents g WHERE g.owner = u.id AND ${inside('g.created')})
@@ -133,8 +128,6 @@ const DID = `CASE e.value ->> 'tip'
   WHEN 'note' THEN COALESCE(s.preferences != '' AND CAST(?1 AS INTEGER) < ${AT} + ${WINDOW}, 0)
   WHEN 'routine' THEN EXISTS (SELECT 1 FROM apps a CROSS JOIN routines r ON r.app_id = a.id WHERE a.owner = u.id AND ${inside('r.created')})
   WHEN 'friend' THEN EXISTS (SELECT 1 FROM apps a CROSS JOIN copies c ON c.app_id = a.id WHERE a.owner = u.id AND ${inside('c.created')})
-  WHEN 'review' THEN (${reviewMode} AND CAST(?1 AS INTEGER) < ${AT} + ${WINDOW})
-    OR EXISTS (SELECT 1 FROM requests r WHERE r.owner = u.id AND r.source = 'app' AND ${inside('r.created')})
   ELSE 0 END`;
 
 // Each live app, once, with its opened days and the latest time a version of it went live and a request was made for
@@ -159,7 +152,6 @@ SELECT u.id AS owner, u.username, u.created, u.removed IS NOT NULL AS removed, u
   EXISTS (SELECT 1 FROM agents g WHERE g.owner = u.id) AS agents_ever,
   EXISTS (SELECT 1 FROM apps a WHERE a.owner = u.id AND a.deleted IS NULL) AS any_app,
   EXISTS (SELECT 1 FROM approvals p WHERE p.owner = u.id AND p.status = 'pending') AS pending,
-  (${reviewMode} OR EXISTS (SELECT 1 FROM requests r WHERE r.owner = u.id AND r.source = 'app')) AS reviewed,
   EXISTS (SELECT 1 FROM apps a CROSS JOIN routines r ON r.app_id = a.id WHERE a.owner = u.id) AS routines,
   EXISTS (SELECT 1 FROM apps a CROSS JOIN copies c ON c.app_id = a.id WHERE a.owner = u.id) AS copies,
   (s.owner IS NULL OR s.preferences = '') AS note_empty,
@@ -226,7 +218,7 @@ interface Pick {
 }
 
 /**
- * The first of the eight that is true of this owner now and has not been told, with the app it is about. `only` is the
+ * The first of the seven that is true of this owner now and has not been told, with the app it is about. `only` is the
  * tips the week-one question lets through while it is open. Each tip is the page's "Who", the apps that fit being those
  * the tip names: "opened on 3 days" is three different UTC days, the last within the past 3.
  */
@@ -262,9 +254,6 @@ function due(f: Facts, told: Told[], now: number, open: boolean, only: readonly 
         return agent && !f.routines ? one(recent(3).filter((a) => a.agents)) : null;
       case 'friend':
         return open && !f.copies ? one(recent(5)) : null;
-      case 'review':
-        // Opened on a day after that change, so they may have seen what came of it.
-        return agent && !f.reviewed ? one(recent(1).filter((a) => a.agents && changed(a) && a.last > dayOf(changed(a)))) : null;
     }
   };
   for (const tip of TIPS) {
@@ -281,9 +270,9 @@ const isOpen = (e: Told, now: number) => e.answer === undefined && e.result === 
 /** "Ignored": settled with no answer, or "Not now", and not done. A tip that reached no device was never seen. */
 const ignored = (e: Told) => e.result !== 'did' && e.answer !== 'tapped' && !e.unreached && (e.answer === 'not_now' || e.result === 'did_not');
 
-/** Whether a tip for the agents, not answered, is about an app whose agents were switched off since: it is not shown. */
+/** Whether an entry not answered is not shown: its tip is no longer told, or is for the agents and about an app whose agents were switched off since. */
 const hidden = (f: Facts, e: Told) =>
-  e.answer === undefined && (e.tip === 'routine' || e.tip === 'review') && f.apps.find((a) => a.id === e.app_id)?.agents === 0;
+  e.answer === undefined && (!TIPS.includes(e.tip) || (e.tip === 'routine' && f.apps.find((a) => a.id === e.app_id)?.agents === 0));
 
 /** An entry whose thing is seen done, or whose 72 hours are over, is given its result. One hidden as they end is as one that
  * reached nobody, so it is not taken for ignored. Returns the steps it made, for the counts. */
@@ -403,7 +392,7 @@ function daytime(zone: string, now: number) {
 function words(pick: Pick) {
   const { tip, app } = pick;
   if (tip === 'agent' && app) return { ...WORDS.agent, url: '/settings?tip=agent#connect' };
-  if ((tip === 'install' || tip === 'change' || tip === 'routine' || tip === 'review') && app) return { ...WORDS[tip], url: `/apps/${app.slug}?tip=${tip}` };
+  if ((tip === 'install' || tip === 'change' || tip === 'routine') && app) return { ...WORDS[tip], url: `/apps/${app.slug}?tip=${tip}` };
   return null;
 }
 

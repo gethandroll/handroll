@@ -52,12 +52,6 @@ const CARDS: Record<Tip, (app: TipView['app'], agent: boolean) => Words> = {
     'Give a copy',
     `/apps/${a!.slug}/copies?tip=friend`,
   ],
-  review: (a) => [
-    'Show your agent what you mean',
-    `Turn on Review mode and a small tab appears in ${a!.name}. Tap it to leave feedback, with a picture of the screen.`,
-    'Turn on Review mode',
-    `/apps/${a!.slug}?tip=review`,
-  ],
 };
 
 // Whether this phone has had the card below. A phone has the app or not, whoever is signed in, so the phone remembers.

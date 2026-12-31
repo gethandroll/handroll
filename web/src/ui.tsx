@@ -422,7 +422,7 @@ export function Back({ to, name }: { to: string; name: string }) {
 }
 
 /** A row of a `.rows` list, which opens another screen: its label, a hint under it, and a tag when it needs the owner. */
-export const Row = ({ to, label, hint, badge }: { to: string; label: string; hint?: string; badge?: string }) => (
+export const Row = ({ to, label, hint, badge }: { to: string; label: string; hint?: string | false; badge?: string }) => (
   <li>
     <Link to={to}>
       <span>
@@ -652,17 +652,18 @@ export const BriefView = ({ brief, H = 'h3' }: { brief: Partial<AppBrief>; H?: '
         <p>{brief.outcome}</p>
       </>
     )}
-    {BRIEF_LISTS.map(([part, title]) =>
-      brief[part]?.length ? (
-        <section key={part}>
-          <H>{title}</H>
-          <ul class="plainlist">
-            {brief[part].map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null,
+    {BRIEF_LISTS.map(
+      ([part, title]) =>
+        !!brief[part]?.length && (
+          <section key={part}>
+            <H>{title}</H>
+            <ul class="plainlist">
+              {brief[part].map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </section>
+        ),
     )}
   </>
 );

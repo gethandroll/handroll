@@ -37,7 +37,10 @@ const EXPLORE = /^\/explore(?:\/([^/]+))?$/;
 const logo = (slug: string, size: number) => html`<img class="logo" src="/ideas/${slug}.svg" alt="" width="${size}" height="${size}" />`;
 const tags = (idea: Idea) => html`<span class="tags">${idea.tags.join(' · ')}</span>`;
 
-const exploreWords = (ideas: Idea[]) =>
+/** Only the hosted service has a blog, a Worker of its own at this address. */
+const BLOG = html`<p><a href="/blog/">Blog</a></p>`;
+
+const exploreWords = (ideas: Idea[], hosted: boolean) =>
   html`<h1>Explore</h1>
     <h2 class="red">${PITCH.title}</h2>
     <p class="muted">${PITCH.line}</p>
@@ -60,7 +63,8 @@ const exploreWords = (ideas: Idea[]) =>
               )}
           </ul>
         </section>`,
-    )}`;
+    )}
+    ${hosted && BLOG}`;
 
 const ideaWords = (idea: Idea) => {
   const shelf = SHELVES.find((s) => s.id === idea.shelf)!;
@@ -110,7 +114,7 @@ async function aboutPage(env: Env, url: URL): Promise<About | null | undefined> 
     return {
       title: 'Explore',
       description: 'Ideas for apps made to order. Your agent builds any of these for you alone, and you keep it for as long as it is useful.',
-      words: exploreWords(ideas),
+      words: exploreWords(ideas, env.POLICIES === 'true'),
     };
   const idea = ideas.find((i) => i.slug === slug);
   if (!idea) return null;

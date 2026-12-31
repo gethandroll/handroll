@@ -1,3 +1,4 @@
+import { waitUntil } from 'cloudflare:workers';
 import { Validator } from '@cfworker/json-schema';
 import {
   CoreError,
@@ -46,7 +47,7 @@ import { compilePattern, patternsIn, pointed, runnableSchema } from './patterns'
 import { blobs } from './blobs';
 import { artifactsOn, firstDue, gitOff, repos } from './git';
 import { checkCron } from './cron';
-import { appPath } from './push';
+import { appPath, push } from './push';
 import { nextDue, scheduleWords, scriptState } from './scripts';
 import { NO_USAGE, appUsage } from './app-usage';
 import { asCoreError } from './errors';
@@ -585,7 +586,7 @@ export const appGrantsOf = (stored: string): AppGrants => ({
 const storedGrants = <T extends { widget?: AppGrants['widget'] }>({ widget, ...grants }: T) => (widget ? { ...grants, widget } : grants);
 
 /** The installed app's grants in one form. */
-function checkAppGrants(input: unknown, kinds: Pick<KindDef, 'name' | 'schema'>[]): AppGrants {
+function checkAppGrants(input: unknown, kinds: Pick<KindDef, 'name' | 'schema' | 'file_fields'>[]): AppGrants {
   if (!isObject(input))
     throw invalid(
       'grants',
@@ -887,7 +888,7 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
       // A duplicate of a copy still runs the giver's code, so it keeps who that was.
       db
         .prepare(
-          'INSERT INTO apps (id, owner, slug, name, about, brief, shortcuts, icon, accent, grants, layers, created, active, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO apps (id, owner, slug, name, about, brief, shortcuts, icon, accent, grants, layers, created, active, copied_from, review_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         )
         .bind(
           id,
@@ -904,6 +905,8 @@ async function planCreate(env: Env, actor: Author, input: CreateAppInput, from?:
           now,
           now,
           source ? source.copied_from : null,
+          // An app an agent makes is the one its owner will most want changed. A duplicate starts as a copy does, without it.
+          +(actor.type === 'agent' && !from),
         ),
       ...kinds.map((k) =>
         db
@@ -1398,6 +1401,7 @@ async function planPublish(
   const now = Date.now();
   // A publish with no brief leaves the stored one alone.
   const briefed = brief === undefined ? [] : setBrief(env, actor, app, checkBrief(brief));
+  const first = app.live_version === null;
   return {
     appId: app.id,
     statements: [
@@ -1414,6 +1418,8 @@ async function planPublish(
           ]
         : []),
       ...(commit ? [guard(owned(env, actor.owner), '(SELECT "commit" FROM app_versions WHERE app_id = ? AND version = ?) IS ?', app.id, version, commit)] : []),
+      // Of two publishes that both found nothing live, one is the first and the other is refused, so its owner is told once.
+      ...(first ? [guard(owned(env, actor.owner), '(SELECT live_version FROM apps WHERE id = ?) IS NULL', app.id)] : []),
       // Publishing the draft ends it; rolling back to an older version leaves a draft in progress alone.
       owned(env, actor.owner)
         .prepare(
@@ -1428,7 +1434,11 @@ async function planPublish(
       ...briefed,
     ],
     publish: await scriptReach(env, actor.owner, app.id, version),
-    after: () => count(env, 'app_published', actor.owner, app.id),
+    after: () => {
+      count(env, 'app_published', actor.owner, app.id);
+      // What the owner publishes themselves is no news to them. A version they said yes to is still its agent's.
+      if (first && actor.type === 'agent') waitUntil(push.notifyLive(env, actor.owner, app));
+    },
   };
 }
 
@@ -2261,6 +2271,17 @@ export const apps: AppsCore = {
     const done = await owned(env, session.owner)
       .prepare('UPDATE apps SET review_mode = ? WHERE id = ? AND owner = ? AND deleted IS NULL')
       .bind(+on, appId, session.owner)
+      .run();
+    if (!done.meta.changes) throw new CoreError(404, 'not_found', 'No such app');
+  },
+
+  // Off only: the app's own code can call this too.
+  async endReviewMode(env, actor, appId) {
+    if (actor.type !== 'app' || actor.member) throw new CoreError(403, 'forbidden', 'Only the owner can turn Review mode off');
+    if (actor.appId !== appId) throw new CoreError(404, 'not_found', 'No such app');
+    const done = await owned(env, actor.owner)
+      .prepare('UPDATE apps SET review_mode = 0 WHERE id = ? AND owner = ? AND deleted IS NULL')
+      .bind(appId, actor.owner)
       .run();
     if (!done.meta.changes) throw new CoreError(404, 'not_found', 'No such app');
   },

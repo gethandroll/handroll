@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>The key</title>
+    <link rel="stylesheet" href="/phone-app/page.css" />
+    <script type="module" crossorigin src="/phone-app/sign.js"></script>
+  </head>
+  <body class="sign">
+    <form id="new" hidden>
+      <p>Your browser makes the key and saves it as a file, locked with this password. Handroll never sees either, and cannot get them back for you.</p>
+      <label for="password">A password for the key file</label>
+      <input id="password" type="password" required minlength="10" autocomplete="new-password" aria-describedby="password-note" />
+      <p class="muted" id="password-note">At least 10 characters. Keep it in your password manager.</p>
+      <label for="twice">The password again</label>
+      <input id="twice" type="password" required autocomplete="new-password" />
+      <p><button>Make a key</button></p>
+    </form>
+    <form id="open" hidden>
+      <label for="file">The key file you saved</label>
+      <input id="file" type="file" required accept=".p12" />
+      <label for="opens">Its password</label>
+      <input id="opens" type="password" required autocomplete="off" />
+      <p><button>Open the key</button></p>
+    </form>
+    <p id="said" role="status" tabindex="-1"></p>
+    <p id="failed" class="error" role="alert"></p>
+    <ul id="files" hidden></ul>
+  </body>
+</html>

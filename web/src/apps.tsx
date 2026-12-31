@@ -43,7 +43,7 @@ import {
   useLoad,
   usePages,
 } from './ui';
-import { ATTENTION_SHORT, attentionWords, cap, firstLine, insideHint, list, recordTitle, scriptOf, when, singular } from './words';
+import { ATTENTION_SHORT, attentionWords, cap, dated, firstLine, insideHint, list, recordTitle, scriptOf, when, singular } from './words';
 
 function Waiting({ pending, agents, name }: { pending: ApprovalView[]; agents: Agent[] | null; name: (id: string | null) => string | undefined }) {
   const paused = agents?.filter((a) => a.paused) ?? [];
@@ -704,12 +704,11 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
   const rows = useRef<HTMLUListElement>(null);
 
   // Arriving with words from Inside, or for a tip that asks for a change or a routine, the box is where the owner goes
-  // next, with the routine's sentence in it. For the tip about Review mode it is that switch, which only a tap turns on.
+  // next, with the routine's sentence in it.
   useEffect(() => {
     if (!app) return;
     if (tip === 'routine') setSeed({ app: app.id, text: `Once a week, look in on ${app.name} and tell me what stands out.` });
     if (tip === 'change' || tip === 'routine' || seed?.app === app.id) scrollFocus('change');
-    if (tip === 'review') scrollFocus('review-mode');
   }, [app?.id]);
 
   if (error) return <NotFound error={error} />;
@@ -771,6 +770,11 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
         )}
       </div>
       {app.about && <p>{app.about}</p>}
+      {app.last_agent && (
+        <p class="muted">
+          Last worked on by {app.last_agent.name}, {dated(app.last_agent.at)}
+        </p>
+      )}
       {app.brief && (
         <details>
           <summary>What it’s for</summary>
@@ -813,9 +817,16 @@ export function AppPage({ slug, onChange }: { slug: string; onChange: () => void
         <nav aria-label={app.name}>
           <ul class="rows" ref={rows}>
             <Row to={`/apps/${app.slug}/inside`} label={`Inside ${app.name}`} hint={insideHint(app)} />
-            <Row to={`/apps/${app.slug}/history`} label="History" hint={live ? `Version ${app.live_version} is live` : undefined} />
+            <Row to={`/apps/${app.slug}/history`} label="History" hint={live && `Version ${app.live_version} is live`} />
             {live && <Row to={`/apps/${app.slug}/people`} label="Use it together" />}
             <Row to={`/apps/${app.slug}/copies`} label="Copies" hint={app.git && !inApp() ? 'Make a copy, or give one to someone' : 'Give a copy to someone'} />
+            {live && !inApp() && (
+              <li>
+                <a href={`/phone-app?app=${app.id}`}>
+                  <span>Android app{app.phone_app && <span class="muted">{`Version ${app.phone_app.version}, ${dated(app.phone_app.made)}`}</span>}</span>
+                </a>
+              </li>
+            )}
             <Row to={`/apps/${app.slug}/devices`} label="Signed-in devices" />
             <Row to={`/apps/${app.slug}/report`} label="Tell the people who run Handroll" />
           </ul>

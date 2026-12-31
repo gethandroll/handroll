@@ -12,7 +12,7 @@
 // share sheet that the app has not taken yet), the `libraries` cache (every file of each library the app's own files
 // name), the `refused` cache (the answer to each record's last refused write, while others wait), the `who` cache
 // (who is signed in here) and Workbox's `writes` queue (IndexedDB).
-import { matchPrecache, precacheAndRoute } from 'workbox-precaching';
+import { getCacheKeyForURL, matchPrecache, precacheAndRoute } from 'workbox-precaching';
 import { Queue, QueueStore, StorableRequest } from 'workbox-background-sync';
 import { registerRoute } from 'workbox-routing';
 import { named, stale } from './sw-libraries.js';
@@ -34,6 +34,14 @@ self.addEventListener('fetch', (event) => {
   // Opening the app finishes what a stopped run of the libraries left. The answer to the navigation does not wait for it.
   // It starts here because a request the precache answers never reaches the listeners below it.
   else if (event.request.mode === 'navigate') event.waitUntil(keepLibraries());
+  else if (event.request.method === 'GET' && event.request.headers.has('range')) {
+    // Safari plays an app's own sound or video only from an answer to the range it asks for, and the precache's is whole.
+    // As on the server, a page is always whole.
+    const { origin, pathname } = new URL(event.request.url);
+    if (origin !== location.origin || pathname.endsWith('.html') || !getCacheKeyForURL(pathname)) return;
+    event.stopImmediatePropagation();
+    event.respondWith(matchPrecache(pathname).then((kept) => (kept ? ranged(event.request, kept) : fetch(event.request))));
+  }
 });
 
 precacheAndRoute(MANIFEST, { ignoreURLParametersMatching: [/.*/] });
@@ -735,10 +743,11 @@ const EXPIRED = {
 /** Answers that keep a write queued and stop the flush: the same write is sent again later. */
 const later = (status) => status >= 500 || status === 401 || status === 408 || status === 429;
 
-// A retry comes from Background Sync (minutes apart) or from the page (opened, online, shown again); nothing here
-// outlives the event that started the flush. So Retry-After is honoured only when it is short enough to wait out
-// inside this flush, once; a longer one, or none, leaves the write for the next of those.
+// A retry comes from Background Sync (minutes apart) or from the page (opened, online, shown again, and some time after a
+// flush that failed); nothing here outlives the event that started the flush. So Retry-After is waited out inside this flush
+// only when it is short, and once; a longer one is told to the page, which asks no sooner.
 const WAIT_MAX_S = 10;
+const DAY_S = 24 * 60 * 60; // the most the page is told: past 24 days its timer would go off at once
 function retryAfter(res) {
   const value = res.headers.get('retry-after')?.trim();
   if (!value) return null;
@@ -746,13 +755,46 @@ function retryAfter(res) {
   return Number.isNaN(s) ? null : Math.max(0, s);
 }
 
-async function flush(why) {
-  await navigator.locks.request('flush-writes', async () => {
+// A write that gets no answer in this time is given up, or it would hold back every other for as long as the browser lets it
+// hang. It may have been taken: sent again, a save has the same key and an upload the same id and bytes, and gets the first
+// answer. An upload has the time its bytes take on a very slow line, 5 kB a second, up to 8 minutes: nothing tells a slow one
+// from one that hangs, which is far more common. So one that needs over 8 minutes begins again at least once, and each try
+// gets twice as long as the last, or it would for ever. That is kept beside the refusals, which go when nothing waits. The
+// writes behind an upload wait for it, since a record may name its file.
+const SEND_MS = 60_000;
+const SLOW_BYTES_MS = 5;
+const UPLOAD_MS = 8 * SEND_MS; // the most a first try gets
+const limitOf = (entry) => `/_limit/${entry.id}`;
+
+/** One waiting write, sent as `request`. */
+async function resend(entry, request) {
+  const upload = isFile(request.url);
+  const last = Number(upload && (await (await (await refused()).match(limitOf(entry)))?.text()));
+  const limit = last * 2 || (upload ? Math.min(Math.max(entry.requestData.body.byteLength / SLOW_BYTES_MS, SEND_MS), UPLOAD_MS) : SEND_MS);
+  try {
+    return await api(request, { signal: AbortSignal.timeout(limit) });
+  } catch (error) {
+    if (upload && error.name === 'TimeoutError') await (await refused()).put(limitOf(entry), new Response(String(limit))).catch(() => {});
+    throw error;
+  }
+}
+
+let running; // the flush under way, or the last
+
+/** `wait` is for the pages: how long the one that asked waits before it asks again. */
+async function flush(why, wait) {
+  // A page that asks again while a flush runs needs none of its own: that one tells every page how it went. It lasts as long,
+  // though: Chromium ends a worker once an event has lasted 5 minutes, unless a later one still does, and an upload may need more.
+  const asked = navigator.locks.request('flush-writes', { ifAvailable: why === 'again' }, async (lock) => {
+    if (!lock) return running;
+    running = asked;
     const before = (await mine()).length;
     let sent = 0;
     let waited = false;
     const saved = new Map();
     let unknown;
+    let failed = false; // the network or the server, so that the page asks again: not a sign-in that ended
+    let after = 0; // milliseconds the server wants to be left alone
     try {
       // Needs no request, so it holds offline and signed out too, and whoever is here: a write is kept 7 days, no longer.
       for (const entry of await waiting()) {
@@ -761,7 +803,15 @@ async function flush(why) {
         sent++;
       }
       // While writes are held back, the server is asked first who is here: they may be this person's.
-      if ((await queue.size()) > (await mine()).length) await api('/api/me', { cache: 'no-store' }).catch((error) => (unknown = error));
+      if ((await queue.size()) > (await mine()).length)
+        await api('/api/me', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+          .then((res) => {
+            if (res.status >= 500) throw new Error(`server ${res.status}`);
+          })
+          .catch((error) => {
+            failed = true;
+            unknown = error;
+          });
       for (;;) {
         const [head] = await mine();
         if (!head) break;
@@ -780,7 +830,10 @@ async function flush(why) {
           head.request.clone(),
           head.person && { headers: { ...Object.fromEntries(head.request.headers), 'handroll-by': head.person } },
         );
-        const res = await api(named); // a network error throws: the entry stays
+        const res = await resend(head, named).catch((error) => {
+          failed = true; // as it can for a moment after the browser says that the network is back
+          throw error; // the entry stays
+        });
         const person = res.headers.get('handroll-person');
         if (person && head.person && person !== head.person) continue; // it stays too, and the next one is that person's
         if (res.status === 401) {
@@ -796,7 +849,11 @@ async function flush(why) {
             continue;
           }
         }
-        if (later(res.status)) throw new Error(`server ${res.status}`);
+        if (later(res.status)) {
+          failed = true;
+          after = Math.min(retryAfter(res) ?? 0, DAY_S) * 1000;
+          throw new Error(`server ${res.status}`);
+        }
         if (res.status >= 400) await refuse(head, res.status, await res.json().catch(() => null), saved);
         else {
           if (write) saved.set(write.id, write.version + 1);
@@ -812,20 +869,27 @@ async function flush(why) {
     } finally {
       const left = (await mine()).length;
       if (!(await queue.size())) await caches.delete('refused').catch(() => {});
-      await tell({ type: 'flushed', why, sent, left });
+      await tell({ type: 'flushed', why, wait, sent, left, failed, after });
       // Delivered, or dropped after a refusal or for its age: the page shows what still waits.
       if (left !== before) await tell({ type: 'queue', count: (await shown()).length });
     }
   });
+  await asked;
 }
 
 async function write(event) {
-  const copy = event.request.clone();
+  // The client names each save with a key. One an app sends by itself gets one here, so that no save is ever made twice.
+  const { headers } = event.request;
+  const request = headers.has('idempotency-key')
+    ? event.request
+    : new Request(event.request, { headers: { ...Object.fromEntries(headers), 'idempotency-key': crypto.randomUUID() } });
+  const copy = request.clone();
   let person = (await who()).person ?? undefined;
   try {
     // Keep order: a new write never overtakes ones still queued, but for those held back.
     if ((await mine()).length) throw new Error('behind the queue');
-    const res = await api(event.request);
+    // An upload that hangs here holds back nothing, and may only be slow.
+    const res = await api(request, isFile(request.url) ? undefined : { signal: AbortSignal.timeout(SEND_MS) });
     person = res.headers.get('handroll-person') ?? person; // who it was sent as, which the worker may not have known
     // Not a refusal of the write itself: queue it, so it is sent once the sign-in or the pause is over.
     if (later(res.status)) throw new Error(`server ${res.status}`);
@@ -905,9 +969,11 @@ async function queuedFile(path) {
 /**
  * The request's `Range` cut from a whole answer: 206 with `content-range`, or 416 when it starts past the end. Kept
  * files are whole, since the Cache API refuses a 206, so every range is cut here. A Range that is not one span of bytes
- * gets the whole file, as a server may answer.
+ * gets the whole file, as a server may answer, and so does one asked of other bytes than these (`If-Range`).
  */
 async function ranged(request, res) {
+  const of = request.headers.get('if-range');
+  if (of && of !== res.headers.get('etag')) return res;
   const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range')?.trim() ?? '');
   if (!m || res.status !== 200 || (!m[1] && !m[2]) || (m[1] && m[2] && Number(m[2]) < Number(m[1]))) return res;
   const blob = await res.blob();
@@ -1088,13 +1154,13 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  const { type, why } = event.data ?? {};
+  const { type, why, wait } = event.data ?? {};
   // A new version waits until the page asks, so an open page keeps the files it started with.
   if (type === 'SKIP_WAITING') {
     known = undefined; // here too: Chrome can hand this worker a page's request before its `activate`
     self.skipWaiting();
   }
-  if (type === 'FLUSH') event.waitUntil(flush(why).catch(() => {}));
+  if (type === 'FLUSH') event.waitUntil(flush(why, wait).catch(() => {}));
   if (type === 'PENDING') event.waitUntil(pending().then((list) => event.ports[0].postMessage(list)));
   if (type === 'REJECTED') event.waitUntil(noticing(() => takeRejected(event.data.keep)).then((list) => event.ports[0].postMessage(list)));
   if (type === 'REPORTED') event.waitUntil(noticing(() => markReported(event.data.id)));

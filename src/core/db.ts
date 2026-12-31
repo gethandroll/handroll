@@ -50,6 +50,8 @@ const OWNED = [
   'connector_keys',
   'egress_log',
   'events',
+  // The Android app an owner made of an app (src/core/exported-apps.ts).
+  'exported_apps',
   // A record's file waiting to be deleted from R2. Written in its owner's batch (a purge, a removal); keyed by
   // `att/<owner>/<id>`, with no owner column so it outlasts the account. The cron's sweep reads it across owners
   // through a crossing.

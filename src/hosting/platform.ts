@@ -11,7 +11,8 @@ import { draftFiles, liveFiles } from '../core/apps';
 import type { Demo } from '../examples';
 import { LIBRARY_INDEX } from '../libraries';
 import { deviceGuard } from './device-guard';
-import { appCsp, fileCsp } from './policy';
+import { fileCsp } from './file-policy';
+import { appCsp } from './policy';
 import { PAGE_TAGS } from './serve';
 import { ATTACHMENT_TYPES, DEVICES, type AppGrants, type AppShortcut, type Owner } from '../contract';
 

@@ -1,11 +1,23 @@
 import { Hono } from 'hono';
-import { deleteCookie, setCookie } from 'hono/cookie';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { Context } from 'hono';
 import { CoreError } from '../contract';
 import { overLimit, tooMany } from '../core/ratelimit';
-import { ENROLL_PURPOSE, SESSION_COOKIE, SESSION_TTL_MS, auth, createSession, endSession, enrollOptions, enrollVerify, requestOrigin } from '../core/auth';
+import {
+  ENROLL_PURPOSE,
+  SESSION_COOKIE,
+  SESSION_TTL_MS,
+  auth,
+  createSession,
+  endSession,
+  enrollOptions,
+  enrollVerify,
+  requestOrigin,
+  sha256Hex,
+} from '../core/auth';
 import { review } from '../core/review';
 import { joinVerify, recoverVerify, users } from '../core/users';
+import { widgetKeys } from '../core/widget-keys';
 import { ASKED_COOKIE } from '../core/demos';
 import { answerCoreError } from './errors';
 
@@ -37,7 +49,20 @@ async function body(c: C): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
-/** Starts a session for `owner` in this browser, and ends any it had. The caller has the person's proof. */
+/**
+ * Names this browser for the home screen widgets added from it, whose keys carry its hash. A widget outlives the session
+ * it was added in, so signing out finds it by this instead.
+ */
+export const PHONE_COOKIE = '__Host-phone';
+
+/** Sets the cookie, new or again with the value it has: a browser keeps one 400 days at most, and a widget may last longer. */
+export const setPhone = (c: Context, value: string) =>
+  setCookie(c, PHONE_COOKIE, value, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: 400 * 86_400 });
+
+/**
+ * Starts a session for `owner` in this browser, and ends any it had, with the widgets anyone else added from it. The
+ * caller has the person's proof.
+ */
 export async function signIn(c: C, owner: string, passkeyId?: string, review = false) {
   const token = await createSession(c.env, owner, passkeyId, review);
   setCookie(c, SESSION_COOKIE, token, {
@@ -48,6 +73,10 @@ export async function signIn(c: C, owner: string, passkeyId?: string, review = f
     maxAge: SESSION_TTL_MS / 1000,
   });
   await endSession(c.env, c.req.raw, token); // the one the request came with
+  const phone = getCookie(c, PHONE_COOKIE);
+  if (!phone) return;
+  setPhone(c, phone);
+  await widgetKeys.endPhone(c.env, await sha256Hex(phone), owner);
 }
 
 /** RATE_JOIN, per address, on what takes a code: an invited join's start, recovery, setup and the reviewer. */
@@ -132,6 +161,9 @@ authRoutes.post('/review', async (c) => {
 
 authRoutes.post('/logout', async (c) => {
   await endSession(c.env, c.req.raw);
+  // Whether or not that session was still live: the widgets added from here do not end with one that runs out.
+  const phone = getCookie(c, PHONE_COOKIE);
+  if (phone) await widgetKeys.endPhone(c.env, await sha256Hex(phone), null);
   // The app asked for in a demo goes too: on a shared browser it is not for whoever signs in next.
   for (const name of [SESSION_COOKIE, ASKED_COOKIE]) deleteCookie(c, name, { secure: true, path: '/' });
   return c.json({ ok: true });

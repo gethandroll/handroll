@@ -46,8 +46,8 @@ const appName = () => document.title.replace(/\s+/g, ' ').trim().slice(0, 60) ||
 
 /**
  * Shows the tab. Called with a `recorder`, what client.js kept: `steps()` and `errors()`, each a list as ReportEvidence in
- * src/contract.ts gives it, `version`, the app's version this page was served from, and `hide()`, which stops it until
- * the page is loaded again.
+ * src/contract.ts gives it, `version`, the app's version this page was served from, `hide()`, which stops it until
+ * the page is loaded again, and `off()`, once the server has turned Review mode off.
  */
 export function start(r) {
   recorder = r;
@@ -178,6 +178,7 @@ async function show() {
     },
     `Hide the tab until ${o.name} is closed and started again`,
   );
+  const off = h('button', { className: 'plain', type: 'button', onclick: () => turnOff(o) }, `Turn off Review mode for ${o.name}`);
   /** A part with its heading and, when it holds something, a Leave out that can be put back. */
   const part = (key, title, body, outable = true) => {
     const button = outable && h('button', { type: 'button' }, 'Leave out');
@@ -239,6 +240,7 @@ async function show() {
           ),
         ),
       hide,
+      off,
     ),
     h(
       'div',
@@ -252,7 +254,7 @@ async function show() {
       h('div', { className: 'row' }, send, cancel),
     ),
   ];
-  Object.assign(o, { words, status, send, held: [send, cancel, hide], focus: () => words.isConnected && words.focus() });
+  Object.assign(o, { words, status, send, off, held: [send, cancel, hide, off], focus: () => words.isConnected && words.focus() });
   out(sheet, words);
 }
 
@@ -265,11 +267,81 @@ function closed() {
   if (!on) remove();
 }
 
+/** While something is on its way the sheet can neither change nor close. */
+function busy(o, now) {
+  o.sending = now;
+  for (const b of o.held) b.disabled = now;
+  o.words.readOnly = now;
+}
+
+/** Keeps the words within reach where sending them again cannot work. */
+function offerCopy(o) {
+  if (o.copy) return;
+  o.copy = copy('Copy my words', () => o.words.value);
+  o.send.after(o.copy);
+}
+
+/** An app locked by its owner's plan is a 403 too, and signing in again would not open it. */
+const signedOutOf = (res, code) => res?.status === 401 || (res?.status === 403 && code !== 'plan');
+
+/** Review mode off for good, on every device: the tab goes once this sheet is closed. */
+async function turnOff(o) {
+  if (o.sending) return;
+  busy(o, true);
+  o.status.textContent = 'Turning off…';
+  const online = navigator.onLine;
+  let res = null;
+  let code;
+  try {
+    if (online) res = await fetch('/api/review-mode', { method: 'DELETE', signal: AbortSignal.timeout(30_000) });
+    if (res && !res.ok) code = (await res.json().catch(() => null))?.error?.code;
+  } catch {
+    // the answer was lost, or none came in time: it may be off
+  }
+  busy(o, false);
+  if (res?.ok) recorder.off();
+  if (open !== o) return;
+  if (res?.ok) return turnedOff(o);
+  const signedOut = signedOutOf(res, code);
+  o.status.textContent = !online
+    ? 'Review mode is still on, because there is no connection. Try again.'
+    : signedOut
+      ? `Review mode is still on: this device is signed out of ${o.name}. Copy your words, then open ${o.name} from Handroll.`
+      : 'Review mode may still be on. Try again.';
+  if (signedOut) offerCopy(o);
+  tab.fit();
+  o.off.focus();
+}
+
+function turnedOff(o) {
+  const done = h(
+    'p',
+    { className: 'status', role: 'status', tabIndex: -1 },
+    `Review mode is off for ${o.name}. To turn it on again, open ${o.name}’s page in Handroll.`,
+  );
+  o.focus = () => done.focus();
+  out(
+    [
+      h(
+        'div',
+        { className: 'scroll' },
+        h('h2', null, TITLE),
+        done,
+        h(
+          'div',
+          { className: 'row' },
+          !!o.words.value.trim() && copy('Copy my words', () => o.words.value),
+          h('button', { type: 'button', onclick: tab.close }, 'Close'),
+        ),
+      ),
+    ],
+    done,
+  );
+}
+
 async function post(o) {
   if (o.sending) return;
-  o.sending = true;
-  for (const b of o.held) b.disabled = true;
-  o.words.readOnly = true;
+  busy(o, true);
   o.status.textContent = 'Sending…';
   const kept = (key, value, none) => (o.out.has(key) ? none : value);
   const body = {
@@ -296,13 +368,11 @@ async function post(o) {
   } catch {
     // no network, or no answer in time: said below, and nothing is kept for later
   }
-  o.sending = false;
-  for (const b of o.held) b.disabled = false;
-  o.words.readOnly = false;
+  busy(o, false);
   if (open !== o) return;
   if (res?.ok && answer) return saved(o, answer);
   const code = answer?.error?.code;
-  const signedOut = res?.status === 401 || res?.status === 403;
+  const signedOut = signedOutOf(res, code);
   o.status.textContent =
     code === 'review_off'
       ? `Review mode was turned off for ${o.name}, so nothing was sent. Copy your words to keep them.`
@@ -313,10 +383,7 @@ async function post(o) {
           : res
             ? 'It was not sent. Everything is still here: press Send to try again.'
             : 'It was not sent, because there is no connection. Everything is still here: press Send to try again.';
-  if ((code === 'review_off' || signedOut) && !o.copy) {
-    o.copy = copy('Copy my words', () => o.words.value);
-    o.send.after(o.copy);
-  }
+  if (code === 'review_off' || signedOut) offerCopy(o);
   tab.fit(); // the foot has grown
   o.send.focus(); // it was disabled while sending, which dropped the focus
 }

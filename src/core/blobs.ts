@@ -54,8 +54,8 @@ export const blobs: BlobsCore = {
     return { blob, size: bytes.byteLength };
   },
 
-  async get(env, blob) {
-    return (await env.FILES.get(key(blob)))?.body ?? null;
+  async get(env, blob, range) {
+    return (await env.FILES.get(key(blob), { range }))?.body ?? null;
   },
 
   async sweep(env, now) {

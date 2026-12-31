@@ -712,7 +712,7 @@ async function changedPage(env: Env, s: Store, actor: Actor, ctx: AppCtx, kind: 
 }
 
 function build(s: Store): RecordsCore {
-  return {
+  const store: RecordsCore = {
     async list(env, actor, appId, q) {
       const ctx = await open(env, s, actor, appId);
       const kinds = kindFilter(actor, ctx, q.kind);
@@ -983,8 +983,24 @@ function build(s: Store): RecordsCore {
       }
     },
 
-    // Not built yet.
-    patch: () => Promise.reject(new Error('records.patch is not built')),
+    async patch(env, actor, appId, id, { kind, where, set }) {
+      const ctx = await open(env, s, actor, appId);
+      // Before the record is read, so that an actor who may not write the kind does not learn whether one matches.
+      need(actor, ctx, kind, 'write');
+      for (let tries = 1; ; tries++) {
+        const cur = (await readRows(env, s, ctx, actor.owner, [id])).get(id);
+        if (!cur || cur.deleted || cur.kind !== kind) return null;
+        const { data } = cur;
+        // A record without the field matches `false`, as src/core/widgets.ts reads it.
+        if (Object.entries(where).some(([field, value]) => (data[field] === undefined ? false : data[field]) !== value)) return null;
+        try {
+          return (await store.put(env, actor, appId, [{ id, kind, data: { ...data, ...set }, version: cur.version }])).records[0]!;
+        } catch (error) {
+          if (error instanceof CoreError && error.code === 'not_found') return null;
+          if (!(error instanceof CoreError && error.code === 'stale') || tries === 3) throw error;
+        }
+      }
+    },
 
     async undo(env, actor, appId, eventId) {
       const ctx = await open(env, s, actor, appId);
@@ -1137,6 +1153,7 @@ function build(s: Store): RecordsCore {
       }
     },
   };
+  return store;
 }
 
 export const records: RecordsCore = build(LIVE);

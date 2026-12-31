@@ -38,6 +38,8 @@ export function createPlayer({ changed, storage }) {
 
   const place = () => current.currentTime;
   const left = () => (course?.until == null ? null : Math.max(0, course.until - place()));
+  /** A course from another second of the night, silent at the same time. */
+  const from = (it, start) => ({ ...it, start, until: it.until && it.until + it.start - start });
   const real = (el) => el.src.startsWith('blob:') && el.src !== nothing;
   const keep = () => {
     try {
@@ -56,8 +58,7 @@ export function createPlayer({ changed, storage }) {
       // A little before the place it takes over at, which leaves the soft beginning of the file unheard. One that was
       // stopped begins with it.
       const back = held ? 0 : place() < 4 ? place() : 3;
-      const at = Math.floor(place() - back);
-      next = { ...course, start: course.start + at, until: course.until && course.until - at };
+      next = from(course, course.start + Math.floor(place() - back));
     }
     asked = { id: asked.id + 1, course: next };
     worker.postMessage({ id: asked.id, sounds: Object.entries(mix).map(([id, loud]) => [id, gainOf(loud)]), ...next, limit: limits[0], hurry: state.phase !== 'playing' });
@@ -148,6 +149,7 @@ export function createPlayer({ changed, storage }) {
 
   let leaving = false; // stopped by a tap, and not yet silent
   let swapping = false;
+  let undo = null; // gives the sound back to the old file, while the new one was told to play and has not begun
   /** Takes the sound over to the newest file, at the same place of the night. */
   async function swap() {
     if (swapping) return;
@@ -170,22 +172,36 @@ export function createPlayer({ changed, storage }) {
         if (file !== it) continue;
         break; // the sound goes on as it was
       }
-      if (state.phase !== 'playing') break;
+      if (state.phase !== 'playing' || current !== old) continue;
       beat();
+      const back = () => {
+        undo = null;
+        current = old;
+        course = from(asked.course, was.start);
+      };
+      undo = back;
       // Before `play`: a phone that lets one element sound at a time pauses the old one, and that is no interruption.
       current = next;
-      course = it.course;
+      // Of the latest file asked for, as the timer may have been set again since this one was.
+      course = from(asked.course, it.course.start);
       mark = null;
-      try {
-        await next.play();
-      } catch {
-        current = old;
-        course = was;
+      const refused = await next.play().then(
+        () => false,
+        () => true,
+      );
+      if (undo !== back) continue; // stopped meanwhile
+      if (refused) {
+        back();
         mark = { at: now(), place: place() };
-        if (old.paused) paused(old);
-        break;
+        if (old.ended) ended();
+        else if (old.paused) paused(old);
+        if (file === it) break;
+        continue;
       }
-      await Promise.all([slide(next, 1, 120), quiet(old, 120)]);
+      undo = null;
+      // Not waited for: a tap on Stop takes the element's volume over, and this would never be done.
+      slide(next, 1, 120);
+      await quiet(old, 120);
     }
     swapping = false;
   }
@@ -236,6 +252,13 @@ export function createPlayer({ changed, storage }) {
     if (el !== current || el.ended || state.phase !== 'playing') return;
     beat();
     mark = null;
+    if (undo) {
+      // The old file is the one that is heard: it is what stops, and what goes on later.
+      undo();
+      el.pause();
+      load(el, nothing);
+      if (!mine) current.pause();
+    }
     state.phase = 'stopped';
     // Not mine: a call, another app, headphones pulled out.
     state.note = mine ? null : { kind: 'stopped', at: night.last };

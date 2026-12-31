@@ -55,6 +55,5 @@ export const ON_WAITLIST = "You're on the list.";
 // chat app shows of the link does (src/super/about.ts).
 export const COPY_HEADING = 'Someone made you a copy of their app';
 export const COPY_OPEN = 'Make an account to add it to your phone. It takes a minute and needs no email or password.';
-export const COPY_INVITE = 'Handroll is by invite for now. If you have an account, sign in to add it. If not, join the waitlist.';
 export const MAKE_ACCOUNT_BUTTON = 'Make an account';
 export const CANNOT = 'This browser cannot ask for a fingerprint, face or screen lock. Open Handroll in Safari or Chrome, or on your phone.';

@@ -60,6 +60,7 @@ const OWNED = [
   'members',
   'grant_codes',
   'copies',
+  'exported_apps',
   'tester_feedback',
   'routines',
   'record_files',

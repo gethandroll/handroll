@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CoreError, LIMITS, type AppDetail, type Findings, type Owner, type ScriptGrants, type WrittenFile } from '../../contract';
+import { CoreError, LIMITS, type AppDetail, type Findings, type Gated, type Owner, type ScriptGrants, type WrittenFile } from '../../contract';
 import { readAccess } from '../../core/access';
 import { apps, writeFiles } from '../../core/apps';
 import { approvals } from '../../core/approvals';
@@ -504,13 +504,18 @@ tool({
       const { env, actor } = call;
       const app = await appOf(env, actor, appSlug);
       const draft = app.draft_version;
+      // A brief sent alone goes through the same call and makes no version live.
+      const said = (g: Gated<AppDetail>) => ({ ...g, published: g.status === 'applied' && g.value.live_version !== app.live_version });
       // Every version but the draft was live once, and a person may need it back in a hurry: only the draft is checked.
-      if (draft === null || (version ?? draft) !== draft) return apps.publish(env, actor, app.id, version, reason, brief);
+      if (draft === null || (version ?? draft) !== draft) return said(await apps.publish(env, actor, app.id, version, reason, brief));
       const found = await publishCheck(env, actor, { ...app, draft_version: draft }, LIBRARY_INDEX);
       const { files, failed, unknown, pictures } = found;
       if (failed.length && !anyway) throw didNotStart(app.name, draft, found);
       const result = await apps.publish(env, actor, app.id, draft, reason, brief, { files, ...(failed.length && { failed }) });
-      return { ...result, check: [unknown ?? `Handroll checked this version and it ${failed.length ? 'did not start' : 'started'}.`, ...pictures].join(' ') };
+      return {
+        ...said(result),
+        check: [unknown ?? `Handroll checked this version and it ${failed.length ? 'did not start' : 'started'}.`, ...pictures].join(' '),
+      };
     }),
 });
 
@@ -539,7 +544,7 @@ tool({
   name: 'change_app_grants',
   title: 'Change what the installed app may do',
   description:
-    'Set what the installed app (the app\'s own pages) may do: its access to each kind of record, whether it appears in the device\'s share sheet, and whether it may ask for the camera, the microphone or the location. The set is whole: a kind you leave out loses its access, and share_target, camera, microphone and location left out are false, so start from the "grants" get_app returns. Adding anything (access to a kind, "write" where it had "read", share_target, camera, microphone, location) needs the user\'s approval by default: until they approve, the result is "pending" and nothing has changed. Camera, microphone and location have a switch of their own, so they can wait when nothing else does, and the browser asks as well. Safari on iPhone and the Handroll iPhone app have limits: read the guide\'s part browser before you promise one. A change that only removes applies at once.',
+    'Set what the installed app (the app\'s own pages) may do: its access to each kind of record, whether it appears in the device\'s share sheet, and whether it may ask for the camera, the microphone or the location. The set is whole: a kind you leave out loses its access, and share_target, camera, microphone and location left out are false, and a widget left out is taken away, so start from the "grants" get_app returns. Adding anything (access to a kind, "write" where it had "read", share_target, camera, microphone, location) needs the user\'s approval by default: until they approve, the result is "pending" and nothing has changed. A widget, which is on trial and only for a user who asks for one, always waits. Camera, microphone and location have a switch of their own, so they can wait when nothing else does, and the browser asks as well. Safari on iPhone and the Handroll iPhone app have limits: read the guide\'s part browser before you promise one. A change that only removes applies at once.',
   input: z.strictObject({ app: slug, grants: appGrants, reason }),
   output: gatedOutput,
   annotations: CHANGES,

@@ -4,12 +4,14 @@ import type { Context } from 'hono';
 import { tryDecode } from 'hono/utils/url';
 import type { AppGrants } from '../contract';
 import { blobs } from '../core/blobs';
+import type { ByteRange } from '../core/files';
 import type { IconVariant } from '../icon-frame';
 import { edgeCache, iconHash, iconPng } from '../icon-png';
 import type { libraryFile } from '../libraries';
 import { deviceGuard } from './device-guard';
 import { accentVars } from './pages';
-import { fileCsp, permissionsPolicy } from './policy';
+import { fileCsp } from './file-policy';
+import { permissionsPolicy } from './policy';
 
 type WithEnv = { Bindings: Env };
 
@@ -79,6 +81,15 @@ export const fileHeaders = (f: { content_type: string; blob: string }, cache = '
 /** True when If-None-Match names this blob, or is `*`. A proxy that compresses may have weakened the tag (`W/"…"`). */
 export const notModified = <E extends WithEnv>(c: Context<E>, blob: string) =>
   (c.req.header('if-none-match') ?? '').split(',').some((tag) => ['*', `"${blob}"`].includes(tag.trim().replace(/^W\//, '')));
+
+/** The one range a `Range` header asks for, or undefined for no header or one that is not a single `bytes=start-end?`. */
+export function rangeOf(header: string | undefined): ByteRange | undefined {
+  const match = /^bytes=(\d+)-(\d*)$/.exec(header?.trim() ?? '');
+  if (!match) return undefined;
+  const start = Number(match[1]);
+  const end = match[2] === '' ? undefined : Number(match[2]);
+  return end !== undefined && end < start ? undefined : { start, end };
+}
 
 export function file<E extends WithEnv>(c: Context<E>, f: { content: string; content_type: string; blob: string }) {
   const headers = fileHeaders(f);

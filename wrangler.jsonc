@@ -101,6 +101,7 @@
         "REVIEW_OWNER": "",
         "TURNSTILE_SITE_KEY": "",
         "CLAUDE_LISTING": "",
+        "CHATGPT_LISTING": "",
         "MUSE_CLIENT_ID": "",
         "STORE_CHECK": "",
       },

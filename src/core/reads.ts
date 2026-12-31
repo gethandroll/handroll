@@ -22,6 +22,9 @@ import { push } from './push';
 
 type Agent = Extract<Actor, { type: 'agent' }>;
 
+/** How long an agent has only the limit of a day once its owner lets it go on: as long whatever the time of day in UTC. */
+const LIFT_MS = 24 * 3_600_000;
+
 /** Whose limit paused an agent, as `agents.paused` has it: its own, or that of all the owner's agents together. */
 export type Limit = 'own' | 'all';
 
@@ -144,10 +147,10 @@ export const reads = {
         return { agent: id, resumed: Number(resumed), hour, app, n };
       });
       const mine = all.filter((r) => r.agent === actor.id && r.resumed === agent.resumed);
-      // On a day its owner let it go on, an agent has only the limit of a day, counted from then: the owner said that what
-      // it does is big, and it would meet the limit of an hour again at the same place. The limit of all the owner's agents
+      // For a day from when its owner let it go on, an agent has only the limit of a day: the owner said that what it does
+      // is big, and it would meet the limit of an hour again at the same place. The limit of all the owner's agents
       // holds back one that connects again and again, and leaves alone an agent that read little itself.
-      const lifted = agent.resumed >= Date.parse(day);
+      const lifted = now - agent.resumed < LIFT_MS;
       const shares = (sizes?: Map<string, number>) => {
         const today = total(mine, sizes);
         const inHour = lifted
@@ -191,7 +194,7 @@ export const reads = {
   },
 
   /**
-   * The owner lets a paused agent go on: until midnight UTC it has only the limit of a day, counted from none, and the
+   * The owner lets a paused agent go on: for 24 hours it has only the limit of a day, counted from none, and the
    * silence of the routines it does is counted from now (src/core/behind.ts). It takes a fresh touch of a passkey: an
    * agent may be driving the browser the owner is signed in with. An agent that is not paused is left as it is, its count
    * too.

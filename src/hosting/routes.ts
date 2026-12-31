@@ -9,14 +9,17 @@ import { randomText } from '../core/base64';
 import { platformOf } from '../core/counters';
 import { asCoreError } from '../core/errors';
 import { APP_COOKIE, appCookie, auth, exchangePreviewToken, requestOrigin, sha256Hex } from '../core/auth';
+import { blobs } from '../core/blobs';
+import { exportedApps } from '../core/exported-apps';
 import { grantCodes } from '../core/grantcodes';
 import { lockedWords } from '../core/plan-sql';
 import { TOO_MANY, overLimit, tooManyHeaders } from '../core/ratelimit';
 import { actorOf, apiRoutes } from './api';
 import { grantExpiredPage, installPage, messagePage } from './pages';
 import { isPage, platformFile, serviceWorker, webManifest } from './platform';
-import { BARE_CSP, NO_GRANTS, appCsp, fileCsp, permissionsPolicy } from './policy';
-import { ICONS, SECURITY, appPage, blobBody, file, fileHeaders, fileTarget, appIcon, libraryAnswer, nonceOf, notModified } from './serve';
+import { fileCsp } from './file-policy';
+import { BARE_CSP, NO_GRANTS, appCsp, permissionsPolicy } from './policy';
+import { ICONS, SECURITY, appPage, blobBody, file, fileHeaders, fileTarget, appIcon, libraryAnswer, nonceOf, notModified, rangeOf } from './serve';
 import { iconHeaders } from '../icon';
 import { libraryFile } from '../libraries';
 import { clockShim, readRunCookie } from '../preview-run';
@@ -231,8 +234,19 @@ hostingRoutes.get('/_handroll/*', async (c) => {
   return f ? file(c, f) : c.text('Not found', 404);
 });
 
-// The well-known files, such as the Digital Asset Links an Android app built from this one would need. None is served
-// from an app host, and an app cannot upload a dot path, so the answer is the platform's.
+// Digital Asset Links: which Android app may open this address with no address bar, for an app its owner made into one.
+// The one answer to a stranger that reads the database, as Android asks it with no cookie. An app that has none answers as
+// one that is not there. Cached for as long as a certificate its owner pastes may take to count.
+hostingRoutes.get('/.well-known/assetlinks.json', async (c) => {
+  const { slug, user } = c.get('address');
+  const links = c.get('preview') ? null : await exportedApps.links(c.env, slug, user);
+  if (!links) return c.text('Not found', 404);
+  const sha256_cert_fingerprints = links.certs.map((cert) => cert.toUpperCase().match(/../g)!.join(':'));
+  const target = { namespace: 'android_app', package_name: links.package, sha256_cert_fingerprints };
+  return c.json([{ relation: ['delegate_permission/common.handle_all_urls'], target }], 200, { 'cache-control': 'public, max-age=300' });
+});
+
+// No other well-known file is served from an app host, and an app cannot upload a dot path, so the answer is the platform's.
 hostingRoutes.get('/.well-known/*', (c) => c.text('Not found', 404));
 
 // The app's server script is stored and versioned with its files and never served, on either host.
@@ -317,6 +331,17 @@ hostingRoutes.get('*', async (c) => {
   // file kept by its path would outlive a rollback.
   const headers = fileHeaders(f);
   if (!html && notModified(c, f.blob)) return c.body(null, 304, headers);
+  // Safari plays a sound or a video only from a server that answers a range. One asked of other bytes than these
+  // (`If-Range`, after a publish) gets the whole file.
+  const range = html || c.req.method === 'HEAD' || ![undefined, headers.etag].includes(c.req.header('if-range')) ? undefined : rangeOf(c.req.header('range'));
+  if (range) {
+    if (range.start >= f.size) return c.body(null, 416, { ...headers, 'content-range': `bytes */${f.size}` });
+    const end = Math.min(range.end ?? f.size - 1, f.size - 1);
+    const length = end - range.start + 1;
+    const part = await blobs.get(c.env, f.blob, { offset: range.start, length });
+    if (!part) return missing();
+    return c.body(part, 206, { ...headers, 'content-range': `bytes ${range.start}-${end}/${f.size}`, 'content-length': String(length) });
+  }
   const body = await blobBody(c, f.blob);
   if (!body) return missing();
   if (!html) return c.body(body, 200, headers);

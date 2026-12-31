@@ -250,7 +250,8 @@ export function Ask({
   /**
    * What the box starts with, and later words the page puts in it for you. A new value takes the place of the
    * earlier one where that is still in the box as it was put there, whole or below a blank line, so the box follows
-   * it; words the person typed are never replaced, and a new value goes below them after a blank line. '' takes the
+   * it; words the person typed are never replaced, and a new value goes below them after a blank line, unless they
+   * finished an opening, a value that ends in a space: then the new value takes the opening's place before their words. '' takes the
    * earlier value back out. A page that puts the same words in again, as a fix button tapped twice does, passes them
    * as a new `{ text }`: they come back if they are no longer in the box, and nothing changes if they still are. The
    * box never takes focus by itself: a page that wants it there moves it.
@@ -277,6 +278,8 @@ export function Ask({
     setProblem('');
     setText((t) => {
       if (words === before && t.includes(words)) return t;
+      // An opening ends in a space, for the person to finish: another opening takes its place and keeps their ending.
+      if (words && before.endsWith(' ') && t.includes(before)) return t.replace(before, () => words);
       const own = before && (t === before || t.endsWith(`\n\n${before}`)) ? t.slice(0, -before.length).trimEnd() : t;
       return !words ? own : own.trim() ? `${own.trimEnd()}\n\n${words}` : words;
     });

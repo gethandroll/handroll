@@ -24,13 +24,14 @@ demoRoutes.get('/demo/:name/:how', async (c, next) => {
   if (c.req.method === 'GET') demoAsked(c.env, demo.name, how, platformOf(c.req.raw));
   c.header('Cache-Control', 'no-store');
   // Without an agent: to sign-up and then the app's page in Explore, or straight there. Nothing is remembered.
-  if (!pick) return c.redirect((await auth.session(c.env, c.req.raw)) ? `/explore/${demo.name}` : `/join?ref=demo&demo=${demo.name}`, 302);
+  if (!pick) return c.redirect((await auth.session(c.env, c.req.raw)) ? `/explore/${demo.name}` : `/join?ref=demo&to=/explore/${demo.name}`, 302);
   // Pressed again, or for another agent, it is still the one app they asked for.
   const before = askedFor(getCookie(c, ASKED_COOKIE));
   const id = before?.demo.name === demo.name ? before.id : crypto.randomUUID();
   setCookie(c, ASKED_COOKIE, `${demo.name}.${id}`, { ...ASKED_OPTIONS, maxAge: ASKED_S });
-  // The help pages are the hosted Handroll's, as its policies are: another's owner connects an agent from their Settings.
-  const steps = c.env.POLICIES === 'true' ? `/help/connect#${pick.steps}` : '/settings#connect';
+  // The help pages are the hosted Handroll's, as its policies are: another's owner connects an agent from their Settings,
+  // where `ref` tells a newcomer from somebody the iOS app sent (web/src/signin.tsx).
+  const steps = c.env.POLICIES === 'true' ? `/help/connect#${pick.steps}` : '/settings?ref=demo#connect';
   const mcp = `${originOf(superHost(c.env))}/mcp`;
   return c.redirect(pick.id === 'claude' ? claudeConnect(mcp, c.env.CLAUDE_LISTING).url : steps, 302);
 });

@@ -981,14 +981,27 @@ async function send() {
 }
 
 function openMenu() {
-  const need = onList().filter((i) => i.state === 'need').length;
-  const got = onList().length - need;
+  const pasting = button('Paste a list', () => openPaste(), 'plain');
+  const finishing = button('', askFinish, 'plain');
+  const sending = button('', () => (shut(), send()), 'plain');
+  const draw = () => {
+    const need = onList().filter((i) => i.state === 'need').length;
+    const got = onList().length - need;
+    const held = document.activeElement;
+    finishing.hidden = !got;
+    sending.hidden = !need;
+    text(finishing, `Finish shop: ${things(got)} got`);
+    text(sending, `Send the list: ${things(need)}`);
+    // A button that goes gives the focus to the one beside it, or the keyboard would begin again at the top.
+    if ((held === finishing || held === sending) && held.hidden) [finishing, sending, pasting].find((el) => !el.hidden).focus();
+  };
+  draw();
   const others = who.people.filter((p) => !p.left);
   open('Trolley', [
     button('Change the aisles', openAisles, 'plain'),
-    button('Paste a list', () => openPaste(), 'plain'),
-    got > 0 && button(`Finish shop: ${things(got)} got`, askFinish, 'plain'),
-    need > 0 && button(`Send the list: ${things(need)}`, () => (shut(), send()), 'plain'),
+    pasting,
+    finishing,
+    sending,
     h(
       'div',
       {},
@@ -996,7 +1009,7 @@ function openMenu() {
       h('p', { 'data-private': true }, others.length > 1 ? `${capital(listed([...others].sort((a) => (isMe(a.id ?? 'owner') ? -1 : 0)).map((p) => nameOf(p.id ?? 'owner'))))}. Everyone sees the same list, and a tick shows on the other phones within about 15 seconds.` : 'Only you so far. To let somebody in, open Trolley’s page in Handroll and choose People. Then it is one list on both phones.'),
     ),
     h('p', {}, 'The screen stays on from the first thing you tick until you finish the shop.'),
-  ]);
+  ], { refresh: draw });
 }
 
 /** The aisles in the order this shop is walked: dragged by the grip, or moved with the arrows. */

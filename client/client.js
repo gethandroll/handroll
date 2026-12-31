@@ -723,6 +723,11 @@ const recorder = {
     dismissed = true;
     review(false);
   },
+  /** The server turned Review mode off, asked by the sheet: an answer to an older ask, still on its way, is stale. */
+  off() {
+    asked++;
+    review(false, true);
+  },
 };
 
 function forget() {
@@ -1197,7 +1202,42 @@ if (RECORDS && self === top && !INSTALLED && matchMedia('(pointer: coarse)').mat
 
 // ---- service worker: queue flushes, updates, refused writes ----
 
-const flush = (why) => registration?.active?.postMessage({ type: 'FLUSH', why });
+// The browser says once that the network is back, and a request made then can still fail, as can the server. Nothing else would send what
+// waits while the app stays open, but for Background Sync, minutes later and not in every browser. So the page asks again,
+// each time after twice as long, and starts over when something new asks: the network is back, a save, the app opened or shown.
+const AGAIN_MS = 5000;
+const AGAIN_MAX_MS = 180_000;
+let again = null;
+let wait = AGAIN_MS; // before the page asks next
+function askAgain(after = 0) {
+  clearTimeout(again);
+  again = setTimeout(() => flush('again'), Math.max(wait, after));
+}
+
+/** Asks the worker to send what waits. The next time is set now, since the browser may end the worker before it says how this went. */
+function flush(why) {
+  if (!registration?.active) return; // the first visit: nothing waits yet
+  wait = why === 'again' ? Math.min(wait * 2, AGAIN_MAX_MS) : AGAIN_MS;
+  registration.active.postMessage({ type: 'FLUSH', why, wait });
+  askAgain();
+}
+
+/**
+ * Every open window hears how a flush went, whoever asked, and takes the wait of the one that did: so they all count the
+ * same. Without Background Sync, `sync` is only a worker that started, which says nothing new to a page that will ask anyway.
+ * `after` is how long the server wants to be left alone.
+ */
+function flushed({ why, wait: theirs, sent, failed, after }) {
+  if (!failed) {
+    wait = AGAIN_MS;
+    clearTimeout(again);
+    again = null;
+  } else if (why !== 'sync' || !again) {
+    wait = theirs ?? AGAIN_MS;
+    askAgain(after);
+  }
+  if (sent) emit('change', { why: 'synced' });
+}
 
 const heard = new Set(); // the ids of the notices this page has: the worker gives each until it hears that the person was told
 
@@ -1229,10 +1269,14 @@ async function collectRejected() {
 
 if (sw) {
   sw.addEventListener('message', (e) => {
-    if (e.data?.handroll === 'flushed' && e.data.sent) emit('change', { why: 'synced' });
+    if (e.data?.handroll === 'flushed') flushed(e.data);
     if (e.data?.handroll === 'rejected') collectRejected();
     if (e.data?.handroll === 'auth-required') emit('auth-required');
-    if (e.data?.handroll === 'queue') emit('queue', { count: e.data.count });
+    if (e.data?.handroll === 'queue') {
+      // Said before the worker sends what it has just queued: the browser may end it before it says how that went.
+      if (e.data.count && !again) askAgain();
+      emit('queue', { count: e.data.count });
+    }
   });
   sw.register('/sw.js').then((reg) => {
     registration = reg;

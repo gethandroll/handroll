@@ -95,7 +95,7 @@ function Notifications({ me }: { me: Me }) {
       {(can || state === 'checking') && (
         <label class="check">
           <input type="checkbox" checked={on} disabled={!can || act.busy} onChange={(e) => (e.currentTarget.checked ? turnOn() : turnOff())} />
-          Tell me when an agent needs my approval
+          Tell me when an agent needs my approval or a new app is live
         </label>
       )}
       {!act.busy && can && (
@@ -882,7 +882,7 @@ function SignOutEverywhere() {
           onNo={() => setAlso(null)}
           choices={
             <>
-              {box('apps', 'Also sign out my installed apps')}
+              {box('apps', 'Also sign out my installed apps and widgets')}
               {box('agents', 'Also disconnect my agents')}
               <p class="muted">
                 What you do not tick stays signed in. Your passkeys and recovery code go on working, so if you lost a device, remove its passkey too.

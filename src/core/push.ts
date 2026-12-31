@@ -451,4 +451,17 @@ export const push: PushCore = {
       console.error('approval push failed', error);
     }
   },
+
+  async notifyLive(env, owner, { id, slug, name }) {
+    try {
+      await push.send(env, owner, null, {
+        title: `${name} is live`,
+        body: 'Open it, or add it to your phone.',
+        url: `/apps/${slug}`,
+        icon: `/s/apps/${id}/icon.png`,
+      });
+    } catch (error) {
+      console.error('first version push failed', error);
+    }
+  },
 };

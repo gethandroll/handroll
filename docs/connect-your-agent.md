@@ -16,7 +16,7 @@ A client that loads skills gets the authoring guide as `build-a-handroll-app`. O
 | Client | Tested on | How far | What does not work | Where to add it |
 | ----- | ----- | ----- | ----- | ----- |
 | **Claude** | Dec 3, 2026 | Installed | Nothing found | Its tile in Handroll, or **Customize → Connectors** |
-| **ChatGPT** | Dec 3, 2026 | Installed | Nothing found | `chatgpt.com/plugins` → **+ → Add custom MCP server** |
+| **ChatGPT** | Dec 3, 2026 | Installed | Nothing found | Its tile in Handroll, or **Plugins** in ChatGPT |
 | **Gemini** | Dec 3, 2026 | Installed | Nothing found | `gemini.google.com` → **Settings → Connected Apps → Custom apps** |
 | **Gemini CLI** | Not tested | — | — | `gemini mcp add --transport http` |
 | **Codex** | Not tested | — | — | `codex mcp add --url` |
@@ -59,13 +59,16 @@ claude mcp login handroll
 
 ### ChatGPT
 
-Added on the web only. Works on Plus. On Business an admin adds it; on Enterprise or Edu, so can members an admin allows ([custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)).
+**On the hosted Handroll** the tile opens [its listing](https://chatgpt.com/plugins/plugin_asdk_app_6b217ab5d02c8191a0af36b25a789653). Choose **Install plugin** or **Connect**, and approve (untried; [plugins](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)).
 
-1. At `chatgpt.com/plugins`, choose **+**, then **Add custom MCP server**.
+**On your own,** on the web, on Plus. At work an admin adds it ([custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)).
+
+1. At `chatgpt.com/plugins`, choose **Add**, then **Add custom MCP server**.
 2. Name **Handroll**, and under **Connection** `https://example.com/mcp`.
-3. Choose OAuth, tick **I understand and want to continue**, then **Create as a plugin**.
+3. Choose OAuth, tick the box, then **Create as a plugin**.
 4. Install, and approve.
-5. In a chat, type `@` and pick **Handroll**.
+
+In a chat, type `@Handroll`.
 
 ### Gemini
 

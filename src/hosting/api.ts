@@ -3,8 +3,9 @@ import { jsonBody } from '../body';
 import { ATTACHMENT_TYPES, CoreError, LIMITS, type PushSubscriptionInput } from '../contract';
 import { appErrors } from '../core/app-errors';
 import { appUsage } from '../core/app-usage';
+import { apps } from '../core/apps';
 import { appCookie, auth, sha256Hex } from '../core/auth';
-import { files, type ByteRange } from '../core/files';
+import { files } from '../core/files';
 import { idle, staleOpen } from '../core/idle';
 import { push } from '../core/push';
 import { changesSince, lastChange, records, scratchRecords } from '../core/records';
@@ -12,7 +13,7 @@ import { reports } from '../core/reports';
 import { sharing } from '../core/sharing';
 import { readRunCookie } from '../preview-run';
 import type { HostingEnv } from './routes';
-import { notModified } from './serve';
+import { notModified, rangeOf } from './serve';
 
 // /api on an app host: a thin layer over the records core. The core enforces scope.
 
@@ -195,6 +196,12 @@ apiRoutes.post('/opened', async (c) => {
 // What the owner sends from the app in Review mode (src/core/reports.ts).
 apiRoutes.post('/reports', async (c) => c.json(await reports.add(c.env, c.get('actor'), c.get('app').id, await jsonBody(c)), 201));
 
+// Review mode off, from its own sheet. It takes no body: the app's own code can call it, and nothing it sends turns it on.
+apiRoutes.delete('/review-mode', async (c) => {
+  await apps.endReviewMode(c.env, c.get('actor'), c.get('app').id);
+  return c.body(null, 204);
+});
+
 // Uses the app's pages name with handroll.count, for the owner's agents (src/core/app-usage.ts).
 apiRoutes.post('/usage', async (c) => {
   await appUsage.count(c.env, c.get('actor'), c.get('app').id, (await jsonBody(c)).counts);
@@ -233,15 +240,6 @@ apiRoutes.put('/files/:id', async (c) => {
   });
   return c.json({ file }, created ? 201 : 200);
 });
-
-/** The one range a `Range` header asks for, or undefined for no header or one that is not a single `bytes=start-end?`. */
-function rangeOf(header: string | undefined): ByteRange | undefined {
-  const match = /^bytes=(\d+)-(\d*)$/.exec(header?.trim() ?? '');
-  if (!match) return undefined;
-  const start = Number(match[1]);
-  const end = match[2] === '' ? undefined : Number(match[2]);
-  return end !== undefined && end < start ? undefined : { start, end };
-}
 
 // Hono answers HEAD with the GET handler's headers and no body. The bytes are never cached at the edge: they are the
 // owner's, and this route has already checked the cookie that reads them.

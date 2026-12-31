@@ -123,15 +123,21 @@ export async function createSession(env: Env, owner: Owner, passkeyId?: string, 
   return token;
 }
 
-/** The passkey this request's session signed in with, or null. */
+/**
+ * The passkey this request's session signed in with, or null when none opened it. 401 when the session has ended or its
+ * person is suspended: what is made with this passkey ends with it, so one removed since the request was let in must not
+ * read as a session without one.
+ */
 export async function sessionPasskey(env: Env, req: Request) {
-  const token = cookie(req, SESSION_COOKIE);
-  if (!token) return null;
   const row = await directory(env)
-    .prepare('SELECT passkey_id FROM sessions WHERE token_hash = ? AND expires > ?')
-    .bind(await storedSessionHash(env, token), Date.now())
+    .prepare(
+      `SELECT s.passkey_id FROM sessions s JOIN users u ON u.id = s.owner
+       WHERE s.token_hash = ? AND s.expires > ? AND u.suspended IS NULL AND u.removed IS NULL`,
+    )
+    .bind(await sessionHash(env, req), Date.now())
     .first<{ passkey_id: string | null }>();
-  return row?.passkey_id ?? null;
+  if (!row) throw new CoreError(401, 'unauthenticated', 'Sign in first');
+  return row.passkey_id;
 }
 
 /**
@@ -348,8 +354,8 @@ export async function removePasskey(env: Env, owner: Owner, id: string, assertio
 
 /**
  * Removes one of the owner's passkeys and what it signed in: their sessions, the codes that open an app, the tokens of
- * their own apps, the tokens it made in apps of others they are a member of, and the notifications of all these. The last
- * one stays (409).
+ * their own apps, the tokens it made in apps of others they are a member of, their home screen widgets and the codes for
+ * more, and the notifications of all these. The last one stays (409).
  */
 export async function dropPasskey(env: Env, owner: Owner, id: string) {
   // One transaction: the count is read as the row goes, and what it signed in ends only if it really went.
@@ -360,7 +366,7 @@ export async function dropPasskey(env: Env, owner: Owner, id: string) {
     db.prepare(`DELETE FROM grant_codes WHERE actor_id = ? AND ${gone}`).bind(id, id),
     db
       .prepare(
-        `UPDATE app_tokens SET revoked = ?1 WHERE (owner = ?2 OR member = ?2) AND type = 'installed' AND actor_id = ?3 AND revoked IS NULL
+        `UPDATE app_tokens SET revoked = ?1 WHERE (owner = ?2 OR member = ?2) AND type IN ('installed', 'widget', 'widget_link') AND actor_id = ?3 AND revoked IS NULL
          AND NOT EXISTS (SELECT 1 FROM passkeys WHERE id = ?3)`,
       )
       .bind(Date.now(), owner, id),
@@ -483,28 +489,28 @@ export async function usedAppToken(env: Env, hash: string, appId: string, row: A
 }
 
 /**
- * The installed tokens that still work on one of the session owner's apps, newest use first, each with the id the owner
- * names it by. 404 for an app that is not theirs. The id is a hash of the stored token hash: it tells the rows apart
- * without handing out their key, and it is only ever matched within the owner's own app. A device is named as its owner
- * named the passkey that signed it in, and by the token's actor where no passkey did. A member's sign-in is theirs, not
- * the owner's to list or end.
+ * The installed tokens and the widgets' keys that still work on one of the session owner's apps, newest use first, each
+ * with the id the owner names it by. 404 for an app that is not theirs. The id is a hash of the stored token hash: it
+ * tells the rows apart without handing out their key, and it is only ever matched within the owner's own app. A device is
+ * named as its owner named the passkey that signed it in, and by the token's actor where no passkey did. A member's
+ * sign-in is theirs, not the owner's to list or end.
  */
 async function appDevices(env: Env, session: Extract<Actor, { type: 'session' }>, appId: string) {
   if (!(await owned(env, session.owner).prepare('SELECT 1 FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, session.owner).first()))
     throw new CoreError(404, 'not_found', 'No such app');
   const { results } = await directory(env)
     .prepare(
-      `SELECT t.token_hash, COALESCE(p.name, t.actor_name) AS name, t.created, t.last_used FROM app_tokens t
+      `SELECT t.token_hash, CASE t.type WHEN 'widget' THEN 'widget' ELSE 'browser' END AS kind, COALESCE(p.name, t.actor_name) AS name, t.created, t.last_used FROM app_tokens t
      LEFT JOIN passkeys p ON p.id = t.actor_id AND p.owner = t.owner
-     WHERE t.app_id = ? AND t.owner = ? AND t.member IS NULL AND t.type = 'installed' AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)
+     WHERE t.app_id = ? AND t.owner = ? AND t.member IS NULL AND t.type IN ('installed', 'widget') AND t.revoked IS NULL AND (t.expires IS NULL OR t.expires > ?)
      ORDER BY COALESCE(t.last_used, t.created) DESC, t.created DESC`,
     )
     .bind(appId, session.owner, Date.now())
-    .all<{ token_hash: string; name: string; created: number; last_used: number | null }>();
+    .all<{ token_hash: string } & Omit<DeviceView, 'id'>>();
   return Promise.all(
     results.map(async ({ token_hash, ...device }) => ({
       hash: token_hash,
-      view: { id: await sha256Hex(token_hash), kind: 'browser' as const, ...device } satisfies DeviceView,
+      view: { id: await sha256Hex(token_hash), ...device } satisfies DeviceView,
     })),
   );
 }
@@ -831,9 +837,10 @@ export const auth: AuthCore = {
   },
 
   async purgeTokens(env, now) {
-    // A preview or repo token goes as soon as its hour is up: more are made all the time, and none can be used again.
+    // A preview or repo token and a widget's one-time code go as soon as their time is up: more are made all the time, and
+    // none can be used again.
     const done = await directory(env)
-      .prepare("DELETE FROM app_tokens WHERE expires < ?1 OR revoked < ?1 OR (type IN ('preview', 'git') AND expires <= ?2)")
+      .prepare("DELETE FROM app_tokens WHERE expires < ?1 OR revoked < ?1 OR (type IN ('preview', 'git', 'widget_link') AND expires <= ?2)")
       .bind(now - PURGE_AFTER_MS, now)
       .run();
     return done.meta.changes;

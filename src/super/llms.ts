@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { originOf } from '../core/auth';
 import { superHost } from '../host';
-import { connectable, GEMINI_ON_A_PHONE, type ConnectStep } from './connect';
+import { connectable, GEMINI_ON_A_PHONE, listingsOf, type ConnectStep, type Listings } from './connect';
 
 // /llms.txt (llmstxt.org): what an AI agent reads when its person says "use Handroll to build me an app" and it is not
 // connected yet. The steps are the "Connect an agent" card's, so they cannot say something else here. Who may join and what
@@ -18,9 +18,9 @@ const step = ({ says, open, copy, note }: ConnectStep, i: number) => {
   return copy?.kind === 'command' ? `${line}\n\n   \`\`\`sh\n${copy.value.replace(/^/gm, '   ')}\n   \`\`\`` : line;
 };
 
-export function llmsText(origin: string, listing: string, museClientId: string) {
+export function llmsText(origin: string, listings: Listings, museClientId: string) {
   const mcp = `${origin}/mcp`;
-  const products = connectable(mcp, listing, museClientId, '').map(
+  const products = connectable(mcp, listings, museClientId, '').map(
     ({ name, needs, steps }) => `#### ${name}\n\n${needs.replace(GEMINI_ON_A_PHONE, '')}\n\n${steps.map(step).join('\n')}`,
   );
   return `# Handroll
@@ -30,7 +30,6 @@ export function llmsText(origin: string, listing: string, museClientId: string) 
 This page is for an AI agent that was asked to build an app with Handroll and is not connected to it yet. Once you are connected, you build the app yourself.
 
 - MCP server: ${mcp} (Streamable HTTP, sign-in by OAuth)
-- Cost: see ${origin}/help#cost. The person's AI plan is their own.
 - Account: the person needs a Handroll account. If they have none, ${origin}/ shows how to join. They must be 18 or older and accept the terms.
 
 ### 1. See what is missing
@@ -80,7 +79,7 @@ export const llmsRoutes = new Hono<{ Bindings: Env }>();
 
 llmsRoutes.get('/llms.txt', (c) => {
   if (c.env.POLICIES !== 'true') return c.notFound();
-  const text = llmsText(originOf(superHost(c.env)), c.env.CLAUDE_LISTING, c.env.MUSE_CLIENT_ID);
+  const text = llmsText(originOf(superHost(c.env)), listingsOf(c.env), c.env.MUSE_CLIENT_ID);
   return c.text(text, 200, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
 });
 

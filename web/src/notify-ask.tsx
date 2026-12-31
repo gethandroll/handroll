@@ -56,7 +56,7 @@ export function NotifyAsk({ me, waits, skip, done }: { me: Me; waits: boolean; s
   };
   return (
     <Dialog title="Know when Handroll needs you" closedby="closerequest" onClose={close}>
-      <p>Get a notification on this device when an AI you connect needs your yes, or when a routine may have stopped.</p>
+      <p>Get a notification on this device when an AI you connect needs your yes, when a new app is live, or when a routine may have stopped.</p>
       {me.tips?.on && (
         <label class="check">
           <input type="checkbox" checked={tips} onChange={(e) => setTips(e.currentTarget.checked)} />

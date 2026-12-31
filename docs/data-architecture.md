@@ -1,12 +1,10 @@
 # Records and data architecture
 
-Dec 13, 2026
-
 SQL is in `migrations/`, types in `src/contract.ts`, record logic in `src/core/records.ts`. Design: [architecture](architecture.md); what an app may do with its data: [the app guide](../client/guide/core.md).
 
 ## The model
 
-An **owner** has **apps**. Each app has **kinds**, each a JSON Schema for one type of **record**. A record belongs to one app and kind; its content is one JSON column. Every change to a record is also a row in **events**, in the same transaction. Nothing reads across apps. An app's **routines** describe work an agent keeps doing for it; Handroll runs none.
+An **owner** has **apps**. Each app has **kinds**, each a JSON Schema for one type of **record**. A record belongs to one app and kind; its content is one JSON column. Every change to a record is also a row in **events**. Nothing reads across apps.
 
 ## A record
 
@@ -53,7 +51,7 @@ Every write is one D1 batch, one transaction. The offline queue and retries: [ar
 
 | Step | Detail |
 |---|---|
-| Scope | Decided in core from the actor. See "Who can touch what" |
+| Scope | [Decided in core](#who-can-touch-what) from the actor |
 | Validate | Each record against its kind. A batch (100 records, 4 MB; 2 MB keyed) is all or nothing |
 | Version | An edit or delete names the version it read. A guard after the `UPDATE` rolls the batch back unless exactly one row changed: 409 `stale` with the current record. No merge |
 | Search | The record's `records_fts` row is replaced. A trashed or wordless record has none |
@@ -104,7 +102,7 @@ Core narrows every call's `Actor` again, so no mistaken route widens access.
 |---|---|---|
 | `session` | The owner, signed in with a passkey | All; the only one who may purge, approve, remove an app or save a key |
 | `agent` | A connected agent, by OAuth grant | All kinds of the one app a call names; none while its `agent_records` is 0 |
-| `app` | An installed app, by token; `member` names a holder who is not the owner | Per kind, by the app's `grants.records`: `read`, `write`, or none |
+| `app` | An installed app, by token; `member` names a holder who is not the owner. Or a widget, by key, held to its lines and one change | Per kind, by the app's `grants.records`: `read`, `write`, or none |
 | `preview` | A preview link, acting as the asking agent, for an hour | All kinds of its app's scratch, none of its records |
 | `script` | An app's script, during one run | Per kind, by `script_grants.records`; writes only while its run is in `runs_in_flight` |
 
@@ -120,7 +118,7 @@ Every table of personal data carries an `owner` or hangs off a row that does; ev
 | Workers KV (`OAUTH_KV`) | OAuth clients, grants and tokens |
 | Cache API | App files, drawn icons, an app's row (10 seconds) |
 | Cloudflare Artifacts (`REPOS`) | With `ARTIFACTS` on: one git repo per app, each version a commit on `main`, retried by the cron. A mirror; `app_files` and R2 stay what is served. Off in a deploy from the template |
-| The device | Per app origin: the app's files, cached reads, kinds read whole, the last 200 record files read, queued writes and uploads (IndexedDB, up to 7 days), dropped writes not yet shown, who is there, a pending share, the installed-app token (cookie, 400 days) |
+| The device | Per app origin: the app's files, cached reads, kinds read whole, the last 200 record files read, queued writes and uploads (IndexedDB, up to 7 days), dropped writes not yet shown, who is there, a pending share, the installed-app token (cookie, 400 days). Per widget: key and last lines, out of backups |
 | Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, a sign-up's `ref` label, a device's platform, an agent's kind; `blob6`, `blob7`: the week-one answer, or tip and step. Nothing an app holds |
 | Worker secrets | `SETUP_SECRET`, the VAPID pair, `SECRETS_KEY`, and when used `TURNSTILE_SECRET` and `REVIEW_CODE` |
 
@@ -145,7 +143,7 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `settings` | Owner | `gates` (`create_app`, `change_kinds`, `change_grants`, `sensitive_grants`, `publish`), `preferences` (1,500 characters), `tips` (`{}` from day 32) |
 | `agents` | Connected agent | `name`, `client_id`, `grant_id` (grant in KV), `redirect_uri`, `revoked`, `limited` |
 | `agent_apps` | App a limited agent reaches | `agent_id`, `app_id` |
-| `app_tokens` | Installed-app, preview or repo token | `type`, `app_id`, `actor_id`, `expires`, `revoked`, `opened`. First open revokes a preview token and mints the browser its own |
+| `app_tokens` | Installed-app, preview or repo token, widget's key or its one-time code | `type`, `app_id`, `actor_id`, `expires`, `revoked`, `opened`, `phone` (hash of a widget's browser cookie). First open revokes a preview token and mints the browser its own |
 | `approvals` | Gated request | `type`, `payload` (the exact change), `reason`, `status`, `result`. A gated call's MCP task is this row (`apr-<id>`) |
 
 ### Apps and their files
@@ -157,6 +155,7 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `app_files` | File of a version | `path`, `blob` (sha-256 in R2), `size`, `content_type`, `git` |
 | `routines` | Routine | `name` (unique in the app), `does`, `cadence` (`{cron, tz}` or null), `reads`, `writes`, `needs`, `instructions`, `agent_id` (no foreign key), `seen`, `since`, `behind` (last visit, recount, sweep's mark) |
 | `copies` | Single-use "give a copy" link | `app_id`, `version`, `expires`, `used`, `revoked`. Copies files and kinds, never records |
+| `exported_apps` | App with an Android app | `package`, `upload_cert`, `store_certs`, `version`, `made`, `ended`. Never its key |
 | `app_repos` | App with a git repo | `name`, `error`, `failed`, `attempts`, `retry_at` |
 
 **Versions.** A version is a row in `app_versions` and a manifest in `app_files`; bytes go to R2 before the batch that names them, after the file quota is checked on their declared sizes. `draft_version` and `live_version` are pointers: publishing and rollback move `live_version`, copying no file. A publish approval is pinned to its manifest and, with git on, its commit. A git commit that fails never blocks its version.
@@ -197,13 +196,13 @@ Times are Unix milliseconds. Tokens and codes are stored as their sha-256.
 | `oauth_flows` | Connection being set up | `state`, `verifier`, `expires`. Single use |
 | `egress_log` | Outbound script request | `method`, `host`, `path`, `allowed`, `status` |
 
-Connector values are sealed with AES-GCM under `SECRETS_KEY`, bound to owner, name, host and field, so a moved row does not decrypt. Unsealed only for their host or token address.
+Connector values are sealed with AES-GCM under `SECRETS_KEY`, bound to owner, name, host and field, so none decrypts elsewhere.
 
 ### Everything else
 
 | Table | One row per | Notable columns |
 |---|---|---|
-| `push_subscriptions` | Subscribed browser | `app_id` (`NULL` is the super app), `endpoint` (unique; one held elsewhere is refused), `p256dh`, `auth`, `signin` (its session or app token, by hash), `last_ok`, `failed` |
+| `push_subscriptions` | Subscribed browser | `app_id` (`NULL` is the super app), `endpoint` (unique; held elsewhere: refused), `p256dh`, `auth`, `signin` (its session or app token, by hash), `last_ok`, `failed` |
 | `native_push_devices` | The iOS app on a device | `token` (unique; a new registration moves it), `session` (the `sessions.token_hash` it is sent to only while that session lives), `bundle_id`, `environment`, `last_ok`, `failed` |
 | `requests` | Ask typed in an ask box, or report from an app | `app_id` (`NULL` for a new app), `text`, `source` (`ask`, `app`) |
 | `report_evidence` | Report, for `LIMITS.report_days` | `evidence` (JSON), `picture` (JPEG) |
@@ -225,7 +224,7 @@ The `record_files` row is the truth about what exists; the R2 object at `att/<ow
 
 - **One database** for every owner; bindings are fixed at deploy.
 - **Search rows** are deleted by their words: one whose words are only signs costs a scan.
-- **No links between records**, no live sync.
-- **Files are not deduplicated**: a photo on two records is kept and counted twice. A script cannot read or upload a file.
-- **History is bounded per day and by age, not in total**: about 9 GB per account.
+- **No links between records**.
+- **A photo on two records** is kept and counted twice. A script cannot read or upload a file.
+- **History** can reach about 9 GB an account.
 - **Migrations only add**, and change rows only once the previous Worker no longer needs the old form: a deploy migrates first, and a failed release rolls back to that Worker on the new schema.

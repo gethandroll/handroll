@@ -47,6 +47,7 @@ interface Env {
   REVIEW_CODE?: string;
   TURNSTILE_SITE_KEY: string;
   CLAUDE_LISTING: string;
+  CHATGPT_LISTING: string;
   MUSE_CLIENT_ID: string;
   TURNSTILE_SECRET?: string;
   OPENAI_APPS_CHALLENGE?: string;
@@ -92,6 +93,7 @@ declare namespace Cloudflare {
     REVIEW_CODE?: string;
     TURNSTILE_SITE_KEY: string;
     CLAUDE_LISTING: string;
+    CHATGPT_LISTING: string;
     MUSE_CLIENT_ID: string;
     TURNSTILE_SECRET?: string;
     OPENAI_APPS_CHALLENGE?: string;

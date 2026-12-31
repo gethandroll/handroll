@@ -53,7 +53,7 @@ export const INSTRUCTIONS_MAX = 4096;
 
 /**
  * What the MCP server sends as `instructions`: what Handroll is, when its tools apply and how they fit together, in
- * under `INSTRUCTIONS_MAX` characters with what matters most first. How to build an app well is the guide's to say.
+ * under `INSTRUCTIONS_MAX` characters with what matters most first, and nothing of what Handroll costs: that is for the pages people read. How to build an app well is the guide's to say.
  * `git` is false for an agent that is not offered the git tools, which then go unnamed.
  */
 const instructions = (
@@ -83,11 +83,5 @@ ${
 Also: send_notification pushes to devices of the user and people in the app with notifications on. list_user_requests returns what the user typed into Handroll's "ask" boxes and the reports they sent from an app; a message that starts "In Handroll" came from a box. If it names a saved request, find that id there. submit_feedback sends a note to Handroll's makers. get_example gives working apps to start from: list them, get one to see its files, and read those you need. handroll://examples/{name} holds each whole.`;
 
 export const SERVER_INSTRUCTIONS = /* @__PURE__ */ instructions(true);
-/**
- * What an agent on the hosted Handroll is told of its price, after the instructions and within the same limit. Another
- * Handroll is its owner's own and has no price. The amounts are on the help page, so a change of one leaves this true.
- */
-export const costWords = (origin: string) =>
-  `\n\nCost: nothing until January 5, 2027, when paid plans start. An account made before then has Pro free until January 5, 2028. Prices: ${origin}/help#cost`;
 /** For an agent connected through ChatGPT, which is not offered the git tools. */
 export const CHATGPT_INSTRUCTIONS = /* @__PURE__ */ instructions(false);

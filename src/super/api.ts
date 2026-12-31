@@ -54,8 +54,9 @@ import { revokeAgent, revokeAllAgents } from '../mcp/grants';
 import { starterPrompt } from '../mcp/instructions';
 import * as q from './queries';
 import { account } from './account';
-import { connectable, WORDS } from './connect';
+import { connectable, listingsOf, WORDS } from './connect';
 import { copies } from './copies';
+import { exported } from './exported-apps';
 import { data } from './data';
 import { devices } from './devices';
 import { widgetLinks } from './widget-links';
@@ -67,6 +68,7 @@ import { proof, sends, type Asked, type Proof, type SessionEnv } from './sends';
 import { undoRun } from './undo-run';
 import { superHost } from '../host';
 import { iconHeaders } from '../icon';
+import { iconPng } from '../icon-png';
 import { LIBRARY_INDEX } from '../libraries';
 
 type InviteInput = Parameters<typeof users.invites.create>[2];
@@ -195,6 +197,7 @@ export const api = new Hono<SessionEnv>()
   // Routers in files of their own. They sit behind the session check above.
   .route('/', examples)
   .route('/', copies)
+  .route('/', exported)
   .route('/', data)
   .route('/', account)
   .route('/', devices)
@@ -239,7 +242,12 @@ export const api = new Hono<SessionEnv>()
   })
 
   .get('/apps', async (c) => c.json({ apps: await apps.list(c.env, c.var.me) }))
-  .get('/apps/:ref', async (c) => c.json(await apps.get(c.env, c.var.me, c.req.param('ref'))))
+  .get('/apps/:ref', async (c) => {
+    const ref = c.req.param('ref');
+    const owner = c.var.me.owner;
+    const [app, last_agent, phone_app] = await Promise.all([apps.get(c.env, c.var.me, ref), q.lastAgent(c.env, owner, ref), q.phoneApp(c.env, owner, ref)]);
+    return c.json({ ...app, last_agent, phone_app });
+  })
   // Removing an app and erasing an item for good each take the passkey again, as saving a key does.
   .delete('/apps/:id', sends.json<Proof>(), async (c) => {
     await forever.removeApp(c.env, c.var.me, c.req.param('id'), proof(c, c.req.valid('json')));
@@ -257,11 +265,20 @@ export const api = new Hono<SessionEnv>()
   .get('/apps/:id/reports', async (c) => c.json({ reports: await reports.list(c.env, c.var.me, c.req.param('id')) }))
 
   .get('/apps/:id/icon.svg', async (c) => {
-    const icon = await q.icon(c.env, c.var.me.owner, c.req.param('id'));
-    if (!icon) throw new CoreError(404, 'not_found', 'No such app');
+    const app = await q.icon(c.env, c.var.me.owner, c.req.param('id'));
+    if (!app) throw new CoreError(404, 'not_found', 'No such app');
+    const { icon } = app;
     // The address names the icon (`icon_url`), so it is kept for good. An address without its hash, or with an old one, is answered but always asked about again.
     const named = c.req.query('v') === (await iconVersion(icon));
     return svg(icon, named ? 'private, max-age=31536000, immutable' : 'private, no-cache');
+  })
+  // The icon a notification shows, which takes no SVG. The worker loads it, then the browser does, so it is kept for a minute.
+  .get('/apps/:id/icon.png', async (c) => {
+    const app = await q.icon(c.env, c.var.me.owner, c.req.param('id'));
+    if (!app) throw new CoreError(404, 'not_found', 'No such app');
+    const { png, stand_in } = await iconPng(c.executionCtx, app, 'any', 192);
+    if (stand_in) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } });
+    return new Response(png, { headers: { 'content-type': 'image/png', 'cache-control': 'private, max-age=60', 'x-content-type-options': 'nosniff' } });
   })
   // The same for an app the person is in, while they are.
   .get('/joined/:id/icon.svg', async (c) => svg(await sharing.joinedIcon(c.env, c.var.me, c.req.param('id')), 'private, no-cache'))
@@ -433,7 +450,7 @@ export const api = new Hono<SessionEnv>()
   // What the "Connect an agent" card shows: the agents to pick from with their steps, and a first message.
   .get('/connect', (c) => {
     const starter = starterPrompt();
-    return c.json({ starter, words: WORDS, agents: connectable(mcpUrl(c.env), c.env.CLAUDE_LISTING, c.env.MUSE_CLIENT_ID, starter) });
+    return c.json({ starter, words: WORDS, agents: connectable(mcpUrl(c.env), listingsOf(c.env), c.env.MUSE_CLIENT_ID, starter) });
   })
   .delete('/agents/:id', async (c) => {
     await q.agentExists(c.env, c.var.me.owner, c.req.param('id'));

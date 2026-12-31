@@ -2,6 +2,28 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## An app as an Android app of your own
+
+The owner of an app can make an Android app of it, with its own name and icon, to upload to Google Play. Its page in Handroll has a new row, "Android app". Your browser fills in a ready-made app and signs it with a key that it makes and you keep: Handroll stores the app's ID and certificates, never the key. It needs a computer and a Google Play developer account, and with paid plans on, the Pro plan.
+
+The app's address then answers `/.well-known/assetlinks.json` to anyone, with the ID and certificates. So a stranger can learn that an app you did this with exists. For every other app the answer is the same 404 as before.
+
+An app your agent makes now starts in Review mode: it shows you, and nobody you share it with, a small tab for sending your agent a note with a picture of the screen. Turn it off from the tab itself or on the app's page. Ready-made apps, copies and apps you have already keep what they had. The tip that suggested Review mode is gone.
+
+When a new app goes live, you get one notification with its icon. An app's page says which agent last worked on it, and when. When you let a paused agent go on, its hourly limit stays lifted for 24 hours, not only until midnight UTC.
+
+Saves made offline go out by themselves once there is a connection, and one that hangs no longer holds back the rest. An app's own sound and video files can be played in parts, as Safari asks for them. Every installed app gets one update for these.
+
+Someone who signs up from a copy link, an idea or the connect steps ends at what they came for.
+
+On trial: an app can have a home screen widget in Handroll's Android app, a few lines of its records with a button beside each. An agent asks for it only when you want one, and it always waits for your approval.
+
+An agent that publishes an app you have on no device yet is now given the app's install link and told to hand it to you, in any chat. `get_app` has the link too, as `install_url`. No agent is told what Handroll costs any more; the pages for people still say it.
+
+The steps for connecting ChatGPT name its menu as it is now. The new var `CHATGPT_LISTING` is for a Handroll with a page in ChatGPT's plugin directory, and may stay empty.
+
+If you deployed before this: the migration `0024_exported_apps.sql` adds one table, and there is no new secret. The version before works on the new database, but cannot delete for good an app that has an Android app, nor its owner's account. Going back to it also stops the addresses vouching for the Android apps, which then show an address bar. It ends no widget's key either: before you go forward again, set `revoked` on the `app_tokens` of type `widget` and `widget_link`.
+
 ## What a device keeps is kept for each person, and more for 3D
 
 When two people use one browser, the second no longer sees offline what the first had opened in an app: records and files kept on the device are shown only to the person known to have received them. One whose reader is not known is shown only where it can be just one person's. After a sign-in whose name the device could not learn, an app shows nothing kept until it has heard from the server once.

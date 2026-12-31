@@ -122,6 +122,14 @@ superRoutes.get('/manifest.webmanifest', async (c) => {
 const CSP =
   "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+// The page that makes an Android app, and the frame in it that holds the key (web/public/phone-app/). Both go further once
+// they have loaded: the frame forbids itself every request, and the page lets it go nowhere but to a `blob:`.
+const PHONE_APP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const PHONE_APP_SIGN =
+  "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-downloads allow-forms";
+const POLICY: Record<string, string> = { '/phone-app': PHONE_APP, '/phone-app/sign': PHONE_APP_SIGN };
+
 // The landing page uses none of these, so it asks for none of them.
 const LANDING_PERMISSIONS = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
 
@@ -146,7 +154,7 @@ superRoutes.all('*', async (c) => {
   if (out.headers.get('content-type')?.startsWith('text/html')) {
     // The page of install steps shows an address that anyone can put in its link, on the origin that holds the sign-ins.
     // So it has a policy of its own: no connection, no form, and no string made into markup or script.
-    const headers = path === '/add-to-home' ? HEADERS : { 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer' };
+    const headers = path === '/add-to-home' ? HEADERS : { 'Content-Security-Policy': POLICY[path] ?? CSP, 'Referrer-Policy': 'no-referrer' };
     for (const [name, value] of Object.entries(headers)) out.headers.set(name, value);
     // The page names hashed files, so it must be fresh. Not no-cache: Chrome on Android shows a stored copy unchecked
     // when it brings an installed app back, which kept "Update ready" coming back after the tap reloaded.
@@ -162,6 +170,8 @@ superRoutes.all('*', async (c) => {
     out.headers.set('Cache-Control', 'no-cache');
     // connect-src lets it fetch and cache our own files, and img-src lets a notification load its icon; nothing else.
     out.headers.set('Content-Security-Policy', "default-src 'none'; connect-src 'self'; img-src 'self'");
+  } else if (path === '/phone-app/sign.js' || path === '/phone-app/fill.js') {
+    out.headers.set('Access-Control-Allow-Origin', '*'); // the frame that loads them has an origin of its own
   } else if (path.startsWith('/assets/')) {
     out.headers.set('Cache-Control', 'public, max-age=31536000, immutable'); // file names carry a content hash
   }

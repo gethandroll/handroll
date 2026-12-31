@@ -85,7 +85,7 @@ export const plans: PlansCore = {
 
   async limits(env, owner) {
     const plan = await plans.effective(env, owner);
-    if (plan === null) return { plan, apps: LIMITS.user_apps, app_members: LIMITS.app_members, file_bytes: LIMITS.user_file_bytes };
+    if (plan === null) return { plan, apps: LIMITS.user_apps, app_members: LIMITS.app_members, file_bytes: LIMITS.user_file_bytes, exported_apps: true };
     return { plan, ...PLANS[plan] };
   },
 

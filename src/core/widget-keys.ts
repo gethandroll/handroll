@@ -1,4 +1,5 @@
 import { CoreError, LIMITS, type Actor, type Owner, type WidgetKeysCore } from '../contract';
+import { appGrantsOf } from './apps';
 import { memberIn, randomToken, sha256Hex } from './auth';
 import { crossing, directory } from './db';
 
@@ -59,9 +60,51 @@ export const widgetKeys: WidgetKeysCore = {
     return { type: 'app', owner: row.owner, id, name: row.actor_name, appId: row.app_id, ...(row.member !== null && { member: row.member }) } satisfies Actor;
   },
 
-  // Not built yet.
-  link: () => Promise.reject(new Error('widgetKeys.link is not built')),
-  claim: () => Promise.reject(new Error('widgetKeys.claim is not built')),
-  end: () => Promise.reject(new Error('widgetKeys.end is not built')),
-  endPhone: () => Promise.reject(new Error('widgetKeys.endPhone is not built')),
+  async link(env, session, appId, passkeyId, phone) {
+    // The app may be someone else's: a crossing.
+    const app = await crossing(env, 'widget-keys.link')
+      .prepare(
+        `SELECT a.owner, a.grants FROM apps a JOIN users u ON u.id = a.owner
+         WHERE a.id = ?1 AND a.deleted IS NULL AND a.live_version IS NOT NULL AND u.suspended IS NULL AND u.removed IS NULL
+           AND (a.owner = ?2 OR EXISTS (SELECT 1 FROM members m WHERE m.app_id = a.id AND m.owner = a.owner AND m.member = ?2 AND m.ended IS NULL))`,
+      )
+      .bind(appId, session.owner)
+      .first<{ owner: Owner; grants: string }>();
+    if (!app || !appGrantsOf(app.grants).widget) throw new CoreError(404, 'not_found', 'No such app, or it has no widget');
+    const ttlMs = LIMITS.widget_link_minutes * 60_000;
+    const expires = Date.now() + ttlMs;
+    const member = app.owner === session.owner ? null : session.owner;
+    return { code: await widgetKeys.keep(env, { type: 'widget_link', owner: app.owner, appId, member, passkeyId, phone, ttlMs }), expires };
+  },
+
+  async claim(env, code) {
+    const key = randomToken();
+    const now = Date.now();
+    // The passkey is looked for again: a code stored just after its passkey was removed was not there to end with it. An
+    // app or a person that went in the same way is `holder`'s to refuse, which reads both at every use of the key.
+    const done = await directory(env)
+      .prepare(
+        `UPDATE app_tokens SET token_hash = ?1, type = 'widget', created = ?2, expires = ?3
+         WHERE token_hash = ?4 AND type = 'widget_link' AND revoked IS NULL AND expires > ?2 AND (actor_id = COALESCE(member, owner)
+           OR EXISTS (SELECT 1 FROM passkeys p WHERE p.id = app_tokens.actor_id AND p.owner = COALESCE(app_tokens.member, app_tokens.owner)))`,
+      )
+      .bind(await stored(key), now, now + LIMITS.widget_days * DAY_MS, await stored(code))
+      .run();
+    if (!done.meta.changes) throw new CoreError(401, 'unauthenticated', 'This link was used already or has run out. Add the widget again from Handroll.');
+    return { key };
+  },
+
+  async end(env, key) {
+    await directory(env)
+      .prepare("UPDATE app_tokens SET revoked = ? WHERE token_hash = ? AND type = 'widget' AND revoked IS NULL")
+      .bind(Date.now(), await stored(key))
+      .run();
+  },
+
+  async endPhone(env, phone, but) {
+    await directory(env)
+      .prepare('UPDATE app_tokens SET revoked = ?1 WHERE phone = ?2 AND revoked IS NULL AND COALESCE(member, owner) IS NOT ?3')
+      .bind(Date.now(), phone, but)
+      .run();
+  },
 };

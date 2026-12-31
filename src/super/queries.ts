@@ -34,6 +34,33 @@ export async function agents(env: Env, owner: string) {
   ).results;
 }
 
+/**
+ * The agent that last worked on an app, and when: made it, or changed its files, look, brief, kinds, grants, script or
+ * routines. Null when none did. What an agent keeps in the app's records is no work on the app.
+ */
+export async function lastAgent(env: Env, owner: string, ref: string) {
+  return owned(env, owner)
+    .prepare(
+      `SELECT actor_name AS name, created AS at FROM events
+       WHERE owner = ?1 AND app_id = (SELECT id FROM apps WHERE owner = ?1 AND deleted IS NULL AND (id = ?2 OR slug = ?2)) AND actor_type = 'agent'
+         AND action IN ('app.create', 'app.update', 'app.publish', 'identity.change', 'brief.change', 'kind.change', 'grants.change', 'script.change', 'routine.change')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(owner, ref)
+    .first<{ name: string; at: number }>();
+}
+
+/** The last Android app the owner made of an app: its version, and when. Null for none, and once it has ended. */
+export async function phoneApp(env: Env, owner: string, ref: string) {
+  return owned(env, owner)
+    .prepare(
+      `SELECT version, made FROM exported_apps
+       WHERE owner = ?1 AND ended IS NULL AND app_id = (SELECT id FROM apps WHERE owner = ?1 AND deleted IS NULL AND (id = ?2 OR slug = ?2))`,
+    )
+    .bind(owner, ref)
+    .first<{ version: number; made: number }>();
+}
+
 /** What the owner's page for one agent shows (src/super/reach.ts): what it may reach, and the apps to tick, or null when it is not a connected agent of theirs. */
 export async function reachPage(env: Env, owner: string, id: string) {
   const db = owned(env, owner);
@@ -137,7 +164,10 @@ export async function calls(env: Env, owner: string, runIds: string[]) {
 }
 
 export async function icon(env: Env, owner: string, appId: string) {
-  return owned(env, owner).prepare('SELECT icon FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL').bind(appId, owner).first<string>('icon');
+  return owned(env, owner)
+    .prepare('SELECT icon, accent FROM apps WHERE id = ? AND owner = ? AND deleted IS NULL')
+    .bind(appId, owner)
+    .first<{ icon: string; accent: string }>();
 }
 
 /** The last 100 requests an app's script made or tried, newest first. `egress_log` is written by `Egress` and read only here. */

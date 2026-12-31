@@ -12,10 +12,10 @@ const OFFLINE = ['/offline', '/offline.css', '/brand/mark.svg'];
 // What the Apps screen reads: the apps, and whether an agent is connected to ask for more.
 const APPS_SCREEN = ['/s/apps', '/s/agents'];
 
-// Sign-in, agent consent and the agent endpoints, the page about installing any app, which is no part of this one, and
-// the files a browser or Android reads about the site. A worker in the way could hand back a stale or redirected answer,
-// so these always go straight to the server.
-const UNTOUCHED = /^\/(auth\/|oauth\/|grant|mcp|add-to-home|\.well-known\/|manifest\.webmanifest$)/;
+// Sign-in, agent consent and the agent endpoints, the pages about installing any app and making an Android one, which
+// are no part of this one, and the files a browser or Android reads about the site. A worker in the way could hand back
+// a stale or redirected answer, so these always go straight to the server.
+const UNTOUCHED = /^\/(auth\/|oauth\/|grant|mcp|add-to-home|phone-app|\.well-known\/|manifest\.webmanifest$)/;
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -71,22 +71,46 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-self.addEventListener('push', (event) => {
-  let note = {};
+const ICON = '/brand/app-icon-192.png';
+
+/**
+ * The app's icon a notification names, once it has loaded, else Handroll's: Android draws a grey letter for one that does
+ * not. A 503 is an icon another device is having drawn, so it is asked for again, for 5 seconds in all.
+ */
+async function iconOf(path) {
+  if (!path) return ICON;
+  const signal = AbortSignal.timeout(5000);
   try {
-    note = event.data.json();
-  } catch {}
-  // A push must show something, so a payload we cannot read still says that something happened.
-  const shown = self.registration.showNotification(String(note.title || 'Handroll'), {
+    for (;;) {
+      const res = await fetch(path, { signal });
+      if (res.ok) return (await res.blob(), path); // read whole, so the browser has it when it draws
+      if (res.status !== 503) return ICON;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  } catch {
+    return ICON;
+  }
+}
+
+async function show(note) {
+  await self.registration.showNotification(String(note.title || 'Handroll'), {
     body: String(note.body || ''),
     // The worker's own policy must let these load (img-src, src/super/routes.ts), or Android draws a grey letter instead.
-    icon: '/brand/app-icon-192.png',
+    icon: await iconOf(note.icon),
     badge: '/brand/badge-96.png',
     // A second push for the same page replaces the first rather than stacking up.
     tag: note.url || 'handroll-approval',
     data: { url: note.url },
   });
-  event.waitUntil(Promise.all([shown, self.navigator.setAppBadge?.().catch(() => {})]));
+}
+
+self.addEventListener('push', (event) => {
+  // A push must show something, so a payload we cannot read still says that something happened.
+  let note = {};
+  try {
+    note = event.data.json();
+  } catch {}
+  event.waitUntil(Promise.all([show(note), self.navigator.setAppBadge?.().catch(() => {})]));
 });
 
 self.addEventListener('notificationclick', (event) => {

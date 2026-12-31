@@ -137,10 +137,12 @@ async function liveJoin(env: Env, code: unknown) {
 const accountsFull = () =>
   new CoreError(409, 'conflict', 'This link has made all the accounts it can. If you have an account, sign in and open the link again.');
 
+const signupFull = () => new CoreError(409, 'signup_full', ALL_TAKEN);
+
 /** Why a link can make no account now; null when it can. */
 async function noNewAccount(env: Env, share: OpenShare) {
   const can = await newAccounts(env, share.owner);
-  return can === 'yes' ? null : can === 'none' ? accountsFull() : new CoreError(409, 'conflict', ALL_TAKEN);
+  return can === 'yes' ? null : can === 'none' ? accountsFull() : signupFull();
 }
 
 /** Why a join by a link of an app rolled back, read again. */
@@ -155,8 +157,6 @@ const spendInvite = (db: Handle<'directory'>, id: string, owner: Owner, now: num
   db.prepare('UPDATE invites SET used = ?, used_by = ? WHERE id = ? AND used IS NULL AND revoked IS NULL AND expires > ?').bind(now, owner, id, now),
   guard(db, 'changes() = 1'),
 ];
-
-const signupFull = () => new CoreError(409, 'signup_full', ALL_TAKEN);
 
 /**
  * Ends an open sign-up's batch: rolls it back unless the door is open and the accounts made without an invite, this

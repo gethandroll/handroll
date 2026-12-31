@@ -32,6 +32,7 @@ const OWNED_BY_APP = [
   'app_tokens',
   'grant_codes',
   'copies',
+  'exported_apps',
   'invites',
   'members',
   'feedback',

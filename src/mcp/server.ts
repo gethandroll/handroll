@@ -6,7 +6,7 @@ import { agentPaused, type Limit } from '../core/reads';
 import { superHost } from '../host';
 import { counted } from './counted';
 import { EXAMPLE_URI, exampleDocument, examples } from './examples';
-import { CHATGPT_INSTRUCTIONS, SERVER_INSTRUCTIONS, costWords } from './instructions';
+import { CHATGPT_INSTRUCTIONS, SERVER_INSTRUCTIONS } from './instructions';
 import { listed } from './listing';
 import { skills } from './skills';
 import { attachTasks } from './tasks';
@@ -59,7 +59,7 @@ export async function createServer(paused?: Limit) {
   // does not exist.
   const chatgpt = throughChatGPT();
   const server = new McpServer(INFO, {
-    instructions: (chatgpt ? CHATGPT_INSTRUCTIONS : SERVER_INSTRUCTIONS) + (env.POLICIES === 'true' ? costWords(origin) : ''),
+    instructions: chatgpt ? CHATGPT_INSTRUCTIONS : SERVER_INSTRUCTIONS,
     // Every list is fixed by the deploy: no client needs to hold a stream open for a change that cannot come. The
     // instructions and the tools differ by the agent asking, so those are kept an hour but not shared.
     capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },

@@ -5,7 +5,7 @@ import { approvals } from '../core/approvals';
 import { apps, publishWaits } from '../core/apps';
 import { push } from '../core/push';
 import { isWithdrawn } from '../headline';
-import { appView, approvalShort } from './schemas';
+import { appView, approvalShort, installUrl } from './schemas';
 import { agentNow, followsTasks, ok, throughChatGPT, type Agent, type Call } from './tool';
 
 // A change that needs the owner's yes. Core leaves an approval and the owner decides on a passkey-protected page;
@@ -76,6 +76,20 @@ const meanwhile = (a: ApprovalView, follows: boolean) =>
       : `They have not answered yet, so end your reply: ask them to tell you here once they have approved, and then call get_approval with approval_id "${a.id}".`;
 
 /**
+ * An applied change as its agent reads it. After a publish of an app that is signed in on none of the owner's devices, it says
+ * to hand on the install link: an agent told nothing gives the app's address, or no link.
+ */
+const applied = (app: AppDetail, published: boolean) => ({
+  status: 'applied' as const,
+  value: appView(app, !throughChatGPT()),
+  ...(published &&
+    installUrl(app) &&
+    app.devices.installed === 0 && {
+      message: `The app is live, and signed in on none of the user's devices. Give them this link to install it: ${installUrl(app)} . It opens on a phone or a computer, asks them to sign in to Handroll if they are not, and shows how to add the app there.`,
+    }),
+});
+
+/**
  * One approval as the agent should read it. An approved one reads like a call that applied at once: the app as it is
  * now, as this agent sees it. `follows`: its client follows tasks.
  */
@@ -84,9 +98,7 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView, follows: 
     const app = a.app_id
       ? await apps.get(env, actor, a.app_id).catch((error) => (error instanceof CoreError && error.code === 'not_found' ? null : Promise.reject(error)))
       : null;
-    return app
-      ? { status: 'applied' as const, value: appView(app, !throughChatGPT()) }
-      : { status: 'applied' as const, message: 'The change was applied. The app has since been removed.' };
+    return app ? applied(app, a.type === 'publish') : { status: 'applied' as const, message: 'The change was applied. The app has since been removed.' };
   }
   const sites = a.script_sites?.map((s) => (s.secret === undefined ? s.host : `${s.host} with "${s.secret}"`)) ?? [];
   const whatever = ' It waits even if they turned off approval for publishing, because';
@@ -105,9 +117,6 @@ export async function settled(env: Env, actor: Agent, a: ApprovalView, follows: 
         : 'This request was not applied: the user denied it, or it could no longer be applied (see approval.result). Do not send it again unchanged; ask the user what they want.';
   return { status: a.status === 'pending' ? ('pending' as const) : ('denied' as const), approval: approvalShort(a), message };
 }
-
-const outcome = async (env: Env, actor: Agent, g: Gated<AppDetail>) =>
-  g.status === 'applied' ? { status: g.status, value: appView(g.value, !throughChatGPT()) } : settled(env, actor, g.approval, false);
 
 // ---- the approval as a task ------------------------------------------------------------------------------------
 
@@ -159,12 +168,16 @@ async function created(env: Env, actor: Agent, a: ApprovalView, said: { check?: 
 
 /**
  * Makes one gated change and answers in the better way this request's client can take. `check` is what a publish says
- * of the version it was given, beside whatever became of the call.
+ * of the version it was given, beside whatever became of the call; `published`: another version is live than before.
  */
-export async function gated({ env, actor, ctx }: Call, change: () => Promise<Gated<AppDetail> & { check?: string }>): Promise<CallToolResult> {
-  const { check, ...result } = await change();
+export async function gated(
+  { env, actor, ctx }: Call,
+  change: () => Promise<Gated<AppDetail> & { check?: string; published?: boolean }>,
+): Promise<CallToolResult> {
+  const { check, published = false, ...result } = await change();
   const said = check === undefined ? {} : { check };
-  if (result.status !== 'pending') return ok({ ...(await outcome(env, actor, result)), ...said });
+  if (result.status !== 'pending')
+    return ok({ ...(result.status === 'applied' ? applied(result.value, published) : await settled(env, actor, result.approval, false)), ...said });
   const { approval } = result;
   waitUntil(push.notifyApproval(env, actor.owner, approval)); // the owner's phone hears of it; the call does not wait
   return followsTasks(ctx) ? created(env, actor, approval, said) : ok({ ...(await settled(env, actor, approval, false)), ...said });

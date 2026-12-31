@@ -37,13 +37,25 @@ export const recordGrants = z
   .record(z.string(), z.enum(['read', 'write']))
   .describe('Access to records by kind name: "read", or "write" (which includes reading). A kind left out gets no access.');
 
-// Null is taken because get_app returns the whole set, which an agent changes and sends back.
+const widgetValues = z.record(z.string(), z.union([z.string(), z.boolean()], 'A value is text, or true or false'));
+
 const widget = z
-  .unknown()
-  .refine((v) => v === undefined || v === null, 'Home screen widgets are not available yet. Leave widget out')
-  .transform(() => null)
+  .strictObject({
+    kind: z.string(),
+    where: widgetValues.describe('One field and its value in the records listed; false also matches a missing field.'),
+    title: z.string().describe('The field a line shows.'),
+    detail: z.string().nullable().default(null).describe('A second one.'),
+    tap: z
+      .strictObject({ label: z.string().describe(`At most ${LIMITS.widget_label_chars} characters.`), set: widgetValues })
+      .nullable()
+      .default(null)
+      .describe('A button on each line. "set" must change the field in "where".'),
+  })
+  .nullable()
   .optional()
-  .describe('Not available yet: leave it out.');
+  .describe(
+    'A home screen widget on Android, which the user adds with "Add widget" on the app\'s page in Handroll\'s Android app. On trial: only for a user who asks for one.',
+  );
 
 export const shareTarget = z.boolean().describe("Whether the installed app appears in the device's share sheet, receiving shared links and text at /share.");
 
@@ -320,7 +332,7 @@ export const appDetail = z.looseObject({
   review_mode: z
     .boolean()
     .describe(
-      "Review mode: whether the owner sends you reports from the app (list_user_requests reads them). Only they turn it on, on the app's page in Handroll. When something goes wrong that you cannot see, suggest it: a report shows the steps, errors and screen. With the agent switch off, only the words they typed reach you.",
+      "Review mode: whether the owner sends you reports from the app (list_user_requests reads them). An app an agent makes starts with it on. Only they turn it on or off, on the app's page in Handroll or, off, from the tab. When something goes wrong that you cannot see, suggest it: a report shows the steps, errors and screen. With the agent switch off, only the words they typed reach you.",
     ),
   icon: z.string().describe('SVG source.'),
   kinds: z.array(
@@ -440,11 +452,15 @@ const shown = <A extends { git: unknown; versions: { commit: unknown }[] }>(app:
   return { ...rest, versions: app.versions.map(({ commit: _commit, ...v }) => v) };
 };
 
+/** The page that puts an app on a phone or computer, for the agent to hand on. Null while it would not open: nothing is live, or the plan locks the app. */
+export const installUrl = (app: AppDetail) => (app.live_version === null || app.attention.some((a) => a.reason === 'locked') ? null : `${app.url}/install`);
+
 /** The app with each run's logs cut to their last lines, so that no result carries ten runs of a hundred lines each. */
 export const appView = (app: AppDetail, withGit: boolean) =>
   shown(
     {
       ...app,
+      install_url: installUrl(app),
       script: app.script && {
         ...app.script,
         last_runs: app.script.last_runs.map(({ logs, ...run }) => ({

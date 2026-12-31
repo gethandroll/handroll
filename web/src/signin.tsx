@@ -1,12 +1,12 @@
 import { startAuthentication, startRegistration, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useEffect, useState } from 'preact/hooks';
-import type { SignupDoor } from '../../src/contract';
+import { ALL_TAKEN, type SignupDoor } from '../../src/contract';
 import {
   CANNOT,
   COPY_HEADING,
-  COPY_INVITE,
   COPY_OPEN,
   CREATE_BUTTON,
+  INVITE_ONLY_LEAD,
   MADE_HEADING,
   MAKE_ACCOUNT_BUTTON,
   NEW_HERE,
@@ -78,9 +78,17 @@ async function ceremony<T>(
 
 /** The label of the link someone arrived by (`?ref=producthunt`), carried in the address to the sign-up that counts it. */
 export const arrivedBy = () => new URLSearchParams(location.search).get('ref');
-const joinPath = () => {
-  const ref = arrivedBy();
-  return ref === null ? '/join' : `/join?ref=${encodeURIComponent(ref)}`;
+/**
+ * What someone without an account came for: the address in `?to=`, or else the page's own. Only a copy, an idea or the
+ * steps to connect an agent, so no link sends a new account anywhere else; '' for any other.
+ */
+export const wanted = () => {
+  const to = new URLSearchParams(location.search).get('to') ?? location.pathname + location.hash;
+  return /^\/(copy\/\w{32}|explore\/\w+(#add)?|settings#connect)$/.test(to) ? to : '';
+};
+const joinPath = (ref: string | null) => {
+  const to = wanted();
+  return `/join?${new URLSearchParams({ ...(ref !== null && { ref }), ...(to && { to }) })}`.replace(/\?$/, '');
 };
 
 /** A ceremony that makes a passkey. */
@@ -228,8 +236,6 @@ const REVIEW_TAPS = 5;
  * `signup`: unless it is `invite`, a stranger may make an account without one, so a button beside Sign in leads to `/join`,
  * which has the waitlist while all the spots are taken. While it is `open`, and nobody is known to have signed in here, that
  * button comes first: new people press the first big one they see.
- * `copy`: the code of the copy link the page was opened at. The screen then says what the link is, and what a friend
- * with no account can do: make one in the same way, else join the waitlist.
  * `opens`: the name in the address of the app that sent the browser here, at /grant. Whoever arrives has a device that is
  * new to Handroll, so the screen says which app comes next.
  * `made`: the iOS app's sheet has just closed on a new or recovered account. The passkey is asked for at once, and the
@@ -240,7 +246,6 @@ export function SignIn({
   firstRun,
   review,
   signup,
-  copy,
   opens,
   made: justMade,
   listed,
@@ -249,7 +254,6 @@ export function SignIn({
   firstRun: boolean;
   review: boolean;
   signup: SignupDoor;
-  copy?: string | null;
   opens?: string | null | false;
   made: boolean;
   listed: boolean;
@@ -261,6 +265,8 @@ export function SignIn({
   const [taps, setTaps] = useState(0);
   const [made] = useState(justMade);
   const invite = signup !== 'open';
+  // At a copy link the screen says what the link is, and what a friend with no account can do: make one, else join the waitlist.
+  const copy = !made && wanted().startsWith('/copy/');
   const signIn = () => ceremony('login', {}, (optionsJSON) => startAuthentication({ optionsJSON }));
   const submit = (e: Event) => {
     e.preventDefault();
@@ -272,17 +278,18 @@ export function SignIn({
   };
   useEffect(() => {
     if (!made) return;
-    // Out of the address first, so a reload does not ask again.
-    history.replaceState(history.state, '', '/signin');
+    // Out of the address first, so a reload does not ask again. What they came for stays in it, and signing in opens that.
+    history.replaceState(history.state, '', wanted() || '/signin');
     signIn().then(onDone, () => {}); // not asked for, so a prompt that was closed or never came is no error
   }, []);
   // Making an account comes first for whoever is new. A copy link says so of itself; else nobody was seen signed in here,
-  // and the address is not one that the iOS app opens for somebody signed in there (add-to-home, app.tsx).
-  const fromApp = ['#add', '#connect'].includes(location.hash);
-  const newcomer = !invite && !firstRun && !made && (!!copy || (!opens && !fromApp && !seenHere()));
+  // and the address is not one that the iOS app opens for somebody signed in there (add-to-home, app.tsx), which has no
+  // `ref`, as a demo's has (src/super/demo.ts).
+  const fromApp = ['#add', '#connect'].includes(location.hash) && arrivedBy() === null;
+  const newcomer = !invite && !firstRun && !made && (copy || (!opens && !fromApp && !seenHere()));
   const title = opens ? `Sign in to open ${opens}` : made ? MADE_HEADING : newcomer ? WELCOME : 'Welcome back';
   const door = !firstRun && !made && (copy || signup !== 'invite') && (
-    <Link to={copy && !invite ? `/join?ref=copy&copy=${copy}` : joinPath()} class={newcomer ? 'button action' : 'button plain'}>
+    <Link to={joinPath(copy ? 'copy' : arrivedBy())} class={newcomer ? 'button action' : 'button plain'}>
       {invite ? WAITLIST_BUTTON : copy ? MAKE_ACCOUNT_BUTTON : OPEN_BUTTON}
     </Link>
   );
@@ -333,7 +340,7 @@ export function SignIn({
             <UsernameField error={fieldError} />
           </>
         ) : (
-          <p>{copy ? (invite ? COPY_INVITE : COPY_OPEN) : newcomer ? NEW_HERE : SIGN_IN_LEAD}</p>
+          <p>{copy ? (signup === 'full' ? ALL_TAKEN : invite ? INVITE_ONLY_LEAD : COPY_OPEN) : newcomer ? NEW_HERE : SIGN_IN_LEAD}</p>
         )}
         {listed && <p role="status">{ON_WAITLIST}</p>}
         <Problem>{error}</Problem>

@@ -261,7 +261,7 @@ function Waitlist({ full }: { full: boolean }) {
  */
 export function Join({
   invite,
-  door: first,
+  door: first = 'open',
   siteKey,
   policies,
   onDone,
@@ -292,20 +292,18 @@ export function Join({
         );
         setCode(joined.recovery_code);
       } catch (e) {
-        if (invite) throw e;
         // The token is spent, or was refused, so the next try waits for a fresh one.
-        check.current!.start();
+        check.current?.start();
         if (e instanceof ApiError) {
-          const refusal = e.body?.error?.code;
-          if (refusal === 'signup_full') return setDoor('full');
-          if (e.status === 404) return setDoor('invite'); // closed since the page loaded
+          if (e.body?.error?.code === 'signup_full') return setDoor('full');
+          if (!invite && e.status === 404) return setDoor('invite'); // closed since the page loaded
         }
         throw e;
       }
     });
   };
   if (code) return <Recovery code={code} joined onDone={onDone} />;
-  if (!invite && door !== 'open') return <Waitlist full={door === 'full'} />;
+  if (door !== 'open') return <Waitlist full={door === 'full'} />;
   return (
     <Screen>
       <Heading title="Join Handroll" />

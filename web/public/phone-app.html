@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Android app · Handroll</title>
+    <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/phone-app/page.css" />
+    <script type="module" src="/phone-app/page.js"></script>
+  </head>
+  <!-- An app as an Android app of its owner's. This page talks to Handroll; the key that signs the app is only ever in the
+       frame, which can send nothing (phone-app/sign.html). page.js shows the parts that fit. -->
+  <body>
+    <main>
+      <p><a id="back" href="/">Back to your apps</a></p>
+      <h1 tabindex="-1"><span data-is="name">Your app</span> as an Android app</h1>
+      <p id="stop" role="alert" tabindex="-1" hidden></p>
+      <p id="loading" role="status">Loading…</p>
+
+      <div id="make" hidden>
+        <p>
+          Your browser makes a file that Google Play takes, with <span data-is="name"></span>’s own name and icon. You need a Google Play developer
+          account, which Google charges for.
+        </p>
+        <p id="last" hidden></p>
+        <h2>Before you start</h2>
+        <ul>
+          <li><strong>An installed copy cannot be called back.</strong> To stop a phone, sign that device out or remove the person.</li>
+          <li><strong>Anyone can learn that this app exists</strong> and read its ID. They see nothing you keep in it.</li>
+          <li><strong>It is for six people at most,</strong> you included. In Google Play, use an internal test and name them as testers.</li>
+        </ul>
+        <div id="id">
+          <h2>Its ID</h2>
+          <label for="package">Android ID</label>
+          <input id="package" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="package-note" />
+          <p class="muted" id="package-note">Google Play tells apps apart by it. You cannot change it later, and anyone can read it.</p>
+        </div>
+        <h2 id="key">Its key</h2>
+        <p id="lost" hidden>
+          Make a new key here and save its certificate too. In Play Console, search for <strong>Play app signing</strong>, choose
+          <strong>Request upload key reset</strong> and give it that certificate. Upload the new app once Google says the new key counts. If the app was
+          never in Google Play, take it off the phones that have it first.
+        </p>
+        <p id="same" hidden>
+          Every version needs the same key. <a id="lose" href="">I lost my key</a>
+        </p>
+        <div id="frame"></div>
+        <div id="other" role="alert" tabindex="-1" hidden>
+          <p class="error">This is another key than the one the last version was signed with, so Google Play would refuse the app.</p>
+          <p><a id="again" class="button" href="">Choose another key file</a> <a id="lose-other" href="">I lost my key</a></p>
+        </div>
+        <p id="go" hidden><button type="button" class="primary">Make the app</button> <span class="muted">Asks for your passkey.</span></p>
+        <p id="said" role="status" tabindex="-1"></p>
+        <p id="failed" class="error" role="alert"></p>
+      </div>
+
+      <section id="store" aria-labelledby="store-title" hidden>
+        <h2 id="store-title">After the first upload to Google Play</h2>
+        <p>
+          Google signs the app again with a key of its own. Until Handroll knows that key, the app shows an address bar. In Play Console, search for
+          <strong>Play app signing</strong> and copy the SHA-256 fingerprint of the <strong>app signing key certificate</strong>.
+        </p>
+        <form>
+          <label for="certs">SHA-256 fingerprints, one on each line</label>
+          <textarea id="certs" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+          <p><button>Save</button> <span class="muted">Asks for your passkey.</span></p>
+          <p class="said" role="status"></p>
+          <p class="error" role="alert"></p>
+        </form>
+      </section>
+
+      <section id="end" aria-labelledby="end-title" hidden>
+        <h2 id="end-title">End the Android app</h2>
+        <p>
+          Handroll’s address stops vouching for it. Copies that are installed go on working, with an address bar. To stop them, sign the phone out under
+          <a id="devices" href="/">Signed-in devices</a>, or remove the person under <a id="people" href="/">Use it together</a>.
+        </p>
+        <p><button type="button">End the Android app</button></p>
+        <p class="said" role="status"></p>
+        <p class="error" role="alert"></p>
+      </section>
+    </main>
+  </body>
+</html>
