@@ -1,9 +1,10 @@
 import { HEADERS } from 'add-to-home/page/headers.js';
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
+import { html } from 'hono/html';
 import { SESSION_COOKIE, originOf } from '../core/auth';
 import { billing } from '../core/billing';
-import { refSource } from '../core/counters';
+import { fromIosApp, refSource } from '../core/counters';
 import { demoHost, demoOf } from '../examples';
 import { api } from './api';
 import { associationRoutes } from './association';
@@ -20,7 +21,7 @@ import { reachRoutes } from './reach';
 import { sharedRoutes } from './shared';
 import { widgetRoutes } from './widget';
 import { widgetClaims } from './widget-links';
-import { superHost } from '../host';
+import { outHost, superHost } from '../host';
 
 // The super host (SUPER_HOST): super app API and the built super app's static files.
 export const superRoutes = new Hono<{ Bindings: Env }>();
@@ -133,11 +134,43 @@ const POLICY: Record<string, string> = { '/phone-app': PHONE_APP, '/phone-app/si
 // The landing page uses none of these, so it asks for none of them.
 const LANDING_PERMISSIONS = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
 
-// The way out of the iOS app: its view hands this path to the person's browser, which goes on to the screen in `to`. Only
-// the screens the app sends people to, so the link leads nowhere else.
+// The way out of the iOS app: it hands this path to the person's browser, which goes on to the screen in `to`. Only the
+// screens the app sends people to, so the link leads nowhere else.
+//
+// A page that moves on, never a redirect: iOS opens the app for a redirect to an address the app claims, such as
+// /settings, when the tab has shown nothing yet, and the person would be back where they tapped. Once this page is
+// shown, the next one is on the same host, and stays in the browser.
 superRoutes.get('/add-to-home', async (c, next) => {
   const to = c.req.query('to');
-  return to && /^\/(settings#connect|explore\/[a-z0-9-]+#add)$/.test(to) ? c.redirect(to, 302) : next();
+  if (!to || !/^\/(settings#connect|explore\/[a-z0-9-]+#add)$/.test(to)) return next();
+  // Build 0.1 of the app loads this path in its own view, and hands over only this address (outHost).
+  if (fromIosApp(c.req.raw)) return c.redirect(`${originOf(outHost(c.env))}/install?to=${encodeURIComponent(to)}`, 302);
+  return c.html(
+    html`<!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+          <meta name="color-scheme" content="light dark" />
+          <meta http-equiv="refresh" content="0;url=${to}" />
+          <title>Handroll</title>
+          <link rel="stylesheet" href="/offline.css" />
+        </head>
+        <body>
+          <main>
+            <h1>Opening Handroll</h1>
+            <a class="button" href="${to}">Go on</a>
+          </main>
+        </body>
+      </html>`,
+    200,
+    {
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  );
 });
 
 superRoutes.all('*', async (c) => {

@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## The iPhone app's buttons open the browser
+
+"Connect in your browser" and "Get it in your browser" in the iPhone app led back to the screen they were on. They now open the browser, in the app people already have: it needs no new version.
+
+If you deployed before this: there is no migration and no new secret. `open.<your apps' domain>` is now Handroll's own; no app ever had it.
+
 ## An app as an Android app of your own
 
 The owner of an app can make an Android app of it, with its own name and icon, to upload to Google Play. Its page in Handroll has a new row, "Android app". Your browser fills in a ready-made app and signs it with a key that it makes and you keep: Handroll stores the app's ID and certificates, never the key. It needs a computer and a Google Play developer account, and with paid plans on, the Pro plan.

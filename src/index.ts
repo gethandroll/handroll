@@ -1,10 +1,10 @@
 import { Hono } from 'hono';
-import { parseHost } from './host';
+import { parseHost, superHost } from './host';
 import { superRoutes } from './super/routes';
 import { hostingRoutes } from './hosting/routes';
 import { demoRoutes } from './hosting/public';
 import { mcpRoutes } from './mcp/routes';
-import { auth } from './core/auth';
+import { auth, originOf } from './core/auth';
 import { repos } from './core/git';
 import { scripts } from './core/scripts';
 import { blobs } from './core/blobs';
@@ -60,6 +60,9 @@ const app = new Hono<{ Bindings: Env }>();
 app.all('*', (c) => {
   const host = parseHost(new URL(c.req.url).host, c.env);
   if (host.kind === 'super' && c.req.path === SMOKE_PATH) return smoke(c.req.raw, c.env); // only local, or where app hosts carry a suffix (ENV_SUFFIX)
+  // The iPhone app's build 0.1 has handed this address to the browser (outHost): back to the super host, which goes on to `to`.
+  if (host.kind === 'out')
+    return c.req.path === '/install' ? c.redirect(`${originOf(superHost(c.env))}/add-to-home${new URL(c.req.url).search}`, 302) : c.notFound();
   const router = {
     app: hostingRoutes,
     public: host.kind === 'public' && host.frame ? demoRoutes.frame : demoRoutes.outer,

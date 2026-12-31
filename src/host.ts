@@ -4,6 +4,7 @@ export type Host =
   | { kind: 'super' }
   | { kind: 'app'; slug: string; user: string; preview: boolean }
   | { kind: 'public'; slug: string; user: string; frame: boolean }
+  | { kind: 'out' }
   | { kind: 'unknown' };
 
 type HostVars = Pick<Env, 'BASE_HOST' | 'SUPER_HOST' | 'ENV_SUFFIX'>;
@@ -28,6 +29,8 @@ const PUBLIC = '--public';
 // The app itself, inside that page. One letter, which no username can be, so it takes no name from anyone.
 const FRAME = '--f';
 const SEPARATOR = '--';
+// No app's: every app's label has a `--` before the suffix.
+const OUT = 'open';
 
 /** A username: 2 to 16 lowercase letters and digits, starting with a letter. So it never holds a hyphen, like a slug. */
 export const USERNAME = /^[a-z][a-z0-9]{1,15}$/;
@@ -51,11 +54,18 @@ export const appHost = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, slug: string
 export const publicHost = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>, slug: string, user: string, frame = false) =>
   `${slug}${SEPARATOR}${user}${frame ? FRAME : PUBLIC}${env.ENV_SUFFIX}.${env.BASE_HOST}`;
 
-// super: superHost(env); an app: appHost() or publicHost(). The label reads right to left: ENV_SUFFIX, then --preview,
+/**
+ * The way out of the iPhone app's build 0.1, the one in TestFlight on Dec 31, 2026. It keeps every page of the super host
+ * in its view, `/add-to-home` too, and hands the browser only `/install` on a host under BASE_HOST. This one is no app's.
+ */
+export const outHost = (env: Pick<Env, 'BASE_HOST' | 'ENV_SUFFIX'>) => `${OUT}${env.ENV_SUFFIX}.${env.BASE_HOST}`;
+
+// super: superHost(env); out: outHost(); an app: appHost() or publicHost(). The label reads right to left: ENV_SUFFIX, then --preview,
 // --public or --f, then exactly a slug and a username around one `--`.
 export function parseHost(host: string, env: HostVars): Host {
   host = host.toLowerCase();
   if (host === superHost(env)) return { kind: 'super' };
+  if (host === outHost(env)) return { kind: 'out' };
   const tail = `${env.ENV_SUFFIX}.${env.BASE_HOST}`;
   if (!host.endsWith(tail)) return { kind: 'unknown' };
   let label = host.slice(0, -tail.length);
