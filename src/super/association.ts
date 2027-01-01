@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
+import { CHANNELS } from '../core/counters';
 
 // Paths the iOS app must never take over: the passkey and OAuth consent pages, the links to join Handroll or someone's app, to recover an account and to take a copy of an app, a demo and what it leads to, the agent endpoints, sign-in, the
-// well-known files themselves, and the page of install steps. They stay in the browser, where the passkey, the agent's redirect and an install work.
+// well-known files themselves, the page of install steps, and a channel's short address. They stay in the browser, where the passkey, the agent's redirect and an install work.
 const NOT_IN_APP = [
   '/grant*',
   '/shared/*',
@@ -15,6 +16,7 @@ const NOT_IN_APP = [
   '/auth/*',
   '/.well-known/*',
   '/add-to-home*',
+  ...CHANNELS.map((name) => `/${name}`),
 ];
 
 // Apple's association file for the iOS build of the super app. With no app ID configured, a self-hosted Handroll has no

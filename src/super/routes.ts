@@ -4,7 +4,7 @@ import { getCookie } from 'hono/cookie';
 import { html } from 'hono/html';
 import { SESSION_COOKIE, originOf } from '../core/auth';
 import { billing } from '../core/billing';
-import { fromIosApp, refSource } from '../core/counters';
+import { CHANNELS, fromIosApp, refSource } from '../core/counters';
 import { demoHost } from '../examples';
 import { api, connectableHere } from './api';
 import { associationRoutes } from './association';
@@ -71,10 +71,26 @@ superRoutes.get('/try/:name', async (c) => {
   return c.redirect(`${originOf(demoHost(c.env, demo.name))}/${ref ? `?ref=${refSource(ref)}` : ''}`, 302);
 });
 
+// A channel's short address opens the home page with its label, which the page passes on (web/public/landing.js).
+for (const name of CHANNELS) superRoutes.get(`/${name}`, (c) => c.redirect(`/?ref=${name}`, 302));
+
 // Paths the Android app must never take over: the passkey and OAuth consent pages, a link to join someone's app, a
-// demo and what it leads to, the agent endpoints, sign-in, these well-known files themselves, and the page of install steps, however it is written. They
+// demo and what it leads to, the agent endpoints, sign-in, these well-known files themselves, the page of install steps, however it is written, and a channel's short address. They
 // stay in the browser, where the passkey, the agent's redirect and an install work.
-const NOT_IN_APP = ['/grant', '/grant/*', '/shared/*', '/try/*', '/demo/*', '/oauth/*', '/mcp', '/mcp/*', '/auth/*', '/.well-known/*', '/add-to-home*'];
+const NOT_IN_APP = [
+  '/grant',
+  '/grant/*',
+  '/shared/*',
+  '/try/*',
+  '/demo/*',
+  '/oauth/*',
+  '/mcp',
+  '/mcp/*',
+  '/auth/*',
+  '/.well-known/*',
+  '/add-to-home*',
+  ...CHANNELS.map((name) => `/${name}`),
+];
 
 // Digital Asset Links for the Android (Trusted Web Activity) build of the super app. With no package or fingerprint
 // configured, a self-hosted Handroll has no Android app, so there is nothing to claim.

@@ -140,6 +140,12 @@ export function agentClient(name: string, host: string | null): AgentClient {
   );
 }
 
+/**
+ * The channels with a short address on the super host, such as /tiktok, for a profile that shows its link whole. Each
+ * is the label its sign-ups are counted under, as if the link were `/?ref=tiktok`.
+ */
+export const CHANNELS = ['tiktok', 'instagram', 'youtube', 'x', 'bluesky', 'reddit'];
+
 const REF = /^[a-z0-9-]{1,32}$/;
 
 /**

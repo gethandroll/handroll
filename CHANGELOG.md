@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Short addresses for each channel
+
+`/tiktok`, `/instagram`, `/youtube`, `/x`, `/bluesky` and `/reddit` on your super app's host now lead to its front page, with the channel's name in the address, as in `/?ref=tiktok`. The hosted Handroll uses them to count sign-ups by channel. Your own front page does not pass the name on, so nothing is counted there.
+
+If you deployed before this: there is no migration and no new secret.
+
 ## Paid plans that keep what was paid for
 
 Paid plans can be switched on: with `BILLING` on, Handroll sells Hobby and Pro. Leave it empty, the default, and nothing is for sale and every account keeps the limits it had. With it on, however a subscription ends, its plan stays until the end of the period that was paid for, unless the money went back. The plan is read from paid invoices, and every five minutes the server looks for payments whose event never came. A subscription that renews with no card to charge is cancelled, and so is one bought with a code whose coupon names no product. Help says how many apps and people each plan holds, and what holds without plans.
