@@ -464,7 +464,7 @@ export const users: UsersCore = {
           `SELECT u.rowid AS at, u.id, u.username, u.admin, u.suspended, u.created, u.removed, u.joined_via, i.username AS invited_by_username,
            (SELECT COUNT(*) FROM apps a WHERE a.owner = u.id AND a.deleted IS NULL) AS apps,
            (SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT f.blob, f.size FROM app_files f JOIN apps a ON a.id = f.app_id WHERE a.owner = u.id)) AS storage_bytes,
-           p.plan AS plan_key, p.until AS plan_until, p.source AS plan_source, p.note AS plan_note
+           p.plan AS plan_key, p.until AS plan_until, p.source AS plan_source, p.note AS plan_note, p.subscription AS plan_subscription
          FROM users u LEFT JOIN users i ON i.id = u.invited_by LEFT JOIN plans p ON p.owner = u.id
          WHERE u.rowid < ? AND (${where}) AND instr(COALESCE(u.username, ''), ?) > 0 ORDER BY u.rowid DESC LIMIT ?`,
         )
@@ -483,18 +483,21 @@ export const users: UsersCore = {
             plan_until: number | null;
             plan_source: 'stripe' | 'grant' | null;
             plan_note: string | null;
+            plan_subscription: string | null;
           }
         >();
       const { items, cursor } = page(results);
       return {
-        items: items.map(({ plan_key, plan_until, plan_source, plan_note, joined_via, invited_by_username, apps, storage_bytes, ...r }) => ({
+        items: items.map(({ plan_key, plan_until, plan_source, plan_note, plan_subscription, joined_via, invited_by_username, apps, storage_bytes, ...r }) => ({
           ...r,
           how: joinedHow({ joined_via, invited_by_username }),
           username: r.username ?? '',
           admin: r.admin === 1,
           suspended: r.suspended !== null,
           ...aboutPerson(r.removed, r.username, apps, storage_bytes),
-          ...(billingOn(env) && { plan: heldPlan(plan_key && { plan: plan_key, until: plan_until!, source: plan_source!, note: plan_note ?? '' }) }),
+          ...(billingOn(env) && {
+            plan: heldPlan(plan_key && { plan: plan_key, until: plan_until!, source: plan_source!, note: plan_note ?? '', subscription: plan_subscription }),
+          }),
         })),
         cursor,
       };

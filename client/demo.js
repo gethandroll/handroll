@@ -42,7 +42,7 @@ const PANELS = {
     focus: true,
     parts: [
       h('h2', null, 'Ask your agent to make it yours'),
-      h('p', null, `Your agent is the AI you already use. Connect it to Handroll, and it can change ${app} for you.`),
+      h('p', null, `Connect it to Handroll, and it can change ${app} for you.`),
       // Said before an agent is picked: until sign-up opens, someone with no account gets no further than the waitlist.
       invite !== undefined &&
         h('p', { className: 'invite' }, 'Handroll is invite-only for now. ', h('a', { href: `${home}/#waitlist` }, 'Join the waitlist'), '.'),

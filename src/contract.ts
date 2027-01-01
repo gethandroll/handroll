@@ -85,6 +85,7 @@ export type Crossing =
   | 'libraries.sweep'
   | 'libraries.tell'
   | 'plans.locked'
+  | 'billing.check'
   | 'plans.start'
   | 'push.address'
   | 'queries.feedback'
@@ -481,7 +482,7 @@ export const LIMITS = {
   browser_token_ms: 300_000, // how long the preview token a run mints would work if the run never revoked it
   play_ms: 12_000, // the length of one play: its waits, drags and held keys, and 100 ms a tap
   play_steps: 40, // steps in one play
-  play_frames: 12, // frames one sheet holds
+  play_frames: 12, // frames one play takes; its sheet shows fewer (src/core/play.ts)
   play_sheet_bytes: 60_000, // the sheet, a JPEG: 80,000 characters of base64, so a whole answer stays under 150,000
   play_console_lines: 60, // console lines one answer holds; the rest are counted, not sent
   play_console_chars: 250, // one console line, cut
@@ -605,8 +606,8 @@ export const IMAGE_SITES: readonly string[] = ['i.ytimg.com', 'image.tmdb.org', 
  * Apart from `LIMITS`, which the super app loads whole.
  */
 export const NEW_ACCOUNT = {
-  // How long it is new; then the limits of any account are its own. An app keeps a refused save on the device for seven days
-  // (`MAX_AGE_MS` in client/sw.js), so this ends two days sooner at the least, which a test holds.
+  // How long it is new, unless it pays for a plan sooner; then the limits of any account are its own. An app keeps a refused
+  // save on the device for seven days (`MAX_AGE_MS` in client/sw.js), so this ends two days sooner at the least, which a test holds.
   days: 5,
   bytes: 20_000_000, // in all, over those days, as stored: 5,000 records of 300 characters are about 14 MB
   owner_bytes: 1_000_000, // and past them, for the owner's own undo and small changes to an app
@@ -2154,7 +2155,7 @@ export interface ApnsCore {
 
 /**
  * One step of a play. Points are CSS pixels of the window, 390 by 844, or 1280 by 800 with `PlayInput.computer`. `tap` takes a point, or the accessible name of a
- * control (a button, a link, a field, a tab, a checkbox). `drag` is one touch through its points over `ms`. `key` is
+ * control (a button, a link, a field, a tab, a checkbox and the like). `drag` is one touch through its points over `ms`. `key` is
  * held for `ms`. `type` types into whatever has the focus.
  */
 export type PlayStep =
@@ -2194,7 +2195,10 @@ export interface Broken {
   error: string | null;
 }
 
-/** What a play saw. `frames` are the times, in ms from the first step, of the sheet's tiles; `sheet` is one JPEG. */
+/**
+ * What a play saw. `frames` are the times, in ms from the first step, of the sheet's tiles, the last one large; `sheet` is
+ * one JPEG. A frame that shows what the one before it showed is not among them, nor are more than five.
+ */
 export interface PlayResult {
   /** What a check page reported in its title, `pass: …` or `fail: …`; an uncaught error is a fail. Null when the page reported nothing. */
   result: { pass: boolean; text: string } | null;
@@ -2434,7 +2438,7 @@ export interface ReviewCore {
 // ---- accounts ------------------------------------------------------------------------------------------------
 
 /** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
-export const TERMS_VERSION = '2026-12-31';
+export const TERMS_VERSION = '2027-01-01';
 
 /** How long an invite lasts unless the admin sets another expiry. */
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
@@ -2464,7 +2468,8 @@ export interface User {
 
 /**
  * A person's plan as the admin sees it, in words, and what they can do about it: `give` one to an account that has none,
- * `end` one that was given; null for one paid through Stripe, which is changed there. With billing off there is none.
+ * `end` one that was given; null while there is a subscription, paid or
+ * not, or a paid plan: that is changed at Stripe. With billing off there is none.
  */
 export type HeldPlan = { says: string; can: 'give' | 'end' | null };
 
@@ -2701,7 +2706,8 @@ export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 
 /**
  * An account's plan as Settings shows it. `until` and `source` are null on Free. `manage` says which button the web shows:
- * the portal while a subscription exists at Stripe, paid or not; none while a plan is given, since there is nothing to pay.
+ * the portal while a subscription exists at Stripe, paid or not; checkout on Free, and in the last days of a plan nothing
+ * is left to renew; none while a plan is given, since there is nothing to pay.
  */
 export interface PlanView {
   plan: PlanKey;
@@ -2754,6 +2760,11 @@ export interface BillingCore {
   portal(env: Env, session: { owner: Owner }): Promise<{ url: string }>;
   /** A webhook delivery: verifies the signature, then writes the owner's plan from the subscription as Stripe has it now. */
   webhook(env: Env, body: string, signature: string): Promise<void>;
+  /**
+   * On each tick: looks at Stripe again for the subscriptions something may have changed in with no event, each at least
+   * daily, and for a checkout that was paid and never heard of. Answers how many it looked at. Nothing with billing off.
+   */
+  check(env: Env, now: number): Promise<number>;
   /**
    * Before the owner's account is removed: closes their last checkout, then cancels their subscription at Stripe at once,
    * paid or not, and answers its id; null when they have none. One already cancelled counts. One that was paid for and not

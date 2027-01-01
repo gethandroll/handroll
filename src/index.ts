@@ -19,6 +19,7 @@ import { scratch } from './core/scratch';
 import { behind } from './core/behind';
 import { idle } from './core/idle';
 import { reports } from './core/reports';
+import { billing } from './core/billing';
 import { plans } from './core/plans';
 import { tips } from './core/tips';
 import { SMOKE_PATH, smoke } from './scripts';
@@ -83,7 +84,7 @@ export default {
   // history and apps' counts past their retention, deletes removed apps whose time is up, deletes scratches nobody has touched for a while,
   // deletes what old reports carried, tells the owners whose apps name a library with a known problem,
   // puts to sleep the apps of free accounts nobody has opened for a while, and the first time it finds billing on, gives
-  // the accounts there are their plan (both only with billing on). It settles the tips of the first four weeks, empties what
+  // the accounts there are their plan (both only with billing on), and looks at Stripe again for what no event said. It settles the tips of the first four weeks, empties what
   // they kept from day 32 of an account on, and sends the one that is due to those who asked for notifications. On the first
   // tick of each hour it marks the routines whose agent has not come for them in over a day. It says once when D1 has
   // grown past each size its operator has to act on, and when the spots for new accounts are nearly or all taken. It counts
@@ -104,6 +105,7 @@ export default {
       idle.sweep(env, controller.scheduledTime),
       behind.sweep(env, controller.scheduledTime),
       plans.start(env, controller.scheduledTime),
+      billing.check(env, controller.scheduledTime),
       reports.sweep(env, controller.scheduledTime),
       tips.sweep(env, controller.scheduledTime),
       health.watchSize(env, controller.scheduledTime),

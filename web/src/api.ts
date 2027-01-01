@@ -1,6 +1,7 @@
 import type { hc } from 'hono/client';
 // Made by `pnpm typecheck` (tsc), from the Worker's routes in src/super/api.ts.
 import type { SuperApi } from '../../.types/src/super/api';
+import { CHANGES_SESSION } from '../../src/saved-apps';
 import { counted } from './build';
 import { JSON_BODY, route } from './route';
 
@@ -17,8 +18,19 @@ export class ApiError extends Error {
 /** Fired when the server says the session is gone, so the shell can show the sign-in screen. */
 export const SIGNED_OUT = 'handroll:signed-out';
 
-// Every request that changes something is counted while it is on its way, so the page is not loaded afresh under it.
-const write = counted((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+/** The saved Apps screen (web/public/sw.js) goes: whoever is here next must not be shown it. */
+export const forgetApps = async () => {
+  try {
+    await caches.delete('apps');
+  } catch {}
+};
+
+// Every request the app makes. One that changes something is counted while it is on its way, so the page is not loaded
+// afresh under it, and one that can change who is signed in takes the saved Apps screen with it (src/saved-apps.ts).
+const write = counted((path: string, init?: RequestInit) => {
+  const ask = () => fetch(path, init);
+  return CHANGES_SESSION.test(path) ? forgetApps().then(ask).finally(forgetApps) : ask();
+});
 
 /** What Hono's typed client takes, less what `route` does not do: its URL helpers and WebSockets. */
 type Client<T> = { [K in keyof T as K extends '$url' | '$path' | '$ws' ? never : K]: K extends `$${string}` ? T[K] : Client<T[K]> };

@@ -4,7 +4,8 @@
 //
 // The join writes the count: a row of `usage` on the day 'new', which sorts after every date, so the pruning of old
 // counts leaves it, whose counter is when the account stops being new, in unix ms. An account without that row, one that
-// had an invite or is older than this rule, is not counted.
+// had an invite or is older than this rule, is not counted. Paying for a plan removes the row (src/core/billing.ts).
+// Money that goes back later does not bring it back: what was added meanwhile would be there all the same.
 import { CoreError, NEW_ACCOUNT, type Handle, type Owner } from '../contract';
 import { owned, type Batchable } from './db';
 
@@ -48,6 +49,9 @@ export const newcomers = {
   /** The statement that makes the account a new one, for the batch of a join without an invite. */
   start: (db: Handle<'crossing'>, owner: Owner, now: number) =>
     db.prepare("INSERT INTO usage (app_id, day, counter, n) VALUES (?, 'new', ?, 0)").bind(`owner:${owner}`, String(now + NEW_ACCOUNT.days * 86_400_000)),
+
+  /** The statement that ends it for an account that paid, for right after the one that writes its plan: it does nothing when that wrote none. */
+  end: (db: Handle<'owned'>, owner: Owner) => db.prepare("DELETE FROM usage WHERE app_id = ? AND day = 'new' AND changes() > 0").bind(`owner:${owner}`),
 
   /** Counts `bytes` before something whose rows are written elsewhere. Throws the 429 past the limit. */
   async charge(env: Env, owner: Owner, bytes: number, spare = 0) {

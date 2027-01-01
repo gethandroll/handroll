@@ -946,7 +946,6 @@ export function Settings({ me, onSignOut, onPlan }: { me: Me; onSignOut: () => v
                 if (pushAvailable()) await (await nativePush()).beforeSignOut();
               } catch {}
               await call('/auth/logout', 'POST');
-              await self.caches?.delete('apps');
               onSignOut();
             })
           }

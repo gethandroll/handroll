@@ -48,8 +48,8 @@ export function PlanSection({ me, onPlan }: { me: Me; onPlan: () => Promise<void
     if (checkout) void record(checkout);
   }, []);
   if (!plan) return null;
-  const inStore = inStoreApp();
-  const waiting = plan.manage === 'checkout' ? checkout : null;
+  const buying = plan.manage === 'checkout';
+  const waiting = buying && checkout;
   const go = (request: Promise<{ url: string }>) =>
     act.run(async () => {
       try {
@@ -82,7 +82,9 @@ export function PlanSection({ me, onPlan }: { me: Me; onPlan: () => Promise<void
         {plan.limits.apps === null ? `${plan.used.apps} apps, with no limit` : `${plan.used.apps} of ${plan.limits.apps} apps`}. Each can have{' '}
         {peopleBeside(plan.limits.app_members)}.
       </p>
-      {plan.refund && <p>We cancelled a payment you made on {dated(plan.refund)} that was not needed. Its refund goes to the card you paid with.</p>}
+      {plan.refund && (
+        <p>We cancelled a payment you made on {dated(plan.refund)}. We are refunding it to your card, or to your account credit if you paid with that.</p>
+      )}
       {waiting &&
         (recording.error ? (
           <>
@@ -94,24 +96,22 @@ export function PlanSection({ me, onPlan }: { me: Me; onPlan: () => Promise<void
             Adding your plan…
           </p>
         ))}
-      {plan.manage && !inStore && !waiting && (
+      {plan.manage && !waiting && !inStoreApp() && (
         <div class="row">
-          {plan.manage === 'portal' ? (
-            <button disabled={act.busy} onClick={() => go(send(api.billing.portal.$post()))}>
-              Manage billing
-            </button>
-          ) : (
+          {buying ? (
             plan.sale.map(({ plan: p, interval, amount }) => (
               <button key={p + interval} disabled={act.busy} onClick={() => go(send(api.billing.checkout.$post({ json: { plan: p, interval } })))}>
                 {PLAN_WORDS[p]}, {amount} a {interval}
               </button>
             ))
+          ) : (
+            <button disabled={act.busy} onClick={() => go(send(api.billing.portal.$post()))}>
+              Manage billing
+            </button>
           )}
         </div>
       )}
-      {plan.manage === 'checkout' && !inStore && !waiting && plan.sale.length > 0 && (
-        <p class="muted">Plus tax where it applies. You see the total before you pay.</p>
-      )}
+      {buying && !waiting && !inStoreApp() && plan.sale[0] && <p class="muted">Plus tax where it applies. You see the total before you pay.</p>}
       <Problem>{act.error}</Problem>
     </section>
   );

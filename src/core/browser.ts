@@ -69,7 +69,7 @@ export const driver = {
 };
 
 const DAY_MS = 86_400_000;
-const SPARE_MS = 1_000; // what the checks of the widths leave of a run's time, so that running out of it is theirs alone
+const SPARE_MS = 1_000; // what the play and the checks of the widths leave of a run's time, so that running out of it is theirs alone
 const LOOK_MS = 2_000; // the longest a look at the played page's width takes
 
 const COUNT =
@@ -329,7 +329,7 @@ export const browser: BrowserCore = {
           webgl = 'standard';
           if (!page.webgl && !(await inLab()).webgl) webgl = 'unavailable';
         }
-        let played = await player.play(session.page, play);
+        let played = await player.play(session.page, play, ends - SPARE_MS);
         // A page may ask only once its files are in, after it loaded. One played with steps is left as it ran: the steps
         // would do to its records again what they did, and a long play has no time for a second.
         if (webgl === 'none' && !play.steps?.length) {
@@ -338,7 +338,7 @@ export const browser: BrowserCore = {
             webgl = 'standard';
             if (!late.webgl) {
               await inLab();
-              played = await player.play(session.page, play);
+              played = await player.play(session.page, play, ends - SPARE_MS);
               if (!(await player.webgl(session.page)).webgl) webgl = 'unavailable';
             }
           }

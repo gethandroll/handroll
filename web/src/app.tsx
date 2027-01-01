@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { ApprovalView, Tip } from '../../src/contract';
-import { SIGNED_OUT, api, get, send, type Me, type Visitor } from './api';
+import { SIGNED_OUT, api, forgetApps, get, send, type Me, type Visitor } from './api';
 import { Join, PickUsername, Recover } from './account';
 import { Activity } from './activity';
 import { Copies } from './app-copy';
@@ -51,9 +51,6 @@ const leaveSheet = () => {
   const to = wanted();
   location.replace(`/signin?made${to && `&to=${encodeURIComponent(to)}`}`);
 };
-
-// The saved Apps screen (web/public/sw.js) goes.
-const forgetApps = () => self.caches?.delete('apps').catch(() => {});
 
 // The admin's screen is for one person, so everyone else never downloads it.
 function AdminScreen({ at }: { at?: string }) {

@@ -12,4 +12,9 @@ p { margin: 0 0 1.5rem; color: var(--muted); }
 .button { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 24px; border-radius: 4px; background: var(--action); color: var(--on-action); font-weight: 600; text-decoration: none; }
 .button:active { transform: translateY(1px); }
 @media (hover: hover) { .button:hover { background: var(--action-hover); } }
+section { width: 100%; margin-top: 2.5rem; }
+h2 { font-size: 1.2rem; line-height: 1.2; margin: 0 0 0.5rem; }
+ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+li a { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; color: var(--text); text-align: center; text-decoration: none; overflow-wrap: anywhere; }
+li span { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 13px; }
 :focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }

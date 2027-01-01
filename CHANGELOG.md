@@ -2,6 +2,12 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## Paid plans that keep what was paid for
+
+Paid plans can be switched on: with `BILLING` on, Handroll sells Hobby and Pro. Leave it empty, the default, and nothing is for sale and every account keeps the limits it had. With it on, however a subscription ends, its plan stays until the end of the period that was paid for, unless the money went back. The plan is read from paid invoices, and every five minutes the server looks for payments whose event never came. A subscription that renews with no card to charge is cancelled, and so is one bought with a code whose coupon names no product. Help says how many apps and people each plan holds, and what holds without plans.
+
+If you deployed before this: there is no migration and no new secret or var. If you have `BILLING` on, let the key in `STRIPE_KEY` also read Coupons, Promotion codes and Customers before you deploy.
+
 ## The iPhone app shows how to connect an agent
 
 The iPhone app now shows the steps for connecting each agent, with the address to copy. Only opening the agent and approving it are in the browser. "Install" says "Add to Home Screen" there, which is what it leads to.

@@ -36,4 +36,4 @@ export const lockedSql = (a: string, now: string) =>
 export const lockedWords = (name: string, member = false) =>
   member
     ? `${name} is locked: its owner's plan has no room for it now. Nothing in it is deleted, and it opens again once they make room.`
-    : `${name} is locked: your plan holds fewer apps than you have, and this is not one you opened most recently. Nothing in it is deleted. Remove another app to open it again.`;
+    : `${name} is locked: your plan holds fewer apps than you have, and this is not one you opened most recently. Nothing in it is deleted. Remove apps until the rest fit your plan, and it opens again.`;

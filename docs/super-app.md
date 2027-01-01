@@ -58,7 +58,7 @@ A deploy reaches an open super app at the next screen. When shown again, and hou
 
 ## Service worker and offline
 
-`/sw.js` is `no-cache` with `default-src 'none'; connect-src 'self'; img-src 'self'`, registered on every load. It precaches `/offline` and serves `/assets/*` and `/brand/*` from a cache the build names by hash: a changed file brings a new worker and drops the old cache. Navigations are network-first, else the offline page; `GET /s/apps` and `/s/agents` too, from a cache dropped on sign-out or a 401.
+`/sw.js` is `no-cache` with `default-src 'none'; connect-src 'self'; img-src 'self'`, registered on every load. A cache the build names by hash holds `/offline`, `/assets/*` and `/brand/*`: a changed file brings a new worker and cache. `GET /s/apps` and `/s/agents` are network-first, saved until a sign-in, sign-out, 401 or the landing page. Pages are never saved: offline, all get `/offline`, listing the saved apps.
 
 ## Android app
 

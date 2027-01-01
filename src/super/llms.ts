@@ -4,8 +4,8 @@ import { superHost } from '../host';
 import { connectable, GEMINI_ON_A_PHONE, listingsOf, type ConnectStep, type Listings } from './connect';
 
 // /llms.txt (llmstxt.org): what an AI agent reads when its person says "use Handroll to build me an app" and it is not
-// connected yet. The steps are the "Connect an agent" card's, so they cannot say something else here. Who may join and what
-// it costs are left to the front page, so no change of either makes this wrong. It only helps with what the person asked
+// connected yet. The steps are the "Connect an agent" card's, so they cannot say something else here. Who may join is
+// left to the front page, and what Handroll costs is told to people, not to agents. It only helps with what the person asked
 // for: it urges nothing, and every sign-in and approval in it is the person's.
 //
 // Only the hosted Handroll has it, as it has the help pages the text leads to. Another Handroll is its

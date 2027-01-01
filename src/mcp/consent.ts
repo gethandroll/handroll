@@ -8,6 +8,7 @@ import webauthnBrowser from '../../node_modules/@simplewebauthn/browser/dist/bun
 import { jsonBody } from '../body';
 import { ALL_TAKEN, CoreError, LIMITS, TERMS_VERSION, type Actor, type Reach, type SignupDoor } from '../contract';
 import { MARK } from '../mark';
+import { SENDS } from '../saved-apps';
 import { approvals } from '../core/approvals';
 import { SESSION_COOKIE, auth, requestOrigin, sha256Hex } from '../core/auth';
 import { agentClient, demoKept } from '../core/counters';
@@ -123,8 +124,8 @@ const STYLE = `
 // request that got no answer is the connection, not the passkey. The browser's and the library's wording, for a
 // cancelled prompt or a passkey it could not use, is not for this page. A refusal within a second of asking (`asked`)
 // means no prompt was shown, as inside another app's browser, which may not use passkeys. A SecurityError is the address.
-const SAY = `
-  const reach = (path, init) => fetch(path, init).catch(() => { throw Object.assign(new Error(), { name: 'Offline' }); });
+const SAY = `${SENDS}
+  const reach = (path, init) => sends(path, init).catch(() => { throw Object.assign(new Error(), { name: 'Offline' }); });
   const refused = (text) => Object.assign(new Error(text), { name: 'Refused' });
   // As on the join screen (web/src/signin.tsx): a browser with no passkeys at all is told before anything is sent.
   const capable = () => {

@@ -58,7 +58,7 @@ export function nameCache(dir: string) {
   const hash = createHash('sha256');
   const kept = ['assets', 'brand'].flatMap((folder) => readdirSync(join(dir, folder), { recursive: true, withFileTypes: true }));
   const files = kept.filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name).slice(dir.length + 1));
-  for (const file of [...files, 'offline.html', 'offline.css'].sort()) hash.update(`${file}\0`).update(readFileSync(join(dir, file)));
+  for (const file of [...files, 'offline.html', 'offline.css', 'offline.js'].sort()) hash.update(`${file}\0`).update(readFileSync(join(dir, file)));
   const worker = readFileSync(join(dir, 'sw.js'), 'utf8');
   const named = worker.replace("'static-dev'", `'static-${hash.digest('hex').slice(0, 16)}'`);
   if (named === worker) throw new Error("web/public/sw.js no longer names its cache 'static-dev'");

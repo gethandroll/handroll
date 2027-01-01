@@ -13,9 +13,10 @@ import { asAdmin, isAdmin } from './users';
 export const FOUNDING_UNTIL = Date.UTC(2028, 0, 5, 12);
 
 type Row = {
-  plan: string;
+  plan: PlanKey;
   until: number;
   source: 'stripe' | 'grant';
+  note: string;
   customer: string | null;
   subscription: string | null;
   refund: number | null;
@@ -26,9 +27,16 @@ type Row = {
 
 const isPlan = (v: unknown): v is PlanKey => typeof v === 'string' && Object.hasOwn(PLANS, v);
 
+type Held = Pick<Row, 'source' | 'subscription' | 'until' | 'paid_until'> | null;
+const over = (r: Held) => r?.source === 'stripe' && !r.subscription && r.until > Date.now();
+/** Whether the subscription is over and days it was paid for are left. A new one would take their place, so there is none to buy. */
+export const paidAhead = (r: Held) => over(r) && (r!.paid_until ?? 0) > Date.now();
+/** Whether it is over and only the grace days are left: its owner may buy again at once. */
+export const ending = (r: Held) => over(r) && !paidAhead(r);
+
 async function row(env: Env, owner: string) {
   return owned(env, owner)
-    .prepare('SELECT plan, until, source, customer, subscription, refund, paid_until, cancel_at, renews FROM plans WHERE owner = ?')
+    .prepare('SELECT plan, until, source, note, customer, subscription, refund, paid_until, cancel_at, renews FROM plans WHERE owner = ?')
     .bind(owner)
     .first<Row>();
 }
@@ -48,11 +56,20 @@ export function prices(env: Env): Record<string, { amount?: string; ids: string[
 }
 
 /** A `plans` row in the admin's words: see `HeldPlan`. */
-export function heldPlan(row: { plan: PlanKey; until: number; source: 'stripe' | 'grant'; note: string } | null): HeldPlan {
-  if (!row || row.plan === 'free' || row.until <= Date.now()) return { says: 'Free', can: 'give' };
+export function heldPlan(row: { plan: PlanKey; until: number; source: 'stripe' | 'grant'; note: string; subscription: string | null } | null): HeldPlan {
+  // One nobody has paid for past its grace days still exists at Stripe, and `grant` refuses.
+  if (!row || row.plan === 'free' || row.until <= Date.now()) return { says: 'Free', can: row?.subscription ? null : 'give' };
   const until = new Date(row.until).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
   const paid = row.source === 'stripe';
   return { says: `${{ hobby: 'Hobby', pro: 'Pro' }[row.plan]} until ${until} (${paid ? 'paid' : row.note || 'given'})`, can: paid ? null : 'end' };
+}
+
+const paying = () => new CoreError(409, 'conflict', 'This account has a subscription at Stripe. Change or cancel it there first.');
+/** Why an admin may neither give this account a plan nor end the one it has, or null: it pays, or has days left that it paid for. */
+function kept(r: Row | null): CoreError | null {
+  if (r?.subscription) return paying();
+  if (paidAhead(r)) return new CoreError(409, 'conflict', 'This account has days left that it paid for. Give it a plan when they are over.');
+  return null;
 }
 
 export const plans: PlansCore = {
@@ -108,7 +125,7 @@ export const plans: PlansCore = {
       source: held?.source ?? null,
       limits: { apps: admin ? null : PLANS[plan].apps, app_members: PLANS[plan].app_members },
       used: { apps: apps ?? 0 },
-      manage: r?.subscription ? 'portal' : plan === 'free' ? 'checkout' : null,
+      manage: r?.subscription ? 'portal' : plan === 'free' || ending(r) ? 'checkout' : null,
       refund: r?.refund && r.refund > now - 30 * 86_400_000 ? r.refund : null,
       sale: PAID_PLANS.flatMap((p) =>
         BILLING_INTERVALS.flatMap((interval) => {
@@ -139,13 +156,16 @@ export const plans: PlansCore = {
     const exists = await directory(env).prepare('SELECT 1 FROM users WHERE id = ? AND removed IS NULL').bind(owner).first();
     if (!exists) throw new CoreError(404, 'not_found', 'No such account');
     const now = Date.now();
-    const current = await row(env, owner);
-    const paying = new CoreError(409, 'conflict', 'This account has a subscription at Stripe. Change or cancel it there first.');
-    if (current?.subscription) throw paying;
+    const paid = kept(await row(env, owner));
+    if (paid) throw paid;
     if (plan === 'free') {
       // The Stripe customer stays, so a person who pays later keeps one customer at Stripe.
       await db.prepare("UPDATE plans SET until = ?2, updated = ?2 WHERE owner = ?1 AND source = 'grant'").bind(owner, now).run();
-      return heldPlan(null);
+      // Answered from what is there now: a payment may have landed meanwhile, and the grace days of a paid plan stay.
+      const left = await row(env, owner);
+      const paid = kept(left);
+      if (paid) throw paid;
+      return heldPlan(left);
     }
     // Again in the write: a payment may land between the read and here, and a subscription is never written over.
     const [written] = await db.batch([
@@ -153,12 +173,13 @@ export const plans: PlansCore = {
         .prepare(
           `INSERT INTO plans (owner, plan, until, source, note, updated) VALUES (?1, ?2, ?3, 'grant', ?4, ?5)
            ON CONFLICT (owner) DO UPDATE SET plan = excluded.plan, until = excluded.until, source = 'grant',
-             note = excluded.note, updated = excluded.updated WHERE plans.subscription IS NULL`,
+             note = excluded.note, updated = excluded.updated
+             WHERE plans.subscription IS NULL AND NOT (plans.source = 'stripe' AND plans.until > ?5 AND COALESCE(plans.paid_until, 0) > ?5)`,
         )
         .bind(owner, plan, until, note, now),
       ...wakeAll(db, owner),
     ]);
-    if (!written!.meta.changes) throw paying;
-    return heldPlan({ plan, until: until as number, source: 'grant', note });
+    if (!written!.meta.changes) throw kept(await row(env, owner)) ?? paying();
+    return heldPlan({ plan, until: until as number, source: 'grant', note, subscription: null });
   },
 };

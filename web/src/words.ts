@@ -150,7 +150,7 @@ export function attentionWords(
     case 'locked':
       return {
         lead: `${app.name} is locked.`,
-        rest: 'Your plan holds fewer apps than you have, and this is not one you opened most recently. Nothing in it is deleted. Remove another app to open it again.',
+        rest: 'Your plan holds fewer apps than you have, and this is not one you opened most recently. Nothing in it is deleted. Remove apps until the rest fit your plan, and it opens again.',
       };
     case 'asleep':
       return {

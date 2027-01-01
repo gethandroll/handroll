@@ -59,7 +59,7 @@ claude mcp login handroll
 
 ### ChatGPT
 
-**On the hosted Handroll** the tile opens [its listing](https://chatgpt.com/plugins/plugin_asdk_app_6b217ab5d02c8191a0af36b25a789653). Choose **Install plugin** or **Connect**, and approve (untried; [plugins](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)).
+**On the hosted Handroll** the tile opens [its listing](https://chatgpt.com/plugins/plugin_asdk_app_6b217ab5d02c8191a0af36b25a789653). Choose **Install plugin** or **Connect**, and approve ([plugins](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)).
 
 **On your own,** on the web, on Plus. At work an admin adds it ([custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)).
 

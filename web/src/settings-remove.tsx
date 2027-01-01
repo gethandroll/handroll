@@ -40,7 +40,8 @@ export function RemoveAccount() {
       <h2 id="s-remove">Delete my account</h2>
       <p class="muted">
         Deletes your apps and everything they keep, your agents, your passkeys and your history. Commits pushed to an app’s repository and never synced are
-        deleted with it. End Handroll’s access at services you connected too. This cannot be undone: export first to keep a copy.
+        deleted with it. End Handroll’s access at services you connected too. A paid plan ends at once, with no refund for the rest of its period. This cannot
+        be undone: export first to keep a copy.
       </p>
       {open ? (
         <form onSubmit={remove}>

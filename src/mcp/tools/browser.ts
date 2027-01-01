@@ -34,7 +34,9 @@ tool({
     result: z.looseObject({ pass: z.boolean(), text: z.string() }).nullable().describe('What a check page reported in its title. Null if nothing.'),
     console: z.array(z.looseObject({ level: z.string(), text: z.string() })).describe("The page's console lines and uncaught errors."),
     cut: z.number().int().describe('Console lines left out of "console".'),
-    frames: z.array(z.number()).describe('Ms from the first step when each tile was taken, left to right, top to bottom.'),
+    frames: z
+      .array(z.number())
+      .describe('Ms from the first step of each tile: row by row, the large last one at the end. Repeats are left out, then all but five.'),
     frames_per_second: z.number().describe('How fast the page drew.'),
     webgl: z
       .enum(['none', 'standard', 'lab', 'unavailable'])

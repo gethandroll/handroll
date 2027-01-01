@@ -29,14 +29,37 @@ const ELEMENT_CHARS = 80;
 const TAP_MS = 100; // what a tap adds to a play's length: a touch held for half of it, then the rest of the time to settle
 const FRAME_EVERY_MS = 500;
 const TAIL_MS = 1_000; // frames go on this long after the last step, so what the steps did is seen
+const LATE_MS = 500; // of that, what the last frame leaves steps that ran late
 const COMPUTER_FRAMES = 4; // a computer's frame is wide: more of them, in the bytes of one sheet, and its text cannot be read
+const SHOWN = 5; // frames of a phone a sheet shows. A model pays for a picture by its size, and again at each turn after it
 const QUIET_MS = 2_000; // a run with no steps and no page: the front page is given this long to draw
 const POLL_MS = 100;
-const FIND_MS = 1_000; // how long a tap by name looks for its control
+const SHOT_MS = 3_000; // how long a frame may take before it is taken again: with 3D drawn in software, one took up to 1.6 s
+const FIND_MS = 2_000; // how long a tap by name waits for its control, whose name may come with the page's records, and for it to be still, enabled and uncovered
+const REST_MS = 8_000; // what the steps leave of a run's time, for the last frame, the sheet and the console
+const PART_MS = 1_000; // how long one that only has the name in its own is looked for
+const BUSY_MS = 15_000; // how long a page may take to say where that control is: one that draws 3D in software answers late
 const MOVE_EVERY_MS = 25; // one touchMove at least this often in a drag
 const WORKER_MS = 10_000; // how long a play with an offline step waits for the service worker to control the page
+const READS_MS = 5_000; // how long that play then waits for the page's first reads: a page that never stops asking goes offline then
+const LISTED_MAX = 10; // of the controls of one name, how many from each end are looked at
 const BROKEN_MAX = 20; // why a page did not start, as many reasons as are kept of each kind
-const ROLES = ['button', 'link', 'textbox', 'tab', 'checkbox'] as const;
+/** What a person presses, as Chromium's accessibility tree calls it. */
+const PRESSED = new Set(
+  'button link textbox searchbox combobox spinbutton tab checkbox switch radio slider option menuitem menuitemcheckbox menuitemradio DisclosureTriangle DisclosureTriangleGrouped Date DateTime InputTime ColorWell'.split(
+    ' ',
+  ),
+);
+
+type Role = Parameters<Page['getByRole']>[0];
+/** Those of them that a page can give an element: the ones most taps are for, and the rest. */
+const COMMON = ['button', 'link', 'textbox', 'tab', 'checkbox'] as const;
+const OTHERS = [...PRESSED].filter((role) => role === role.toLowerCase() && !(COMMON as readonly string[]).includes(role)) as Role[];
+/** The elements that may be one of those, and the label that a press is passed on by. */
+const PRESSABLE = [
+  'a, area, button, input, select, textarea, summary, option, label, [contenteditable]',
+  ...[...COMMON, ...OTHERS].map((role) => `[role~=${role}]`),
+].join();
 
 // The in-page code is strings, not functions: this file is bundled for the Worker, and a bundler may rewrite a function's
 // body (a helper call added for its name) in a way that does not exist in the page it is sent to.
@@ -47,11 +70,153 @@ const ROLES = ['button', 'link', 'textbox', 'tab', 'checkbox'] as const;
 // raises no error of its own: only the `error` event of the script tag that asked for it tells, and it does not bubble.
 const INIT_SCRIPT = `(() => {
   if (window.top !== window) return;
-  const s = (window.__handroll = { frames: 0, born: performance.now(), report: null, wanted: false, got: false, errors: [], unloaded: [] });
+  const s = (window.__handroll = { frames: 0, born: performance.now(), report: null, found: {}, all: {}, own: [], called: '', there: null, aimed: false, refused: false, seen: null, wanted: false, got: false, errors: [], unloaded: [] });
   addEventListener('error', (e) => {
     if (e.target instanceof HTMLScriptElement) s.unloaded.length < ${BROKEN_MAX} && s.unloaded.push(e.target.src);
     else if (e instanceof ErrorEvent && s.errors.length < ${BROKEN_MAX}) s.errors.push({ text: e.message, url: e.filename, line: e.lineno });
   }, true);
+  // A tap by name: place says where a control is, for a finger, and there says what the finger meets.
+  const pathOf = (el) => { const path = []; for (; el; el = el.assignedSlot || el.parentElement || el.getRootNode().host) path.push(el); return path; };
+  const at = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    for (let inner; el && el.shadowRoot && (inner = el.shadowRoot.elementFromPoint(x, y)) && inner !== el; ) el = inner;
+    return el;
+  };
+  // The middle of what shows of an element, which the browser itself works out: of its widest line, as a link may wrap. When
+  // something is over its middle, as the next card of a row is, a point by one of its edges at which it is met itself.
+  const middle = async (el, isOwn) => {
+    const seen = await new Promise((done) => {
+      const box = el.getBoundingClientRect();
+      const observer = new IntersectionObserver(([entry]) => { observer.disconnect(); done(el.isConnected ? entry.intersectionRect : box); });
+      observer.observe(el);
+    });
+    const line = [...el.getClientRects()].sort((a, b) => b.width - a.width)[0] || seen;
+    const left = Math.max(seen.left, line.left), right = Math.min(seen.right, line.right), top = Math.max(seen.top, line.top), bottom = Math.min(seen.bottom, line.bottom);
+    if (right - left <= 1 || bottom - top <= 1) return null;
+    const points = [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]].map(([x, y]) => ({ x: left + (right - left) * x, y: top + (bottom - top) * y }));
+    return points.find(({ x, y }) => isOwn(at(x, y))) || points[0];
+  };
+  // Brings an element to the middle of the window, clear of a bar that is fixed at its edge, at once whatever the page's style
+  // says. What a person cannot scroll stays where it was: a drawer that waits beside the page is not to be pulled in.
+  const bring = (el) => {
+    const before = pathOf(el).slice(1).map((box) => [box, box.scrollLeft, box.scrollTop]);
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    for (const [box, left, top] of before) {
+      // What <body> hides, the window does not scroll to.
+      const styles = (box.localName === 'html' ? [box, document.body] : [box]).map((el) => getComputedStyle(el));
+      if (styles.some((style) => style.overflowX === 'hidden')) box.scrollTo({ left, behavior: 'instant' });
+      if (styles.some((style) => style.overflowY === 'hidden')) box.scrollTo({ top, behavior: 'instant' });
+    }
+  };
+  // While something in the page may still stop a touch, Chromium holds the page's timers back for about as long as a tap takes,
+  // so that they do not put another control under the finger.
+  const still = () => {};
+  // With covered, a control of the same name that something is over: this one must then be over that thing, as in the dialog
+  // that is open. Else it is another row's.
+  s.place = async (rank, i, covered) => {
+    const control = s.found[rank][i], choice = choiceOf(control, rank);
+    addEventListener('touchstart', still, { passive: false });
+    if (!control.isConnected) return 'gone';
+    // A switch often hides its checkbox at no size, or one pixel, and shows its label: that is then what a person taps.
+    const own = (s.own = [control, ...(control.labels || [])]);
+    s.called = nameOf(control);
+    const shown = own.length > 1 && Math.min(control.offsetWidth, control.offsetHeight) < 2 ? own[1] : control;
+    const isOwn = (there) => !!there && pathOf(there).some((one) => own.includes(one));
+    const now = () => shown.getBoundingClientRect();
+    let box = now();
+    if (!isOwn(at(box.x + box.width / 2, box.y + box.height / 2))) { bring(shown); box = now(); }
+    // It must stay under a finger for as long as a tap takes. One that pulses in place does.
+    const start = performance.now();
+    let moved = 0;
+    for (let i = 0; i < 2; i++) {
+      const from = box;
+      await new Promise(requestAnimationFrame);
+      box = now();
+      moved += Math.hypot(box.x - from.x + (box.width - from.width) / 2, box.y - from.y + (box.height - from.height) / 2);
+    }
+    const took = performance.now() - start;
+    const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    let point = isOwn(at(centre.x, centre.y)) ? centre : await middle(shown, isOwn);
+    // A link around what floats has no box of its own.
+    point ||= [...shown.querySelectorAll('*')].map((el) => el.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 })).find(({ x, y }) => isOwn(at(x, y)));
+    if (!shown.isConnected) return 'gone';
+    const hit = point && at(point.x, point.y);
+    if (!hit) return 'nowhere';
+    if (covered !== null) {
+      const cover = pathOf(s.over).filter((layer) => !pathOf(s.found[rank][covered]).includes(layer)).pop();
+      if (!document.elementsFromPoint(point.x, point.y).includes(cover)) return 'nowhere';
+    } else s.over = hit;
+    return { ...point, choice, disabled: control.matches(':disabled'), moves: (moved * ${TAP_MS}) / took > Math.min(box.width, box.height) / 8 };
+  };
+  // What the page itself calls an element, to say what a tap landed on. It picks nothing: Playwright's name of it may be another.
+  const nameOf = (el) => {
+    const idsOf = (el.getAttribute('aria-labelledby') || '').split(' ').map((id) => id && el.getRootNode().getElementById(id));
+    const textOf = (els) => [...(els || [])].map((one) => (one && (one.innerText || one.textContent)) || '').join(' ').trim();
+    const img = el.querySelector('img[alt], svg[aria-label]');
+    return textOf(idsOf) || el.getAttribute('aria-label') || textOf(el.labels) || (/^(button|submit|reset)$/.test(el.type) && el.value) || el.placeholder
+      || (el.localName === 'select' ? '' : textOf([el])) || (img && (img.alt || img.getAttribute('aria-label'))) || el.title || '';
+  };
+  // Keeps the controls Playwright found in one look for a name, as they come on the page, and answers with how many there are. The
+  // first is what a tap is for, but where that is plainly not to be reached: behind a dialog, when one that is in it was found
+  // too. Of a long list the last are looked at beside the first, as a sheet over the list is at the end of the page; place says
+  // when one of those is meant.
+  s.take = (named, rank) => {
+    const els = named.filter((el) => el.getClientRects().length); // not the choices of a select that is closed
+    const modal = [...document.querySelectorAll(':modal')], open = els.filter((el) => pathOf(el).some((one) => modal.includes(one)));
+    const all = open.length ? open : els;
+    s.found[rank] = all.length > ${2 * LISTED_MAX} ? [...all.slice(0, ${LISTED_MAX}), ...all.slice(-${LISTED_MAX})] : all;
+    s.all[rank] = els;
+    return s.found[rank].length;
+  };
+  // What a finger meets at a point: the element, and the label it is in with the control that a press there is passed on to.
+  s.meet = (x, y) => {
+    const there = (s.there = at(x, y));
+    const label = there && pathOf(there).find((el) => el.localName === 'label' && el.control);
+    s.met = [there, label, label && label.control].filter(Boolean);
+    s.aimed = true;
+    s.seen = null;
+    return { words: there ? there.localName + (there.id ? '#' + there.id : there.classList[0] ? '.' + there.classList[0] : '') : '', label: label ? label.innerText : '' };
+  };
+  // Which of those found by the same name a control is, for when there was more than one. A button in a link is one with it.
+  const choiceOf = (control, rank) => {
+    const els = new Set(s.all[rank]), outer = s.all[rank].filter((el) => !pathOf(el).slice(1).some((one) => els.has(one)));
+    return { of: outer.length, nth: outer.findIndex((el) => pathOf(control).includes(el)) + 1 };
+  };
+  // The middle of a control's box, whatever is there, for a tap that is not held to anything. Null when it is not on the page.
+  s.box = (els, { rank, i }) => {
+    const control = s.take(els, rank) && (s.found[rank][i] || s.found[rank][0]);
+    if (!control) return null;
+    control.scrollIntoViewIfNeeded();
+    s.own = [control, ...(control.labels || [])];
+    s.called = nameOf(control);
+    s.seen = null;
+    s.aimed = s.refused = false;
+    const { x, y, width, height } = control.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2, choice: choiceOf(control, rank) };
+  };
+  // Whether something is that: in the control itself, though the page writes that anew all the time, or else the very element.
+  const isThere = (el) => el === s.there || (!!el && pathOf(el).some((one) => s.own.includes(one)));
+  s.isKept = (x, y) => isThere(at(x, y));
+  // A press that comes down on something else than what was asked about, as a page that draws all anew may put there in the
+  // meantime, never reaches the page, whose own listeners all come after this one.
+  const guard = (e) => {
+    if (!e.isTrusted) return;
+    if (e.type === 'pointerdown') {
+      s.refused = s.aimed && !isThere(e.composedPath()[0]);
+      s.aimed = false;
+    }
+    // What a tap reaches is seen here, before the page has heard of it: the control that was found, or something else.
+    if (e.type === 'click' && !(s.seen && s.seen.found)) {
+      const path = e.composedPath(), el = path.find((el) => el.matches && el.matches('${PRESSABLE}')), other = el ? nameOf(el) : '';
+      // One drawn anew by the press is that one still, when the page calls it the same.
+      s.seen = { found: path.some((el) => s.own.includes(el)) || (!!other && other === s.called), other };
+    }
+    if (!s.refused) return;
+    e.stopImmediatePropagation();
+    if (!e.type.startsWith('touch')) e.preventDefault();
+  };
+  for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'])
+    addEventListener(type, guard, { capture: true, passive: type.startsWith('touch') });
   const tick = () => { s.frames++; requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
   const read = () => { if (!s.report && /^(pass|fail):/.test(document.title)) s.report = document.title; };
@@ -69,36 +234,32 @@ const INIT_SCRIPT = `(() => {
   wrap(window.OffscreenCanvas);
 })()`;
 
-// Lays the frames out on a canvas, each with its time, and encodes it: the best quality that fits, at the largest scale
-// that has one. Evaluated in a second page, which has a canvas and the page's own JPEG encoder.
-const SHEET_SCRIPT = `async ({ frames, times, mark, tile, cols, qualities, scales, max }) => {
+// Draws each frame in its place on a canvas, with its time, and encodes it: the best quality that fits, at the largest
+// scale that has one. Evaluated in a second page, which has a canvas and the page's own JPEG encoder.
+const SHEET_SCRIPT = `async ({ frames, times, places, width, height, qualities, scales, max }) => {
   const images = await Promise.all(frames.map(async (b64) => {
     const image = new Image();
     image.src = 'data:image/jpeg;base64,' + b64;
     await image.decode();
     return image;
   }));
-  const th = Math.round((images[0].height * tile) / images[0].width);
-  const across = Math.min(cols, images.length);
-  const rows = Math.ceil(images.length / cols);
   const canvas = document.createElement('canvas');
   for (const scale of scales) {
-    const w = tile * scale, h = th * scale;
-    canvas.width = Math.round(across * w);
-    canvas.height = Math.round(rows * h);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
     const c = canvas.getContext('2d');
     c.fillStyle = '#fff';
     c.fillRect(0, 0, canvas.width, canvas.height);
-    c.font = 'bold ' + Math.max(7, Math.round(Math.min(w, h) * mark)) + 'px sans-serif';
+    const mark = Math.max(7, Math.round(13 * scale)), pad = Math.max(2, 3 * scale);
+    c.font = 'bold ' + mark + 'px sans-serif';
     c.textBaseline = 'top';
     images.forEach((image, i) => {
-      const x = (i % cols) * w, y = Math.floor(i / cols) * h;
+      const [x, y, w, h] = places[i].map((n) => n * scale);
       c.drawImage(image, x, y, w, h);
       if (images.length === 1) return; // its time tells nothing, and would cover the page
       const label = (times[i] / 1000).toFixed(1) + 's';
-      const pad = Math.max(2, (w * mark) / 5);
       c.fillStyle = 'rgba(0,0,0,0.75)';
-      c.fillRect(x, y, c.measureText(label).width + 2 * pad, Math.min(w, h) * mark + 2 * pad);
+      c.fillRect(x, y, c.measureText(label).width + 2 * pad, mark + 2 * pad);
       c.fillStyle = '#fff';
       c.fillText(label, x + pad, y + pad);
     });
@@ -257,6 +418,10 @@ interface Seen {
   origin: string;
   /** Whether the play has cut the network and not yet restored it. */
   cut: boolean;
+  /** When the steps must be over, so that the run still answers with its picture and its console. */
+  until: number;
+  /** What was over the control of a tap by name for as long as one waits. */
+  cover: string | null;
   /** The frame being taken or the page being opened: the two take turns, see `inTurn`. */
   turn: Promise<unknown>;
   lines: { level: string; text: string }[];
@@ -350,6 +515,8 @@ function watch(page: Page, origin: string): Seen {
   const s: Seen = {
     origin,
     cut: false,
+    until: Infinity,
+    cover: null,
     turn: Promise.resolve(),
     lines: [],
     total: 0,
@@ -440,24 +607,244 @@ function frameTimes(stepsMs: number, most: number): number[] {
   return Array.from({ length: n }, (_, i) => (n === 1 ? 0 : (i * span) / (n - 1)));
 }
 
-/** Puts the finger or the mouse button down at a point, moves it there, or lets it go. */
-type Press = { down(x: number, y: number): Promise<unknown>; move(x: number, y: number): Promise<unknown>; up(): Promise<unknown> };
+/** Brings the mouse over a point, puts the finger or the mouse button down there, moves it there, or lets it go. */
+type Press = {
+  over(x: number, y: number): Promise<unknown>;
+  down(x: number, y: number): Promise<unknown>;
+  move(x: number, y: number): Promise<unknown>;
+  up(): Promise<unknown>;
+};
 
-async function findControl(page: Page, name: string): Promise<{ x: number; y: number }> {
-  const until = Date.now() + FIND_MS;
-  for (;;) {
-    // The exact name first, so "Save" is not the first of "Saved items" and "Save".
-    for (const exact of [true, false]) {
-      const found = ROLES.map((role) => page.getByRole(role, { name, exact }))
-        .reduce((a, b) => a.or(b))
-        .first();
-      if ((await found.count()) === 0) continue;
-      await found.scrollIntoViewIfNeeded({ timeout: FIND_MS });
-      const box = await found.boundingBox({ timeout: FIND_MS });
-      if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+type Cdp = Awaited<ReturnType<ReturnType<Page['context']>['newCDPSession']>>;
+/** A control, or the label of one that is not shown, by Chromium's own account of the page. */
+interface Control {
+  id: number;
+  role: string;
+  name: string;
+}
+type Ax = {
+  ignored?: boolean;
+  nodeId: string;
+  parentId?: string;
+  backendDOMNodeId?: number;
+  role?: { value?: string };
+  name?: { value?: string };
+};
+
+const plain = (text: unknown) =>
+  String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+const roleOf = (node: Ax | undefined) => (node && !node.ignored && node.role?.value) || '';
+
+const controlOf = (node: Ax): Control => ({
+  id: node.backendDOMNodeId!,
+  role: roleOf(node),
+  name: plain(node.name?.value),
+});
+/** What Chromium calls an element of the page. */
+const controlAt = async (cdp: Cdp, objectId: string): Promise<Control> =>
+  controlOf((await cdp.send('Accessibility.getPartialAXTree', { objectId, fetchRelatives: false })).nodes[0] as Ax);
+
+// What Playwright hands an element to is a function all the same, but one without a name: a bundler has no helper to add to it.
+type InPage = { __handroll: { take(els: unknown[], rank: Rank): number; box(els: unknown[], one: One): Choice | null } };
+/** How a control has the name of a tap, the best first: all of it, on a common role or on another, or as a part of its own. */
+type Rank = 'exact' | 'rare' | 'part';
+type Found = { rank: Rank; n: number };
+type One = { rank: Rank; i: number };
+
+const lookup = (page: Page, name: string, rank: Rank) =>
+  (rank === 'rare' ? OTHERS : COMMON).map((role) => page.getByRole(role, { name, exact: rank !== 'part' })).reduce((a, b) => a.or(b));
+
+/**
+ * The controls of this name, the best first, which the page keeps as `__handroll.found`. Playwright finds them, and nothing else
+ * does: a name worked out here as well differed from Playwright's, over a soft hyphen, a picture or a space, and pressed another.
+ * It is asked for all of them at once, from the least to the best, so that what the page draws at one go is not half seen: the
+ * very name, drawn with one that was found by a part, is there when it is looked for.
+ */
+async function named(page: Page, name: string, isInTime: () => boolean): Promise<Found[]> {
+  const look = async (rank: Rank): Promise<Found> => ({
+    rank,
+    n: await lookup(page, name, rank).evaluateAll((els, rank) => (globalThis as unknown as InPage).__handroll.take(els, rank), rank),
+  });
+  const [part, rare, exact] = await Promise.all([look('part'), look('rare'), look('exact')]);
+  // A later one may be another, beside the one that was meant. Those of the very name are among these too.
+  if (!isInTime() || part.n <= exact.n) part.n = 0;
+  return [exact, rare, part].filter(({ n }) => n);
+}
+
+/**
+ * What a finger that comes down at this point would press, by the name the browser gives it. `words` say what is there when
+ * that is no control, and `kept` whether it was still there once the browser had answered. All of it is sent at once, as the
+ * page may put something else there in between.
+ */
+async function met(cdp: Cdp, { x, y }: Point, id: number): Promise<{ control: Control | null; words: string; kept: boolean }> {
+  const ask = async (code: string, returnByValue = true) =>
+    (await cdp.send('Runtime.evaluate', { expression: `window.__handroll.${code}`, returnByValue })).result;
+  const [there, ...ids] = await Promise.all([ask(`meet(${x}, ${y})`), ...[0, 1, 2].map((n) => ask(`met[${n}]`, false))]);
+  const { words, label } = there.value as { words: string; label: string };
+  const nodesOf = async (n: number) =>
+    ids[n]!.objectId ? ((await cdp.send('Accessibility.getPartialAXTree', { objectId: ids[n]!.objectId })).nodes as Ax[]) : [];
+  const [nodes, [labelled], [passed], { value }] = await Promise.all([nodesOf(0), nodesOf(1), nodesOf(2), ask(`isKept(${x}, ${y})`)]);
+  const kept = value === true;
+  const by = new Map(nodes.map((node) => [node.nodeId, node]));
+  for (let node = nodes[0]; node; node = by.get(node.parentId ?? '')!) {
+    const control = controlOf(node);
+    if (control.id === id || (PRESSED.has(control.role) && control.name)) return { control, words, kept };
+    // One that is not shown at all has no name but its label's.
+    if (labelled && control.id === labelled.backendDOMNodeId)
+      return { control: { ...controlOf(passed!), name: plain(passed!.name?.value) || plain(label) }, words, kept };
+  }
+  return { control: null, words, kept };
+}
+
+type Point = { x: number; y: number };
+
+/** Where to press a control, and which it is of how many of its name. */
+type Choice = Point & { choice: { of: number; nth: number } };
+/**
+ * Why a control was not pressed: only what was seen when it was looked at, as it may be otherwise by now. `one` is that
+ * that is pressed all the same in the end, as Playwright would: not one that moves, or that has left the page.
+ */
+type Unpressed = { why: string; one?: One; called?: string; instead?: boolean; covered?: boolean; unseen?: boolean };
+
+/** Where to press the first of these controls that a finger can reach, or what was seen instead. */
+async function placeOf(
+  cdp: Cdp,
+  press: Press,
+  name: string,
+  { rank, n }: Found,
+): Promise<(Choice & { one: One; called: string; instead?: boolean }) | Unpressed> {
+  let covered: number | null = null;
+  let called = '';
+  let why = 'no part of it was found in the window';
+  for (let i = 0; i < n; i++) {
+    const one = { rank, i };
+    const [control, { result }] = await Promise.all([
+      cdp.send('Runtime.evaluate', { expression: `window.__handroll.found.${rank}[${i}]` }).then(({ result }) => controlAt(cdp, result.objectId!)),
+      cdp.send('Runtime.evaluate', {
+        expression: `window.__handroll.place("${rank}", ${i}, ${covered})`,
+        awaitPromise: true,
+        returnByValue: true,
+      }),
+    ]);
+    const placed = result.value as 'gone' | 'nowhere' | (Choice & { moves: boolean; disabled: boolean });
+    if (placed === 'gone') return { why: 'it went out of the page' };
+    if (placed === 'nowhere') continue;
+    if (typeof placed?.x !== 'number') throw new Error('the page broke what looks at it');
+    const [{ control: there, words, kept }] = await Promise.all([met(cdp, placed, control.id), press.over(placed.x, placed.y)]);
+    if (!kept) return { why: 'what was at its place changed', one, called: control.name };
+    // Chromium's name is compared with itself. A button in a link of the same name is pressed for it, and one that counts in its
+    // name is the same for as long as what was asked for is in it.
+    const same = there?.name === control.name ? there.id === control.id || there.name : there?.id === control.id && there.name.includes(name);
+    if (same) {
+      if (placed.moves) return { why: 'it was moving' };
+      if (placed.disabled) return { why: 'it was disabled', one, called: control.name };
+      return { ...placed, one, called: control.name };
     }
-    if (Date.now() >= until) throw new Error(`no button, link, textbox, tab or checkbox is named "${name}"`);
-    await sleep(POLL_MS);
+    if (there?.id === control.id) return { why: 'its name changed', one, called: control.name };
+    // One of the same name in another row is not meant: only one over what covers the first, as in a sheet.
+    if (covered === null) why = `${there ? `${there.role} "${there.name.slice(0, 40)}"` : words} was where it would be pressed`;
+    if (covered === null) called = control.name;
+    covered ??= i;
+    if (rank === 'part') break; // one that has the name in its own in another way is another control
+  }
+  return { why, one: { rank, i: covered ?? 0 }, called, covered: covered !== null, unseen: covered === null };
+}
+
+/**
+ * Presses at the point as any tap does. Answers with what the agent is to know of it, or null when the press was refused. It
+ * says what was seen and no more: a page may take a tap without a click, or be another one by then.
+ */
+async function pressAt(page: Page, press: Press, { x, y }: Point, name: string): Promise<string | null> {
+  await press.down(x, y);
+  await sleep(TAP_MS / 2);
+  await press.up();
+  const state = '(() => { const { refused, seen, own } = window.__handroll; return { refused, seen, opened: !own.length }; })()';
+  const after = (await orNull(
+    page.evaluate(state).catch(() => ({ opened: true })),
+    Date.now() + FIND_MS,
+  )) as {
+    refused?: boolean;
+    seen?: { found: boolean; other: string } | null;
+    opened: boolean;
+  } | null;
+  if (after?.refused) return null;
+  if (after?.opened || after?.seen?.found) return '';
+  // The page can write to `__handroll`, so what is read there is held to its type.
+  const other = typeof after?.seen?.other === 'string' ? after.seen.other : '';
+  if (!other) return `the run could not tell what the tap for "${name}" reached. Look at the picture`;
+  return `the tap for "${name}" landed on "${plain(other).slice(0, 40)}"`;
+}
+
+/** Which control a tap was for, when there was more than one it could be for. The page answered it, so it is held to its type. */
+function chosen(name: string, { choice }: Choice, { called = '', instead }: { called?: string; instead?: boolean }): string {
+  if (instead) return `A control named "${name}" was found, but no part of it in the window, and the tap was for "${called.slice(0, 40)}"`;
+  const [of, nth] = [Number(choice?.of), Number(choice?.nth)];
+  return of > 1 ? `${of} controls were found for "${name}", and the tap was for number ${nth} of them${called && `, "${called.slice(0, 40)}"`}` : '';
+}
+
+/** Taps what has this name. Answers with what the agent is to know of the tap, if anything. */
+async function tapNamed(page: Page, s: Seen, cdp: Cdp, name: string, press: Press): Promise<string> {
+  let first = 0; // when the page first answered: one that is still loading may take long to
+  let last: Unpressed | null = null; // what was seen of it, once it was found
+  let isPart = false; // whether it was found by a part of its name
+  for (;;) {
+    const waited = first && Date.now() - first;
+    const late = waited >= FIND_MS;
+    const find = async (): Promise<{ place: Awaited<ReturnType<typeof placeOf>> | null }> => {
+      const found = await named(page, name, () => isPart || !first || Date.now() - first < PART_MS);
+      const [best] = found;
+      if (!best) return { place: null };
+      isPart ||= found.some(({ rank }) => rank === 'part');
+      // One of the other roles is for when the common ones have had all their time: one of those may still be coming.
+      if (best.rank === 'rare' && !late) return { place: { why: 'it was not one of the common controls' } };
+      const place = await placeOf(cdp, press, name, best);
+      // In the end one that can be seen is better than one that cannot, whatever its name.
+      for (const next of late && 'unseen' in place && place.unseen ? found.slice(1) : []) {
+        const other = await placeOf(cdp, press, name, next);
+        if (!('unseen' in other && other.unseen)) return { place: { ...other, instead: true } };
+      }
+      return { place };
+    };
+    const got = await orNull(
+      find().catch(() => ({ place: { why: 'the page did not say where it was' } as Unpressed })),
+      Math.min(Date.now() + BUSY_MS, s.until),
+    );
+    if (Date.now() >= s.until) return new Promise(() => {}); // the step is over, and playSteps is about to say so
+    if (!got) throw new Error(`the page did not say in ${BUSY_MS / 1000} s where "${name}" was. Tap its point, or have the page do less`);
+    first ||= Date.now();
+    let { place } = got;
+    if (place && 'x' in place) {
+      const how = await pressAt(page, press, place, name);
+      if (how !== null) return [how, chosen(name, place, place)].filter(Boolean).join('. ');
+      place = { why: 'what was at its place changed', one: place.one, called: place.called, instead: place.instead };
+    }
+    // What was over an earlier one for all that time is not waited for again.
+    if (late || (place?.covered && place.why === s.cover)) {
+      if (place?.covered) s.cover = place.why;
+      // Found anew: the page may have drawn it again since.
+      const one = place?.one;
+      const box = one
+        ? await orNull(
+            lookup(page, name, one.rank).evaluateAll((els, one) => (globalThis as unknown as InPage).__handroll.box(els, one), one),
+            Math.min(Date.now() + BUSY_MS, s.until),
+          )
+        : null;
+      if (box) {
+        await press.over(box.x, box.y);
+        const how = await pressAt(page, press, box, name);
+        return [how, `Before the tap, when "${name}" was last looked at, ${place!.why}`, chosen(name, box, place!)].filter(Boolean).join('. ');
+      }
+      if (place) throw new Error(`"${name}" was not tapped: when last looked at, ${place.why}. Tap its point`);
+      const modal = await page.evaluate("!!document.querySelector('dialog:modal')").catch(() => false);
+      const missing = last
+        ? `"${name}" was found, and then was not found any more`
+        : `no button, link, field, tab, checkbox or other control named "${name}" was found`;
+      throw new Error(`${missing}${modal === true ? '. A modal dialog is open' : ''}`);
+    }
+    last = place ?? last;
+    await sleep(POLL_MS * Math.random()); // not in step with a page's own timer
   }
 }
 
@@ -468,7 +855,7 @@ function inTurn<T>(s: Seen, work: () => Promise<T>): Promise<T> {
   return mine;
 }
 
-async function perform(page: Page, s: Seen, press: Press, step: PlayStep): Promise<void> {
+async function perform(page: Page, s: Seen, cdp: Cdp, press: Press, step: PlayStep): Promise<void> {
   const start = Date.now();
   if ('offline' in step) {
     await page.context().setOffline(step.offline);
@@ -479,14 +866,26 @@ async function perform(page: Page, s: Seen, press: Press, step: PlayStep): Promi
   } else if ('open' in step) {
     await inTurn(s, () => page.goto(`${s.origin}${step.open}`, { waitUntil: 'load' }));
   } else if ('tap' in step) {
-    const { x, y } = typeof step.tap === 'string' ? await findControl(page, step.tap) : { x: step.tap[0], y: step.tap[1] };
-    await press.down(x, y);
-    await sleep(TAP_MS / 2);
-    await press.up();
+    if (typeof step.tap === 'string') {
+      try {
+        const line = await tapNamed(page, s, cdp, step.tap, press);
+        if (line) record(s, 'info', `play: ${line}`);
+      } catch (error) {
+        // The next press is not held to this name.
+        await orNull(page.evaluate('void (window.__handroll.aimed = window.__handroll.refused = false)'), Date.now() + FIND_MS);
+        throw error;
+      }
+    } else {
+      await press.over(...step.tap);
+      await press.down(...step.tap);
+      await sleep(TAP_MS / 2);
+      await press.up();
+    }
   } else if ('drag' in step) {
     const [first, ...rest] = step.drag;
     const each = step.ms / rest.length;
-    await press.down(first[0], first[1]);
+    await press.over(...first);
+    await press.down(...first);
     let from = first;
     for (const [i, to] of rest.entries()) {
       // Each segment takes an equal share of `ms`, in moves at least MOVE_EVERY_MS apart.
@@ -517,61 +916,98 @@ async function playSteps(page: Page, s: Seen, steps: PlayStep[], t0: number, com
   const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) =>
     cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   const press: Press = computer
-    ? { down: (x, y) => page.mouse.move(x, y).then(() => page.mouse.down()), move: (x, y) => page.mouse.move(x, y), up: () => page.mouse.up() }
-    : { down: (x, y) => touch('touchStart', { x, y }), move: (x, y) => touch('touchMove', { x, y }), up: () => touch('touchEnd') };
+    ? { over: (x, y) => page.mouse.move(x, y), down: () => page.mouse.down(), move: (x, y) => page.mouse.move(x, y), up: () => page.mouse.up() }
+    : {
+        over: async () => {},
+        down: (x, y) => touch('touchStart', { x, y }),
+        move: (x, y) => touch('touchMove', { x, y }),
+        up: () => touch('touchEnd'),
+      };
   try {
     let planned = t0;
     for (const [i, step] of steps.entries()) {
       await sleepUntil(planned);
-      try {
-        await perform(page, s, press, step);
-      } catch (error) {
-        record(s, 'error', `play: step ${i + 1} failed: ${(error instanceof Error ? error.message : String(error)).split('\n')[0]}`);
+      const done = await orNull(
+        perform(page, s, cdp, press, step).then(
+          () => ({ error: null }),
+          (error) => ({ error }),
+        ),
+        s.until,
+      );
+      if (!done) {
+        record(s, 'error', `play: the time was up in step ${i + 1} of ${steps.length}, and no more were done. Play fewer steps in a run`);
+        return;
       }
+      if (done.error)
+        record(s, 'error', `play: step ${i + 1} failed: ${(done.error instanceof Error ? done.error.message : String(done.error)).split('\n')[0]}`);
       planned += lengthOf(step);
     }
     await sleepUntil(planned);
   } finally {
-    await cdp.detach().catch(() => {});
+    cdp.detach().catch(() => {}); // not waited for: a page that has stopped for good does not answer it
   }
 }
 
-async function shoot(page: Page): Promise<string> {
-  const picture = await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css' });
+async function shoot(page: Page, timeout?: number): Promise<string> {
+  const picture = await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css', timeout });
   return picture.toString('base64');
 }
 
-/** Screenshots at their planned times from `t0`; each is stamped with the time it was really taken. */
-async function takeFrames(page: Page, s: Seen, t0: number, times: number[]): Promise<{ at: number; image: string }[]> {
+/**
+ * Screenshots at their planned times from `t0`, each stamped with the time it was really taken. One that shows what the
+ * one before it showed is left out, and so is one so late that the next is due as well. The last is taken at
+ * `end`, which is after the steps, however late a slow page made them, so that it shows what they did. A page that never
+ * answers has those taken before.
+ */
+async function takeFrames(page: Page, s: Seen, t0: number, times: number[], ends: number, end?: Promise<number>): Promise<{ at: number; image: string }[]> {
   const taken: { at: number; image: string }[] = [];
-  for (const planned of times) {
-    await sleepUntil(t0 + planned);
-    await inTurn(s, async () => {
-      const at = Date.now() - t0;
-      taken.push({ at: Math.round(at), image: await shoot(page) });
+  for (const [i, planned] of times.entries()) {
+    if (Date.now() - t0 >= (times[i + 1] ?? Infinity)) continue;
+    await sleepUntil((i === times.length - 1 && (await end)) || t0 + planned);
+    const shot = inTurn(s, async () => {
+      const take = async (timeout?: number) => ({ at: Date.now() - t0, image: await shoot(page, timeout) });
+      // Chromium may refuse or never answer a frame of a page that a tap on a link then left. The page it opened answers.
+      return take(SHOT_MS).catch(() => take());
     });
+    const frame = await orNull(shot, ends);
+    if (frame && frame.image !== taken.at(-1)?.image) taken.push(frame);
   }
   return taken;
 }
 
+/** The first of the frames, the last, and as many between them as make `most`, evenly spaced. */
+const thin = <T>(taken: T[], most: number): T[] =>
+  taken.length <= most ? taken : Array.from({ length: most }, (_, i) => taken[Math.round((i * (taken.length - 1)) / (most - 1))]!);
+
+/**
+ * Where each of `n` frames goes on the sheet, as [x, y, width, height] in its pixels. A phone's last frame is large enough
+ * to read, and those before it are half as wide, in two rows to its left. A computer's are in two columns.
+ */
+function layoutOf(n: number, computer: boolean): { width: number; height: number; places: number[][] } {
+  if (computer) {
+    const [w, h] = n === 1 ? [1280, 800] : [640, 400];
+    return { width: Math.min(n, 2) * w, height: Math.ceil(n / 2) * h, places: Array.from({ length: n }, (_, i) => [(i % 2) * w, Math.floor(i / 2) * h, w, h]) };
+  }
+  const [w, h] = n <= 3 ? [195, 422] : [146, 316];
+  const cols = Math.ceil((n - 1) / 2);
+  const before = Array.from({ length: n - 1 }, (_, i) => [(i % cols) * w, Math.floor(i / cols) * h, w, h]);
+  return { width: (cols + 2) * w, height: 2 * h, places: [...before, [cols * w, 0, 2 * w, 2 * h]] };
+}
+
 /** One JPEG of the frames, at most `LIMITS.play_sheet_bytes`, drawn in a second page of the browser. */
 async function sheetOf(page: Page, taken: { at: number; image: string }[], computer: boolean): Promise<Uint8Array> {
-  const n = taken.length;
-  const [tile, cols] = computer ? (n === 1 ? [1280, 1] : [640, 2]) : n <= 3 ? [390, 3] : n <= 8 ? [292, 4] : [195, 6];
   const other = await page.context().newPage();
   try {
     const arg = {
       frames: taken.map((f) => f.image),
       times: taken.map((f) => f.at),
-      mark: computer ? 0.03 : 0.07, // the time's height in a frame: a computer's top left is where its tabs and title are
-      tile,
-      cols,
+      ...layoutOf(taken.length, computer),
       qualities: [0.8, 0.65, 0.5, 0.35, 0.2],
       scales: [1, 0.75, 0.55, 0.4, 0.3, 0.2, 0.14, 0.1],
       max: LIMITS.play_sheet_bytes,
     };
     const b64 = (await other.evaluate(`(${SHEET_SCRIPT})(${JSON.stringify(arg)})`)) as string | null;
-    if (b64 === null) throw new Error(`a sheet of ${n} frames does not fit in ${LIMITS.play_sheet_bytes} bytes`);
+    if (b64 === null) throw new Error(`a sheet of ${taken.length} frames does not fit in ${LIMITS.play_sheet_bytes} bytes`);
     return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   } finally {
     await other.close().catch(() => {});
@@ -613,8 +1049,8 @@ export const player: {
   open(page: Page, url: string, input: PlayInput): Promise<{ wanted_webgl: boolean; webgl: boolean }>;
   /** The same of the open page now, since a page may ask only after it loaded. One that cannot say, as it moves to another page, asked for none. */
   webgl(page: Page): Promise<{ wanted_webgl: boolean; webgl: boolean }>;
-  /** Plays the steps on the open page and answers with the frames, the console and what a check page reported. */
-  play(page: Page, input: PlayInput): Promise<PlayResult>;
+  /** Plays the steps on the open page and answers, by `ends`, with the frames, the console and what a check page reported. */
+  play(page: Page, input: PlayInput, ends?: number): Promise<PlayResult>;
   /** Whether the open page scrolls sideways at the width it has, and what sticks out. */
   sideways(page: Page): Promise<WidthCheck>;
   /**
@@ -680,17 +1116,22 @@ export const player: {
           `The app's service worker did not take control of the page within ${WORKER_MS / 1000} s, so the play could not test offline. The worker keeps every file of the draft before it starts: remove files the app does not load, or shrink large ones, and run again.`,
         );
       await page.goto(url, { waitUntil: 'load' });
+      // The worker keeps a read once it is answered. Cut before that, the page has no records to show and looks at fault.
+      await page.waitForLoadState('networkidle', { timeout: READS_MS }).catch(() => {});
     }
     return webglOf(page);
   },
 
   webgl: (page) => webglOf(page).catch(() => ({ wanted_webgl: false, webgl: false })),
 
-  async play(page, input) {
+  async play(page, input, ends = Date.now() + LIMITS.browser_run_ms) {
     const s = seenOn(page);
     const steps = input.steps ?? [];
     const t0 = Date.now();
-    const before = await sample(page);
+    // The picture is drawn after its last frame.
+    const shots = ends - REST_MS / 4;
+    s.until = ends - REST_MS;
+    const before = await orNull(sample(page), s.until);
     let taken: { at: number; image: string }[];
     let result: PlayResult['result'] = null;
     if (steps.length > 0) {
@@ -698,8 +1139,10 @@ export const player: {
         steps.reduce((sum, step) => sum + lengthOf(step), 0),
         input.computer ? COMPUTER_FRAMES : LIMITS.play_frames,
       );
-      [, taken] = await Promise.all([playSteps(page, s, steps, t0, Boolean(input.computer)), takeFrames(page, s, t0, times)]);
-      result = await verdict(page, s);
+      const end = playSteps(page, s, steps, t0, Boolean(input.computer)).then(() => Math.max(t0 + times.at(-1)!, Date.now() + LATE_MS));
+      [, taken] = await Promise.all([end, takeFrames(page, s, t0, times, shots, end)]);
+      taken = thin(taken, input.computer ? COMPUTER_FRAMES : SHOWN);
+      result = await orNull(verdict(page, s), shots);
     } else {
       // A check page reports in its title, so the run waits for that; the front page is only given time to draw.
       if (input.page) {
@@ -708,20 +1151,22 @@ export const player: {
         if (result === null)
           record(s, 'error', `play: the page never reported: its title did not start with "pass:" or "fail:" in ${LIMITS.check_ms / 1000} s`);
       } else await sleep(QUIET_MS);
-      taken = await takeFrames(page, s, Date.now(), [0]);
-      taken[0].at = Date.now() - t0;
+      taken = (await takeFrames(page, s, Date.now(), [0], shots)).map(({ image }) => ({ at: Date.now() - t0, image }));
     }
-    const after = await sample(page);
+    const after = await orNull(sample(page), shots);
+    const broken = await orNull(brokenOf(page, s), shots);
+    const sheet = taken.length ? await orNull(sheetOf(page, taken, Boolean(input.computer)), ends) : null;
+    if (!sheet) record(s, 'error', 'play: the page did not let a picture of it be taken');
     return {
       result,
       console: [...s.lines], // the page goes on after its play, and what it logs then is not the play's
       cut: s.total - s.lines.length,
-      frames: taken.map((f) => f.at),
+      frames: sheet ? taken.map((f) => f.at) : [],
       frames_per_second: ratePerSecond(before, after),
       refused: [...s.refused],
       pictures: [...s.pictures],
-      broken: await brokenOf(page, s),
-      sheet: await sheetOf(page, taken, Boolean(input.computer)),
+      broken,
+      sheet: sheet ?? new Uint8Array(),
     };
   },
 

@@ -4,6 +4,7 @@ import { deleteCookie, getCookie } from 'hono/cookie';
 import { CoreError, JOINED_COOKIE, joinedMark } from '../contract';
 import { appHost } from '../host';
 import { MARK } from '../mark';
+import { SENDS } from '../saved-apps';
 import { auth, originOf, sessionPasskey } from '../core/auth';
 import { asCoreError } from '../core/errors';
 import { checkGrant, grantApp, grantCodes, isAppAddress, isGrantPath } from '../core/grantcodes';
@@ -60,7 +61,7 @@ const STYLE = `
 const CONFIRM = `
   const button = document.getElementById('confirm');
   const out = document.getElementById('out');
-  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw Object.assign(new Error(), { name: 'Offline' }); });
+  const post = (path, body) => sends(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw Object.assign(new Error(), { name: 'Offline' }); });
   const refused = async (res, text) => { const reply = await res.json().catch(() => null); return Object.assign(new Error((reply && reply.error && reply.error.message) || text), { name: 'Refused' }); };
   button.addEventListener('click', async () => {
     const { options: optionsPath, finish, request } = button.dataset;
@@ -98,7 +99,7 @@ export const passkeyStep = (nonce: string, label: string, options: string, finis
   html`<p><button id="confirm" type="button" data-options="${options}" data-finish="${finish}" data-request="${JSON.stringify(request)}">${label}</button></p>
 <p id="out" role="alert"></p>
 <script nonce="${nonce}" src="/oauth/webauthn.js"></script>
-<script nonce="${nonce}">${raw(CONFIRM)}</script>`;
+<script nonce="${nonce}">${raw(SENDS + CONFIRM)}</script>`;
 
 /** A page of the Worker's own, outside the super app, under its own policy: this response's style and scripts, and images from here only. `head` is what its head has besides. */
 export function respond(nonce: string, title: string, main: unknown, status: 200 | 400 | 403 | 404, head: unknown = '') {
