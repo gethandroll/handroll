@@ -700,6 +700,172 @@ dialog h2 {
   margin-top: 0;
 }
 
+/* ---- a request that waits for the owner: what it lets an app do, large, and the answer at the foot ---- */
+.can {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  line-height: 1.3;
+}
+.can li {
+  display: flex;
+  gap: 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.can span {
+  min-width: 0;
+}
+.can small {
+  display: block;
+  color: var(--muted);
+  font-size: 1rem;
+}
+.can svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.asked h1 {
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+.asked small {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 1.05rem;
+  font-weight: 400;
+  line-height: 1.3;
+}
+.asked + .facts {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.asked + .facts > :is(.can, .about) {
+  font-size: 1.2rem;
+}
+.about {
+  margin: 0;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.facts > h2,
+.more h2 {
+  margin: 0.9rem 0 0.25rem;
+  font-size: 1.05rem;
+}
+.facts > :first-child {
+  margin-top: 0;
+}
+.more {
+  margin: 0.25rem 0 0.75rem;
+}
+.facts,
+.more {
+  overflow-wrap: anywhere;
+}
+.facts .icon {
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
+}
+.facts .icon:has(img) {
+  width: 72px;
+  height: 72px;
+}
+.facts .icon img {
+  width: 43px;
+  height: 43px;
+}
+.foot {
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  margin: auto -16px 0;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+}
+.foot p {
+  margin: 0 0 8px;
+  line-height: 1.35;
+}
+.foot button {
+  width: 100%;
+}
+.foot .action {
+  min-height: 56px;
+  font-size: 1.35rem;
+}
+.foot .plain {
+  margin-top: 4px;
+  border-color: transparent;
+}
+main:has(> .foot) {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 56px - env(safe-area-inset-top));
+  padding-top: 12px;
+  padding-bottom: 0;
+}
+/* On a short window, such as a phone on its side or one with very large text, the foot comes after the words instead. */
+@media (min-height: 30em) {
+  .foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+  }
+  html:has(.foot) {
+    scroll-padding-bottom: 14rem;
+  }
+}
+/* A small phone, with its browser's bars, still shows the usual request whole. */
+@media (max-height: 700px) {
+  .facts .quote {
+    margin: 0.5rem 0 0;
+    padding: 0.4rem 0.75rem;
+  }
+  .can li {
+    padding: 5px 0;
+  }
+  .can small {
+    font-size: 0.95rem;
+  }
+  .asked + .facts > :is(.can, .about) {
+    font-size: 1.1rem;
+  }
+  .asked h1 {
+    font-size: 1.6rem;
+  }
+  .foot .action {
+    min-height: 50px;
+  }
+  .foot .plain {
+    margin-top: 0;
+  }
+}
+.foot .below {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  width: auto;
+  min-height: 44px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  box-shadow: var(--shadow-float);
+}
+/* A request has no tab bar and no way back of its own: the name in the bar is the way to Apps. */
+header.bar:has(~ main > .foot) .brand::before {
+  content: '‹';
+  content: '‹' / '';
+}
+
 .quote {
   margin: 1rem 0;
   padding: 0.75rem 1rem;
@@ -1784,6 +1950,13 @@ h2.done::before,
   }
   main:has(> .main-col, > #search, > .at-home) {
     padding-inline: var(--edge);
+  }
+  main:has(> .foot) {
+    padding-block: 24px 0;
+  }
+  .foot {
+    margin: 1rem 0 0;
+    padding-inline: 0;
   }
   /* There too text and forms keep a readable line, the cards take the width, and a dialog keeps its own. */
   main > :where(:not(dialog)) {

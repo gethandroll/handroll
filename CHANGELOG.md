@@ -2,6 +2,20 @@
 
 What changed in Handroll, newest first. Each entry is also the message of the commit that brought it.
 
+## A plainer approval screen, and Undo only where it works
+
+A request from an agent now says in large, plain lines what it lets an app do, with Approve and Don't allow at the foot of the screen. Everything the app may do, each website and every warning is in sight. The rest is under "More about this". The notification no longer carries the agent's own reason. Undo is offered only on an item's last change, and a refusal says in plain words which item got in the way.
+
+If you deployed before this: there is no migration and no new secret.
+
+## Sore Thumb, and a count of front page openings
+
+Explore has a new party game, Sore Thumb, for one phone and three to twelve people. Everybody sees the same secret word but one, and the others try to find out who that is.
+
+If your Handroll has a `COUNTERS` dataset, which the template leaves out, each opening of the front page by someone not signed in is now counted, with the label of the link they came by and the kind of device. Nothing tells one visitor from another. Without `COUNTERS`, nothing is counted.
+
+If you deployed before this: there is no migration and no new secret.
+
 ## Short addresses for each channel
 
 `/tiktok`, `/instagram`, `/youtube`, `/x`, `/bluesky` and `/reddit` on your super app's host now lead to its front page, with the channel's name in the address, as in `/?ref=tiktok`. The hosted Handroll uses them to count sign-ups by channel. Your own front page does not pass the name on, so nothing is counted there.

@@ -13,7 +13,7 @@ import {
   type PushResult,
   type PushSubscriptionInput,
 } from '../contract';
-import { approvalHeadline } from '../headline';
+import { approvalNotice } from '../headline';
 import { notifyUnreached } from './counters';
 import { memberIn, originOf, sha256Hex } from './auth';
 import { apns } from './apns';
@@ -38,7 +38,6 @@ const MAX_TITLE = 80;
 const MAX_BODY = 240;
 const MAX_URL = 200;
 const MAX_BADGE = 9999;
-const REASON_CHARS = 140;
 /**
  * The push services browsers actually use, by host. A subscription naming any other host is refused, so an app's
  * code cannot turn the Worker into a signed POST to an address of its choosing. `.test` names (RFC 6761) never
@@ -440,11 +439,14 @@ export const push: PushCore = {
 
   async notifyApproval(env, owner, approval) {
     try {
-      const name = approval.app_id ? await owned(env, owner).prepare('SELECT name FROM apps WHERE id = ?').bind(approval.app_id).first<string>('name') : null;
-      const reason = approval.reason.replace(/\s+/g, ' ').trim();
+      const app =
+        approval.app_id &&
+        (await owned(env, owner)
+          .prepare('SELECT name, live_version FROM apps WHERE id = ?')
+          .bind(approval.app_id)
+          .first<{ name: string; live_version: number | null }>());
       await push.send(env, owner, null, {
-        title: approvalHeadline(approval.agent_name, approval.payload, name ?? undefined),
-        body: reason.length > REASON_CHARS ? `${reason.slice(0, REASON_CHARS - 1)}…` : reason || 'Tap to see what it wants to do.',
+        ...approvalNotice(approval.agent_name, approval.payload, app || null),
         url: `/approvals/${approval.id}`,
       });
     } catch (error) {

@@ -1,8 +1,8 @@
 // Product counters: one data point in Workers Analytics Engine each time someone signs up, connects an agent, makes,
-// publishes or installs an app, runs a script, asks AI, or comes back on a new day. They answer "do people sign up,
-// build, publish and come back, and with which agent and on which kind of device?" and nothing else. A point carries
-// the event's name, the owner's id and, where there is one, the app's id. Three short labels from fixed sets go with
-// some of them: a sign-up's source, the label of the link the person arrived by (`?ref=producthunt`), a channel and
+// publishes or installs an app, runs a script, asks AI, or comes back on a new day. They answer "which links bring people,
+// do they sign up, build, publish and come back, and with which agent and on which kind of device?" and nothing else. A
+// point carries the event's name, the owner's id and, where there is one, the app's id. Three short labels from fixed
+// sets go with some of them: a sign-up's source, the label of the link the person arrived by (`?ref=producthunt`), a channel and
 // never a person; the platform of the device the request came from (iPhone or iPad, Android, desktop), read from its
 // user agent and never kept as sent; and the kind of agent that connected (Claude, ChatGPT, Gemini, other). Never an
 // address, a referrer, a user agent, a country, a username or anything an app holds. The answer to the one-time
@@ -10,7 +10,8 @@
 // pay), never anything typed; so is each step of a tip in an owner's first four weeks (which tip, and whether it was told,
 // answered, done or turned off), never its app; a notification that reached none of the owner's devices is counted with
 // its app's id. The opening of a demo, the asking for its app and the adding of it are
-// counted with the example's name and never with whose they are. The binding is optional: a Handroll without COUNTERS
+// counted with the example's name and never with whose they are, and an opening of the home page by a visitor with the
+// label of their link and the platform. The binding is optional: a Handroll without COUNTERS
 // counts nothing, and a write that fails is dropped, so counting never fails or slows a request.
 import type { Instead, Owner, Pay, Platform, Tip } from '../contract';
 
@@ -26,15 +27,16 @@ export type AgentClient = 'claude' | 'chatgpt' | 'gemini' | 'other';
 export type CountersEnv = { COUNTERS?: AnalyticsEngineDataset };
 
 /**
- * One data point: `blob1` the event, `blob2` the app's id, `blob3` the sign-up's source, `blob4` the platform, `blob5`
+ * One data point: `blob1` the event, `blob2` the app's id, `blob3` the label of the link, `blob4` the platform, `blob5`
  * the agent client, `blob6` and `blob7` the week-one answer's `instead` and `pay` labels on `week_one` points, and the
- * tip and its step on `tip` points, each '' where it has none; `index1` the owner's id, or `demo` for a demo's
- * opening, the asking for its app and the adding of it, whose `blob2` is the example's name. Analytics Engine samples by
- * index, so keying by owner keeps one owner's events together. `writeDataPoint` returns at once and is not awaited.
+ * tip and its step on `tip` points, each '' where it has none; `index1` the owner's id, `home` for an opening of the
+ * home page, or `demo` for a demo's opening, the asking for its app and the adding of it, whose `blob2` is the example's
+ * name. Analytics Engine samples by index, so keying by owner keeps one owner's events together. `writeDataPoint`
+ * returns at once and is not awaited.
  */
 function write(
   env: CountersEnv,
-  index: Owner | 'demo',
+  index: Owner | 'demo' | 'home',
   blobs: [
     event: string,
     appId: string,
@@ -99,6 +101,11 @@ export function demoAsked(env: CountersEnv, example: string, how: string, platfo
 /** The app someone asked for in its demo was added to their account, as they connected an agent. It says no more than the asking does: not whose. */
 export function demoKept(env: CountersEnv, example: string) {
   write(env, 'demo', ['demo_kept', example, '', '', '', '', '']);
+}
+
+/** A visitor opened the home page, by a link with this label ('' without one). As with a demo's opening, nothing tells one visitor from another. */
+export function homeOpened(env: CountersEnv, source: string, platform: Platform) {
+  write(env, 'home', ['home_opened', '', source, platform, '', '', '']);
 }
 
 /** A notification from one of the owner's apps reached none of their devices. */

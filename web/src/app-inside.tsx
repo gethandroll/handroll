@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { DEVICES, LIMITS, type AppDetail, type RoutineView, type ScriptRunView } from '../../src/contract';
-import { grantSentences } from '../../src/headline';
+import { grantLines } from '../../src/headline';
 import { routineAsk } from '../../src/mcp/instructions';
 import { api, get, send } from './api';
 import { seedAsk, type Agents } from './apps';
 import { targetOf, useHandOff } from './ask';
+import { Can } from './can';
 import { devicesSaid } from './device-line';
 import { inApp } from './native';
 import { Back, Failed, Heading, Link, Loading, Problem, Text, NotFound, useAction, useLoad } from './ui';
@@ -80,11 +81,7 @@ function Script({ app, onChange, onAskFix }: { app: AppDetail; onChange: () => v
   return (
     <section aria-labelledby="script">
       <h2 id="script">What it does on its own</h2>
-      <ul class="plainlist">
-        {grantSentences(script.grants, app.name, connectionNames(keys.data), script.schedule_words).map((s) => (
-          <li key={s}>{s}</li>
-        ))}
-      </ul>
+      <Can lines={grantLines(script.grants, connectionNames(keys.data), script.schedule_words)} />
       {/* Always there, so pausing is announced when the sentence arrives. */}
       <div role="status">
         {script.paused !== null && !stopped && (

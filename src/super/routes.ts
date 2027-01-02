@@ -4,7 +4,7 @@ import { getCookie } from 'hono/cookie';
 import { html } from 'hono/html';
 import { SESSION_COOKIE, originOf } from '../core/auth';
 import { billing } from '../core/billing';
-import { CHANNELS, fromIosApp, refSource } from '../core/counters';
+import { CHANNELS, fromIosApp, homeOpened, platformOf, refSource } from '../core/counters';
 import { demoHost } from '../examples';
 import { api, connectableHere } from './api';
 import { associationRoutes } from './association';
@@ -202,6 +202,9 @@ superRoutes.all('*', async (c) => {
   const landing = landingRequest(c.req.raw, Boolean(getCookie(c, SESSION_COOKIE)));
   if (landing instanceof Response) return landing;
   const path = new URL(c.req.url).pathname;
+  // `?waitlist` is the same visitor, back from the waitlist's form.
+  if (landing && c.req.method === 'GET' && c.req.query('waitlist') === undefined)
+    homeOpened(c.env, c.req.query('ref') ? refSource(c.req.query('ref')!) : '', platformOf(c.req.raw));
   const res = landing ? await landingPage(c.env, landing) : ((await describedPage(c.env, c.req.raw)) ?? (await c.env.ASSETS.fetch(c.req.raw)));
   const out = new Response(res.body, res);
   out.headers.set('X-Content-Type-Options', 'nosniff'); // every file, not only pages: a stylesheet or image is never sniffed into a script

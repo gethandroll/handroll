@@ -1587,6 +1587,7 @@ export type ApprovalPayload =
   // and `commit` its git commit then, or null. Approving refuses a version whose files differ, or whose commit is another one.
   // `brief`: the whole brief as it reads once this version is live.
   // `failed`: why this version did not start when Handroll checked it, at most five lines, which may quote the app; only core writes it, and such a request always waits for the owner.
+  // It carries no grants, so the approval page says that what the app may do stays the same.
   | { type: 'publish'; version: number; files?: Record<string, string>; commit?: string | null; brief?: AppBrief; failed?: string[] }
   // The whole new brief, and nothing else about the app: it names no version, so approving it late can never move one.
   | { type: 'change_brief'; brief: AppBrief }
@@ -2438,7 +2439,7 @@ export interface ReviewCore {
 // ---- accounts ------------------------------------------------------------------------------------------------
 
 /** The terms a person accepts at join, by the date of their text. Stored on the user row as `terms`. */
-export const TERMS_VERSION = '2027-01-01';
+export const TERMS_VERSION = '2027-01-02';
 
 /** How long an invite lasts unless the admin sets another expiry. */
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;

@@ -1,6 +1,6 @@
-// What an approval says in one line. Pure TypeScript, shared by the super app's consent screen and approvals list
-// and by the push notification that tells the owner one is waiting, so the two never word it differently.
-import { LIMITS, kindsGranted, type ApprovalPayload, type ApprovalView, type Gates, type HostGrant, type LeftAccess, type ScriptGrants } from './contract';
+// What an approval asks, and what grants let an app do, in the owner's words. Pure TypeScript, shared by the super app's
+// screens and by the push notification that tells the owner one is waiting, so the two never word it differently.
+import { kindsGranted, type ApprovalPayload, type ApprovalView, type Gates, type HostGrant, type LeftAccess, type ScriptGrants } from './contract';
 
 /**
  * What each approval rule holds back, as Settings lists the switches and the agent consent page lists what an
@@ -55,33 +55,23 @@ export function approvalHeadline(agentName: string, payload: ApprovalPayload, ap
   }
 }
 
-/** A kind name as people say it: `meal_plan` is "meal plans". A name that already ends in "s" is left alone. */
-function plural(kind: string) {
+/** A kind name as people say it: `meal_plan` is "meal plans". A name that already ends in one "s" is left alone. */
+export function plural(kind: string) {
   const words = kind.replace(/_/g, ' ');
-  if (words.endsWith('s')) return words;
   if (/[^aeiou]y$/.test(words)) return `${words.slice(0, -1)}ies`;
-  return /(x|z|ch|sh)$/.test(words) ? `${words}es` : `${words}s`;
+  return /[^s]s$/.test(words) ? words : /(ss|x|z|ch|sh)$/.test(words) ? `${words}es` : `${words}s`;
 }
-const listOf = (kinds: string[], type: 'conjunction' | 'disjunction') => new Intl.ListFormat('en-GB', { type }).format(kinds.map(plural));
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "a, b and c", in the words of Handroll and not of the browser's language. */
+export const list = (items: string[], type: 'conjunction' | 'disjunction' = 'conjunction') => new Intl.ListFormat('en-GB', { type }).format(items);
 
-// The parts every sentence about grants is made of, so a whole set and a change to one are worded alike.
-// A schedule is worded by the Worker (`schedule_words`) and passed in; a caller that has none says "on a schedule".
-const onSchedule = (words: string | undefined) => words ?? 'on a schedule';
-const onChange = (kinds: string[]) => `when ${listOf(kinds, 'disjunction')} change`;
-const runs = (appName: string, when: string) => `${appName} may run code ${when}`;
-const reading = (kinds: string[]) => `read ${listOf(kinds, 'conjunction')}`;
-const writing = (kinds: string[]) => `add, change and delete ${listOf(kinds, 'conjunction')}`;
-const NOTIFIES = `It can send you notifications (at most ${LIMITS.notifications_per_day} a day)`;
-const USES_AI = 'It can use AI to sort and decide';
-/** "read only", "read and send", "send and delete": GET reads, POST, PUT and PATCH send, DELETE deletes. */
-function reach(methods: string[] = ['GET']) {
-  const does = [
-    methods.includes('GET') && 'read',
-    methods.some((m) => m === 'POST' || m === 'PUT' || m === 'PATCH') && 'send',
-    methods.includes('DELETE') && 'delete',
-  ].filter((word) => word !== false);
-  return does.length === 1 ? `${does[0]} only` : new Intl.ListFormat('en-GB').format(does);
+/** One thing a request lets an app do: what the owner reads large, and the smaller words under it, each on a line of its own. */
+export interface CanLine {
+  icon: 'save' | 'clock' | 'bell' | 'web' | 'device' | 'phone' | 'ai' | 'code' | 'same';
+  text: string;
+  note?: string | string[];
 }
+
 // A key the owner called "Garmin key" reads "the Garmin key", not "the Garmin key key"; a connection likewise.
 export const called = (name: string, what = 'key') => `the ${name.replace(RegExp(` +${what}$`, 'i'), '')} ${what}`;
 /** What removing or saving a key or a connection did, and where to end access that a service may still accept. */
@@ -93,45 +83,81 @@ export function didWith(did: 'Removed' | 'Saved', name: string, connection: bool
     ? `${done} The service may still accept ${what}, and another connection may use the same sign-in: ending it in your account at ${left.at} can end both.`
     : `${done} The service may still accept ${what}: end that in your account at ${left.at}.`;
 }
-const keyName = (name: string) => `${called(name)} you saved`;
-const using = (name: string, connections: readonly string[]) =>
-  `, using ${connections.includes(name) ? `${called(name, 'connection')} you set up` : keyName(name)}`;
-// A key with a `token_path` is sent only to that path, and buys the token each request carries.
-const sends = (host: HostGrant, connections: readonly string[]) =>
-  host.secret === undefined
-    ? ''
-    : host.token_path === undefined
-      ? using(host.secret, connections)
-      : `, trading ${keyName(host.secret)} for a short-lived token there`;
-/** One site a script may contact, how, and with which key: "It can contact api.example.com (read only), using the Garmin key you saved". */
-export const contacts = (connections: readonly string[]) => (host: HostGrant) =>
-  `It can contact ${host.host} (${reach(host.methods)})${sends(host, connections)}`;
+/** How a script uses a key at a site. A key with a `token_path` is sent only to that path, and buys the token each request carries. */
+function keyed({ secret, token_path }: HostGrant, connections: readonly string[]) {
+  if (secret === undefined) return [];
+  if (connections.includes(secret)) return [`Using ${called(secret, 'connection')} you set up`];
+  return [token_path === undefined ? `Using ${called(secret)} you saved` : `Trading ${called(secret)} you saved for a short-lived token there`];
+}
+/** One site a script may contact, how, and with which key. GET reads, POST, PUT and PATCH send, DELETE deletes. `of` is how many it may contact in all. */
+export const contacts =
+  (connections: readonly string[], of: number) =>
+  (host: HostGrant): CanLine => {
+    const by = host.methods ?? ['GET'];
+    const does = [by.includes('GET') && 'read from', by.some((m) => m.startsWith('P')) && 'send to', by.includes('DELETE') && 'delete at'].filter(
+      (d) => d !== false,
+    );
+    return {
+      icon: 'web',
+      text: cap(`${list(does)} ${host.host}`),
+      note: [...keyed(host, connections), of === 1 ? 'The only website it can contact' : `One of the only ${of} websites it can contact`].join('. '),
+    };
+  };
+
+/** Part of what a script may do: the whole of a grant set, what a change adds to one, or what it keeps. */
+interface Part {
+  schedule: unknown;
+  on: string[];
+  read: string[];
+  write: string[];
+  notify?: boolean;
+  ai?: boolean;
+  hosts: HostGrant[];
+}
+const partOf = (g: ScriptGrants): Part => ({
+  schedule: g.schedule,
+  on: [...new Set(g.on_record)],
+  read: kindsGranted(g.records, 'read'),
+  write: kindsGranted(g.records, 'write'),
+  notify: g.notify,
+  ai: g.ai,
+  hosts: g.hosts ?? [],
+});
 
 /**
- * What a script's grants let it do, as the sentences the owner reads: when it runs, what it can read and change,
- * whether it can notify or use AI, and each host it can contact. Every surface that shows grants (the consent screen,
- * the app page) words them with this. `connections` names the owner's keys that are connections to a service
+ * One line for each thing in `part`: when it runs, with what it reads then, what it changes, notifications, AI and each
+ * site. A schedule is worded by the Worker (`words`); without its words it reads "on a schedule".
+ */
+function worded(part: Part, connections: readonly string[], words = 'on a schedule', of = part.hosts.length): CanLine[] {
+  const { schedule, on, read, write } = part;
+  const when = [schedule && words, on.length && `when your ${list(on.map(plural), 'disjunction')} change`].filter(Boolean).join(' and ');
+  const reads = read.length > 0 && `your ${list(read.map(plural))}`;
+  return [
+    when && { icon: 'clock', text: `Run by itself ${when}`, ...(reads && { note: `It reads ${reads} when it does` }) },
+    !when && reads && { icon: 'save', text: `Read ${reads} by itself` },
+    write.length && { icon: 'save', text: `Add, change and delete your ${list(write.map(plural))} by itself` },
+    part.notify && { icon: 'bell', text: 'Send you notifications' },
+    part.ai && { icon: 'ai', text: 'Use AI to sort and decide' },
+    ...part.hosts.map(contacts(connections, of)),
+  ].filter(Boolean) as CanLine[];
+}
+
+/**
+ * What a script's grants let it do, as the lines the owner reads. Every surface that shows grants (the consent screen,
+ * the app's Inside screen) words them with this. `connections` names the owner's keys that are connections to a service
  * (`ConnectorKeyView.connection`), so a host that uses one says so; any other name reads as a key. `words` is the
  * schedule of `grants` as the Worker words it (`ScriptState.schedule_words`).
  */
-export function grantSentences(grants: ScriptGrants, appName: string, connections: readonly string[] = [], words?: string): string[] {
-  const { schedule } = grants;
-  const on = [...new Set(grants.on_record ?? [])];
-  const [readOnly, write] = [kindsGranted(grants.records, 'read'), kindsGranted(grants.records, 'write')];
-  const hosts = grants.hosts ?? [];
-  if (!schedule && !on.length && !readOnly.length && !write.length && !grants.notify && !grants.ai && !hosts.length)
-    return [`The script of ${appName} may do nothing`];
-
-  const changes = on.length ? onChange(on) : '';
-  const can = [readOnly.length && reading(readOnly), write.length && writing(write)].filter(Boolean);
-  return [
-    runs(appName, schedule ? onSchedule(words) : changes || 'only when you or an agent starts it'),
-    ...(schedule && changes ? [`…and ${changes}`] : []),
-    can.length ? `It can ${can.join('; it can ')}` : `It cannot read or change what ${appName} keeps`,
-    ...(grants.notify ? [NOTIFIES] : []),
-    ...(grants.ai ? [USES_AI] : []),
-    ...hosts.map(contacts(connections)),
-  ];
+export function grantLines(grants: ScriptGrants, connections: readonly string[] = [], words?: string): CanLine[] {
+  const part = partOf(grants);
+  const lines = worded(part, connections, words);
+  if (!lines.length) return [{ icon: 'clock', text: 'Do nothing by itself' }];
+  if (!part.schedule && !part.on.length) {
+    lines.forEach((l) => (l.text = l.text.replace(/ by itself$/, '')));
+    lines.unshift({ icon: 'clock', text: 'Run only when you or an agent starts it' });
+  }
+  if (!part.read.length && !part.write.length) lines[0]!.note = 'It cannot read or change what you saved';
+  return lines;
 }
 
 /** Whether a host in a new grant set reaches further than `before` let it: it is new, or gains a method or a key, or its key's `token_path` changes. */
@@ -145,46 +171,51 @@ const gainsHost = (before: ScriptGrants) => (host: HostGrant) => {
 };
 
 /**
- * What `after` adds to `before`, one sentence for each thing added, in the words of `grantSentences`: a schedule
- * that is new or different, kinds whose changes newly start the script, kinds newly read or changed, notifications,
- * AI, and each host that is new or gains a method or a key (worded in full, as it will be). Empty when the change only removes.
- * `words` is the schedule of `after`, as the Worker words it.
+ * What `after` adds to `before`, and what it keeps of it, in the words of `grantLines`: together they say everything
+ * `after` allows. A schedule that differs, and a host that gains a method or a key, is new, worded in full as it will be.
+ * Neither has a line for what is absent ("only when you or an agent starts it"), which beside the other would be false.
  */
-export function grantChanges(before: ScriptGrants, after: ScriptGrants, appName: string, connections: readonly string[] = [], words?: string): string[] {
-  const fresh = (to: string[] = [], from: string[] = []) => [...new Set(to)].filter((kind) => !from.includes(kind));
-  const on = fresh(after.on_record, before.on_record);
-  const write = fresh(kindsGranted(after.records, 'write'), kindsGranted(before.records, 'write'));
-  const read = fresh(kindsGranted(after.records, 'read'), Object.keys(before.records ?? {}));
-  return [
-    ...(after.schedule && JSON.stringify(after.schedule) !== JSON.stringify(before.schedule) ? [runs(appName, onSchedule(words))] : []),
-    ...(on.length ? [runs(appName, onChange(on))] : []),
-    ...(read.length ? [`It can ${reading(read)}`] : []),
-    ...(write.length ? [`It can ${writing(write)}`] : []),
-    ...(after.notify && !before.notify ? [NOTIFIES] : []),
-    ...(after.ai && !before.ai ? [USES_AI] : []),
-    ...(after.hosts ?? []).filter(gainsHost(before)).map(contacts(connections)),
-  ];
+export function grantChange(
+  before: ScriptGrants,
+  after: ScriptGrants,
+  connections: readonly string[] = [],
+  words?: string,
+): { added: CanLine[]; kept: CanLine[] } {
+  const [was, now] = [partOf(before), partOf(after)];
+  const same = JSON.stringify(was.schedule) === JSON.stringify(now.schedule);
+  // A kind it could change was already readable.
+  const readable = [...was.read, ...was.write];
+  const gains = gainsHost(before);
+  const half = (added: boolean) => {
+    const pick = (to: string[], from: string[]) => to.filter((kind) => from.includes(kind) !== added);
+    return worded(
+      {
+        schedule: same !== added && now.schedule,
+        on: pick(now.on, was.on),
+        read: pick(now.read, readable),
+        write: pick(now.write, was.write),
+        notify: now.notify && !was.notify === added,
+        ai: now.ai && !was.ai === added,
+        hosts: now.hosts.filter((host) => gains(host) === added),
+      },
+      connections,
+      words,
+      now.hosts.length,
+    );
+  };
+  return { added: half(true), kept: half(false) };
 }
 
-/**
- * What `after` keeps of `before`, in the words of `grantSentences`: the other half of `grantChanges`, so the two
- * lists together say everything `after` allows, and nothing twice. It has no line for what is absent ("only when you
- * or an agent starts it", "cannot read or change"), because beside a list of what is new such a line would be false.
- * Empty when nothing is kept. `words` is the schedule of `after`, as the Worker words it.
- */
-export function grantsKept(before: ScriptGrants, after: ScriptGrants, appName: string, connections: readonly string[] = [], words?: string): string[] {
-  const both = (a: string[] = [], b: string[] = []) => [...new Set(a)].filter((kind) => b.includes(kind));
-  const schedule = after.schedule && JSON.stringify(after.schedule) === JSON.stringify(before.schedule) ? after.schedule : undefined;
-  const on = both(after.on_record, before.on_record);
-  const read = both(kindsGranted(after.records, 'read'), Object.keys(before.records ?? {}));
-  const write = both(kindsGranted(after.records, 'write'), kindsGranted(before.records, 'write'));
-  const can = [read.length && reading(read), write.length && writing(write)].filter(Boolean);
-  return [
-    ...(schedule ? [runs(appName, onSchedule(words))] : []),
-    ...(on.length ? [schedule ? `…and ${onChange(on)}` : runs(appName, onChange(on))] : []),
-    ...(can.length ? [`It can ${can.join('; it can ')}`] : []),
-    ...(after.notify && before.notify ? [NOTIFIES] : []),
-    ...(after.ai && before.ai ? [USES_AI] : []),
-    ...(after.hosts ?? []).filter((host) => !gainsHost(before)(host)).map(contacts(connections)),
-  ];
+/** The push that tells the owner a request waits. `app` is the app it is for, as it is now; null for a new one. */
+export function approvalNotice(agentName: string, p: ApprovalPayload, app: { name: string; live_version: number | null } | null) {
+  const name = p.type === 'create_app' ? p.app.name : (app?.name ?? 'An app');
+  // A first version, an earlier one and one that did not start are no update to the app the owner has.
+  const update = p.type === 'publish' && !p.failed && !!app?.live_version && p.version > app.live_version;
+  const what =
+    p.type === 'create_app' && !p.from
+      ? `${agentName} wants to make this app`
+      : update
+        ? `${agentName} wants to make it live`
+        : approvalHeadline(agentName, p, app?.name);
+  return { title: update ? `${name} has an update for you` : `${name} needs your yes`, body: `${what}. Tap to approve.` };
 }

@@ -37,8 +37,8 @@ const EXPLORE = /^\/explore(?:\/([^/]+))?$/;
 const logo = (slug: string, size: number) => html`<img class="logo" src="/ideas/${slug}.svg" alt="" width="${size}" height="${size}" />`;
 const tags = (idea: Idea) => html`<span class="tags">${idea.tags.join(' · ')}</span>`;
 
-/** Only the hosted service has a blog, a Worker of its own at this address. */
-const BLOG = html`<p><a href="/blog/">Blog</a></p>`;
+/** Only the hosted service has articles, a Worker of its own at this address. */
+const CHORES = html`<p><a href="/chores">Chores</a></p>`;
 
 const exploreWords = (ideas: Idea[], hosted: boolean) =>
   html`<h1>Explore</h1>
@@ -64,7 +64,7 @@ const exploreWords = (ideas: Idea[], hosted: boolean) =>
           </ul>
         </section>`,
     )}
-    ${hosted && BLOG}`;
+    ${hosted && CHORES}`;
 
 const ideaWords = (idea: Idea) => {
   const shelf = SHELVES.find((s) => s.id === idea.shelf)!;

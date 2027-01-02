@@ -65,7 +65,7 @@ import { people } from './people';
 import { examples } from './examples';
 import { said } from './said';
 import { proof, sends, type Asked, type Proof, type SessionEnv } from './sends';
-import { undoRun } from './undo-run';
+import { undo, undoRun } from './undo';
 import { superHost } from '../host';
 import { iconHeaders } from '../icon';
 import { iconPng } from '../icon-png';
@@ -319,7 +319,7 @@ export const api = new Hono<SessionEnv>()
   .post('/apps/:id/undo', sends.json<{ event_id: number }>(), async (c) => {
     const { event_id } = c.req.valid('json');
     if (!Number.isInteger(event_id)) throw new CoreError(422, 'invalid', 'event_id must be a whole number', { field: 'event_id' });
-    return c.json(await records.undo(c.env, c.var.me, c.req.param('id'), event_id as number));
+    return c.json(await undo(c.env, c.var.me, c.req.param('id'), event_id as number));
   })
 
   // "Remove", on a routine. The routine's name is in the body: a name may be any text, and one such as ".." would not

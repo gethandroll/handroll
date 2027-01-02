@@ -56,13 +56,12 @@ Give a new app's `script_grants` to `create_app`, approved with the app; later, 
 
 Schedules: `{"cron": "0 * * * *", "tz": "UTC"}` hourly; `{"cron": "30 7 * * 1-5", "tz": "Europe/London"}` 7:30 on weekdays.
 
-- **What the user reads.** For the set above, in an app called Recipes, the approval page lists exactly:
-  - "Recipes may run code every day at 7:00"
-  - "…and when recipes change"
-  - "It can read recipes; it can add, change and delete summaries"
-  - "It can send you notifications (at most 20 a day)"
+- **What the user reads.** For the set above the approval page lists exactly:
+  - "Run by itself every day at 7:00 and when your recipes change", and under it "It reads your recipes when it does"
+  - "Add, change and delete your summaries by itself"
+  - "Send you notifications"
 
-  Hourly reads "Recipes may run code every hour, on the hour". With `on_record` and no schedule: "Recipes may run code when recipes change"; with neither, "Recipes may run code only when you or an agent starts it". No kinds: "It cannot read or change what Recipes keeps". Then `ai`: "It can use AI to sort and decide", and one sentence per host, like "It can contact api.open-meteo.com (read only)". Tell the user those words before the link.
+  Hourly reads "Run by itself every hour, on the hour". With `on_record` and no schedule: "Run by itself when your recipes change"; with neither, "Run only when you or an agent starts it". No kinds: "It cannot read or change what you saved". Then `ai`: "Use AI to sort and decide", and a line per host, like "Read from api.open-meteo.com". Tell the user those words before the link.
 - **Ask for the least that does the job.**
 - **Kinds come first.** `create_app`'s grants may name its kinds. Later, add a new kind with `change_app_kinds` and wait for its approval before sending grants that name it. Pass the pages' access with it (`grants: {"records": {"summary": "read"}}`): the pages cannot show what the script writes without it.
 

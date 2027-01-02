@@ -14,29 +14,21 @@ import {
   type RecordGrants,
   type VersionDiff,
 } from '../../src/contract';
-import { called } from '../../src/headline';
+import { called, cap, list, plural } from '../../src/headline';
+
+export { cap, list, plural };
 
 const FIELD: Record<string, string> = { url: 'link', id: 'ID' };
-const text = (s: string) => s.replace(/_/g, ' ');
+export const singular = (s: string) => s.replace(/_/g, ' ');
 
 const properties = (kind: KindDef) => Object.entries((kind.schema.properties as Record<string, { type?: unknown } | undefined> | undefined) ?? {});
 
-/** What a kind keeps, field by field. A file field says it is a file: the owner's yes to the kind is the yes to its files. */
-export const fields = (kind: KindDef) =>
-  properties(kind).map(([k, def]) => {
-    const name = FIELD[k] ?? text(k);
-    return kind.file_fields?.includes(k) ? `${name} ${def?.type === 'array' ? '(files)' : '(a file)'}` : name;
+/** What a kind keeps, field by field. A file field says it is a file: the owner's yes to the kind is the yes to its files. Fields in `had` are left out. */
+export const fields = (kind: KindDef, had = {}) =>
+  properties(kind).flatMap(([k, def]) => {
+    const name = FIELD[k] ?? singular(k);
+    return Object.hasOwn(had, k) ? [] : kind.file_fields?.includes(k) ? `${name} ${def?.type === 'array' ? '(files)' : '(a file)'}` : name;
   });
-
-export function plural(kind: string) {
-  const k = text(kind);
-  return /[^aeiou]y$/.test(k) ? `${k.slice(0, -1)}ies` : /(s|x|ch|sh)$/.test(k) ? `${k}es` : `${k}s`;
-}
-export const singular = text;
-export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** "a, b and c", in the words of Handroll and not of the browser's language. */
-export const list = (items: string[]) => new Intl.ListFormat('en-GB').format(items);
 
 /** "You can read and change bookmarks and read recipes", or "You have no access". Of an app with no kinds that would read as if its owner cannot open it. */
 export function youCan(kinds: unknown[] | undefined, scope: RecordGrants, future = false) {
@@ -211,6 +203,14 @@ export function lines(events: FeedEvent[]): Line[] {
   return out;
 }
 
+/** The last change to the item an event changed, of events newest first. Only that one can be undone, as `undo` in src/core/records.ts has it. */
+export function lastChange(events: FeedEvent[]) {
+  const last = new Map<string, FeedEvent>();
+  const item = (e: FeedEvent) => `${e.app_id} ${e.record_id}`;
+  for (const e of events) if (!last.has(item(e))) last.set(item(e), e);
+  return (e: FeedEvent) => last.get(item(e))!;
+}
+
 /** One line of the feed. `by` replaces who did it, for a line listed under its script's run. */
 export const sentence = (e: FeedEvent, by = e.who) => `${by} ${e.did ?? ran(e)}`;
 
@@ -258,7 +258,7 @@ export const missingKeys = (hosts: HostGrant[] = [], keys: { name: string; host:
 export const lapsedConnections = (hosts: HostGrant[] = [], keys: { name: string; host: string; connection?: { connected: boolean } }[]) =>
   hosts.filter((h) => keys.some((k) => k.name === h.secret && k.host === h.host && k.connection?.connected === false));
 
-/** The names, among what the owner set up, that are connections: how `grantSentences` knows to say "connection". */
+/** The names, among what the owner set up, that are connections: how `grantLines` knows to say "connection". */
 export const connectionNames = (keys: { name: string; connection?: unknown }[] = []) => keys.filter((k) => k.connection).map((k) => k.name);
 
 /** An address as people paste it, made into the bare name a key is saved for: "https://API.example.com/v1" is "api.example.com". */
@@ -295,16 +295,9 @@ export function changeSummary(diff: Pick<VersionDiff, 'from' | 'files'>) {
 
 /** The file an app's own code lives in: it runs with nobody watching, so a change to it is said out loud. */
 export const SCRIPT_FILE = 'script.js';
-export function scriptChange(files: Pick<FileChange, 'path' | 'change'>[], appName: string) {
+export function scriptChange(files: Pick<FileChange, 'path' | 'change'>[]) {
   const change = files.find((f) => f.path === SCRIPT_FILE)?.change;
-  if (!change) return null;
-  const what =
-    change === 'added'
-      ? `This adds code that ${appName} runs on its own`
-      : change === 'removed'
-        ? `This removes the code that ${appName} runs on its own`
-        : `This changes the code that ${appName} runs on its own`;
-  return change === 'removed' ? `${what}.` : `${what}. It can still do only what you have allowed.`;
+  return change && `${change === 'added' ? 'Adds' : change === 'removed' ? 'Takes out' : 'Changes'} the code it runs by itself`;
 }
 
 /** One file of the list: "Added, 12 kB", "Removed", "Changed, 1.1 MB (it was 900 kB)". */

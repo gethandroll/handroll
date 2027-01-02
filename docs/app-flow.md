@@ -61,8 +61,8 @@ The agent calls `list_apps`, reads the authoring guide (skill `build-a-handroll-
 | Who | Does |
 |---|---|
 | Agent | `create_app` with `slug`, `name`, `icon` (SVG), `accent`, `kinds`, `grants` (`{"records": {"<kind>": "read" or "write"}, "share_target"?: true}`; a kind left out is out of the pages' reach), a `reason`, and optionally `about`, `brief`, `layers`, `shortcuts`, `routines` and `script_grants` (what its script may do, approved on the same page) |
-| Handroll | Validates the change, stores it in `approvals`, pushes the headline to the owner's phone, and answers at once (see "How a gated call is answered"). Nothing has changed yet |
-| Owner | Opens `/approvals/<id>` in a passkey session. Handroll writes the screen from the change itself ("Claude wants to create an app called Recipes", then what it keeps); the agent's reason is shown apart, as a quote |
+| Handroll | Validates the change, stores it in `approvals`, pushes a notification to the owner's phone, and answers at once (see "How a gated call is answered"). Nothing has changed yet |
+| Owner | Opens `/approvals/<id>` in a passkey session. Handroll writes the screen from the change itself ("Claude wants to make Recipes", then what it will be able to do); the agent's reason is apart, as a quote |
 | Handroll | On approve, validates again and applies the change in one batch. The app exists, with no files and nothing live |
 
 ## 4. Build and preview (not gated)
@@ -76,7 +76,7 @@ Nothing here reaches an installed app.
 
 ## 5. A script, when the app needs one
 
-The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends nothing), then asks for its grants with `change_script_grants`, unless it gave them to `create_app`. Adding a script grant waits for the owner, unless they switched that off. They read it as plain sentences: when it runs, what it reads and writes, whether it may notify or use AI, each host it may contact. A connector key must be saved in Settings first. Triggers and `run_script` run only the published script; a draft runs only as a dry run, which sends no connector key. The order is in [the scripts guide](../client/guide/scripts.md), "Testing a script".
+The agent uploads `script.js`, tries it with `dry_run_script` (writes and sends nothing), then asks for its grants with `change_script_grants`, unless it gave them to `create_app`. Adding a script grant waits for the owner, unless they switched that off. They read it as plain lines: when it runs, what it reads and writes, whether it may notify or use AI, each host it may contact. A connector key must be saved in Settings first. Triggers and `run_script` run only the published script; a draft runs only as a dry run, which sends no connector key. The order is in [the scripts guide](../client/guide/scripts.md), "Testing a script".
 
 ## 6. Publish
 

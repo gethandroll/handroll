@@ -600,6 +600,23 @@
     "example": "ravel"
   },
   {
+    "slug": "sorethumb",
+    "name": "Sore Thumb",
+    "shelf": "fun",
+    "tags": [
+      "Game"
+    ],
+    "about": "Everybody gets the secret word but one of you. Find the one who is bluffing.",
+    "gets": [
+      "Hold to see your word, let go, and pass the phone to the next player",
+      "Fourteen packs of 84 words, and any you write",
+      "For three to twelve players, with the points kept all evening"
+    ],
+    "devices": [],
+    "ask": "A party game for one phone and three to twelve people. The phone goes round, and each of us holds a button to see the card: everybody sees the same secret word but one, the sore thumb, who is told only that. Letting go hides it, and so does a call or another app, and the thumb's screen gives the same light as everybody else's. Then we each say one word about the secret word, talk, and point at once. The phone counts us in, we tap who was pointed at, and it shows who the thumb was. A caught thumb may guess the word. Points: 1 to each of the others for catching the thumb, 2 to a caught thumb who names the word, 3 to one who gets away. The next round is one tap, with the same players and the points kept. From seven players there can be two thumbs. The thumb can be given nothing, the pack's name, a hint or a word near it. The thumb is drawn evenly and goes first less often than by chance. No word comes back until its whole pack has been used. Write fourteen packs of 84 words: around the house, food, creatures, places, jobs, stories and so on, with an easy one for children. I can switch packs off and write my own, which are kept as records, so you can write one for me when I ask. A talk timer if we want one, and a quiet mode with no sound. If the phone dies in the middle, the round is still there with the word hidden. It works with no signal. Call it Sore Thumb. Accent #00aa00. Icon: a white fist with a big sore red thumb sticking up, on green. Start from the example sorethumb: read it with get_example.",
+    "example": "sorethumb"
+  },
+  {
     "slug": "westering",
     "name": "Westering",
     "shelf": "fun",

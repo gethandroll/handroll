@@ -108,7 +108,7 @@ function AsItIs({ slug, example, name, devices }: Idea) {
 
 // Signed out there are no agents to look up: the pages show the way to sign in instead. Signed in with none, they show
 // the Connect card in place, and the ask box once one is connected (useAgents).
-// `hosted`: this is the hosted service, which has a blog. The iOS app leaves the link out: its view would show the blog with no tabs.
+// `hosted`: this is the hosted service, which has articles. The iOS app leaves the link out: its view would show them with no tabs.
 export function Explore({ me, hosted }: { me: Me | null; hosted: boolean }) {
   const { agents, check, joined } = useAgents(!!me);
   const { data, error } = useLoad(ideas);
@@ -214,7 +214,7 @@ export function Explore({ me, hosted }: { me: Me | null; hosted: boolean }) {
       )}
       {hosted && !inApp() && (
         <p>
-          <a href="/blog/">Blog</a>
+          <a href="/chores">Chores</a>
         </p>
       )}
     </>

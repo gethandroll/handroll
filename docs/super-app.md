@@ -17,7 +17,7 @@ Three tabs, Apps, Explore and Settings, in a floating bar, or in the header from
 | Signed-in devices | `/apps/<slug>/devices` | Devices signed in to the app, each with "Sign out", and your home screen widgets of it, each with "Turn off" |
 | Tell the people who run Handroll | `/apps/<slug>/report` | A note about this app to them |
 | Deleted items | `/apps/<slug>/trash` | Restore, and "Delete forever", which takes a passkey |
-| Approval | `/approvals/<id>` | The consent screen, without the tab bar. A new app's brief is shown above what it keeps; a publish or a change to it shows, under "What <app> is for will change", what differs, or once decided all. One that did not start says so; its button is "Publish anyway". Then "Approved" or "Not allowed", and the way on: Open, "Review next request", the app's page, or "Back to Apps" |
+| Approval | `/approvals/<id>` | The consent screen, without the tab bar. In sight, line by line: all an app may do, what changes, warnings and, above the pinned buttons, what a yes does. "More about this" folds the brief, fields and grants. One that did not start says so; its button is "Publish anyway". Then "Approved" or "Not allowed", and the way on: Open, "Review next request", the app's page, or "Back to Apps" |
 | Explore | `/explore`, `/explore/<idea>` | Ideas to start from (`web/public/ideas.json`, `web/public/ideas/`), by shelf, search or tag (`web/public/tags.json`); a signed-in owner can add most examples. An idea's first message, or a search that finds nothing, fills an ask box. Hosted, it links the blog. Signed out, it offers "Sign in to make this app yours" |
 | Settings | `/settings` | Connected agents, what each reaches (Change opens the Worker's `/reach/<id>`), Disconnect, any pause, the "Connect an agent" card (`#connect` opens it), "Install on this device" (a phone gets the store link in `PLAY_LINK` or `TESTFLIGHT_LINK` instead), notifications, tips, rows to the screens below, "Sign out", and any privacy note and terms |
 | Passkeys and sign-in | `/settings/passkeys` | Passkeys to rename or remove, and "Sign out everywhere", apps and agents too if ticked |
@@ -35,7 +35,7 @@ Accounts add `/join/<code>` for an invite, `/join` while sign-up is open, `/reco
 ## Conventions
 
 - **Look.** A vermilion bar, square 4px corners, ink on paper, vermilion for each screen's one main action, amber for errors.
-- **Budget.** The script stays within 66 kB gzipped (`pnpm size`).
+- **Budget.** The script stays within 67 kB gzipped (`pnpm size`).
 - **Typed API.** The super app calls `/s/*` (`src/super/api.ts`) through a small client (`web/src/route.ts`) that has the types of Hono's own, `hc`. The API is one chain of routes so Hono can infer its type; `tsc` emits its declarations into `.types/` for `tsc -p web`. Sign-in (`/auth/*`) and static files use the untyped `call`.
 - **Headings and focus.** Each screen has one heading, which names the browser tab (`Heading` in `web/src/ui.tsx`). Opening a screen moves focus to its heading, or to an address's `#`. A button is disabled while its work runs and gets focus back if it fails. Each way back names where it goes ("← Back to Recipes").
 - **Approvals are for people who do not read code.** A consent or accept screen says in plain words what will be allowed and what could go wrong; the platform enforces what was approved.

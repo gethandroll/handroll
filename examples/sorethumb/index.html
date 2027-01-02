@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#00aa00">
+  <title>Sore Thumb</title>
+  <link rel="stylesheet" href="/_handroll/base.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="home">
+    <header>
+      <h1>Sore Thumb</h1>
+      <button id="menu-open" class="square" type="button" aria-label="Open the menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </header>
+    <div id="poster"></div>
+    <ol id="empty">
+      <li><b>Pass the phone round.</b> Everybody sees the same secret word, but one sees only that they are the sore thumb.</li>
+      <li><b>Each say one thing about it.</b> Too clear and you give the word away. Too vague and you look like the thumb.</li>
+      <li><b>Point at the thumb.</b> A caught thumb can still steal the round by naming the word.</li>
+    </ol>
+    <p id="notice" class="notice" hidden><span></span> <button type="button"></button></p>
+    <section class="panel" aria-labelledby="players-title">
+      <div class="count">
+        <h2 id="players-title"></h2>
+        <button id="fewer" class="square" type="button" aria-label="One player fewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="more" class="square" type="button" aria-label="One player more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+      </div>
+      <ol id="players"></ol>
+      <p id="players-note">Names are optional. Put them in the order you sit.</p>
+    </section>
+    <div class="ways">
+      <button id="packs-open" type="button"><b>Packs</b><span></span></button>
+      <button id="rules-open" type="button"><b>Round</b><span></span></button>
+    </div>
+    <nav aria-label="Play">
+      <button id="start" class="go" type="button">Deal a word</button>
+    </nav>
+  </main>
+
+  <section id="deal" class="full" aria-labelledby="deal-name" hidden>
+    <header>
+      <p id="deal-count"></p>
+      <button class="square round-open" type="button" aria-label="Open the round menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </header>
+    <p id="deal-to"></p>
+    <h2 id="deal-name" class="name"></h2>
+    <div id="card" data-private translate="no"></div>
+    <button id="hold" type="button"><span id="hold-word"></span><small id="hold-note"></small></button>
+    <button id="pass" class="go" type="button"></button>
+  </section>
+
+  <section id="talk" class="full" aria-labelledby="talk-first" hidden>
+    <header>
+      <p id="talk-thumbs"></p>
+      <button class="square round-open" type="button" aria-label="Open the round menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </header>
+    <div class="middle">
+      <h2 id="talk-first" class="name"></h2>
+      <p class="loud">says the first thing</p>
+      <p id="talk-order"></p>
+      <p id="talk-time" role="timer"></p>
+      <p id="talk-note">One word or a few, each in turn. Go round again if you like.</p>
+    </div>
+    <div class="foot">
+      <button id="to-vote" class="go" type="button">Point at the thumb</button>
+    </div>
+  </section>
+
+  <section id="vote" class="full" aria-labelledby="vote-title" hidden>
+    <header>
+      <h2 id="vote-title"></h2>
+      <button class="square round-open" type="button" aria-label="Open the round menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </header>
+    <button id="count-in" type="button">Count us in</button>
+    <p id="vote-note"></p>
+    <div id="suspects"></div>
+    <button id="talk-on" type="button">Talk some more</button>
+    <div class="foot">
+      <button id="accuse" class="go" type="button"></button>
+    </div>
+  </section>
+
+  <section id="reveal" class="full" aria-labelledby="reveal-title" hidden>
+    <div class="middle">
+      <div id="reveal-fists"></div>
+      <h2 id="reveal-title" class="name"></h2>
+      <p id="reveal-is" class="loud"></p>
+    </div>
+    <div class="foot">
+      <button id="reveal-on" class="go" type="button"></button>
+      <button id="reveal-back" type="button">Wrong name tapped? Choose again</button>
+    </div>
+  </section>
+
+  <section id="guess" class="full" aria-labelledby="guess-title" hidden>
+    <div class="middle">
+      <h2 id="guess-title" class="name"></h2>
+      <p id="guess-note" class="loud"></p>
+      <p id="guess-word" class="word" translate="no" hidden></p>
+      <div id="guess-asks"></div>
+    </div>
+    <div class="foot">
+      <button id="guess-show" class="go" type="button">Show the word</button>
+    </div>
+  </section>
+
+  <section id="end" class="full" aria-labelledby="end-title" hidden>
+    <div id="end-scene">
+      <div id="end-fists"></div>
+      <h2 id="end-title"></h2>
+      <p id="end-who"></p>
+      <p id="end-word"><span>The word was</span> <b class="word" translate="no"></b></p>
+    </div>
+    <ol id="scores" aria-label="Points this evening"></ol>
+    <div id="end-fix"></div>
+    <button id="end-back" type="button">Wrong name accused? Choose again</button>
+    <button id="end-home" type="button">Players and packs</button>
+    <div class="foot">
+      <button id="again" class="go" type="button">Next word</button>
+    </div>
+  </section>
+
+  <div id="counting" hidden aria-hidden="true"></div>
+
+  <dialog id="packs" aria-labelledby="packs-title">
+    <h2 id="packs-title">Packs</h2>
+    <p id="packs-note"></p>
+    <div class="row">
+      <button id="packs-all" type="button">Turn all on</button>
+      <button id="packs-none" type="button">Turn all off</button>
+    </div>
+    <ul id="pack-list"></ul>
+    <div class="row sticky">
+      <button id="write-open" type="button">Write a pack</button>
+      <button class="close go" type="button">Done</button>
+    </div>
+  </dialog>
+
+  <dialog id="rules" aria-labelledby="rules-title">
+    <h2 id="rules-title">The round</h2>
+    <fieldset id="help"><legend>What the thumb is told</legend></fieldset>
+    <p id="help-note" class="hint"></p>
+    <fieldset id="thumbs"><legend>How many thumbs</legend></fieldset>
+    <p id="thumbs-note" class="hint"></p>
+    <fieldset id="minutes"><legend>Time to talk</legend></fieldset>
+    <div class="row sticky"><button class="close go" type="button">Done</button></div>
+  </dialog>
+
+  <dialog id="write" aria-labelledby="write-title">
+    <form method="dialog" novalidate>
+      <h2 id="write-title">Write a pack</h2>
+      <label for="write-name">Name</label>
+      <input id="write-name" maxlength="40" placeholder="Our family" autocomplete="off" aria-describedby="write-wrong">
+      <label for="write-words">Words, one on each line</label>
+      <textarea id="write-words" rows="7" placeholder="Grandpa's truck&#10;The camping trip&#10;The burnt lasagna" autocomplete="off" aria-describedby="write-count write-wrong"></textarea>
+      <p id="write-count" class="hint"></p>
+      <p id="write-wrong" role="alert"></p>
+      <p id="write-again" class="notice" hidden><span>These words are from before. They are not saved yet.</span> <button id="write-old" type="button">Drop them</button></p>
+      <button id="write-save" class="go" type="submit">Save pack</button>
+      <div class="row">
+        <button id="write-delete" type="button">Delete pack</button>
+        <button class="close" type="button">Close</button>
+      </div>
+      <p class="hint">Or ask the AI you use with Handroll: “Write me a Sore Thumb pack about our family.” It appears here.</p>
+    </form>
+  </dialog>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Menu</h2>
+    <label class="switch"><span>Sound</span><input id="sound" type="checkbox"></label>
+    <label id="buzz-row" class="switch"><span>Buzz</span><input id="buzz" type="checkbox"></label>
+    <div class="row"><button id="points-clear" type="button">Set points to zero</button></div>
+    <h3>How to play</h3>
+    <p>The phone goes round. Each player holds the button to see the secret word, lets go to hide it, and hands the phone on. One of them sees only that they are the sore thumb.</p>
+    <p>Then each says a word or a few about the secret word, in turn. Clear enough that the others trust you, not so clear that the thumb learns the word.</p>
+    <p>After a count of three, everybody points at who they think it is. Tap whoever is pointed at most.</p>
+    <h3>Points</h3>
+    <ul id="points-rules">
+      <li>The thumb is caught: 1 point to everybody who is not a thumb.</li>
+      <li>Caught, but names the word: 2 points to the thumb, and none to the others for the catch.</li>
+      <li>Not caught, or the vote is a tie: 3 points to the thumb.</li>
+      <li>With two thumbs, each is counted by these rules.</li>
+    </ul>
+    <div class="row sticky"><button class="close go" type="button">Done</button></div>
+  </dialog>
+
+  <dialog id="round-menu" aria-labelledby="round-title">
+    <h2 id="round-title">This round</h2>
+    <button id="look-again" type="button"><b>Look at your word again</b><span>Tap your name, then hold</span></button>
+    <div id="look-who" hidden></div>
+    <button id="deal-again" type="button"><b>Deal a new word</b><span>If somebody saw too much. The points stay</span></button>
+    <button id="leave" type="button"><b>Change the players</b><span>Ends this round. The points stay</span></button>
+    <button id="how" type="button"><b>How to play</b><span>And what the points are for</span></button>
+    <button id="hush" type="button"><b></b><span></span></button>
+    <div class="row sticky"><button class="close go" type="button">Back to the round</button></div>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <p id="say" class="unseen" role="status"></p>
+</body>
+</html>

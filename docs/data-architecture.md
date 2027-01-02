@@ -119,7 +119,7 @@ Every table of personal data carries an `owner` or hangs off a row that does; ev
 | Cache API | App files, drawn icons, an app's row (10 seconds) |
 | Cloudflare Artifacts (`REPOS`) | With `ARTIFACTS` on: one git repo per app, each version a commit on `main`, retried by the cron. A mirror; `app_files` and R2 stay what is served. Off in a deploy from the template |
 | The device | Per app origin: the app's files, cached reads, kinds read whole, the last 200 record files read, queued writes and uploads (IndexedDB, up to 7 days), dropped writes not yet shown, who is there, a pending share, the installed-app token (cookie, 400 days). Per widget: key and last lines, out of backups |
-| Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, a sign-up's `ref` label, a device's platform, an agent's kind; `blob6`, `blob7`: the week-one answer, or tip and step. Nothing an app holds |
+| Analytics Engine (`COUNTERS`, optional) | Product counts: event, owner id, app id, a link's `ref` label, a device's platform, an agent's kind; `blob6`, `blob7`: the week-one answer, or tip and step. Nothing an app holds |
 | Worker secrets | `SETUP_SECRET`, the VAPID pair, `SECRETS_KEY`, and when used `TURNSTILE_SECRET` and `REVIEW_CODE` |
 
 **What leaves Handroll:** pushes to Google, Mozilla, Apple and Microsoft; a script's AI request to Workers AI; a script's `fetch` to hosts the owner approved; token requests to a connected service; an agent's client metadata and signing keys; pictures `import_pictures` fetches; Turnstile, with open sign-up on; a draft run in Browser Run; Stripe with `BILLING` on; git pushes with `ARTIFACTS` on. Nothing else.

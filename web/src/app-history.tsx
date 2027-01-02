@@ -4,7 +4,7 @@ import { gitCommands } from '../../src/mcp/instructions';
 import { UNDOABLE } from './activity';
 import { api, get, send } from './api';
 import { AppScreen, Failed, Link, Loading, Problem, useAction, useCopy, useLoad } from './ui';
-import { firstLine, headline, lines, shortRef, when } from './words';
+import { firstLine, headline, lastChange, lines, shortRef, when } from './words';
 
 /**
  * The last few changes to one app, with undo, and a way to the full history. For an app with a script, what the script
@@ -20,9 +20,10 @@ function Recent({ app }: { app: AppDetail }) {
       await send(api.apps[':id'].undo.$post({ param: { id: app.id }, json: { event_id: event } }));
       reload();
     });
+  const last = lastChange(data.events);
   // A line with parts and no call is a script's run (its `script.run` event, or what the run did when that event is older than the page).
   const shown = lines(data.events).filter((l) => !(app.script && ((l.parts && !l.event.call) || /^script\.(pause|resume)$/.test(l.event.action))));
-  const recent = shown.slice(0, 3).map((l) => ({ ...l.event, said: headline(l), grouped: !!l.parts }));
+  const recent = shown.slice(0, 3).map((l) => ({ ...l.event, said: headline(l), last: last(l.event) === l.event, grouped: !!l.parts }));
   return (
     <section aria-labelledby="recent">
       <h2 id="recent">Recent changes</h2>
@@ -33,7 +34,7 @@ function Recent({ app }: { app: AppDetail }) {
           {recent.map((e) => (
             <li key={e.id}>
               <span>{e.said}</span>
-              {UNDOABLE.has(e.action) && !e.grouped && !e.undone_by && !e.undoes ? (
+              {UNDOABLE.has(e.action) && !e.grouped && !e.undone_by && !e.undoes && e.last ? (
                 <button class="link" disabled={act.busy} aria-label={`Undo: ${e.said}`} onClick={() => undo(e.id)}>
                   Undo
                 </button>

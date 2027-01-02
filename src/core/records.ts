@@ -1070,7 +1070,8 @@ function build(s: Store): RecordsCore {
 
       // Newest first, each record walked back through every write the run made to it. `at` is the record as the
       // steps so far leave it: the stored row to begin with, which must still be as the run's last write left it.
-      const at = await readRows(env, s, ctx, actor.owner, [...new Set(todo.map((ev) => ev.record_id))]);
+      const stored = await readRows(env, s, ctx, actor.owner, [...new Set(todo.map((ev) => ev.record_id))]);
+      const at = new Map(stored);
       const walked = new Map<string, RecordView>(); // what the run's later write found: its earlier write must have left exactly that
       const now = Date.now();
       const stamp = stampOf(s, actor);
@@ -1087,7 +1088,10 @@ function build(s: Store): RecordsCore {
         const prev = at.get(ev.record_id);
         const expected = walked.get(ev.record_id)?.version ?? prev?.version;
         if (!prev || expected !== after.version)
-          throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since run ${runId}`, { current: prev ?? null, record_id: ev.record_id });
+          throw new CoreError(409, 'conflict', `record ${ev.record_id} changed since run ${runId}`, {
+            current: stored.get(ev.record_id) ?? null,
+            record_id: ev.record_id,
+          });
         const action = REVERSE[ev.action]!;
         const next = undone(actor, prev, action, ev.before, stamp);
         const write = writeStmts(env, s, actor, ctx, action, prev, next, ev.id);

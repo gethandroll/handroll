@@ -34,7 +34,7 @@ A **connector** is a script's way to one outside service. Without a `hosts` gran
 }
 ```
 
-The approval page reads "It can contact personal.connectapi.garmin.com (read only), trading the Garmin key you saved for a short-lived token there".
+The approval page reads "Read from personal.connectapi.garmin.com", and under it "Trading the Garmin key you saved for a short-lived token there".
 
 - Handroll buys a new token before the old one runs out, or after a **401** to it, and retries once.
 - **When the trade fails** the request is not sent: the script gets a **403** if the service turns the key down (the user saves it again), else a **502**. That answer repeats for a minute; a key saved again is tried at once.
@@ -56,12 +56,12 @@ The approval page reads "It can contact personal.connectapi.garmin.com (read onl
 - A subdomain is another host: `example.com` does not cover `api.example.com`. A name outside ASCII goes in its `xn--` form, as the user sees it. An IP address is refused however it is spelled.
 - A `secret` must name a key or connection saved **for this host**, or the grant is refused (`invalid`, field `script_grants.hosts`): the key comes first.
 
-The approval page reads the set above, after the other grants' sentences:
+The approval page then reads:
 
-- "It can contact api.example.com (read and send), using the Example key you saved"
-- "It can contact api.open-meteo.com (read only)"
+- "Read from and send to api.example.com", and under it "Using the Example key you saved"
+- "Read from api.open-meteo.com"
 
-A connection reads "…, using the Strava connection you set up". `GET` is "read"; `POST`, `PUT` and `PATCH` are "send"; `DELETE` is "delete": "(send only)", "(read, send and delete)".
+Under each: "One of the only 2 websites it can contact". A connection reads "Using the Strava connection you set up". `GET` is "read from"; `POST`, `PUT` and `PATCH` are "send to"; `DELETE` is "delete at".
 
 **`fetch` in a script** is the standard one. A request Handroll refuses is a **403**, not a throw, with a plain-text body starting `Handroll: ` that says what. Check `response.ok`; log `await response.text()` if not. With no `hosts` grant at all, `fetch` throws.
 

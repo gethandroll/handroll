@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FeedEvent } from '../../src/contract';
 import { api, send, get } from './api';
 import { Back, Confirm, Failed, Heading, Link, Loading, Problem, Text, go, openedFrom, useAction, useLoad } from './ui';
-import { clock, count, day, headline, lines, rewordings, routineLines, sentence, type Line } from './words';
+import { clock, count, day, headline, lastChange, lines, rewordings, routineLines, sentence, type Line } from './words';
 
 export const UNDOABLE = new Set(['record.create', 'record.update', 'record.delete', 'record.restore']);
 
@@ -23,20 +23,25 @@ function matchesType(line: Line, filter: TypeFilter) {
   return !run && !action.startsWith('record.') && !action.startsWith('script.');
 }
 
+type Last = ReturnType<typeof lastChange>;
+
 /**
  * Whether the changes of a run or a call can still be undone, and whether they already were. A script.run line, and each
- * change of a call, counts the changes even when they are further down the feed.
+ * change of a call, counts the changes even when they are further down the feed. It is all or nothing, so an item that
+ * something else changed since keeps the rest from it too; one further down the feed shows only once it is read, and until
+ * then the server refuses.
  */
-function undoState({ event, parts }: Line) {
-  if (event.call) return { undone: !event.call.left, can: event.call.left > 0 };
+function undoState({ event, parts }: Line, last: Last) {
   const writes = (parts ?? []).filter((p) => UNDOABLE.has(p.action));
+  const late = writes.some((p) => !p.undone_by && last(p).run_id !== p.run_id);
+  if (event.call) return { undone: !event.call.left, can: event.call.left > 0 && !late };
   const undone = writes.length > 0 && writes.every((p) => p.undone_by);
   const changed = writes.length > 0 || ((event.after as { changes?: number } | null)?.changes ?? 0) > 0;
-  return { undone, can: changed && !undone };
+  return { undone, can: changed && !undone && !late };
 }
 
 /** Under a run's line: what it changed and sent, what the script wrote down, and the way to take it all back. */
-function Run({ line, busy, onUndo }: { line: Line; busy: boolean; onUndo: () => void }) {
+function Run({ line, last, live, busy, onUndo }: { line: Line; last: Last; live: boolean; busy: boolean; onUndo: () => void }) {
   const { event, parts } = line;
   const [open, setOpen] = useState(false);
   const run = useLoad(() => (open ? get.run(event.app_id!, event.run_id!) : Promise.resolve(null)), [open]);
@@ -70,7 +75,7 @@ function Run({ line, busy, onUndo }: { line: Line; busy: boolean; onUndo: () => 
             {run.data.logs.length ? <pre tabIndex={0}>{run.data.logs.join('\n')}</pre> : <p class="muted">It wrote no notes.</p>}
           </>
         ))}
-      {undoState(line).can && (
+      {live && undoState(line, last).can && (
         <button class="plain" disabled={busy} onClick={onUndo}>
           Undo this run
         </button>
@@ -80,7 +85,21 @@ function Run({ line, busy, onUndo }: { line: Line; busy: boolean; onUndo: () => 
 }
 
 /** Under the line of an agent's call: each item it changed, with its own way back, and the way to take them all back. */
-function Call({ line, busy, onUndo, onUndoAll }: { line: Line; busy: boolean; onUndo: (e: FeedEvent) => void; onUndoAll: () => void }) {
+function Call({
+  line,
+  last,
+  live,
+  busy,
+  onUndo,
+  onUndoAll,
+}: {
+  line: Line;
+  last: Last;
+  live: boolean;
+  busy: boolean;
+  onUndo: (e: FeedEvent) => void;
+  onUndoAll: () => void;
+}) {
   const further = line.event.call!.changes - line.parts!.length;
   return (
     <details>
@@ -92,15 +111,18 @@ function Call({ line, busy, onUndo, onUndoAll }: { line: Line; busy: boolean; on
             {p.undone_by ? (
               <span class="muted">undone</span>
             ) : (
-              <button class="link" disabled={busy} aria-label={`Undo: ${sentence(p)}`} onClick={() => onUndo(p)}>
-                Undo
-              </button>
+              live &&
+              last(p) === p && (
+                <button class="link" disabled={busy} aria-label={`Undo: ${sentence(p)}`} onClick={() => onUndo(p)}>
+                  Undo
+                </button>
+              )
             )}
           </li>
         ))}
       </ul>
       {further > 0 && <p class="muted">{further} more, further back. “Show more” brings them here.</p>}
-      {undoState(line).can && (
+      {live && undoState(line, last).can && (
         <button class="plain" disabled={busy} onClick={onUndoAll}>
           Undo these changes
         </button>
@@ -177,6 +199,7 @@ export function Activity({ app }: { app: string | null }) {
     });
   };
 
+  const last = lastChange(events);
   // Newest first, in a section for each day. A script's run is one line, with what it did under it, and so is an agent's call.
   const days: { label: string; items: Line[] }[] = [];
   for (const line of lines(events).filter((l) => matchesType(l, typeFilter))) {
@@ -244,15 +267,16 @@ export function Activity({ app }: { app: string | null }) {
           <ul class="cards">
             {d.items.map((line) => {
               const e = line.event;
+              // None for a removed app, whose changes cannot be undone.
               const app = e.app_id ? names.get(e.app_id) : undefined;
               // A run's line already says when it ran.
               if (line.parts && e.app_id) {
-                const all = { line, busy: act.busy };
+                const all = { line, last, live: !!app, busy: act.busy };
                 return (
                   <li key={e.run_id}>
                     <div>
                       <span>{headline(line)}</span>
-                      <div class="muted">{[app, e.call && clock(e.created), undoState(line).undone && 'undone'].filter(Boolean).join(' · ')}</div>
+                      <div class="muted">{[app, e.call && clock(e.created), undoState(line, last).undone && 'undone'].filter(Boolean).join(' · ')}</div>
                     </div>
                     {e.call ? (
                       <Call {...all} onUndo={(p) => undo(p, p.app_id!)} onUndoAll={() => setUndoing(e)} />
@@ -282,7 +306,7 @@ export function Activity({ app }: { app: string | null }) {
                     ))}
                     <div class="muted">{[app, clock(e.created), e.undone_by && 'undone', e.undoes && 'an undo'].filter(Boolean).join(' · ')}</div>
                   </div>
-                  {UNDOABLE.has(e.action) && !e.undone_by && !e.undoes && e.app_id && (
+                  {UNDOABLE.has(e.action) && !e.undone_by && !e.undoes && last(e) === e && app && (
                     <button class="plain" disabled={act.busy} aria-label={`Undo: ${sentence(e)}`} onClick={() => undo(e, e.app_id!)}>
                       Undo
                     </button>

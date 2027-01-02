@@ -176,13 +176,13 @@ Tool by tool, see [app-flow](app-flow.md#what-waits-for-the-owner). These wait: 
 
 - **Who approves:** only your passkey session on the super app.
 - **What is gated** is your setting, changeable only from your passkey session. One switch, `sensitive_grants`, on by default, holds whatever gives an app the camera, microphone or location, or adds to its script's grants, even when that request's own switch is off. An added or changed `widget` waits whatever the switches say. A new app and its script are approved on one page.
-- **Presentation** is the var `APPROVAL_VIEW`: `simple` (default) is a consent screen the platform writes from the actual change; `technical` adds the schema diff and scopes. The agent's reason is quoted apart from the platform's facts.
+- **Presentation** is the var `APPROVAL_VIEW`: `simple` (default) is a consent screen the platform writes from the actual change; `technical` opens "More about this", with the schemas and grants. The agent's reason is quoted apart from the platform's facts.
 
 ## Push
 
 Web Push with VAPID (aes128gcm, `src/core/push.ts`). The Worker posts an encrypted message to a browser's subscription; the service worker shows it, and a tap opens a page there.
 
-- **Approvals.** When a call leaves an approval pending, every super-app subscription gets the headline, the agent's reason and the link. It runs in `waitUntil`, so it never delays or fails the call.
+- **Approvals.** When a call leaves an approval pending, every super-app subscription gets the app's name, what is asked and the link. It runs in `waitUntil`, so it never delays or fails the call.
 - **First version.** An agent's first publish of an app notifies too (`push.notifyLive`).
 - **Apps.** The data client offers `handroll.push` (`status`, `enable`, `disable`) behind a button; agents call `send_notification` and scripts `notify`. Turning notifications on in an app is the consent, so sending is not gated. Only the app's own cookie can subscribe, so no agent can add a device.
 - **Endpoints** must be on the push services of Google, Mozilla, Apple or Microsoft.
@@ -197,7 +197,7 @@ Web Push with VAPID (aes128gcm, `src/core/push.ts`). The Worker posts an encrypt
 An app can have one script, `script.js`, plain JavaScript that runs on the server while the app is closed. Types and limits: `src/contract.ts`; what agents are told: [the scripts guide](../client/guide/scripts.md).
 
 - **Sandbox.** Each run is a Dynamic Worker loaded from the published file, with one binding, `Capabilities`, for records, notifications and AI. No database, no secrets, and no network unless hosts are granted. Measured on Cloudflare: a run ends at about 2.2 s of CPU whatever `cpuMs` says, and memory was 256 to 272 MB; the design assumes 128 MB.
-- **Grants.** Nothing runs until you approve, in plain sentences: when it runs, which kinds it reads and writes, notify, AI, and each host. The sandbox and core both check them.
+- **Grants.** Nothing runs until you approve, in plain lines: when it runs, which kinds it reads and writes, notify, AI, and each host. The sandbox and core both check them.
 - **Triggers.** A cron schedule in your time zone, hourly or slower, and record changes of named kinds. A five-minute cron claims due scripts. `run_script` runs a handler of the published script by hand; `dry_run_script` also tries the draft, without connector keys, on the app's scratch. Runs by hand are capped at 200 per app a UTC day.
 - **The outbox.** `events` is the outbox. After a write commits, the Worker hands new events to the script in the background. Each script keeps a cursor and a short lease, and the cron sweeps lagging cursors, for at-least-once delivery. A script's own writes never trigger it, and changes made while its triggers are held are not delivered.
 - **Runs.** A script's writes carry the script and run id. A run that wrote, notified or failed is one line in Activity, with logs, and can be undone whole. Five failures in a row pause the triggers and tell you.
